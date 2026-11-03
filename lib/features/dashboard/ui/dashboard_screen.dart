@@ -17,7 +17,6 @@ import '../../receipts/services/ai_receipt_parser.dart';
 import '../../receipts/ui/receipt_detail_screen.dart';
 import '../../receipts/ui/receipts_screen.dart';
 import '../../receipts/ui/untagged_items_screen.dart';
-import '../../settings/providers/settings_provider.dart';
 import '../../settings/ui/settings_screen.dart';
 import 'widgets/grand_total_card.dart';
 import 'widgets/person_balance_card.dart';
@@ -26,11 +25,15 @@ class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
   Future<void> _processReceipt(BuildContext context, WidgetRef ref, ImageSource source) async {
-    final apiKey = ref.read(apiKeyProvider);
-    if (apiKey == null || apiKey.trim().isEmpty) {
+    final dbService = ref.read(dbProvider);
+
+    // 1. Await the key directly from the database
+    final apiKey = await dbService.getSetting('gemini_api_key') ?? '';
+
+    if (apiKey.isEmpty) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please set your Gemini API key in Settings first.')),
+          const SnackBar(content: Text('Please set your API key in Settings first')),
         );
       }
       return;

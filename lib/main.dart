@@ -7,7 +7,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/ui/main_screen.dart';
 
-// Create a global Riverpod Provider for our new Sembast database
+// Global Riverpod Provider for our Sembast database
 final dbProvider = Provider<SembastService>((ref) {
   throw UnimplementedError('SembastService has not been initialized');
 });
@@ -16,11 +16,10 @@ void main() async {
   // Ensure Flutter engine is fully initialized before doing async work
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize our pure-Dart Sembast database
+  // Initialize our pure-Dart Sembast database directly in app documents
   final sembastService = await SembastService.create();
 
   runApp(
-    // Wrap app in ProviderScope and pass the initialized database to it
     ProviderScope(
       overrides: [
         dbProvider.overrideWithValue(sembastService),
@@ -35,7 +34,6 @@ class ButterflyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Watch the current theme state (System, Light, or Dark)
     final currentThemeMode = ref.watch(themeModeProvider);
 
     return MaterialApp(

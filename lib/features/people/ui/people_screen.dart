@@ -11,7 +11,10 @@ import 'package:intl/intl.dart';
 import 'widgets/add_person_dialog.dart';
 
 class PeopleScreen extends ConsumerStatefulWidget {
-  const PeopleScreen({super.key});
+  /// Optional personId whose detail sheet opens immediately on first load.
+  final String? initialPersonId;
+
+  const PeopleScreen({super.key, this.initialPersonId});
 
   @override
   ConsumerState<PeopleScreen> createState() => _PeopleScreenState();
@@ -20,6 +23,7 @@ class PeopleScreen extends ConsumerStatefulWidget {
 class _PeopleScreenState extends ConsumerState<PeopleScreen> {
   String _searchQuery = '';
   bool _isSearching = false;
+  bool _didOpenInitialPerson = false;
   final TextEditingController _searchController = TextEditingController();
 
   void _refresh() {
@@ -52,7 +56,9 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete Person?'),
-        content: Text('Remove "${person.name}" from your people list?'),
+        content: Text(
+          'Remove "${person.name}" from your people list? They will also be untagged from any items.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(
@@ -182,17 +188,21 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
           final allReceipts = snapshot.data![2] as List<Receipt>;
           final receiptsMap = {for (var r in allReceipts) r.receiptId: r};
 
-          // Compute balances & items per person
-          final balances = <String, double>{};
-          final itemsByPerson = <String, List<Item>>{};
+          // Compute balances & outstanding items via shared SembastService helpers
+          final balances = SembastService.computePersonBalances(allItems);
+          final itemsByPerson = SembastService.outstandingItemsByPerson(allItems);
 
-          // Only shares not yet settled count as owed.
-          for (final item in allItems) {
-            for (final pId in item.assignedPersonIds) {
-              if (item.isOutstandingFor(pId)) {
-                balances[pId] = (balances[pId] ?? 0.0) + item.sharePerPerson;
-                itemsByPerson.putIfAbsent(pId, () => []).add(item);
-              }
+          if (widget.initialPersonId != null && !_didOpenInitialPerson) {
+            _didOpenInitialPerson = true;
+            final target = allPeople.where((p) => p.personId == widget.initialPersonId).firstOrNull;
+            if (target != null) {
+              final targetBalance = balances[target.personId] ?? 0.0;
+              final targetItems = itemsByPerson[target.personId] ?? [];
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  _openPersonDetail(context, target, targetBalance, targetItems, receiptsMap);
+                }
+              });
             }
           }
 

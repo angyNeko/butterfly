@@ -7,9 +7,15 @@ import '../models/item_model.dart';
 
 class ParsedReceiptData {
   final String? storeName;
+  final DateTime? receiptDate;
   final String? currency;
   final List<Item> items;
-  ParsedReceiptData({this.storeName, this.currency, required this.items});
+  ParsedReceiptData({
+    this.storeName,
+    this.receiptDate,
+    this.currency,
+    required this.items,
+  });
 }
 
 class AiReceiptParser {
@@ -110,6 +116,12 @@ Respond ONLY with JSON in exactly this structure:
 
     debugPrint('Gemini receipt response: $responseText');
 
+    return parseJsonResponse(responseText);
+  }
+
+  /// Parses the JSON payload returned by Gemini into [ParsedReceiptData].
+  @visibleForTesting
+  static ParsedReceiptData parseJsonResponse(String responseText) {
     final firstBrace = responseText.indexOf('{');
     final lastBrace = responseText.lastIndexOf('}');
     if (firstBrace == -1 || lastBrace == -1) {
@@ -132,7 +144,9 @@ Respond ONLY with JSON in exactly this structure:
       detectedCurrency = null;
     }
 
-    List<Item> parsedItems = [];
+    final parsedDate = parseReceiptDate(decoded['receiptDate']?.toString());
+
+    final List<Item> parsedItems = [];
     if (decoded['items'] is List) {
       for (var i in (decoded['items'] as List)) {
         if (i is Map) {
@@ -189,10 +203,46 @@ Respond ONLY with JSON in exactly this structure:
       debugPrint('Receipt items sum to $itemsSum but totalDue is $totalDue');
     }
 
+    final storeName = decoded['storeName']?.toString().trim();
     return ParsedReceiptData(
-      storeName: decoded['storeName']?.toString().trim(),
+      storeName: storeName != null && storeName.isNotEmpty ? storeName : null,
+      receiptDate: parsedDate,
       currency: detectedCurrency,
       items: parsedItems,
     );
+  }
+
+  /// Parses `MM/DD/YYYY` (prompt format) or `YYYY-MM-DD` dates from receipt JSON.
+  @visibleForTesting
+  static DateTime? parseReceiptDate(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+
+    final slashMatch = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(trimmed);
+    if (slashMatch != null) {
+      final month = int.tryParse(slashMatch.group(1)!);
+      final day = int.tryParse(slashMatch.group(2)!);
+      final year = int.tryParse(slashMatch.group(3)!);
+      return _validatedDate(year, month, day);
+    }
+
+    final isoMatch = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})').firstMatch(trimmed);
+    if (isoMatch != null) {
+      final year = int.tryParse(isoMatch.group(1)!);
+      final month = int.tryParse(isoMatch.group(2)!);
+      final day = int.tryParse(isoMatch.group(3)!);
+      return _validatedDate(year, month, day);
+    }
+
+    return null;
+  }
+
+  static DateTime? _validatedDate(int? year, int? month, int? day) {
+    if (year == null || month == null || day == null) return null;
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) return null;
+    return date;
   }
 }

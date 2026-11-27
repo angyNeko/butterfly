@@ -360,6 +360,7 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
         future: Future.wait([
           dbService.getItemsForReceipt(_receipt.receiptId),
           dbService.getActivePeople(),
+          dbService.getAllPeople(),
         ]),
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
@@ -368,7 +369,8 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
 
           final items = snapshot.data![0] as List<Item>;
           final people = snapshot.data![1] as List<Person>;
-          final peopleMap = {for (var p in people) p.personId: p};
+          final allPeople = snapshot.data![2] as List<Person>;
+          final peopleMap = {for (var p in allPeople) p.personId: p};
 
           final total = items.fold<double>(
             0.0,
@@ -585,7 +587,7 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    '$activeCurrency${item.itemPrice.toStringAsFixed(2)}',
+                                    '$activeCurrency${(item.itemPrice * item.itemQty).toStringAsFixed(2)}',
                                     style: theme.textTheme.titleMedium?.copyWith(
                                       fontWeight: FontWeight.bold,
                                       color: theme.colorScheme.primary,
@@ -696,7 +698,7 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
                                       Padding(
                                         padding: const EdgeInsets.only(left: 4),
                                         child: Text(
-                                          '($activeCurrency${(item.itemPrice / item.assignedPersonIds.length).toStringAsFixed(2)} ea)',
+                                          '($activeCurrency${item.sharePerPerson.toStringAsFixed(2)} ea)',
                                           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                                         ),
                                       ),
@@ -783,13 +785,20 @@ class _TagItemSheet extends ConsumerStatefulWidget {
 
 class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
   late List<String> _selectedIds;
+  late List<Person> _people;
   bool _splitEqually = true;
 
   @override
   void initState() {
     super.initState();
     _selectedIds = List.from(widget.item.assignedPersonIds);
+    _people = List.from(widget.allPeople);
     _splitEqually = widget.item.splitType == 'equal';
+  }
+
+  Future<void> _reloadPeople() async {
+    final active = await ref.read(dbProvider).getActivePeople();
+    if (mounted) setState(() => _people = active);
   }
 
   Future<void> _saveTags() async {
@@ -804,8 +813,9 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final people = widget.allPeople;
+    final people = _people;
     final c = widget.currency;
+    final lineTotal = widget.item.itemPrice * widget.item.itemQty;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -850,7 +860,7 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                         ),
                       Text(
-                        '$c${widget.item.itemPrice.toStringAsFixed(2)}',
+                        '$c${lineTotal.toStringAsFixed(2)}',
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.primary,
                           fontWeight: FontWeight.w600,
@@ -879,8 +889,8 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                 ),
                 child: Text(
                   _selectedIds.length == 1
-                      ? 'Assigned to 1 person ($c${widget.item.itemPrice.toStringAsFixed(2)})'
-                      : 'Split between ${_selectedIds.length} people: $c${(widget.item.itemPrice / _selectedIds.length).toStringAsFixed(2)} each'
+                      ? 'Assigned to 1 person ($c${lineTotal.toStringAsFixed(2)})'
+                      : 'Split between ${_selectedIds.length} people: $c${(lineTotal / _selectedIds.length).toStringAsFixed(2)} each'
                           '${_selectedIds.contains(Person.selfId) ? " (your share isn't collected)" : ''}',
                   style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
@@ -906,8 +916,8 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                         showDialog(
                           context: context,
                           builder: (context) => const AddPersonDialog(),
-                        ).then((_) {
-                          if (mounted) setState(() {});
+                        ).then((saved) {
+                          if (saved == true) _reloadPeople();
                         });
                       },
                       icon: const Icon(Icons.person_add),

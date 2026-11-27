@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sembast/sembast_io.dart';
 import 'package:uuid/uuid.dart';
@@ -34,6 +35,14 @@ class SembastService {
     final service = SembastService._(db);
 
     await service._migrateReceiptImages();
+    await service._ensureSelfPerson();
+    return service;
+  }
+
+  /// Opens a service backed by an existing [Database] (e.g. in-memory for tests).
+  @visibleForTesting
+  static Future<SembastService> createForTesting(Database db) async {
+    final service = SembastService._(db);
     await service._ensureSelfPerson();
     return service;
   }
@@ -115,7 +124,19 @@ class SembastService {
 
   Future<void> deletePerson(String personId) async {
     if (personId == Person.selfId) return; // "Me" is built in
-    await _peopleStore.record(personId).delete(_db);
+    await _db.transaction((txn) async {
+      await _peopleStore.record(personId).delete(txn);
+      final itemSnapshots = await _itemsStore.find(txn);
+      for (final snapshot in itemSnapshots) {
+        final item = Item.fromMap(snapshot.value);
+        final wasAssigned = item.assignedPersonIds.contains(personId);
+        final wasSettled = item.settledPersonIds.contains(personId);
+        if (!wasAssigned && !wasSettled) continue;
+        item.assignedPersonIds = item.assignedPersonIds.where((id) => id != personId).toList();
+        item.settledPersonIds = item.settledPersonIds.where((id) => id != personId).toList();
+        await _itemsStore.record(item.itemId).put(txn, item.toMap());
+      }
+    });
   }
 
   // --- RECEIPTS ---
@@ -174,9 +195,13 @@ class SembastService {
   /// spending and is never settled; use [collectionPoolTotal] for the amount
   /// owed by others.
   Future<Map<String, double>> getPersonBalances() async {
-    final allItems = await getAllItems();
+    return computePersonBalances(await getAllItems());
+  }
+
+  /// Computes each person's outstanding (unsettled) balance from [items].
+  static Map<String, double> computePersonBalances(Iterable<Item> items) {
     final balances = <String, double>{};
-    for (final item in allItems) {
+    for (final item in items) {
       for (final pId in item.assignedPersonIds) {
         if (item.isOutstandingFor(pId)) {
           balances[pId] = (balances[pId] ?? 0.0) + item.sharePerPerson;
@@ -184,6 +209,19 @@ class SembastService {
       }
     }
     return balances;
+  }
+
+  /// Groups outstanding (unsettled) items by assigned personId.
+  static Map<String, List<Item>> outstandingItemsByPerson(Iterable<Item> items) {
+    final itemsByPerson = <String, List<Item>>{};
+    for (final item in items) {
+      for (final pId in item.assignedPersonIds) {
+        if (item.isOutstandingFor(pId)) {
+          itemsByPerson.putIfAbsent(pId, () => []).add(item);
+        }
+      }
+    }
+    return itemsByPerson;
   }
 
   // --- SETTLEMENTS ---

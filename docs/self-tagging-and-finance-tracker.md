@@ -82,10 +82,10 @@ Notes for when you get there:
   split is implemented. Uneven splits (e.g. Me 70% / Alex 30%) would need a
   `Map<personId, weight>` on the item. Update `getPersonBalances` and the
   people screen's local balance calculation together.
-- The balance math is duplicated in `SembastService.getPersonBalances` and
-  `people_screen.dart`. Both now use `Item.sharePerPerson` /
-  `Item.isOutstandingFor`, but the loops are still separate. Combine them
-  before adding more rules.
+- Balance math is centralized in `SembastService.computePersonBalances` and
+  `SembastService.outstandingItemsByPerson` (using `Item.sharePerPerson` and
+  `Item.isOutstandingFor`), shared by both the database service and
+  `people_screen.dart`.
 - Receipt parsing (`ai_receipt_parser.dart`) returns everything the customer
   paid, so the items sum to the receipt's TOTAL DUE:
   - fees (service charge, delivery, tip) are their own items;

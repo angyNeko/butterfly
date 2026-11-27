@@ -100,10 +100,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       }
 
       if (parsedData != null) {
+        var receiptChanged = false;
         if (parsedData.storeName != null && parsedData.storeName!.trim().isNotEmpty) {
           final cleanStore = parsedData.storeName!.trim();
           newReceipt.store = cleanStore;
           newReceipt.name = cleanStore;
+          receiptChanged = true;
+        }
+        if (parsedData.currency != null && parsedData.currency!.trim().isNotEmpty) {
+          newReceipt.currency = parsedData.currency!.trim();
+          receiptChanged = true;
+        }
+        if (parsedData.receiptDate != null) {
+          newReceipt.date = parsedData.receiptDate!;
+          receiptChanged = true;
+        }
+        if (receiptChanged) {
           await dbService.saveReceipt(newReceipt);
         }
 
@@ -292,7 +304,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         onTap: () {
                           Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (context) => const PeopleScreen()),
+                            MaterialPageRoute(
+                              builder: (context) => PeopleScreen(initialPersonId: person.personId),
+                            ),
                           ).then((_) => _refresh());
                         },
                       );

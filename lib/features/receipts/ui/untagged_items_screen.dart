@@ -1,28 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 import '../../../main.dart';
 import '../models/item_model.dart';
 import '../../people/models/person_model.dart';
 import '../../settings/providers/settings_provider.dart';
 
-class UntaggedItemsScreen extends ConsumerWidget {
+class UntaggedItemsScreen extends ConsumerStatefulWidget {
   const UntaggedItemsScreen({super.key});
 
-  void _openTaggingSheet(BuildContext context, WidgetRef ref, Item item) {
+  @override
+  ConsumerState<UntaggedItemsScreen> createState() => _UntaggedItemsScreenState();
+}
+
+class _UntaggedItemsScreenState extends ConsumerState<UntaggedItemsScreen> {
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _openTaggingSheet(Item item) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (context) => TagItemSheet(item: item),
-    ).then((_) {
-      if (context.mounted) {
-        (context as Element).markNeedsBuild(); // Refresh list after sheet closes
-      }
-    });
+    ).then((_) => _refresh());
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final cur = ref.watch(currencyProvider);
     final dbService = ref.watch(dbProvider);
 
@@ -40,39 +44,19 @@ class UntaggedItemsScreen extends ConsumerWidget {
             itemCount: items.length,
             itemBuilder: (context, index) {
               final item = items[index];
+              final lineTotal = item.itemPrice * item.itemQty;
               return ListTile(
                 title: Text(item.itemName),
                 subtitle: Text([
-                  '$cur${item.itemPrice.toStringAsFixed(2)}',
+                  '$cur${lineTotal.toStringAsFixed(2)}',
                   if (item.componentsLabel != null) item.componentsLabel!,
                 ].join('\n')),
                 trailing: const Icon(Icons.person_add_alt_1),
-                onTap: () => _openTaggingSheet(context, ref, item),
+                onTap: () => _openTaggingSheet(item),
               );
             },
-
           );
         },
-
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final mockItem = Item(
-            itemId: const Uuid().v4(),
-            receiptId: 'test-receipt-123',
-            itemName: 'Test Pizza',
-            itemPrice: 15.99,
-            itemQty: 1,
-            splitType: 'equal',
-            assignedPersonIds: const [],
-          );
-
-          await ref.read(dbProvider).saveItem(mockItem);
-          if (context.mounted) {
-            (context as Element).markNeedsBuild(); // Refresh the list
-          }
-        },
-        child: const Icon(Icons.add),
       ),
     );
   }

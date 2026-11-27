@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import '../../features/dashboard/ui/dashboard_screen.dart';
 import '../../features/manage/ui/manage_screen.dart';
+import '../services/ota_update_service.dart';
+import 'update_dialog.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -10,12 +14,32 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
+  static bool _hasCheckedUpdatesThisSession = false;
   int _currentIndex = 0;
 
   final List<Widget> _screens = const [
     DashboardScreen(),
     ManageScreen(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _checkForUpdatesSilently();
+  }
+
+  Future<void> _checkForUpdatesSilently() async {
+    if (!Platform.isAndroid || _hasCheckedUpdatesThisSession) return;
+    _hasCheckedUpdatesThisSession = true;
+    try {
+      final result = await OtaUpdateService.checkForUpdate();
+      // Only auto-prompt on release builds so dev builds aren't nagged.
+      if (!mounted || result.isDevBuild || !result.updateAvailable) return;
+      await showUpdateDialog(context, result);
+    } catch (_) {
+      // Silent startup check: ignore offline/API failures.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

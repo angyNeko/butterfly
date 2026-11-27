@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../../core/config/app_storage.dart';
+import '../../../core/services/ota_update_service.dart';
 import '../../../core/theme/theme_provider.dart';
+import '../../../core/ui/update_dialog.dart';
 import '../providers/settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -14,6 +17,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
   bool _isObscured = true;
+  bool _checkingUpdates = false;
 
   static const Map<String, String> _presetCurrencies = {
     '₱': '₱ (PHP - Philippine Peso)',
@@ -66,6 +70,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           SnackBar(content: Text('Default currency set to $custom')),
         );
       }
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdates) return;
+    setState(() => _checkingUpdates = true);
+    try {
+      final result = await OtaUpdateService.checkForUpdate();
+      if (!mounted) return;
+      if (result.updateAvailable && result.latestRelease != null) {
+        await showUpdateDialog(context, result);
+      } else if (result.latestRelease == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No GitHub releases published yet (current: v${result.currentVersion}).')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('You are up to date (v${result.currentVersion}).')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Update check failed: $msg')),
+      );
+    } finally {
+      if (mounted) setState(() => _checkingUpdates = false);
     }
   }
 
@@ -229,6 +261,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: const Text('Data Folder'),
               subtitle: Text(snapshot.data ?? '…'),
             ),
+          ),
+
+          const Divider(),
+
+          // 5. App Updates (GitHub Releases OTA)
+          FutureBuilder<PackageInfo>(
+            future: PackageInfo.fromPlatform(),
+            builder: (context, snapshot) {
+              final info = snapshot.data;
+              final versionLabel = info != null
+                  ? 'Version ${info.version} (${info.buildNumber})'
+                  : 'Checking installed version…';
+              return ListTile(
+                leading: const Icon(Icons.system_update_outlined),
+                title: const Text('App Updates'),
+                subtitle: Text(versionLabel),
+                trailing: _checkingUpdates
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : TextButton(
+                        onPressed: _checkForUpdates,
+                        child: const Text('Check'),
+                      ),
+                onTap: _checkingUpdates ? null : _checkForUpdates,
+              );
+            },
           ),
         ],
       ),

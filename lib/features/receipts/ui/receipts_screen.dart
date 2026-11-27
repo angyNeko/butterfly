@@ -5,11 +5,20 @@ import '../../../main.dart';
 import '../models/receipt_model.dart';
 import 'receipt_detail_screen.dart';
 
-class ReceiptsScreen extends ConsumerWidget {
+class ReceiptsScreen extends ConsumerStatefulWidget {
   const ReceiptsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ReceiptsScreen> createState() => _ReceiptsScreenState();
+}
+
+class _ReceiptsScreenState extends ConsumerState<ReceiptsScreen> {
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final dbService = ref.watch(dbProvider);
     final theme = Theme.of(context);
 
@@ -24,7 +33,8 @@ class ReceiptsScreen extends ConsumerWidget {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final receipts = snapshot.data!;
+          final receipts = List<Receipt>.from(snapshot.data!)
+            ..sort((a, b) => b.date.compareTo(a.date));
           if (receipts.isEmpty) {
             return Center(
               child: Column(
@@ -78,7 +88,7 @@ class ReceiptsScreen extends ConsumerWidget {
                       MaterialPageRoute(
                         builder: (context) => ReceiptDetailScreen(receipt: receipt),
                       ),
-                    );
+                    ).then((_) => _refresh());
                   },
                 ),
               );

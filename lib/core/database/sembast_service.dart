@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sembast/sembast_io.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../features/people/models/person_model.dart';
+import '../../features/people/models/settlement_model.dart';
 import '../../features/receipts/models/receipt_model.dart';
 import '../../features/receipts/models/item_model.dart';
 import '../../features/stores/models/store_record.dart';
@@ -20,6 +22,7 @@ class SembastService {
   final _itemsStore = stringMapStoreFactory.store('items');
   final _receiptsStore = stringMapStoreFactory.store('receipts');
   final _settingsStore = stringMapStoreFactory.store('settings');
+  final _settlementsStore = stringMapStoreFactory.store('settlements');
 
   SembastService._(this._db);
 
@@ -133,6 +136,8 @@ class SembastService {
 
   // --- ITEMS ---
   Future<void> saveItem(Item item) async {
+    // Someone removed from an item can't still count as having paid for it.
+    item.settledPersonIds = item.settledPersonIds.where(item.assignedPersonIds.contains).toList();
     await _itemsStore.record(item.itemId).put(_db, item.toMap());
   }
 
@@ -158,26 +163,66 @@ class SembastService {
     return snapshots.map((s) => Item.fromMap(s.value)).toList();
   }
 
+  /// Items [personId] is tagged on, including ones they've already settled.
   Future<List<Item>> getItemsForPerson(String personId) async {
     final allItems = await getAllItems();
     return allItems.where((item) => item.assignedPersonIds.contains(personId)).toList();
   }
 
-  /// Each person's share of all tagged items, keyed by personId. Includes the
-  /// "Me" person ([Person.selfId]); use [collectionPoolTotal] for the amount
-  /// actually owed by others.
+  /// Each person's outstanding (unsettled) share of tagged items, keyed by
+  /// personId. Includes "Me" ([Person.selfId]), whose share is the user's own
+  /// spending and is never settled; use [collectionPoolTotal] for the amount
+  /// owed by others.
   Future<Map<String, double>> getPersonBalances() async {
     final allItems = await getAllItems();
     final balances = <String, double>{};
     for (final item in allItems) {
-      if (item.assignedPersonIds.isNotEmpty) {
-        final share = (item.itemPrice * item.itemQty) / item.assignedPersonIds.length;
-        for (final pId in item.assignedPersonIds) {
-          balances[pId] = (balances[pId] ?? 0.0) + share;
+      for (final pId in item.assignedPersonIds) {
+        if (item.isOutstandingFor(pId)) {
+          balances[pId] = (balances[pId] ?? 0.0) + item.sharePerPerson;
         }
       }
     }
     return balances;
+  }
+
+  // --- SETTLEMENTS ---
+
+  /// Records that [personId] paid back everything they currently owe. Their tags
+  /// stay on the items (so other people's shares, including "Me"'s, don't change);
+  /// they are only marked as settled. Returns null if nothing was owed.
+  Future<Settlement?> settlePerson(String personId) async {
+    if (personId == Person.selfId) return null; // your own spending isn't "paid back"
+
+    final outstanding = (await getAllItems()).where((i) => i.isOutstandingFor(personId)).toList();
+    if (outstanding.isEmpty) return null;
+
+    final settlement = Settlement(
+      settlementId: const Uuid().v4(),
+      personId: personId,
+      amount: outstanding.fold<double>(0.0, (sum, i) => sum + i.sharePerPerson),
+      date: DateTime.now(),
+      itemIds: outstanding.map((i) => i.itemId).toList(),
+    );
+
+    await _db.transaction((txn) async {
+      for (final item in outstanding) {
+        item.settledPersonIds = [...item.settledPersonIds, personId];
+        await _itemsStore.record(item.itemId).put(txn, item.toMap());
+      }
+      await _settlementsStore.record(settlement.settlementId).put(txn, settlement.toMap());
+    });
+    return settlement;
+  }
+
+  /// Settlement history for [personId], newest first.
+  Future<List<Settlement>> getSettlementsForPerson(String personId) async {
+    final finder = Finder(
+      filter: Filter.equals('personId', personId),
+      sortOrders: [SortOrder('date', false)],
+    );
+    final snapshots = await _settlementsStore.find(_db, finder: finder);
+    return snapshots.map((s) => Settlement.fromMap(s.value)).toList();
   }
 
   /// Sum of balances owed by other people, i.e. everything except "Me"'s share.

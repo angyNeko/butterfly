@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:uuid/uuid.dart';
 import '../models/item_model.dart';
@@ -28,27 +29,48 @@ class AiReceiptParser {
     );
 
     final prompt = TextPart('''
-Extract the store name, detected currency symbol, and all purchased items from this receipt image.
+You read restaurant and store receipts for a bill-splitting app. Every line you return becomes
+something a person can be charged for, so return exactly what was paid for — nothing more, nothing less.
 
-MANDATORY RULES FOR ITEMS AND QUANTITY:
-1. EVERY item in the "items" array MUST have "itemQty": 1.
-2. If an item on the receipt has a quantity greater than 1 (for example: "Spam + Egg (2) P258.00" or "2x Latte \$10.00"):
-   - Split it into separate individual items with "itemQty": 1 each!
-   - Compute the unit price ("itemPrice" = total line price divided by quantity).
-   - For example, "Spam + Egg (2) P258.00" must become TWO separate items in the list:
-     {"itemName": "Spam + Egg", "itemPrice": 129.00, "itemQty": 1},
-     {"itemName": "Spam + Egg", "itemPrice": 129.00, "itemQty": 1}
-3. Never output an item with "itemQty" greater than 1. Each individual physical item must be its own entry so it can be tagged to a specific person.
-4. Detect the currency symbol if present on the receipt (e.g. "₱" or "P" for Philippine Peso, "\$" for Dollar, "€" for Euro, etc.).
-5. Exclude subtotal, discounts, total savings, VAT/tax, service charge, and total. Only list real items.
+Return the store name, the receipt date, the currency, the total amount paid, and the chargeable items.
 
-Respond ONLY with valid JSON in this exact structure:
+ITEMS
+1. A chargeable item is a line with its own price.
+2. BUNDLES / SET MEALS: lines printed under a priced item without their own price (often indented,
+   often prefixed with a quantity like "1 MC PEPSI GL") are components of that item. Do NOT list them
+   as items. Put their names, in order, in the parent item's "components" array instead.
+   A component that has its own extra price (e.g. "+ Upsize 25.00") IS a separate chargeable item.
+3. Never return an item whose price is 0.
+4. QUANTITY: every item must have "itemQty": 1. If a line has a quantity above 1 (e.g. "2 Latte 240.00"
+   or "Spam + Egg (2) P258.00"), return one entry per unit, each with the unit price
+   (line price ÷ quantity), e.g. two entries of {"itemName": "Latte", "itemPrice": 120.00}.
+5. FEES the customer paid — service charge, delivery fee, packaging/bag fee, tip, corkage — are
+   chargeable items. Return each as its own item with its receipt label, e.g. "Service Charge".
+6. DISCOUNTS (senior/PWD, promo, voucher, coupon) are items with a NEGATIVE price, named as printed.
+7. TAX: if prices already include VAT (prices marked "V", or a "VATable Sales / VAT Amount" breakdown
+   below the total), do NOT add VAT as an item. Only add tax as an item when it is charged on top of
+   the item prices (i.e. total = subtotal + tax).
+8. Never return subtotals, totals, change, payment lines (cash, card, e-wallet), item counts,
+   or VAT breakdown lines as items.
+9. Keep item names as printed (fix obvious OCR noise only).
+
+SELF-CHECK
+"totalDue" is the final amount the customer paid (TOTAL DUE / Amount Due / Grand Total). The sum of all
+itemPrice values must equal totalDue. If it doesn't, re-read the receipt and fix the items before
+answering (a missed fee, discount, or quantity is the usual cause).
+
+CURRENCY: the ISO code if identifiable (e.g. "PHP" for ₱/P/PHP, "USD", "EUR"), otherwise the symbol.
+DATE: the transaction date as MM/DD/YYYY.
+
+Respond ONLY with JSON in exactly this structure:
 {
   "storeName": "Store Name",
   "receiptDate": "MM/DD/YYYY",
   "currency": "PHP",
+  "totalDue": 1425.60,
   "items": [
-    {"itemName": "Item Name", "itemPrice": 12.50, "itemQty": 1}
+    {"itemName": "Set Meal A", "itemPrice": 299.00, "itemQty": 1, "components": ["Plain Rice", "Iced Tea"]},
+    {"itemName": "Service Charge", "itemPrice": 29.90, "itemQty": 1, "components": []}
   ]
 }
 ''');
@@ -86,7 +108,7 @@ Respond ONLY with valid JSON in this exact structure:
       throw Exception('Gemini returned an empty response.');
     }
 
-    print(responseText);
+    debugPrint('Gemini receipt response: $responseText');
 
     final firstBrace = responseText.indexOf('{');
     final lastBrace = responseText.lastIndexOf('}');
@@ -114,8 +136,26 @@ Respond ONLY with valid JSON in this exact structure:
     if (decoded['items'] is List) {
       for (var i in (decoded['items'] as List)) {
         if (i is Map) {
-          final itemName = i['itemName']?.toString().trim() ?? 'Unknown Item';
+          final baseName = i['itemName']?.toString().trim() ?? 'Unknown Item';
           final rawPrice = double.tryParse(i['itemPrice']?.toString() ?? '') ?? 0.0;
+
+          // Bundle components belong to the parent item (shown as a second line so
+          // two similar set meals can be told apart); they are never separate items.
+          final components = (i['components'] is List)
+              ? (i['components'] as List)
+                  .map((c) => c
+                      .toString()
+                      .trim()
+                      // Receipts print "1 MC PEPSI GL"; drop "1 ", show others as "2× ...".
+                      .replaceFirst(RegExp(r'^1\s+(?=\D)'), '')
+                      .replaceFirstMapped(RegExp(r'^(\d+)\s*[xX]?\s+(?=\D)'), (m) => '${m[1]}× '))
+                  .where((c) => c.isNotEmpty)
+                  .toList()
+              : <String>[];
+          final itemName = baseName;
+
+          // Free lines have nothing to split; skip any the model still returns.
+          if (rawPrice == 0) continue;
           int qty = int.tryParse(i['itemQty']?.toString() ?? '') ?? 1;
           if (qty < 1) qty = 1;
 
@@ -133,11 +173,20 @@ Respond ONLY with valid JSON in this exact structure:
                 itemQty: 1,
                 splitType: "equal",
                 assignedPersonIds: [],
+                components: components,
               ),
             );
           }
         }
       }
+    }
+
+    // Sanity check against the receipt's own total; a mismatch usually means a
+    // missed fee, discount or quantity.
+    final totalDue = double.tryParse(decoded['totalDue']?.toString() ?? '');
+    final itemsSum = parsedItems.fold<double>(0.0, (sum, item) => sum + item.itemPrice * item.itemQty);
+    if (totalDue != null && (itemsSum - totalDue).abs() > 0.05) {
+      debugPrint('Receipt items sum to $itemsSum but totalDue is $totalDue');
     }
 
     return ParsedReceiptData(

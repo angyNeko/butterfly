@@ -17,12 +17,24 @@ import '../../receipts/services/ai_receipt_parser.dart';
 import '../../receipts/ui/receipt_detail_screen.dart';
 import '../../receipts/ui/receipts_screen.dart';
 import '../../receipts/ui/untagged_items_screen.dart';
+import '../../settings/providers/settings_provider.dart';
 import '../../settings/ui/settings_screen.dart';
 import 'widgets/grand_total_card.dart';
 import 'widgets/person_balance_card.dart';
 
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
+
+  @override
+  ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  /// Rebuilding re-runs the FutureBuilder's queries, so the totals reflect
+  /// whatever changed on a screen or dialog opened from here.
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _processReceipt(BuildContext context, WidgetRef ref, ImageSource source) async {
     final dbService = ref.read(dbProvider);
@@ -111,7 +123,7 @@ class DashboardScreen extends ConsumerWidget {
         Navigator.push(
           context,
           MaterialPageRoute(builder: (context) => ReceiptDetailScreen(receipt: newReceipt)),
-        );
+        ).then((_) => _refresh());
       }
     } catch (e) {
       if (context.mounted) {
@@ -125,8 +137,9 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final dbService = ref.watch(dbProvider);
+    final cur = ref.watch(currencyProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -140,7 +153,7 @@ class DashboardScreen extends ConsumerWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (context) => const SettingsScreen()),
-              );
+              ).then((_) => _refresh());
             },
           ),
         ],
@@ -187,6 +200,7 @@ class DashboardScreen extends ConsumerWidget {
               GrandTotalCard(
                 total: grandTotal,
                 myShare: myShare,
+                currency: cur,
                 peopleCount: people.length,
                 receiptsCount: receipts.length,
                 untaggedCount: untaggedItems.length,
@@ -194,7 +208,7 @@ class DashboardScreen extends ConsumerWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (context) => const UntaggedItemsScreen()),
-                  );
+                  ).then((_) => _refresh());
                 },
               ),
 
@@ -213,7 +227,7 @@ class DashboardScreen extends ConsumerWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (context) => const PeopleScreen()),
-                        );
+                        ).then((_) => _refresh());
                       },
                       child: const Text('View All'),
                     ),
@@ -245,7 +259,7 @@ class DashboardScreen extends ConsumerWidget {
                                 context: context,
                                 builder: (context) => const AddPersonDialog(),
                               ).then((_) {
-                                if (context.mounted) (context as Element).markNeedsBuild();
+                                _refresh();
                               });
                             },
                             child: const Text('Add Person'),
@@ -274,11 +288,12 @@ class DashboardScreen extends ConsumerWidget {
                       return PersonBalanceCard(
                         person: person,
                         total: balance,
+                        currency: cur,
                         onTap: () {
                           Navigator.push(
                             context,
                             MaterialPageRoute(builder: (context) => const PeopleScreen()),
-                          );
+                          ).then((_) => _refresh());
                         },
                       );
                     },
@@ -302,7 +317,7 @@ class DashboardScreen extends ConsumerWidget {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (context) => const ReceiptsScreen()),
-                        );
+                        ).then((_) => _refresh());
                       },
                       child: const Text('View All'),
                     ),
@@ -364,7 +379,7 @@ class DashboardScreen extends ConsumerWidget {
                               builder: (context) => ReceiptDetailScreen(receipt: receipt),
                             ),
                           ).then((_) {
-                            if (context.mounted) (context as Element).markNeedsBuild();
+                            _refresh();
                           });
                         },
                         leading: CircleAvatar(
@@ -383,7 +398,7 @@ class DashboardScreen extends ConsumerWidget {
                           style: theme.textTheme.bodySmall,
                         ),
                         trailing: Text(
-                          '\$${total.toStringAsFixed(2)}',
+                          '${receipt.currency?.isNotEmpty == true ? receipt.currency : cur}${total.toStringAsFixed(2)}',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                             color: theme.colorScheme.primary,
@@ -413,7 +428,7 @@ class DashboardScreen extends ConsumerWidget {
                 context: context,
                 builder: (context) => const AddPersonDialog(),
               ).then((_) {
-                if (context.mounted) (context as Element).markNeedsBuild();
+                _refresh();
               });
             },
           ),

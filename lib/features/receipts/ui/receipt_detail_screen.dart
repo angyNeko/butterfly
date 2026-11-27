@@ -561,11 +561,26 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      item.itemName,
-                                      style: theme.textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.itemName,
+                                          style: theme.textTheme.titleMedium?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (item.componentsLabel != null)
+                                          Padding(
+                                            padding: const EdgeInsets.only(top: 2),
+                                            child: Text(
+                                              item.componentsLabel!,
+                                              style: theme.textTheme.bodySmall?.copyWith(
+                                                color: theme.colorScheme.outline,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -669,7 +684,8 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
                                           ),
                                         ),
                                         label: Text(
-                                          peopleMap[personId]?.name ?? 'Unknown',
+                                          '${peopleMap[personId]?.name ?? 'Unknown'}'
+                                          '${item.settledPersonIds.contains(personId) ? ' ✓ paid' : ''}',
                                           style: const TextStyle(fontSize: 12),
                                         ),
                                         padding: EdgeInsets.zero,
@@ -828,6 +844,11 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                         widget.item.itemName,
                         style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                       ),
+                      if (widget.item.componentsLabel != null)
+                        Text(
+                          widget.item.componentsLabel!,
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                        ),
                       Text(
                         '$c${widget.item.itemPrice.toStringAsFixed(2)}',
                         style: theme.textTheme.titleMedium?.copyWith(

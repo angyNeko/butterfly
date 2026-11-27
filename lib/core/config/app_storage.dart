@@ -40,6 +40,9 @@ class AppStorage {
     return 'Documents/${await _folderName()}';
   }
 
+  /// The app's display name, e.g. "Red Cracker" or "Red Cracker (Dev)".
+  static Future<String> appName() async => (await PackageInfo.fromPlatform()).appName;
+
   /// Ensures the target directories exist and returns the full path for butterfly.db.
   /// Copies a database from a previous storage location the first time it runs.
   static Future<String> getDatabasePath() async {

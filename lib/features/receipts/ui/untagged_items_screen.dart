@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../main.dart';
 import '../models/item_model.dart';
 import '../../people/models/person_model.dart';
+import '../../settings/providers/settings_provider.dart';
 
 class UntaggedItemsScreen extends ConsumerWidget {
   const UntaggedItemsScreen({super.key});
@@ -22,6 +23,7 @@ class UntaggedItemsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final cur = ref.watch(currencyProvider);
     final dbService = ref.watch(dbProvider);
 
     return Scaffold(
@@ -40,7 +42,10 @@ class UntaggedItemsScreen extends ConsumerWidget {
               final item = items[index];
               return ListTile(
                 title: Text(item.itemName),
-                subtitle: Text('\$${item.itemPrice.toStringAsFixed(2)}'),
+                subtitle: Text([
+                  '$cur${item.itemPrice.toStringAsFixed(2)}',
+                  if (item.componentsLabel != null) item.componentsLabel!,
+                ].join('\n')),
                 trailing: const Icon(Icons.person_add_alt_1),
                 onTap: () => _openTaggingSheet(context, ref, item),
               );
@@ -111,6 +116,12 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
       child: Column(
         children: [
           Text('Tag: ${widget.item.itemName}', style: Theme.of(context).textTheme.titleLarge),
+          if (widget.item.componentsLabel != null)
+            Text(
+              widget.item.componentsLabel!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+              textAlign: TextAlign.center,
+            ),
           SwitchListTile(
             title: const Text('Split Equally'),
             value: _splitEqually,

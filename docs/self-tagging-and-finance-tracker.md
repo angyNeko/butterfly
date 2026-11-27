@@ -48,12 +48,24 @@ isn't shown as spending yet. A rough order of work:
 1. **Spending views.** Use `getItemsForPerson(Person.selfId)` grouped by
    receipt date, store, and month to show "what I spent". The data is already
    there.
-2. **Settlement history instead of untagging.** Today "Settle" *removes* the
-   person's tag from the item (`_settlePersonBalance` in `people_screen.dart`).
-   That loses the history of who paid for what. Add a `settlements` store
-   (`{settlementId, personId, amount, date, itemIds}`). Keep the tags, and
-   compute `owed = shares − settlements`. Do this before any reporting, or old
-   data will be incomplete.
+2. ~~**Settlement history instead of untagging.**~~ **Done 2026-11-27.**
+   "Settle" used to *remove* the person's tag. That moved their share onto
+   whoever was left (usually Me, inflating "Mine") and sent solo items back to
+   Untagged. Now:
+   - `Item.settledPersonIds` marks who has paid their share. They stay in
+     `assignedPersonIds`, so `sharePerPerson` never changes.
+   - `SembastService.settlePerson(personId)` marks all of a person's outstanding
+     items and writes a `Settlement` (`{settlementId, personId, amount, date,
+     itemIds}`) to the `settlements` store in one transaction.
+   - Balances count only outstanding shares (`Item.isOutstandingFor`). Me is
+     never settled, so Me's balance is the full spending.
+   - `saveItem` drops anyone from `settledPersonIds` who is no longer assigned.
+   - The person sheet shows "Settlement history"; receipt chips show "✓ paid".
+   - Known edge case: adding a person to an item after someone settled it
+     shrinks the settled person's share. The `Settlement.amount` they paid is
+     kept as history, but nothing flags the overpayment yet.
+   - Data settled before this change was untagged under the old behaviour and
+     cannot be recovered.
 3. **Who paid.** Add `paidByPersonId` to `Receipt` (default `Person.selfId`).
    Then a friend paying and you owing them works too, and the pool becomes a
    proper two-way ledger.
@@ -71,6 +83,15 @@ Notes for when you get there:
   `Map<personId, weight>` on the item. Update `getPersonBalances` and the
   people screen's local balance calculation together.
 - The balance math is duplicated in `SembastService.getPersonBalances` and
-  `people_screen.dart`. Combine them before adding more rules.
+  `people_screen.dart`. Both now use `Item.sharePerPerson` /
+  `Item.isOutstandingFor`, but the loops are still separate. Combine them
+  before adding more rules.
+- Receipt parsing (`ai_receipt_parser.dart`) returns everything the customer
+  paid, so the items sum to the receipt's TOTAL DUE:
+  - fees (service charge, delivery, tip) are their own items;
+  - discounts are negative items;
+  - bundle components are folded into the parent's name, never ₱0 items.
+
+  That makes per-receipt totals reliable for spending reports.
 - The data lives in `Documents/<app name>/butterfly.db` (Sembast: JSON lines).
   It is easy to inspect or back up by copying the file.

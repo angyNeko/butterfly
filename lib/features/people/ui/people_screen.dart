@@ -3,8 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/sembast_service.dart';
 import '../../../main.dart';
 import '../../receipts/models/item_model.dart';
+import '../../settings/providers/settings_provider.dart';
 import '../../receipts/models/receipt_model.dart';
 import '../models/person_model.dart';
+import '../models/settlement_model.dart';
+import 'package:intl/intl.dart';
 import 'widgets/add_person_dialog.dart';
 
 class PeopleScreen extends ConsumerStatefulWidget {
@@ -69,13 +72,17 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
 
   Future<void> _settlePersonBalance(Person person, List<Item> assignedItems) async {
     if (assignedItems.isEmpty) return;
+    final cur = ref.read(currencyProvider);
+    final owed = assignedItems.fold<double>(0.0, (sum, i) => sum + i.sharePerPerson);
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Settle Balance?'),
         content: Text(
-          'Mark all ${assignedItems.length} items as settled for "${person.name}"? This removes their tag from these items.',
+          'Record that ${person.name} paid you $cur${owed.toStringAsFixed(2)} for ${assignedItems.length} '
+          '${assignedItems.length == 1 ? "item" : "items"}? The items stay tagged, so everyone else\'s share '
+          '(including yours) is unchanged. You can see the payment in their settlement history.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
@@ -88,11 +95,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
     );
 
     if (confirmed == true) {
-      final db = ref.read(dbProvider);
-      for (final item in assignedItems) {
-        item.assignedPersonIds.remove(person.personId);
-        await db.saveItem(item);
-      }
+      await ref.read(dbProvider).settlePerson(person.personId);
       _refresh();
     }
   }
@@ -128,6 +131,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cur = ref.watch(currencyProvider);
     final dbService = ref.watch(dbProvider);
     final theme = Theme.of(context);
 
@@ -182,11 +186,11 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
           final balances = <String, double>{};
           final itemsByPerson = <String, List<Item>>{};
 
+          // Only shares not yet settled count as owed.
           for (final item in allItems) {
-            if (item.assignedPersonIds.isNotEmpty) {
-              final share = (item.itemPrice * item.itemQty) / item.assignedPersonIds.length;
-              for (final pId in item.assignedPersonIds) {
-                balances[pId] = (balances[pId] ?? 0.0) + share;
+            for (final pId in item.assignedPersonIds) {
+              if (item.isOutstandingFor(pId)) {
+                balances[pId] = (balances[pId] ?? 0.0) + item.sharePerPerson;
                 itemsByPerson.putIfAbsent(pId, () => []).add(item);
               }
             }
@@ -262,7 +266,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
                       ],
                     ),
                     Text(
-                      '\$${grandTotal.toStringAsFixed(2)}',
+                      '$cur${grandTotal.toStringAsFixed(2)}',
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                         color: theme.colorScheme.onPrimaryContainer,
@@ -339,8 +343,8 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
                                     const SizedBox(height: 2),
                                     Text(
                                       personItems.isEmpty
-                                          ? 'No items assigned'
-                                          : '${personItems.length} ${personItems.length == 1 ? "item" : "items"} assigned',
+                                          ? 'Nothing owed'
+                                          : '${personItems.length} unpaid ${personItems.length == 1 ? "item" : "items"}',
                                       style: theme.textTheme.bodySmall?.copyWith(
                                         color: theme.colorScheme.outline,
                                       ),
@@ -354,7 +358,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
                                   Text(
-                                    '\$${balance.toStringAsFixed(2)}',
+                                    '$cur${balance.toStringAsFixed(2)}',
                                     style: theme.textTheme.titleMedium?.copyWith(
                                       fontWeight: FontWeight.bold,
                                       color: balance > 0
@@ -518,11 +522,9 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final cur = ref.watch(currencyProvider);
     final theme = Theme.of(context);
-    final total = _items.fold<double>(
-      0.0,
-      (sum, item) => sum + ((item.itemPrice * item.itemQty) / (item.assignedPersonIds.isEmpty ? 1 : item.assignedPersonIds.length)),
-    );
+    final total = _items.fold<double>(0.0, (sum, item) => sum + item.sharePerPerson);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -567,7 +569,7 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
                       style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      '${_items.length} ${_items.length == 1 ? "item" : "items"} assigned',
+                      '${_items.length} unpaid ${_items.length == 1 ? "item" : "items"}',
                       style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                     ),
                   ],
@@ -577,7 +579,7 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '\$${total.toStringAsFixed(2)}',
+                    '$cur${total.toStringAsFixed(2)}',
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: total > 0 ? theme.colorScheme.error : theme.colorScheme.outline,
@@ -601,7 +603,7 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
                 children: [
                   Icon(Icons.check_circle_outline, size: 56, color: Colors.green.shade400),
                   const SizedBox(height: 8),
-                  const Text('All settled! No items assigned.'),
+                  const Text('All settled! Nothing owed.'),
                 ],
               ),
             )
@@ -612,13 +614,16 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
                 final item = _items[index];
                 final receipt = widget.receiptsMap[item.receiptId];
                 final isSplit = item.assignedPersonIds.length > 1;
-                final personShare = (item.itemPrice * item.itemQty) / (item.assignedPersonIds.isEmpty ? 1 : item.assignedPersonIds.length);
+                final personShare = item.sharePerPerson;
 
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(item.itemName, style: const TextStyle(fontWeight: FontWeight.w500)),
                   subtitle: Text(
-                    receipt != null ? receipt.store : 'Receipt',
+                    [
+                      if (item.componentsLabel != null) item.componentsLabel!,
+                      receipt != null ? receipt.store : 'Receipt',
+                    ].join('\n'),
                     style: theme.textTheme.bodySmall,
                   ),
                   trailing: Row(
@@ -629,7 +634,7 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            '\$${personShare.toStringAsFixed(2)}',
+                            '$cur${personShare.toStringAsFixed(2)}',
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           if (isSplit)
@@ -652,6 +657,8 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
             ),
           ),
 
+          _SettlementHistory(personId: widget.person.personId, currency: cur),
+
           if (_items.isNotEmpty) ...[
             const SizedBox(height: 12),
             FilledButton.tonal(
@@ -661,6 +668,44 @@ class _PersonDetailSheetState extends ConsumerState<_PersonDetailSheet> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Past payments from one person, newest first. Hidden when there are none.
+class _SettlementHistory extends ConsumerWidget {
+  final String personId;
+  final String currency;
+
+  const _SettlementHistory({required this.personId, required this.currency});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return FutureBuilder<List<Settlement>>(
+      future: ref.read(dbProvider).getSettlementsForPerson(personId),
+      builder: (context, snapshot) {
+        final settlements = snapshot.data ?? const <Settlement>[];
+        if (settlements.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Divider(),
+            Text('Settlement history', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+            for (final s in settlements.take(5))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.check_circle, color: Colors.green.shade400, size: 20),
+                title: Text('Paid $currency${s.amount.toStringAsFixed(2)}'),
+                subtitle: Text(
+                  '${DateFormat.yMMMd().add_jm().format(s.date)} • '
+                  '${s.itemIds.length} ${s.itemIds.length == 1 ? "item" : "items"}',
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

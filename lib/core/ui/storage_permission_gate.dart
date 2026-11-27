@@ -22,7 +22,8 @@ class _StoragePermissionGateState extends State<StoragePermissionGate>
   _GateStatus _status = _GateStatus.checking;
   Widget? _app;
   String? _error;
-  String _location = 'Documents/Butterfly';
+  String _location = 'Documents';
+  String _appName = 'This app';
   bool _busy = false;
 
   @override
@@ -31,6 +32,9 @@ class _StoragePermissionGateState extends State<StoragePermissionGate>
     WidgetsBinding.instance.addObserver(this);
     AppStorage.displayLocation().then((value) {
       if (mounted) setState(() => _location = value);
+    });
+    AppStorage.appName().then((value) {
+      if (mounted && value.isNotEmpty) setState(() => _appName = value);
     });
     _openIfAllowed();
   }
@@ -75,7 +79,7 @@ class _StoragePermissionGateState extends State<StoragePermissionGate>
         await _openIfAllowed();
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Storage access is still off. Butterfly needs it to save your data.')),
+          const SnackBar(content: Text('Storage access is still off. The app needs it to save your data.')),
         );
       }
     } finally {
@@ -123,7 +127,7 @@ class _StoragePermissionGateState extends State<StoragePermissionGate>
         return _centered(
           icon: Icons.folder_open,
           title: 'Allow access to Documents',
-          message: 'Butterfly saves your receipts and balances in $_location so you can see, '
+          message: '$_appName saves your receipts and balances in $_location so you can see, '
               'copy and back them up from your file manager, and so they are kept if the '
               'app is reinstalled.\n\nOn the next screen, turn on "Allow access to manage all files".',
           action: FilledButton.icon(

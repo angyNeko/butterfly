@@ -84,8 +84,8 @@ Notes for when you get there:
   people screen's local balance calculation together.
 - Balance math is centralized in `SembastService.computePersonBalances` and
   `SembastService.outstandingItemsByPerson` (using `Item.sharePerPerson` and
-  `Item.isOutstandingFor`), shared by both the database service and
-  `people_screen.dart`.
+  `Item.isOutstandingFor`), shared by `DashboardController` and
+  `PeopleController`.
 - Receipt parsing (`ai_receipt_parser.dart`) returns everything the customer
   paid, so the items sum to the receipt's TOTAL DUE:
   - fees (service charge, delivery, tip) are their own items;

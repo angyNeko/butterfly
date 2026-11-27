@@ -74,6 +74,53 @@ class AppStorage {
     return File(sourcePath).copy(p.join(imagesDir.path, fileName));
   }
 
+  /// Safely deletes a receipt photo only if it resides inside this app's
+  /// managed `receipts/` folder. Never touches external gallery files.
+  static Future<void> deleteManagedReceiptImage(String? imagePath) async {
+    if (imagePath == null || imagePath.isEmpty) return;
+    try {
+      final imagesDir = await getImagesDir();
+      if (!p.isWithin(imagesDir.path, imagePath)) return;
+      final file = File(imagePath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // Best-effort cleanup; DB deletion should not fail if file is already gone
+      // or storage channel is unavailable (e.g. unit tests).
+    }
+  }
+
+  /// Folder where JSON backups are written (`Documents/<app>/backups`).
+  static Future<Directory> getBackupsDir() async {
+    final dir = Directory(p.join((await _getAppDir()).path, 'backups'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Folder where CSV exports are written (`Documents/<app>/exports`).
+  static Future<Directory> getExportsDir() async {
+    final dir = Directory(p.join((await _getAppDir()).path, 'exports'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Lists `.json` backup files in [getBackupsDir], newest first.
+  static Future<List<File>> listBackupFiles() async {
+    final dir = await getBackupsDir();
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.json'))
+        .toList();
+    files.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    return files;
+  }
+
   static Future<Directory> _getAppDir() async {
     final cached = _cachedAppDir;
     if (cached != null) return cached;

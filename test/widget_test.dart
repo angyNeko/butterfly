@@ -1,16 +1,49 @@
+import 'package:butterfly/core/database/database_provider.dart';
 import 'package:butterfly/core/database/sembast_service.dart';
+import 'package:butterfly/core/services/data_transfer_service.dart';
 import 'package:butterfly/core/services/ota_update_service.dart';
-import 'package:butterfly/core/theme/theme_provider.dart';
+import 'package:butterfly/core/theme/theme_controller.dart';
+import 'package:butterfly/core/utils/currency_totals.dart';
+import 'package:butterfly/core/utils/money_format.dart';
+import 'package:butterfly/features/dashboard/controllers/dashboard_controller.dart';
+import 'package:butterfly/features/people/controllers/people_controller.dart';
 import 'package:butterfly/features/people/models/person_model.dart';
+import 'package:butterfly/features/receipts/controllers/receipt_detail_controller.dart';
+import 'package:butterfly/features/receipts/controllers/receipts_controller.dart';
+import 'package:butterfly/features/receipts/controllers/untagged_items_controller.dart';
 import 'package:butterfly/features/receipts/models/item_model.dart';
+import 'package:butterfly/features/receipts/models/receipt_model.dart';
 import 'package:butterfly/features/receipts/services/ai_receipt_parser.dart';
-import 'package:butterfly/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sembast/sembast_memory.dart';
 
 void main() {
+  group('formatMoney & CurrencyTotals', () {
+    test('formats thousands, zero, and negative values cleanly', () {
+      expect(formatMoney(0, '₱'), '₱0.00');
+      expect(formatMoney(-0.001, '₱'), '₱0.00');
+      expect(formatMoney(1425.6, '₱'), '₱1,425.60');
+      expect(formatMoney(-50.0, '₱'), '-₱50.00');
+      expect(formatMoney(1000000, '\$'), '\$1,000,000.00');
+    });
+
+    test('CurrencyTotals keeps currencies separate and orders default currency first', () {
+      const empty = CurrencyTotals.empty();
+      expect(empty.isEmpty, isTrue);
+      expect(empty.hasPositiveBalance, isFalse);
+      expect(empty.format('₱'), '₱0.00');
+
+      final multi = CurrencyTotals.fromMap({'\$': 25.0, '₱': 1425.6, '€': 0.001});
+      expect(multi.isMultiCurrency, isTrue);
+      expect(multi.hasPositiveBalance, isTrue);
+      expect(multi.amountFor('€'), 0.0);
+      expect(multi.format('₱'), '₱1,425.60 + \$25.00');
+      expect(multi.format('\$'), '\$25.00 + ₱1,425.60');
+    });
+  });
+
   group('Item model', () {
     test('sharePerPerson accounts for itemQty and split count', () {
       final single = Item(
@@ -64,7 +97,7 @@ void main() {
     });
   });
 
-  group('SembastService', () {
+  group('SembastService & MVC Controllers', () {
     late Database db;
     late SembastService service;
     var dbCounter = 0;
@@ -113,10 +146,11 @@ void main() {
       expect(before['alice'], 150.0);
       expect(SembastService.collectionPoolTotal(before), 150.0);
 
-      final settlement = await service.settlePerson('alice');
-      expect(settlement, isNotNull);
-      expect(settlement!.amount, 150.0);
-      expect(settlement.itemIds, ['item-1']);
+      final settlements = await service.settlePerson('alice');
+      expect(settlements.length, 1);
+      expect(settlements.first.amount, 150.0);
+      expect(settlements.first.currency, '₱');
+      expect(settlements.first.itemIds, ['item-1']);
 
       final after = await service.getPersonBalances();
       expect(after[Person.selfId], 150.0);
@@ -126,6 +160,7 @@ void main() {
       final history = await service.getSettlementsForPerson('alice');
       expect(history.length, 1);
       expect(history.first.amount, 150.0);
+      expect(history.first.currency, '₱');
     });
 
     test('deletePerson removes personId from assigned and settled item lists', () async {
@@ -154,23 +189,355 @@ void main() {
       expect((await service.getAllPeople()).any((p) => p.personId == 'alice'), isFalse);
     });
 
-    test('ThemeNotifier persists and reloads ThemeMode', () async {
+    test('deleteReceipt atomically removes the receipt and only its items', () async {
+      final r1 = Receipt(
+        receiptId: 'r1',
+        name: 'Cafe',
+        store: 'Cafe',
+        date: DateTime(2026, 11, 20),
+      );
+      final r2 = Receipt(
+        receiptId: 'r2',
+        name: 'Bakery',
+        store: 'Bakery',
+        date: DateTime(2026, 11, 21),
+      );
+      await service.saveReceipt(r1);
+      await service.saveReceipt(r2);
+
+      await service.saveItem(
+        Item(
+          itemId: 'i1',
+          receiptId: 'r1',
+          itemName: 'Latte',
+          itemPrice: 120,
+          itemQty: 1,
+          splitType: 'equal',
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i2',
+          receiptId: 'r2',
+          itemName: 'Bread',
+          itemPrice: 80,
+          itemQty: 1,
+          splitType: 'equal',
+        ),
+      );
+
+      await service.deleteReceipt('r1');
+
+      expect(await service.getReceiptById('r1'), isNull);
+      expect(await service.getReceiptById('r2'), isNotNull);
+      final remainingItems = await service.getAllItems();
+      expect(remainingItems.map((i) => i.itemId).toList(), ['i2']);
+    });
+
+    test('ThemeController persists and reloads ThemeMode', () async {
       final container1 = ProviderContainer(
         overrides: [dbProvider.overrideWithValue(service)],
       );
       addTearDown(container1.dispose);
 
-      expect(container1.read(themeModeProvider), ThemeMode.system);
-      await container1.read(themeModeProvider.notifier).setTheme(ThemeMode.dark);
-      expect(container1.read(themeModeProvider), ThemeMode.dark);
+      expect(container1.read(themeControllerProvider), ThemeMode.system);
+      await container1.read(themeControllerProvider.notifier).setTheme(ThemeMode.dark);
+      expect(container1.read(themeControllerProvider), ThemeMode.dark);
 
-      // Fresh container simulating app restart
       final container2 = ProviderContainer(
         overrides: [dbProvider.overrideWithValue(service)],
       );
       addTearDown(container2.dispose);
-      await container2.read(themeModeProvider.notifier).loadTheme();
-      expect(container2.read(themeModeProvider), ThemeMode.dark);
+      await container2.read(themeControllerProvider.notifier).loadTheme();
+      expect(container2.read(themeControllerProvider), ThemeMode.dark);
+    });
+
+    test('controllers stay in sync across People, ReceiptDetail, and Dashboard via dataRevisionProvider', () async {
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(dashboardControllerProvider, (_, _) {});
+      container.listen(peopleControllerProvider, (_, _) {});
+
+      final receipt = Receipt(
+        receiptId: 'rec-1',
+        name: 'Cafe',
+        store: 'Cafe',
+        date: DateTime(2026, 11, 27),
+      );
+      await service.saveReceipt(receipt);
+
+      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+      final detailSub = container.listen(
+        receiptDetailControllerProvider('rec-1'),
+        (_, _) {},
+      );
+      addTearDown(detailSub.close);
+
+      await container
+          .read(receiptDetailControllerProvider('rec-1').notifier)
+          .addItems(name: 'Coffee', price: 200.0, qty: 1);
+
+      var detail = await container.read(receiptDetailControllerProvider('rec-1').future);
+      expect(detail!.items.length, 1);
+      expect(detail.untaggedCount, 1);
+
+      await container.read(itemTaggingControllerProvider).saveTags(
+            detail.items.first,
+            assignedPersonIds: [Person.selfId, alice.personId],
+            splitEqually: true,
+          );
+
+      final dashboard = await container.read(dashboardControllerProvider.future);
+      expect(dashboard.untaggedCount, 0);
+      expect(dashboard.grandTotal.amountFor('₱'), 100.0);
+      expect(dashboard.myShare.amountFor('₱'), 100.0);
+      expect(dashboard.unpaidItemCountFor(alice.personId), 1);
+
+      await container.read(peopleControllerProvider.notifier).settlePerson(alice.personId);
+      final afterSettle = await container.read(dashboardControllerProvider.future);
+      expect(afterSettle.grandTotal.isEmpty, isTrue);
+      expect(afterSettle.myShare.amountFor('₱'), 100.0);
+      expect(afterSettle.unpaidItemCountFor(alice.personId), 0);
+    });
+
+    test('multi-currency receipts keep balances, untagged totals, summaries, and settlements separated by currency', () async {
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(dashboardControllerProvider, (_, _) {});
+      container.listen(peopleControllerProvider, (_, _) {});
+      container.listen(untaggedItemsControllerProvider, (_, _) {});
+
+      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+
+      final phpReceipt = Receipt(
+        receiptId: 'r-php',
+        name: 'Jollibee',
+        store: 'Jollibee',
+        date: DateTime(2026, 11, 26),
+        currency: '₱',
+      );
+      final usdReceipt = Receipt(
+        receiptId: 'r-usd',
+        name: 'Apple Store',
+        store: 'Apple Store',
+        date: DateTime(2026, 11, 27),
+        currency: '\$',
+      );
+      await service.saveReceipt(phpReceipt);
+      await service.saveReceipt(usdReceipt);
+
+      await service.saveItem(
+        Item(
+          itemId: 'i-php',
+          receiptId: 'r-php',
+          itemName: 'Meal',
+          itemPrice: 200.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [alice.personId],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-usd',
+          receiptId: 'r-usd',
+          itemName: 'Cable',
+          itemPrice: 20.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [alice.personId, Person.selfId],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-usd-untagged',
+          receiptId: 'r-usd',
+          itemName: 'Adapter',
+          itemPrice: 15.0,
+          itemQty: 1,
+          splitType: 'equal',
+        ),
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+
+      final dashboard = await container.read(dashboardControllerProvider.future);
+      expect(dashboard.grandTotal.isMultiCurrency, isTrue);
+      expect(dashboard.grandTotal.amountFor('₱'), 200.0);
+      expect(dashboard.grandTotal.amountFor('\$'), 10.0);
+      expect(dashboard.grandTotal.format('₱'), '₱200.00 + \$10.00');
+      expect(dashboard.myShare.format('₱'), '\$10.00');
+
+      final untagged = await container.read(untaggedItemsControllerProvider.future);
+      expect(untagged.totalAmount.format('₱'), '\$15.00');
+
+      final overview = await container.read(peopleControllerProvider.future);
+      expect(overview.balanceFor(alice.personId).format('₱'), '₱200.00 + \$10.00');
+      final shareText = overview.buildShareSummary(alice, '₱');
+      expect(shareText, contains('Total Owed: ₱200.00 + \$10.00'));
+      expect(shareText, contains('• Cable (÷2): \$10.00'));
+      expect(shareText, contains('• Meal: ₱200.00'));
+
+      // Settling creates one Settlement record per currency atomically
+      final settlements = await container
+          .read(peopleControllerProvider.notifier)
+          .settlePerson(alice.personId);
+      expect(settlements.length, 2);
+      final settledByCur = {for (final s in settlements) s.currency: s.amount};
+      expect(settledByCur, {'₱': 200.0, '\$': 10.0});
+
+      final after = await container.read(dashboardControllerProvider.future);
+      expect(after.grandTotal.isEmpty, isTrue);
+      expect(after.myShare.amountFor('\$'), 10.0);
+    });
+
+    test('ReceiptsController creates manual receipts, summarizes tagging, and UntaggedItemsController groups by receipt', () async {
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(receiptsControllerProvider, (_, _) {});
+      container.listen(untaggedItemsControllerProvider, (_, _) {});
+
+      final receiptsCtrl = container.read(receiptsControllerProvider.notifier);
+      final older = await receiptsCtrl.createManualReceipt(
+        store: 'Bakery',
+        date: DateTime(2026, 11, 20),
+      );
+      final newer = await receiptsCtrl.createManualReceipt(
+        store: 'Ramen House',
+        date: DateTime(2026, 11, 27),
+      );
+
+      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+
+      final olderDetailSub = container.listen(
+        receiptDetailControllerProvider(older.receiptId),
+        (_, _) {},
+      );
+      final newerDetailSub = container.listen(
+        receiptDetailControllerProvider(newer.receiptId),
+        (_, _) {},
+      );
+      addTearDown(() {
+        olderDetailSub.close();
+        newerDetailSub.close();
+      });
+
+      await container
+          .read(receiptDetailControllerProvider(older.receiptId).notifier)
+          .addItems(name: 'Croissant', price: 120.0, qty: 1);
+      await container
+          .read(receiptDetailControllerProvider(newer.receiptId).notifier)
+          .addItems(name: 'Tonkotsu', price: 350.0, qty: 2);
+
+      // Receipts list is newest-first with accurate totals & untagged counts
+      final summaries = await container.read(receiptsControllerProvider.future);
+      expect(summaries.length, 2);
+      expect(summaries.first.receipt.store, 'Ramen House');
+      expect(summaries.first.total, 700.0);
+      expect(summaries.first.itemCount, 2);
+      expect(summaries.first.untaggedCount, 2);
+      expect(summaries.first.isFullyTagged, isFalse);
+
+      // Untagged items grouped newest receipt first
+      final untagged = await container.read(untaggedItemsControllerProvider.future);
+      expect(untagged.totalCount, 3);
+      expect(untagged.totalAmount.amountFor('₱'), 820.0);
+      expect(untagged.groups.length, 2);
+      expect(untagged.groups.first.receipt?.store, 'Ramen House');
+      expect(untagged.groups.first.items.length, 2);
+
+      // Bulk-tag only untagged items on Ramen House & update its date
+      final newerDetail = await container.read(
+        receiptDetailControllerProvider(newer.receiptId).future,
+      );
+      await container
+          .read(receiptDetailControllerProvider(newer.receiptId).notifier)
+          .tagAllUntagged(
+            newerDetail!.items,
+            assignedPersonIds: [alice.personId],
+            splitEqually: true,
+          );
+      await container
+          .read(receiptDetailControllerProvider(newer.receiptId).notifier)
+          .updateDate(newerDetail.receipt, DateTime(2026, 11, 28));
+
+      final afterBulk = await container.read(receiptsControllerProvider.future);
+      expect(afterBulk.first.isFullyTagged, isTrue);
+      expect(afterBulk.first.receipt.date, DateTime(2026, 11, 28));
+
+      final untaggedAfter = await container.read(untaggedItemsControllerProvider.future);
+      expect(untaggedAfter.totalCount, 1);
+      expect(untaggedAfter.groups.single.receipt?.store, 'Bakery');
+    });
+
+    test('PeopleOverview sorts debtors first and builds shareable bill summary', () async {
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(peopleControllerProvider, (_, _) {});
+
+      final peopleCtrl = container.read(peopleControllerProvider.notifier);
+      final zoe = await peopleCtrl.addPerson('Zoe');
+      final alice = await peopleCtrl.addPerson('Alice');
+      final bob = await peopleCtrl.addPerson('Bob');
+
+      final receipt = Receipt(
+        receiptId: 'rec-dinner',
+        name: 'Jollibee',
+        store: 'Jollibee',
+        date: DateTime(2026, 11, 25),
+      );
+      await service.saveReceipt(receipt);
+
+      await service.saveItem(
+        Item(
+          itemId: 'i1',
+          receiptId: receipt.receiptId,
+          itemName: 'Chickenjoy',
+          itemPrice: 200.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [zoe.personId],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i2',
+          receiptId: receipt.receiptId,
+          itemName: 'Shared Fries',
+          itemPrice: 100.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [zoe.personId, bob.personId],
+        ),
+      );
+      await peopleCtrl.refresh();
+
+      final overview = await container.read(peopleControllerProvider.future);
+      // Zoe (250) > Bob (50) > Alice (0)
+      expect(overview.people.map((p) => p.name).toList(), ['Zoe', 'Bob', 'Alice']);
+      expect(overview.owingCount, 2);
+      expect(overview.settledCount, 1);
+
+      final summaryText = overview.buildShareSummary(zoe, '₱');
+      expect(summaryText, contains('Bill Summary for Zoe'));
+      expect(summaryText, contains('Total Owed: ₱250.00'));
+      expect(summaryText, contains('Jollibee (Nov 25, 2026)'));
+      expect(summaryText, contains('• Chickenjoy: ₱200.00'));
+      expect(summaryText, contains('• Shared Fries (÷2): ₱50.00'));
+
+      final settledText = overview.buildShareSummary(alice, '₱');
+      expect(settledText, contains('all settled'));
     });
   });
 
@@ -203,7 +570,6 @@ void main() {
       expect(parsed.storeName, 'Jollibee');
       expect(parsed.receiptDate, DateTime(2026, 11, 25));
       expect(parsed.currency, '₱');
-      // 1 Chickenjoy + 2 expanded Iced Teas + 1 discount (0-price skipped)
       expect(parsed.items.length, 4);
       expect(parsed.items[0].components, ['MC PLAIN RICE', '2× GRAVY']);
       expect(parsed.items[1].itemPrice, 100.0);
@@ -269,6 +635,166 @@ void main() {
       }
       ''';
       expect(OtaUpdateService.parseLatestRelease(noApkJson), isNull);
+    });
+  });
+
+  group('DataTransferService', () {
+    late Database db1;
+    late Database db2;
+    late SembastService srcService;
+    late SembastService dstService;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db1 = await databaseFactoryMemory.openDatabase('backup_src_$counter.db');
+      db2 = await databaseFactoryMemory.openDatabase('backup_dst_$counter.db');
+      srcService = await SembastService.createForTesting(db1);
+      dstService = await SembastService.createForTesting(db2);
+    });
+
+    tearDown(() async {
+      await db1.close();
+      await db2.close();
+    });
+
+    test('exports JSON backup without gemini_api_key and restores atomically preserving device API key', () async {
+      await srcService.saveSetting('gemini_api_key', 'SECRET_SRC_KEY');
+      await srcService.saveSetting('default_currency', '\$');
+      await srcService.saveSetting('theme_mode', 'dark');
+
+      final alice = Person(personId: 'alice', name: 'Alice');
+      await srcService.savePerson(alice);
+
+      final receipt = Receipt(
+        receiptId: 'r1',
+        name: 'Cafe, "Downtown"',
+        store: 'Cafe, "Downtown"',
+        date: DateTime(2026, 11, 25),
+        currency: '₱',
+      );
+      await srcService.saveReceipt(receipt);
+
+      await srcService.saveItem(
+        Item(
+          itemId: 'i1',
+          receiptId: 'r1',
+          itemName: 'Latte',
+          itemPrice: 150.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice', Person.selfId],
+        ),
+      );
+      await srcService.settlePerson('alice', defaultCurrency: '₱');
+
+      final backupJson = await DataTransferService.exportBackupJson(srcService);
+      expect(backupJson, isNot(contains('SECRET_SRC_KEY')));
+
+      final summary = DataTransferService.inspectBackupJson(backupJson);
+      expect(summary.schemaVersion, DataTransferService.currentSchemaVersion);
+      expect(summary.peopleCount, 1);
+      expect(summary.receiptsCount, 1);
+      expect(summary.itemsCount, 1);
+      expect(summary.settlementsCount, 1);
+
+      // Destination device has its own API key and stale data
+      await dstService.saveSetting('gemini_api_key', 'DEVICE_OWN_KEY');
+      await dstService.savePerson(Person(personId: 'stale', name: 'Stale'));
+
+      final restored = await DataTransferService.restoreFromBackupJson(
+        dstService,
+        backupJson,
+      );
+      expect(restored.receiptsCount, 1);
+      expect(await dstService.getSetting('gemini_api_key'), 'DEVICE_OWN_KEY');
+      expect(await dstService.getSetting('default_currency'), '\$');
+      expect(await dstService.getSetting('theme_mode'), 'dark');
+      expect((await dstService.getOtherActivePeople()).map((p) => p.name).toList(), ['Alice']);
+      expect((await dstService.getAllReceipts()).single.store, 'Cafe, "Downtown"');
+      expect((await dstService.getAllItems()).single.settledPersonIds, ['alice']);
+      expect((await dstService.getAllSettlements()).length, 1);
+    });
+
+    test('restore auto-recreates Me if absent and rejects corrupt or future-schema backups', () async {
+      const noSelfBackup = '''
+      {
+        "schemaVersion": 1,
+        "people": [],
+        "receipts": [],
+        "items": [],
+        "settlements": [],
+        "settings": {}
+      }
+      ''';
+      await DataTransferService.restoreFromBackupJson(dstService, noSelfBackup);
+      final active = await dstService.getActivePeople();
+      expect(active.single.personId, Person.selfId);
+
+      expect(
+        () => DataTransferService.inspectBackupJson('not json'),
+        throwsFormatException,
+      );
+      expect(
+        () => DataTransferService.inspectBackupJson('{"schemaVersion": 99}'),
+        throwsFormatException,
+      );
+    });
+
+    test('buildItemsCsv properly escapes commas/quotes and includes currency & status', () async {
+      final alice = Person(personId: 'alice', name: 'Alice');
+      await srcService.savePerson(alice);
+
+      await srcService.saveReceipt(
+        Receipt(
+          receiptId: 'r1',
+          name: 'Joe\'s Diner, "Main"',
+          store: 'Joe\'s Diner, "Main"',
+          date: DateTime(2026, 11, 25),
+          currency: '\$',
+        ),
+      );
+      await srcService.saveItem(
+        Item(
+          itemId: 'i1',
+          receiptId: 'r1',
+          itemName: 'Burger, Combo',
+          itemPrice: 12.5,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice'],
+          components: ['Fries', 'Cola'],
+        ),
+      );
+      await srcService.saveItem(
+        Item(
+          itemId: 'i2',
+          receiptId: 'r1',
+          itemName: 'Water',
+          itemPrice: 2.0,
+          itemQty: 1,
+          splitType: 'equal',
+        ),
+      );
+
+      final csv = await DataTransferService.buildItemsCsv(
+        srcService,
+        defaultCurrency: '₱',
+      );
+      final lines = csv.trim().split('\n');
+      expect(lines.length, 3);
+      expect(
+        lines[0].trim(),
+        'Date,Store,Currency,Item,Components,Qty,Unit Price,Line Total,Assigned To,Settled By,Status',
+      );
+      expect(
+        lines[1].trim(),
+        '2026-11-25,"Joe\'s Diner, ""Main""",\$,"Burger, Combo",Fries · Cola,1,12.50,12.50,Alice,,Unsettled',
+      );
+      expect(
+        lines[2].trim(),
+        '2026-11-25,"Joe\'s Diner, ""Main""",\$,Water,,1,2.00,2.00,,,Untagged',
+      );
     });
   });
 }

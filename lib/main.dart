@@ -1,17 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-// Core imports
-import 'core/database/sembast_service.dart';
+import 'core/database/database_provider.dart';
 import 'core/theme/app_theme.dart';
-import 'core/theme/theme_provider.dart';
-import 'core/ui/main_screen.dart';
-import 'core/ui/storage_permission_gate.dart';
-
-// Global Riverpod Provider for our Sembast database
-final dbProvider = Provider<SembastService>((ref) {
-  throw UnimplementedError('SembastService has not been initialized');
-});
+import 'core/theme/theme_controller.dart';
+import 'core/views/main_view.dart';
+import 'core/views/storage_permission_gate_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,7 +13,7 @@ void main() {
   // The gate obtains access to the public Documents folder, opens the
   // Sembast database there, and only then builds the real app.
   runApp(
-    StoragePermissionGate(
+    StoragePermissionGateView(
       builder: (db) => ProviderScope(
         overrides: [
           dbProvider.overrideWithValue(db),
@@ -35,14 +29,14 @@ class ButterflyApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final currentThemeMode = ref.watch(themeModeProvider);
+    final currentThemeMode = ref.watch(themeControllerProvider);
 
     return MaterialApp(
       title: 'Butterfly',
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: currentThemeMode,
-      home: const MainScreen(),
+      home: const MainView(),
     );
   }
 }

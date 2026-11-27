@@ -13,12 +13,16 @@ class Settlement {
   /// Items whose share was settled by this payment.
   final List<String> itemIds;
 
+  /// Optional currency symbol recorded when settled (null on older records).
+  final String? currency;
+
   Settlement({
     required this.settlementId,
     required this.personId,
     required this.amount,
     required this.date,
     required this.itemIds,
+    this.currency,
   });
 
   Map<String, dynamic> toMap() => {
@@ -27,6 +31,7 @@ class Settlement {
         'amount': amount,
         'date': date.toIso8601String(),
         'itemIds': itemIds,
+        if (currency != null) 'currency': currency,
       };
 
   factory Settlement.fromMap(Map<String, dynamic> map) => Settlement(
@@ -35,5 +40,6 @@ class Settlement {
         amount: (map['amount'] as num).toDouble(),
         date: DateTime.parse(map['date'] as String),
         itemIds: List<String>.from(map['itemIds'] as List? ?? const []),
+        currency: map['currency'] as String?,
       );
 }

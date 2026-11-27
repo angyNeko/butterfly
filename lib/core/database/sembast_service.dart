@@ -9,17 +9,14 @@ import '../../features/people/models/person_model.dart';
 import '../../features/people/models/settlement_model.dart';
 import '../../features/receipts/models/receipt_model.dart';
 import '../../features/receipts/models/item_model.dart';
-import '../../features/stores/models/store_record.dart';
-import '../../features/stores/models/store_item.dart';
 import '../config/app_storage.dart';
+import '../utils/currency_totals.dart';
 
 class SembastService {
   final Database _db;
 
   // 1. Define the distinct stores (tables)
   final _peopleStore = stringMapStoreFactory.store('people');
-  final _storesStore = stringMapStoreFactory.store('stores');
-  final _storeItemsStore = stringMapStoreFactory.store('storeItems');
   final _itemsStore = stringMapStoreFactory.store('items');
   final _receiptsStore = stringMapStoreFactory.store('receipts');
   final _settingsStore = stringMapStoreFactory.store('settings');
@@ -91,6 +88,16 @@ class SembastService {
     return record?['value'] as String?;
   }
 
+  Future<Map<String, String>> getAllSettings() async {
+    final snapshots = await _settingsStore.find(_db);
+    final map = <String, String>{};
+    for (final s in snapshots) {
+      final val = s.value['value'];
+      if (val is String) map[s.key] = val;
+    }
+    return map;
+  }
+
   // --- PEOPLE ---
   Future<void> savePerson(Person person) async {
     await _peopleStore.record(person.personId).put(_db, person.toMap());
@@ -149,10 +156,22 @@ class SembastService {
     return snapshots.map((s) => Receipt.fromMap(s.value)).toList();
   }
 
+  Future<Receipt?> getReceiptById(String receiptId) async {
+    final record = await _receiptsStore.record(receiptId).get(_db);
+    if (record == null) return null;
+    return Receipt.fromMap(record);
+  }
+
   Future<void> deleteReceipt(String receiptId) async {
-    await _receiptsStore.record(receiptId).delete(_db);
-    final finder = Finder(filter: Filter.equals('receiptId', receiptId));
-    await _itemsStore.delete(_db, finder: finder);
+    String? imagePath;
+    await _db.transaction((txn) async {
+      final existing = await _receiptsStore.record(receiptId).get(txn);
+      imagePath = existing?['receiptImg'] as String?;
+      await _receiptsStore.record(receiptId).delete(txn);
+      final finder = Finder(filter: Filter.equals('receiptId', receiptId));
+      await _itemsStore.delete(txn, finder: finder);
+    });
+    await AppStorage.deleteManagedReceiptImage(imagePath);
   }
 
   // --- ITEMS ---
@@ -211,6 +230,44 @@ class SembastService {
     return balances;
   }
 
+  /// Computes each person's outstanding (unsettled) balance grouped by currency,
+  /// keyed as `{personId: {currency: amount}}`. Prevents mixing different
+  /// receipt currencies (e.g. `$` and `₱`) into one misleading sum.
+  static Map<String, Map<String, double>> computePersonBalancesByCurrency(
+    Iterable<Item> items,
+    Map<String, Receipt> receiptsMap,
+    String defaultCurrency,
+  ) {
+    final result = <String, Map<String, double>>{};
+    for (final item in items) {
+      final cur = resolveReceiptCurrency(
+        receiptsMap[item.receiptId],
+        defaultCurrency,
+      );
+      for (final pId in item.assignedPersonIds) {
+        if (item.isOutstandingFor(pId)) {
+          final bucket = result.putIfAbsent(pId, () => <String, double>{});
+          bucket[cur] = (bucket[cur] ?? 0.0) + item.sharePerPerson;
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Sums outstanding balances owed by other people (excluding "Me"), per currency.
+  static Map<String, double> collectionPoolByCurrency(
+    Map<String, Map<String, double>> balancesByCurrency,
+  ) {
+    final totals = <String, double>{};
+    for (final entry in balancesByCurrency.entries) {
+      if (entry.key == Person.selfId) continue;
+      for (final curEntry in entry.value.entries) {
+        totals[curEntry.key] = (totals[curEntry.key] ?? 0.0) + curEntry.value;
+      }
+    }
+    return totals;
+  }
+
   /// Groups outstanding (unsettled) items by assigned personId.
   static Map<String, List<Item>> outstandingItemsByPerson(Iterable<Item> items) {
     final itemsByPerson = <String, List<Item>>{};
@@ -228,29 +285,60 @@ class SembastService {
 
   /// Records that [personId] paid back everything they currently owe. Their tags
   /// stay on the items (so other people's shares, including "Me"'s, don't change);
-  /// they are only marked as settled. Returns null if nothing was owed.
-  Future<Settlement?> settlePerson(String personId) async {
-    if (personId == Person.selfId) return null; // your own spending isn't "paid back"
+  /// they are only marked as settled.
+  ///
+  /// Creates one [Settlement] per currency present among the person's
+  /// outstanding items (all atomically in one transaction). Returns an empty
+  /// list if nothing was owed.
+  Future<List<Settlement>> settlePerson(
+    String personId, {
+    String defaultCurrency = '₱',
+  }) async {
+    if (personId == Person.selfId) return const [];
 
-    final outstanding = (await getAllItems()).where((i) => i.isOutstandingFor(personId)).toList();
-    if (outstanding.isEmpty) return null;
+    final allItems = await getAllItems();
+    final outstanding = allItems.where((i) => i.isOutstandingFor(personId)).toList();
+    if (outstanding.isEmpty) return const [];
 
-    final settlement = Settlement(
-      settlementId: const Uuid().v4(),
-      personId: personId,
-      amount: outstanding.fold<double>(0.0, (sum, i) => sum + i.sharePerPerson),
-      date: DateTime.now(),
-      itemIds: outstanding.map((i) => i.itemId).toList(),
-    );
+    final allReceipts = await getAllReceipts();
+    final receiptsMap = {for (final r in allReceipts) r.receiptId: r};
+
+    final groupedByCurrency = <String, List<Item>>{};
+    for (final item in outstanding) {
+      final cur = resolveReceiptCurrency(
+        receiptsMap[item.receiptId],
+        defaultCurrency,
+      );
+      groupedByCurrency.putIfAbsent(cur, () => []).add(item);
+    }
+
+    final now = DateTime.now();
+    final settlements = <Settlement>[];
+    for (final entry in groupedByCurrency.entries) {
+      settlements.add(
+        Settlement(
+          settlementId: const Uuid().v4(),
+          personId: personId,
+          amount: entry.value.fold<double>(0.0, (sum, i) => sum + i.sharePerPerson),
+          date: now,
+          itemIds: entry.value.map((i) => i.itemId).toList(),
+          currency: entry.key,
+        ),
+      );
+    }
 
     await _db.transaction((txn) async {
       for (final item in outstanding) {
         item.settledPersonIds = [...item.settledPersonIds, personId];
         await _itemsStore.record(item.itemId).put(txn, item.toMap());
       }
-      await _settlementsStore.record(settlement.settlementId).put(txn, settlement.toMap());
+      for (final settlement in settlements) {
+        await _settlementsStore
+            .record(settlement.settlementId)
+            .put(txn, settlement.toMap());
+      }
     });
-    return settlement;
+    return settlements;
   }
 
   /// Settlement history for [personId], newest first.
@@ -263,19 +351,78 @@ class SembastService {
     return snapshots.map((s) => Settlement.fromMap(s.value)).toList();
   }
 
+  /// All settlement records across all people, newest first.
+  Future<List<Settlement>> getAllSettlements() async {
+    final finder = Finder(sortOrders: [SortOrder('date', false)]);
+    final snapshots = await _settlementsStore.find(_db, finder: finder);
+    return snapshots.map((s) => Settlement.fromMap(s.value)).toList();
+  }
+
+  /// Atomically replaces all database records (used for backup restore).
+  /// Preserves any existing device-local secrets listed in [preserveSettingKeys]
+  /// (such as `gemini_api_key`) and guarantees the built-in "Me" person exists.
+  Future<void> replaceAllData({
+    required List<Person> people,
+    required List<Receipt> receipts,
+    required List<Item> items,
+    required List<Settlement> settlements,
+    required Map<String, String> settings,
+    Set<String> preserveSettingKeys = const {'gemini_api_key'},
+  }) async {
+    await _db.transaction((txn) async {
+      final preserved = <String, String>{};
+      for (final key in preserveSettingKeys) {
+        final rec = await _settingsStore.record(key).get(txn);
+        final val = rec?['value'];
+        if (val is String) preserved[key] = val;
+      }
+
+      await _peopleStore.delete(txn);
+      await _receiptsStore.delete(txn);
+      await _itemsStore.delete(txn);
+      await _settlementsStore.delete(txn);
+      await _settingsStore.delete(txn);
+
+      var hasSelf = false;
+      for (final person in people) {
+        if (person.personId == Person.selfId) hasSelf = true;
+        await _peopleStore.record(person.personId).put(txn, person.toMap());
+      }
+      if (!hasSelf) {
+        final self = Person(personId: Person.selfId, name: 'Me', isSelf: true);
+        await _peopleStore.record(self.personId).put(txn, self.toMap());
+      }
+
+      for (final receipt in receipts) {
+        await _receiptsStore.record(receipt.receiptId).put(txn, receipt.toMap());
+      }
+
+      for (final item in items) {
+        item.settledPersonIds =
+            item.settledPersonIds.where(item.assignedPersonIds.contains).toList();
+        await _itemsStore.record(item.itemId).put(txn, item.toMap());
+      }
+
+      for (final settlement in settlements) {
+        await _settlementsStore
+            .record(settlement.settlementId)
+            .put(txn, settlement.toMap());
+      }
+
+      final mergedSettings = <String, String>{
+        ...settings,
+        ...preserved,
+      };
+      for (final entry in mergedSettings.entries) {
+        await _settingsStore.record(entry.key).put(txn, {'value': entry.value});
+      }
+    });
+  }
+
   /// Sum of balances owed by other people, i.e. everything except "Me"'s share.
   static double collectionPoolTotal(Map<String, double> balances) {
     return balances.entries
         .where((e) => e.key != Person.selfId)
         .fold<double>(0.0, (sum, e) => sum + e.value);
-  }
-
-  // --- STORES ---
-  Future<void> saveStore(StoreRecord store) async {
-    await _storesStore.record(store.storeId).put(_db, store.toMap());
-  }
-
-  Future<void> saveStoreItem(StoreItem storeItem) async {
-    await _storeItemsStore.record(storeItem.storeItemId).put(_db, storeItem.toMap());
   }
 }

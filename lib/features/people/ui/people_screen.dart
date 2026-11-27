@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/database/sembast_service.dart';
 import '../../../main.dart';
 import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
@@ -163,7 +164,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
       ),
       body: FutureBuilder<List<dynamic>>(
         future: Future.wait([
-          dbService.getActivePeople(),
+          dbService.getOtherActivePeople(), // "Me" is not someone we collect from
           dbService.getAllItems(),
           dbService.getAllReceipts(),
         ]),
@@ -191,7 +192,7 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
             }
           }
 
-          final grandTotal = balances.values.fold<double>(0.0, (sum, val) => sum + val);
+          final grandTotal = SembastService.collectionPoolTotal(balances);
 
           // Filter by search
           final people = _searchQuery.isEmpty

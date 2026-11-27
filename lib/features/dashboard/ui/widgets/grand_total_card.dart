@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
 class GrandTotalCard extends StatelessWidget {
+  /// Amount owed by other people (the collection pool).
   final double total;
+
+  /// The user's own share of tagged items ("Me"); not part of [total].
+  final double myShare;
   final String currency;
   final int peopleCount;
   final int receiptsCount;
@@ -11,6 +15,7 @@ class GrandTotalCard extends StatelessWidget {
   const GrandTotalCard({
     super.key,
     required this.total,
+    this.myShare = 0.0,
     this.currency = '₱',
     this.peopleCount = 0,
     this.receiptsCount = 0,
@@ -104,6 +109,14 @@ class GrandTotalCard extends StatelessWidget {
                   label: '$receiptsCount ${receiptsCount == 1 ? "Receipt" : "Receipts"}',
                   color: onContainer,
                 ),
+                if (myShare > 0) ...[
+                  const SizedBox(width: 16),
+                  _buildMetric(
+                    icon: Icons.person_outline,
+                    label: 'Mine $currency${myShare.toStringAsFixed(2)}',
+                    color: onContainer,
+                  ),
+                ],
               ],
             ),
           ],

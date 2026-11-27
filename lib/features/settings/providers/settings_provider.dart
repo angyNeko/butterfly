@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../../main.dart'; // Imports dbProvider
+import '../../../main.dart'; // Imports dbProvider
 
 class ApiKeyNotifier extends Notifier<String?> {
   @override

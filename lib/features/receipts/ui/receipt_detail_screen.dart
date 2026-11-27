@@ -859,7 +859,8 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                 child: Text(
                   _selectedIds.length == 1
                       ? 'Assigned to 1 person ($c${widget.item.itemPrice.toStringAsFixed(2)})'
-                      : 'Split between ${_selectedIds.length} people: $c${(widget.item.itemPrice / _selectedIds.length).toStringAsFixed(2)} each',
+                      : 'Split between ${_selectedIds.length} people: $c${(widget.item.itemPrice / _selectedIds.length).toStringAsFixed(2)} each'
+                          '${_selectedIds.contains(Person.selfId) ? " (your share isn't collected)" : ''}',
                   style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -903,6 +904,7 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                   return CheckboxListTile(
                     value: isSelected,
                     title: Text(person.name, style: const TextStyle(fontWeight: FontWeight.w500)),
+                    subtitle: person.isSelf ? const Text('My share — not collected') : null,
                     secondary: CircleAvatar(
                       backgroundColor: isSelected
                           ? theme.colorScheme.primary
@@ -910,7 +912,9 @@ class _TagItemSheetState extends ConsumerState<_TagItemSheet> {
                       foregroundColor: isSelected
                           ? theme.colorScheme.onPrimary
                           : theme.colorScheme.onSurface,
-                      child: Text(person.name.isNotEmpty ? person.name[0].toUpperCase() : '?'),
+                      child: person.isSelf
+                          ? const Icon(Icons.person)
+                          : Text(person.name.isNotEmpty ? person.name[0].toUpperCase() : '?'),
                     ),
                     onChanged: (checked) {
                       setState(() {

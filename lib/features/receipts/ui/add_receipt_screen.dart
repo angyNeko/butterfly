@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -53,8 +52,7 @@ class _AddReceiptScreenState extends ConsumerState<AddReceiptScreen> {
       if (pickedFile != null) {
         // 1. Safely copy from temporary picker cache to persistent app storage
         final fileName = 'receipt_${const Uuid().v4()}.jpg';
-        final destinationPath = await AppStorage.getImagePath(fileName);
-        final savedFile = await File(pickedFile.path).copy(destinationPath);
+        final savedFile = await AppStorage.saveReceiptImage(pickedFile.path, fileName);
 
         _persistentImagePath = savedFile.path;
 

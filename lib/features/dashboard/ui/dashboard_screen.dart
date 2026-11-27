@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
@@ -7,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/config/app_storage.dart';
+import '../../../core/database/sembast_service.dart';
 import '../../../main.dart';
 import '../../people/models/person_model.dart';
 import '../../people/ui/people_screen.dart';
@@ -65,8 +65,7 @@ class DashboardScreen extends ConsumerWidget {
 
     try {
       final fileName = 'receipt_${const Uuid().v4()}.jpg';
-      final destinationPath = await AppStorage.getImagePath(fileName);
-      final savedFile = await File(pickedFile.path).copy(destinationPath);
+      final savedFile = await AppStorage.saveReceiptImage(pickedFile.path, fileName);
 
       final dbService = ref.read(dbProvider);
       final receiptId = const Uuid().v4();
@@ -148,7 +147,7 @@ class DashboardScreen extends ConsumerWidget {
       ),
       body: FutureBuilder<List<dynamic>>(
         future: Future.wait([
-          dbService.getActivePeople(),
+          dbService.getOtherActivePeople(), // "Me" is not someone we collect from
           dbService.getPersonBalances(),
           dbService.getAllReceipts(),
           dbService.getUntaggedItems(),
@@ -165,7 +164,9 @@ class DashboardScreen extends ConsumerWidget {
           final untaggedItems = snapshot.data![3] as List<Item>;
           final allItems = snapshot.data![4] as List<Item>;
 
-          final grandTotal = balances.values.fold<double>(0.0, (sum, val) => sum + val);
+          // Collection pool = what others owe. "Me"'s share is shown separately.
+          final grandTotal = SembastService.collectionPoolTotal(balances);
+          final myShare = balances[Person.selfId] ?? 0.0;
 
           // Calculate receipt totals and item counts
           final receiptTotals = <String, double>{};
@@ -185,6 +186,7 @@ class DashboardScreen extends ConsumerWidget {
               // 1. Hero Total Card
               GrandTotalCard(
                 total: grandTotal,
+                myShare: myShare,
                 peopleCount: people.length,
                 receiptsCount: receipts.length,
                 untaggedCount: untaggedItems.length,

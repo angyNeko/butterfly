@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/config/app_storage.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../providers/settings_provider.dart';
 
@@ -215,6 +216,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                 ),
               ],
+            ),
+          ),
+
+          const Divider(),
+
+          // 4. Data location (read-only)
+          FutureBuilder<String>(
+            future: AppStorage.displayLocation(),
+            builder: (context, snapshot) => ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('Data Folder'),
+              subtitle: Text(snapshot.data ?? '…'),
             ),
           ),
         ],

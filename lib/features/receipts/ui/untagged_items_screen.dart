@@ -130,6 +130,7 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
                     final person = people[index];
                     return CheckboxListTile(
                       title: Text(person.name),
+                      subtitle: person.isSelf ? const Text('My share — not collected') : null,
                       value: _selectedIds.contains(person.personId),
                       onChanged: (checked) {
                         setState(() {

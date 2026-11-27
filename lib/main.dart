@@ -6,25 +6,26 @@ import 'core/database/sembast_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/ui/main_screen.dart';
+import 'core/ui/storage_permission_gate.dart';
 
 // Global Riverpod Provider for our Sembast database
 final dbProvider = Provider<SembastService>((ref) {
   throw UnimplementedError('SembastService has not been initialized');
 });
 
-void main() async {
-  // Ensure Flutter engine is fully initialized before doing async work
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize our pure-Dart Sembast database directly in app documents
-  final sembastService = await SembastService.create();
-
+  // The gate obtains access to the public Documents folder, opens the
+  // Sembast database there, and only then builds the real app.
   runApp(
-    ProviderScope(
-      overrides: [
-        dbProvider.overrideWithValue(sembastService),
-      ],
-      child: const ButterflyApp(),
+    StoragePermissionGate(
+      builder: (db) => ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+        ],
+        child: const ButterflyApp(),
+      ),
     ),
   );
 }

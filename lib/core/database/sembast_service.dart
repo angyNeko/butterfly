@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:sembast/sembast_io.dart';
 
 import '../../features/people/models/person_model.dart';
@@ -20,13 +23,49 @@ class SembastService {
 
   SembastService._(this._db);
 
+  /// Opens the database in the public Documents folder.
+  /// Storage access must already be granted (see [AppStorage.requestAccess]).
   static Future<SembastService> create() async {
-    // Fetch the safe external path using the AppStorage helper
     final dbPath = await AppStorage.getDatabasePath();
-
-    // Open Sembast database at the custom external path
     final db = await databaseFactoryIo.openDatabase(dbPath);
-    return SembastService._(db);
+    final service = SembastService._(db);
+
+    await service._migrateReceiptImages();
+    await service._ensureSelfPerson();
+    return service;
+  }
+
+  /// Creates the built-in "Me" person on first run. Items tagged to Me are the
+  /// user's own spending and are not part of the collection pool.
+  Future<void> _ensureSelfPerson() async {
+    final existing = await _peopleStore.record(Person.selfId).get(_db);
+    if (existing != null) return;
+    await savePerson(Person(personId: Person.selfId, name: 'Me', isSelf: true));
+  }
+
+  /// Moves receipt photos saved by earlier versions (in private app storage)
+  /// into the public receipts folder and updates the stored paths.
+  Future<void> _migrateReceiptImages() async {
+    final imagesDir = await AppStorage.getImagesDir();
+    final snapshots = await _receiptsStore.find(_db);
+
+    for (final snapshot in snapshots) {
+      final oldPath = snapshot.value['receiptImg'] as String?;
+      if (oldPath == null || oldPath.isEmpty || p.isWithin(imagesDir.path, oldPath)) continue;
+
+      final oldFile = File(oldPath);
+      if (!await oldFile.exists()) continue;
+
+      try {
+        final newPath = p.join(imagesDir.path, p.basename(oldPath));
+        if (!await File(newPath).exists()) {
+          await oldFile.copy(newPath);
+        }
+        await _receiptsStore.record(snapshot.key).update(_db, {'receiptImg': newPath});
+      } catch (_) {
+        // Leave this receipt pointing at its old (still readable) photo.
+      }
+    }
   }
 
   // --- SETTINGS ---
@@ -50,18 +89,29 @@ class SembastService {
     return snapshots.map((s) => Person.fromMap(s.value)).toList();
   }
 
+  /// Active people for tagging, with the built-in "Me" person always first.
   Future<List<Person>> getActivePeople() async {
     final finder = Finder(filter: Filter.equals('active', true));
     final snapshots = await _peopleStore.find(_db, finder: finder);
-    return snapshots.map((s) => Person.fromMap(s.value)).toList();
+    final people = snapshots.map((s) => Person.fromMap(s.value)).toList();
+    people.sort((a, b) => (b.isSelf ? 1 : 0) - (a.isSelf ? 1 : 0));
+    return people;
+  }
+
+  /// Active people other than "Me": the ones money is collected from.
+  Future<List<Person>> getOtherActivePeople() async {
+    final people = await getActivePeople();
+    return people.where((p) => !p.isSelf).toList();
   }
 
   Future<void> archivePerson(Person person) async {
+    if (person.isSelf) return; // "Me" is built in
     person.active = false;
     await savePerson(person);
   }
 
   Future<void> deletePerson(String personId) async {
+    if (personId == Person.selfId) return; // "Me" is built in
     await _peopleStore.record(personId).delete(_db);
   }
 
@@ -113,6 +163,9 @@ class SembastService {
     return allItems.where((item) => item.assignedPersonIds.contains(personId)).toList();
   }
 
+  /// Each person's share of all tagged items, keyed by personId. Includes the
+  /// "Me" person ([Person.selfId]); use [collectionPoolTotal] for the amount
+  /// actually owed by others.
   Future<Map<String, double>> getPersonBalances() async {
     final allItems = await getAllItems();
     final balances = <String, double>{};
@@ -125,6 +178,13 @@ class SembastService {
       }
     }
     return balances;
+  }
+
+  /// Sum of balances owed by other people, i.e. everything except "Me"'s share.
+  static double collectionPoolTotal(Map<String, double> balances) {
+    return balances.entries
+        .where((e) => e.key != Person.selfId)
+        .fold<double>(0.0, (sum, e) => sum + e.value);
   }
 
   // --- STORES ---

@@ -17,6 +17,9 @@ class Item {
   /// (e.g. ["MC PLAIN RICE", "MC PEPSI GL"]). Shown as a smaller second line.
   late List<String> components;
 
+  /// Optional per-item category override (falls back to its Receipt's category).
+  String? categoryId;
+
   Item({
     required this.itemId,
     required this.receiptId,
@@ -27,6 +30,7 @@ class Item {
     this.assignedPersonIds = const [],
     List<String>? settledPersonIds,
     List<String>? components,
+    this.categoryId,
   })  : settledPersonIds = settledPersonIds ?? [],
         components = components ?? [];
 
@@ -52,6 +56,7 @@ class Item {
       'assignedPersonIds': assignedPersonIds,
       'settledPersonIds': settledPersonIds,
       'components': components,
+      if (categoryId != null) 'categoryId': categoryId,
     };
   }
 
@@ -66,6 +71,7 @@ class Item {
       assignedPersonIds: List<String>.from(map['assignedPersonIds']),
       settledPersonIds: List<String>.from(map['settledPersonIds'] as List? ?? const []),
       components: List<String>.from(map['components'] as List? ?? const []),
+      categoryId: map['categoryId'] as String?,
     );
   }
 }

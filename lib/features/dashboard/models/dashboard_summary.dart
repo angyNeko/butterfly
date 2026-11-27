@@ -8,6 +8,7 @@ class DashboardSummary {
   final Map<String, int> unpaidItemCountsByPerson;
   final CurrencyTotals grandTotal;
   final CurrencyTotals myShare;
+  final CurrencyTotals thisMonthSpending;
   final List<Receipt> recentReceipts;
   final Map<String, double> receiptTotals;
   final Map<String, int> receiptItemCounts;
@@ -20,6 +21,7 @@ class DashboardSummary {
     required this.unpaidItemCountsByPerson,
     required this.grandTotal,
     required this.myShare,
+    this.thisMonthSpending = const CurrencyTotals.empty(),
     required this.recentReceipts,
     required this.receiptTotals,
     required this.receiptItemCounts,

@@ -5,10 +5,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/views/main_view.dart';
+import '../../finance/views/widgets/add_edit_transaction_sheet.dart';
 import '../../people/views/people_view.dart';
 import '../../people/views/widgets/add_person_dialog.dart';
-import '../../receipts/controllers/receipts_controller.dart';
 import '../../receipts/views/receipt_detail_view.dart';
+import '../../receipts/views/untagged_items_view.dart';
+import '../../receipts/views/widgets/new_manual_receipt_dialog.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../../settings/views/settings_view.dart';
 import '../controllers/dashboard_controller.dart';
@@ -117,89 +119,15 @@ class DashboardView extends ConsumerWidget {
     }
   }
 
-  Future<void> _createManualReceipt(BuildContext context, WidgetRef ref) async {
-    final storeController = TextEditingController();
-    DateTime selectedDate = DateTime.now();
-
-    try {
-      final created = await showDialog<bool>(
-        context: context,
-        builder: (context) => StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('New Manual Receipt'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: storeController,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Store or Place',
-                    hintText: 'e.g. Jollibee, Grab, Dinner',
-                    prefixIcon: Icon(Icons.storefront_outlined),
-                  ),
-                  onSubmitted: (_) {
-                    if (storeController.text.trim().isNotEmpty) {
-                      Navigator.pop(context, true);
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.calendar_today_outlined, size: 20),
-                  title: Text(DateFormat.yMMMd().format(selectedDate)),
-                  trailing: const Text('Change'),
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
-                    );
-                    if (picked != null) {
-                      setDialogState(() => selectedDate = picked);
-                    }
-                  },
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (storeController.text.trim().isEmpty) return;
-                  Navigator.pop(context, true);
-                },
-                child: const Text('Create'),
-              ),
-            ],
-          ),
+  Future<void> _createManualReceipt(BuildContext context) async {
+    final receipt = await showNewManualReceiptDialog(context);
+    if (receipt != null && context.mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ReceiptDetailView(receipt: receipt),
         ),
       );
-
-      if (created != true || !context.mounted) return;
-      final receipt = await ref
-          .read(receiptsControllerProvider.notifier)
-          .createManualReceipt(
-            store: storeController.text,
-            date: selectedDate,
-          );
-
-      if (context.mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ReceiptDetailView(receipt: receipt),
-          ),
-        );
-      }
-    } finally {
-      storeController.dispose();
     }
   }
 
@@ -243,15 +171,92 @@ class DashboardView extends ConsumerWidget {
                 peopleCount: summary.people.length,
                 receiptsCount: summary.recentReceipts.length,
                 untaggedCount: summary.untaggedCount,
-                onUntaggedTap: () =>
-                    ref.read(navigationTabProvider.notifier).selectTab(3),
+                onUntaggedTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const UntaggedItemsView(),
+                    ),
+                  );
+                },
+              ),
+
+              // 1b. This Month's Personal Spending Glance Card
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => ref
+                        .read(navigationTabProvider.notifier)
+                        .selectTab(MainTabs.finance),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 18,
+                            backgroundColor:
+                                theme.colorScheme.secondaryContainer,
+                            foregroundColor:
+                                theme.colorScheme.onSecondaryContainer,
+                            child: const Icon(
+                              Icons.pie_chart_outline,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'My Spending · ${DateFormat.MMM().format(DateTime.now())}',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  summary.thisMonthSpending.format(cur),
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            'Finance',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
 
               // 2. People Balances Section
               _SectionHeader(
                 title: 'People Balances',
-                onViewAll: () =>
-                    ref.read(navigationTabProvider.notifier).selectTab(2),
+                onViewAll: () => ref
+                    .read(navigationTabProvider.notifier)
+                    .selectTab(MainTabs.people),
               ),
               if (summary.people.isEmpty)
                 _EmptyCard(
@@ -310,8 +315,9 @@ class DashboardView extends ConsumerWidget {
               // 3. Recent Receipts Section
               _SectionHeader(
                 title: 'Recent Receipts',
-                onViewAll: () =>
-                    ref.read(navigationTabProvider.notifier).selectTab(1),
+                onViewAll: () => ref
+                    .read(navigationTabProvider.notifier)
+                    .selectTab(MainTabs.receipts),
               ),
               if (summary.recentReceipts.isEmpty)
                 const _EmptyCard(
@@ -376,11 +382,18 @@ class DashboardView extends ConsumerWidget {
             onTap: () => _scanReceipt(context, ref, ImageSource.gallery),
           ),
           SpeedDialChild(
+            child: const Icon(Icons.add_card_outlined),
+            backgroundColor: theme.colorScheme.primaryContainer,
+            foregroundColor: theme.colorScheme.onPrimaryContainer,
+            label: 'Add Transaction',
+            onTap: () => showAddEditTransactionSheet(context),
+          ),
+          SpeedDialChild(
             child: const Icon(Icons.edit_note),
             backgroundColor: theme.colorScheme.tertiaryContainer,
             foregroundColor: theme.colorScheme.onTertiaryContainer,
             label: 'Manual Receipt',
-            onTap: () => _createManualReceipt(context, ref),
+            onTap: () => _createManualReceipt(context),
           ),
           SpeedDialChild(
             child: const Icon(Icons.person_add_outlined),

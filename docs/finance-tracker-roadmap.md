@@ -133,35 +133,35 @@ Dedicated, unit-tested regex parsers per source app in `lib/features/notificatio
 ## 5. Phased Development Checklist
 
 ### Phase 1: Core Finance Tracker (Merged Spending + Categories + Wallets + Transactions + 4-Tab Nav)
-- [ ] **1.1 Navigation Restructure (Option B — 4 Tabs)**
-  - [ ] Update `MainView` tabs to `Home`, `Finance`, `Receipts`, `People`.
-  - [ ] Add live **Untagged** banner/button inside `ReceiptsView` (with count badge) navigating to `UntaggedItemsView`.
-  - [ ] Update Dashboard tab shortcuts (`View All`, `Untagged` pill) to point to the updated tab indices/routes.
-  - [ ] Test: `flutter analyze` + `flutter test`.
-- [ ] **1.2 Categories Module (`lib/features/categories/`)**
-  - [ ] Create `Category` model + built-in default categories seed (`Food & Dining`, `Groceries`, `Coffee & Snacks`, `Transport`, `Shopping`, `Bills & Utilities`, `Entertainment`, `Health`, `Salary`, `Freelance`, `Other`).
-  - [ ] Add `categories` store + CRUD & seeding in `SembastService`.
-  - [ ] Add optional `categoryId` to `Receipt` and `Item` models (non-breaking).
-  - [ ] Create `CategoriesController` and manage/picker widgets.
-  - [ ] Update `AiReceiptParser` prompt & response parser to suggest a default receipt `categoryId` when scanning.
-  - [ ] Allow editing category on `ReceiptDetailView` (and optional per-item override).
-  - [ ] Test: unit tests for category seeding, CRUD, AI category mapping, and receipt/item category resolution.
-- [ ] **1.3 Wallets / Accounts Module (`lib/features/accounts/`)**
-  - [ ] Create `Account` model (`cash`, `ewallet`, `bank`, `creditCard`, `currency`, `openingBalance`, `lastFourDigits`, `matchKeywords`).
-  - [ ] Add `accounts` store + CRUD & default `"Cash"` account seeding in `SembastService`.
-  - [ ] Add optional `accountId` to `Receipt` and `Settlement` models (non-breaking).
-  - [ ] Create `AccountsController` computing live per-account balances (multi-currency safe).
-  - [ ] Build `AddEditAccountDialog` (including optional last 4 digits & notification keywords for Phase 3 readiness) and `AccountsListView` / strip widget.
-  - [ ] Allow choosing which wallet paid on `ReceiptDetailView` and manual receipt creation.
-  - [ ] Test: unit tests for wallet balance math across opening balance, receipts, and settlements.
-- [ ] **1.4 Transactions & Finance Tab (`lib/features/finance/`)**
-  - [ ] Create `FinanceTransaction` model (`expense`, `income`, `transfer`, `source`, `status`, `linkedReceiptId`, `linkedSettlementId`).
-  - [ ] Add `transactions` store + CRUD in `SembastService`.
-  - [ ] Create `FinanceController` & `FinanceSummary` model (month selector, Income / Personal Spending / Net Savings per currency, Category breakdown combining `"Me"` receipt shares + non-linked expenses, Top Stores, unified timeline).
-  - [ ] Build `FinanceView` (month switcher, cashflow hero card, wallets horizontal strip, category breakdown card, transactions list with filters).
-  - [ ] Build `AddEditTransactionSheet` (Expense / Income / Transfer tabs, amount input, category chips, wallet selector, date picker, note) wired to both `FinanceView` FAB and `DashboardView` SpeedDial.
-  - [ ] Update `DashboardView` hero/summary to show a quick glance of **This Month's Spending** alongside **Total to Collect**.
-  - [ ] Test: unit tests for monthly filtering, zero double-counting of linked receipt transactions, transfers between wallets, and multi-currency cashflow + live ADB verification.
+- [x] **1.1 Navigation Restructure (Option B — 4 Tabs)**
+  - [x] Update `MainView` tabs to `Home`, `Finance`, `Receipts`, `People`.
+  - [x] Add live **Untagged** banner/button inside `ReceiptsView` (with count badge) navigating to `UntaggedItemsView`.
+  - [x] Update Dashboard tab shortcuts (`View All`, `Untagged` pill) to point to the updated tab indices/routes.
+  - [x] Test: `flutter analyze` + `flutter test`.
+- [x] **1.2 Categories Module (`lib/features/categories/`)**
+  - [x] Create `FinanceCategory` model + built-in default categories seed (`Food & Dining`, `Groceries`, `Coffee & Snacks`, `Transport`, `Shopping`, `Bills & Utilities`, `Entertainment`, `Health`, `Salary`, `Freelance`, `Other`).
+  - [x] Add `categories` store + CRUD & seeding in `SembastService`.
+  - [x] Add optional `categoryId` to `Receipt` and `Item` models (non-breaking).
+  - [x] Create `CategoriesController` and manage/picker widgets.
+  - [x] Update `AiReceiptParser` prompt & response parser to suggest a default receipt `categoryId` when scanning.
+  - [x] Allow editing category on `ReceiptDetailView` (and manual receipt creation).
+  - [x] Test: unit tests for category seeding, CRUD, AI category mapping, and receipt/item category resolution.
+- [x] **1.3 Wallets / Accounts Module (`lib/features/accounts/`)**
+  - [x] Create `Account` model (`cash`, `ewallet`, `bank`, `creditCard`, `currency`, `openingBalance`, `lastFourDigits`, `matchKeywords`).
+  - [x] Add `accounts` store + CRUD & default `"Cash"` account seeding in `SembastService`.
+  - [x] Add optional `accountId` to `Receipt` and `Settlement` models (non-breaking).
+  - [x] Create `AccountsController` computing live per-account balances (multi-currency safe).
+  - [x] Build `AddEditAccountDialog` (including optional last 4 digits & notification keywords for Phase 3 readiness) and `AccountPickerSheet` / Finance wallets strip.
+  - [x] Allow choosing which wallet paid on `ReceiptDetailView` and manual receipt creation.
+  - [x] Test: unit tests for wallet balance math across opening balance, receipts, and settlements.
+- [x] **1.4 Transactions & Finance Tab (`lib/features/finance/`)**
+  - [x] Create `FinanceTransaction` model (`expense`, `income`, `transfer`, `source`, `status`, `linkedReceiptId`, `linkedSettlementId`).
+  - [x] Add `transactions` store + CRUD in `SembastService`.
+  - [x] Create `FinanceController` & `FinanceSummary` model (month selector, Income / Personal Spending / Net Savings per currency, Category breakdown combining `"Me"` receipt shares + non-linked expenses, Top Stores, unified timeline).
+  - [x] Build `FinanceView` (month switcher, cashflow hero card, wallets horizontal strip, category breakdown card, transactions list with filters).
+  - [x] Build `AddEditTransactionSheet` (Expense / Income / Transfer tabs, amount input, category chips, wallet selector, date picker, note) wired to both `FinanceView` FAB and `DashboardView` SpeedDial.
+  - [x] Update `DashboardView` hero/summary to show a quick glance of **This Month's Spending** alongside **Total to Collect**.
+  - [x] Test: unit tests for monthly filtering, zero double-counting of linked receipt transactions, transfers between wallets, and multi-currency cashflow + live ADB verification.
 
 ---
 

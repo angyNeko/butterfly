@@ -5,7 +5,10 @@ import 'package:intl/intl.dart';
 import '../../../core/utils/money_format.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../controllers/receipts_controller.dart';
+import '../controllers/untagged_items_controller.dart';
 import 'receipt_detail_view.dart';
+import 'untagged_items_view.dart';
+import 'widgets/new_manual_receipt_dialog.dart';
 
 enum _ReceiptFilter { all, needsTagging, tagged }
 
@@ -29,94 +32,23 @@ class _ReceiptsViewState extends ConsumerState<ReceiptsView> {
   }
 
   Future<void> _createManualReceipt() async {
-    final storeController = TextEditingController();
-    DateTime selectedDate = DateTime.now();
-
-    try {
-      final created = await showDialog<bool>(
-        context: context,
-        builder: (context) => StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('New Manual Receipt'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: storeController,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Store or Place',
-                    hintText: 'e.g. Jollibee, Grab, Dinner',
-                    prefixIcon: Icon(Icons.storefront_outlined),
-                  ),
-                  onSubmitted: (_) {
-                    if (storeController.text.trim().isNotEmpty) {
-                      Navigator.pop(context, true);
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.calendar_today_outlined, size: 20),
-                  title: Text(DateFormat.yMMMd().format(selectedDate)),
-                  trailing: const Text('Change'),
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
-                    );
-                    if (picked != null) {
-                      setDialogState(() => selectedDate = picked);
-                    }
-                  },
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (storeController.text.trim().isEmpty) return;
-                  Navigator.pop(context, true);
-                },
-                child: const Text('Create'),
-              ),
-            ],
-          ),
+    final receipt = await showNewManualReceiptDialog(context);
+    if (receipt != null && mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ReceiptDetailView(receipt: receipt),
         ),
       );
-
-      if (created != true || !mounted) return;
-      final receipt = await ref
-          .read(receiptsControllerProvider.notifier)
-          .createManualReceipt(
-            store: storeController.text,
-            date: selectedDate,
-          );
-
-      if (mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ReceiptDetailView(receipt: receipt),
-          ),
-        );
-      }
-    } finally {
-      storeController.dispose();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final receiptsAsync = ref.watch(receiptsControllerProvider);
+    final untaggedState =
+        ref.watch(untaggedItemsControllerProvider).asData?.value;
+    final untaggedCount = untaggedState?.totalCount ?? 0;
     final defaultCurrency = ref.watch(currencyProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -142,6 +74,23 @@ class _ReceiptsViewState extends ConsumerState<ReceiptsView> {
               )
             : const Text('Receipts'),
         actions: [
+          if (!_isSearching)
+            IconButton(
+              icon: Badge(
+                isLabelVisible: untaggedCount > 0,
+                label: Text(untaggedCount > 99 ? '99+' : '$untaggedCount'),
+                child: const Icon(Icons.label_off_outlined),
+              ),
+              tooltip: 'Untagged items',
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const UntaggedItemsView(),
+                  ),
+                );
+              },
+            ),
           IconButton(
             icon: Icon(_isSearching ? Icons.close : Icons.search),
             tooltip: _isSearching ? 'Close search' : 'Search receipts',
@@ -214,6 +163,73 @@ class _ReceiptsViewState extends ConsumerState<ReceiptsView> {
 
           return Column(
             children: [
+              if (untaggedCount > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  child: Material(
+                    color: Colors.amber.withValues(alpha: isDark ? 0.16 : 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const UntaggedItemsView(),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.amber.shade700.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.label_off_outlined,
+                              size: 20,
+                              color: isDark
+                                  ? Colors.amber.shade300
+                                  : Colors.amber.shade900,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '$untaggedCount untagged ${untaggedCount == 1 ? "item" : "items"} waiting',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              untaggedState!.totalAmount.format(defaultCurrency),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.chevron_right,
+                              size: 18,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
               // Filter Chips
               SizedBox(
                 height: 46,

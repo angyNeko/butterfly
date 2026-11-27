@@ -51,6 +51,8 @@ class ReceiptsController extends AsyncNotifier<List<ReceiptSummary>> {
   Future<Receipt> createManualReceipt({
     required String store,
     DateTime? date,
+    String? categoryId,
+    String? accountId,
   }) async {
     final cleanStore = store.trim();
     final receipt = Receipt(
@@ -58,6 +60,10 @@ class ReceiptsController extends AsyncNotifier<List<ReceiptSummary>> {
       name: cleanStore,
       store: cleanStore,
       date: date ?? DateTime.now(),
+      categoryId:
+          (categoryId != null && categoryId.trim().isNotEmpty) ? categoryId : null,
+      accountId:
+          (accountId != null && accountId.trim().isNotEmpty) ? accountId : null,
     );
     await ref.read(dbProvider).saveReceipt(receipt);
     ref.read(dataRevisionProvider.notifier).bump();

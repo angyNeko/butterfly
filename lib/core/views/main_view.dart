@@ -4,18 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/dashboard/views/dashboard_view.dart';
+import '../../features/finance/views/finance_view.dart';
 import '../../features/people/views/people_view.dart';
 import '../../features/receipts/controllers/untagged_items_controller.dart';
 import '../../features/receipts/views/receipts_view.dart';
-import '../../features/receipts/views/untagged_items_view.dart';
 import '../services/ota_update_service.dart';
 import 'update_dialog_view.dart';
 
-/// Controls the active bottom-navigation tab so views (e.g. Dashboard "View All"
-/// or Untagged badge) can switch tabs smoothly instead of stacking duplicate screens.
+/// Named indices for the 4 bottom-navigation tabs (Option B layout).
+abstract final class MainTabs {
+  static const int home = 0;
+  static const int finance = 1;
+  static const int receipts = 2;
+  static const int people = 3;
+}
+
+/// Controls the active bottom-navigation tab so views (e.g. Dashboard "View All")
+/// can switch tabs smoothly instead of stacking duplicate screens.
 class NavigationTabController extends Notifier<int> {
   @override
-  int build() => 0;
+  int build() => MainTabs.home;
 
   void selectTab(int index) => state = index;
 }
@@ -35,9 +43,9 @@ class _MainViewState extends ConsumerState<MainView> {
 
   static const List<Widget> _views = [
     DashboardView(),
+    FinanceView(),
     ReceiptsView(),
     PeopleView(),
-    UntaggedItemsView(),
   ];
 
   @override
@@ -62,14 +70,15 @@ class _MainViewState extends ConsumerState<MainView> {
   Widget build(BuildContext context) {
     final currentIndex = ref.watch(navigationTabProvider);
     final untaggedCount = ref.watch(
-      untaggedItemsControllerProvider.select((async) => async.asData?.value.totalCount ?? 0),
+      untaggedItemsControllerProvider
+          .select((async) => async.asData?.value.totalCount ?? 0),
     );
 
     return PopScope(
-      canPop: currentIndex == 0,
+      canPop: currentIndex == MainTabs.home,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        ref.read(navigationTabProvider.notifier).selectTab(0);
+        ref.read(navigationTabProvider.notifier).selectTab(MainTabs.home);
       },
       child: Scaffold(
         body: IndexedStack(
@@ -87,27 +96,27 @@ class _MainViewState extends ConsumerState<MainView> {
               label: 'Home',
             ),
             const NavigationDestination(
-              icon: Icon(Icons.receipt_long_outlined),
-              selectedIcon: Icon(Icons.receipt_long),
+              icon: Icon(Icons.account_balance_wallet_outlined),
+              selectedIcon: Icon(Icons.account_balance_wallet),
+              label: 'Finance',
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: untaggedCount > 0,
+                label: Text(untaggedCount > 99 ? '99+' : '$untaggedCount'),
+                child: const Icon(Icons.receipt_long_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: untaggedCount > 0,
+                label: Text(untaggedCount > 99 ? '99+' : '$untaggedCount'),
+                child: const Icon(Icons.receipt_long),
+              ),
               label: 'Receipts',
             ),
             const NavigationDestination(
               icon: Icon(Icons.people_outline),
               selectedIcon: Icon(Icons.people),
               label: 'People',
-            ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: untaggedCount > 0,
-                label: Text(untaggedCount > 99 ? '99+' : '$untaggedCount'),
-                child: const Icon(Icons.label_off_outlined),
-              ),
-              selectedIcon: Badge(
-                isLabelVisible: untaggedCount > 0,
-                label: Text(untaggedCount > 99 ? '99+' : '$untaggedCount'),
-                child: const Icon(Icons.label_off),
-              ),
-              label: 'Untagged',
             ),
           ],
         ),

@@ -5,7 +5,14 @@ import 'package:butterfly/core/services/ota_update_service.dart';
 import 'package:butterfly/core/theme/theme_controller.dart';
 import 'package:butterfly/core/utils/currency_totals.dart';
 import 'package:butterfly/core/utils/money_format.dart';
+import 'package:butterfly/features/accounts/controllers/accounts_controller.dart';
+import 'package:butterfly/features/accounts/models/account_model.dart';
+import 'package:butterfly/features/categories/controllers/categories_controller.dart';
+import 'package:butterfly/features/categories/models/category_model.dart';
 import 'package:butterfly/features/dashboard/controllers/dashboard_controller.dart';
+import 'package:butterfly/features/finance/controllers/finance_controller.dart';
+import 'package:butterfly/features/finance/models/finance_summary.dart';
+import 'package:butterfly/features/finance/models/transaction_model.dart';
 import 'package:butterfly/features/people/controllers/people_controller.dart';
 import 'package:butterfly/features/people/models/person_model.dart';
 import 'package:butterfly/features/receipts/controllers/receipt_detail_controller.dart';
@@ -795,6 +802,444 @@ void main() {
         lines[2].trim(),
         '2026-11-25,"Joe\'s Diner, ""Main""",\$,Water,,1,2.00,2.00,,,Untagged',
       );
+    });
+  });
+
+  group('Categories (Iteration 1.2)', () {
+    late Database db;
+    late SembastService service;
+    late ProviderContainer container;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db = await databaseFactoryMemory.openDatabase('categories_test_$counter.db');
+      service = await SembastService.createForTesting(db);
+      container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+    });
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    test('seeds default categories on init and supports CRUD + archiving', () async {
+      final seeded = await container.read(categoriesControllerProvider.future);
+      expect(seeded.length, FinanceCategory.builtInDefaults().length);
+      expect(seeded.any((c) => c.categoryId == FinanceCategory.foodDiningId), isTrue);
+      expect(seeded.last.categoryId, FinanceCategory.otherId);
+
+      final ctrl = container.read(categoriesControllerProvider.notifier);
+      final pets = await ctrl.addCategory(
+        name: 'Pets',
+        iconKey: 'pets',
+        colorValue: 0xFF00796B,
+      );
+
+      final afterAdd = await container.read(categoriesControllerProvider.future);
+      expect(afterAdd.any((c) => c.categoryId == pets.categoryId && c.name == 'Pets'), isTrue);
+
+      await ctrl.archiveCategory(pets);
+      final afterArchive = await container.read(categoriesControllerProvider.future);
+      expect(afterArchive.any((c) => c.categoryId == pets.categoryId), isFalse);
+
+      // Archived category remains resolvable via categoriesMapProvider for historical items
+      final allMap = await container.read(categoriesMapProvider.future);
+      expect(allMap[pets.categoryId]?.archived, isTrue);
+
+      // Built-in "Other" cannot be archived
+      final other = allMap[FinanceCategory.otherId]!;
+      await ctrl.archiveCategory(other);
+      final activeAfterOther = await container.read(categoriesControllerProvider.future);
+      expect(activeAfterOther.any((c) => c.categoryId == FinanceCategory.otherId), isTrue);
+    });
+
+    test('normalizeCategorySlug and AiReceiptParser extract categoryId accurately', () {
+      expect(FinanceCategory.normalizeCategorySlug('food_dining'), FinanceCategory.foodDiningId);
+      expect(FinanceCategory.normalizeCategorySlug('Supermarket'), FinanceCategory.groceriesId);
+      expect(FinanceCategory.normalizeCategorySlug('Coffee Shop'), FinanceCategory.coffeeSnacksId);
+      expect(FinanceCategory.normalizeCategorySlug('Unknown Stuff'), FinanceCategory.otherId);
+      expect(FinanceCategory.normalizeCategorySlug(''), isNull);
+
+      const sample = '''
+      {
+        "storeName": "Starbucks",
+        "receiptDate": "11/26/2026",
+        "currency": "PHP",
+        "category": "coffee_snacks",
+        "totalDue": 180.00,
+        "items": [
+          {"itemName": "Caramel Macchiato", "itemPrice": 180.00, "itemQty": 1, "components": []}
+        ]
+      }
+      ''';
+      final parsed = AiReceiptParser.parseJsonResponse(sample);
+      expect(parsed.categoryId, FinanceCategory.coffeeSnacksId);
+    });
+
+    test('ReceiptDetailController sets and clears receipt categoryId', () async {
+      final receipt = Receipt(
+        receiptId: 'r-cat',
+        name: 'Puregold',
+        store: 'Puregold',
+        date: DateTime(2026, 11, 26),
+      );
+      await service.saveReceipt(receipt);
+
+      final sub = container.listen(
+        receiptDetailControllerProvider('r-cat'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final ctrl = container.read(receiptDetailControllerProvider('r-cat').notifier);
+      await ctrl.setCategory(receipt, FinanceCategory.groceriesId);
+
+      var reloaded = await service.getReceiptById('r-cat');
+      expect(reloaded?.categoryId, FinanceCategory.groceriesId);
+
+      await ctrl.setCategory(reloaded!, null);
+      reloaded = await service.getReceiptById('r-cat');
+      expect(reloaded?.categoryId, isNull);
+    });
+  });
+
+  group('Wallets / Accounts (Iteration 1.3)', () {
+    late Database db;
+    late SembastService service;
+    late ProviderContainer container;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db = await databaseFactoryMemory.openDatabase('accounts_test_$counter.db');
+      service = await SembastService.createForTesting(db);
+      container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+    });
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    test('seeds default Cash wallet and supports CRUD + archiving', () async {
+      final seeded = await container.read(accountsControllerProvider.future);
+      expect(seeded.length, 1);
+      expect(seeded.single.account.accountId, Account.defaultCashId);
+      expect(seeded.single.account.name, 'Cash');
+      expect(seeded.single.currentBalance, 0.0);
+
+      final ctrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await ctrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 2500.0,
+        lastFourDigits: '1234',
+        matchKeywords: ['GCash', 'G-Xchange'],
+      );
+
+      final afterAdd = await container.read(accountsControllerProvider.future);
+      expect(afterAdd.length, 2);
+      final gcashBal = afterAdd.firstWhere((b) => b.account.accountId == gcash.accountId);
+      expect(gcashBal.currentBalance, 2500.0);
+      expect(gcashBal.account.subtitle, 'E-Wallet •••• 1234');
+
+      // Archiving hides from active list, keeps in lookup map
+      await ctrl.archiveAccount(gcash);
+      final afterArchive = await container.read(accountsControllerProvider.future);
+      expect(afterArchive.any((b) => b.account.accountId == gcash.accountId), isFalse);
+      final allMap = await container.read(accountsMapProvider.future);
+      expect(allMap[gcash.accountId]?.archived, isTrue);
+
+      // Built-in default Cash cannot be archived
+      await ctrl.archiveAccount(seeded.single.account);
+      final stillHasCash = await container.read(accountsControllerProvider.future);
+      expect(stillHasCash.single.account.accountId, Account.defaultCashId);
+    });
+
+    test('computes live wallet balance across receipts paid and settlements received', () async {
+      final ctrl = container.read(accountsControllerProvider.notifier);
+      final bdo = await ctrl.addAccount(
+        name: 'BDO Debit',
+        type: AccountType.bank,
+        currency: '₱',
+        openingBalance: 1000.0,
+      );
+
+      final alice = Person(personId: 'alice', name: 'Alice');
+      await service.savePerson(alice);
+
+      final receipt = Receipt(
+        receiptId: 'r-wallet',
+        name: 'Dinner',
+        store: 'Dinner',
+        date: DateTime(2026, 11, 26),
+        accountId: bdo.accountId,
+      );
+      await service.saveReceipt(receipt);
+      await service.saveItem(
+        Item(
+          itemId: 'i-w1',
+          receiptId: 'r-wallet',
+          itemName: 'Shared Meal',
+          itemPrice: 400.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice', Person.selfId],
+        ),
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+
+      // Paid full ₱400 receipt from BDO -> 1000 - 400 = 600
+      var balances = await container.read(accountsControllerProvider.future);
+      var bdoBal = balances.firstWhere((b) => b.account.accountId == bdo.accountId);
+      expect(bdoBal.currentBalance, closeTo(600.0, 0.001));
+
+      // Alice pays back her ₱200 share into BDO -> 600 + 200 = 800
+      await service.settlePerson('alice', defaultCurrency: '₱', accountId: bdo.accountId);
+      container.read(dataRevisionProvider.notifier).bump();
+
+      balances = await container.read(accountsControllerProvider.future);
+      bdoBal = balances.firstWhere((b) => b.account.accountId == bdo.accountId);
+      expect(bdoBal.currentBalance, closeTo(800.0, 0.001));
+
+      // ReceiptDetailController can also set and clear accountId
+      final sub = container.listen(
+        receiptDetailControllerProvider('r-wallet'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final detailCtrl = container.read(receiptDetailControllerProvider('r-wallet').notifier);
+      await detailCtrl.setAccount(receipt, Account.defaultCashId);
+      expect((await service.getReceiptById('r-wallet'))?.accountId, Account.defaultCashId);
+      await detailCtrl.setAccount(receipt, null);
+      expect((await service.getReceiptById('r-wallet'))?.accountId, isNull);
+    });
+  });
+
+  group('Transactions & FinanceController (Iteration 1.4)', () {
+    late Database db;
+    late SembastService service;
+    late ProviderContainer container;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db = await databaseFactoryMemory.openDatabase('finance_test_$counter.db');
+      service = await SembastService.createForTesting(db);
+      container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+    });
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    test('combines Me receipt shares and manual expenses with zero double-counting', () async {
+      final nov = DateTime(2026, 11, 15);
+      final oct = DateTime(2026, 10, 10);
+      container.read(selectedMonthProvider.notifier).setMonth(nov);
+
+      final alice = Person(personId: 'alice', name: 'Alice');
+      await service.savePerson(alice);
+
+      // Receipt in Nov (₱500 total, Me + Alice -> Me's share is ₱250)
+      final novReceipt = Receipt(
+        receiptId: 'r-nov',
+        name: 'Jollibee',
+        store: 'Jollibee',
+        date: nov,
+        categoryId: FinanceCategory.foodDiningId,
+        accountId: Account.defaultCashId,
+      );
+      await service.saveReceipt(novReceipt);
+      await service.saveItem(
+        Item(
+          itemId: 'i-nov-1',
+          receiptId: 'r-nov',
+          itemName: 'Bucket Meal',
+          itemPrice: 500.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice', Person.selfId],
+        ),
+      );
+
+      // Receipt in Oct (must NOT appear in Nov summary)
+      await service.saveReceipt(
+        Receipt(
+          receiptId: 'r-oct',
+          name: 'Old Store',
+          store: 'Old Store',
+          date: oct,
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-oct-1',
+          receiptId: 'r-oct',
+          itemName: 'Old Item',
+          itemPrice: 999.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId],
+        ),
+      );
+
+      final financeCtrl = container.read(financeControllerProvider.notifier);
+
+      // Manual expense in Nov (₱150 coffee)
+      await financeCtrl.addTransaction(
+        type: TransactionType.expense,
+        amount: 150.0,
+        currency: '₱',
+        title: 'Starbucks',
+        categoryId: FinanceCategory.coffeeSnacksId,
+        accountId: Account.defaultCashId,
+        date: nov,
+      );
+
+      // Receipt-linked expense (e.g. from notification linked to r-nov): MUST NOT double-count!
+      await financeCtrl.addTransaction(
+        type: TransactionType.expense,
+        amount: 500.0,
+        currency: '₱',
+        title: 'Jollibee Card Swipe',
+        categoryId: FinanceCategory.foodDiningId,
+        accountId: Account.defaultCashId,
+        linkedReceiptId: 'r-nov',
+        date: nov,
+      );
+
+      // Income in Nov (₱2000)
+      await financeCtrl.addTransaction(
+        type: TransactionType.income,
+        amount: 2000.0,
+        currency: '₱',
+        title: 'Freelance Gig',
+        categoryId: FinanceCategory.freelanceId,
+        accountId: Account.defaultCashId,
+        date: nov,
+      );
+
+      final summary = await container.read(financeControllerProvider.future);
+      // Spending = 250 (Me's receipt share) + 150 (Starbucks) = 400
+      expect(summary.spendingTotals.amountFor('₱'), closeTo(400.0, 0.001));
+      expect(summary.incomeTotals.amountFor('₱'), closeTo(2000.0, 0.001));
+      expect(summary.netTotals.amountFor('₱'), closeTo(1600.0, 0.001));
+
+      // Category breakdown: Food & Dining (250) first, Coffee & Snacks (150) second
+      expect(summary.categoryBreakdown.length, 2);
+      expect(summary.categoryBreakdown[0].category.categoryId, FinanceCategory.foodDiningId);
+      expect(summary.categoryBreakdown[0].totals.amountFor('₱'), closeTo(250.0, 0.001));
+      expect(summary.categoryBreakdown[0].shareFraction, closeTo(250.0 / 400.0, 0.001));
+      expect(summary.categoryBreakdown[1].category.categoryId, FinanceCategory.coffeeSnacksId);
+
+      // Feed includes income + Starbucks + Jollibee receipt, but NOT the linked duplicate tx
+      expect(summary.feedItems.length, 3);
+      expect(summary.feedItems.any((f) => f.title == 'Jollibee Card Swipe'), isFalse);
+      expect(summary.feedItems.any((f) => f.kind == FinanceFeedKind.receipt), isTrue);
+
+      // Cash wallet balance: 0 opening - 500 receipt - 150 Starbucks + 2000 income = 1350
+      // (linked receipt tx is NOT subtracted twice!)
+      final wallets = await container.read(accountsControllerProvider.future);
+      final cash = wallets.firstWhere((w) => w.account.accountId == Account.defaultCashId);
+      expect(cash.currentBalance, closeTo(1350.0, 0.001));
+    });
+
+    test('wallet transfer moves balance between wallets without inflating spending or income', () async {
+      final now = DateTime.now();
+      container.read(selectedMonthProvider.notifier).setMonth(now);
+
+      final accountsCtrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await accountsCtrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 100.0,
+      );
+
+      // Deposit ₱1000 into Cash, then transfer ₱400 Cash -> GCash
+      final financeCtrl = container.read(financeControllerProvider.notifier);
+      await financeCtrl.addTransaction(
+        type: TransactionType.income,
+        amount: 1000.0,
+        currency: '₱',
+        title: 'Allowance',
+        categoryId: FinanceCategory.salaryId,
+        accountId: Account.defaultCashId,
+        date: now,
+      );
+      final transferTx = await financeCtrl.addTransaction(
+        type: TransactionType.transfer,
+        amount: 400.0,
+        currency: '₱',
+        title: 'Cash-in GCash',
+        accountId: Account.defaultCashId,
+        toAccountId: gcash.accountId,
+        date: now,
+      );
+
+      final wallets = await container.read(accountsControllerProvider.future);
+      final cashBal = wallets.firstWhere((w) => w.account.accountId == Account.defaultCashId);
+      final gcashBal = wallets.firstWhere((w) => w.account.accountId == gcash.accountId);
+      expect(cashBal.currentBalance, closeTo(600.0, 0.001));
+      expect(gcashBal.currentBalance, closeTo(500.0, 0.001));
+
+      final summary = await container.read(financeControllerProvider.future);
+      expect(summary.spendingTotals.isEmpty, isTrue);
+      expect(summary.incomeTotals.amountFor('₱'), closeTo(1000.0, 0.001));
+      expect(summary.feedItems.any((f) => f.kind == FinanceFeedKind.transfer), isTrue);
+
+      // Delete transfer restores balances
+      await financeCtrl.deleteTransaction(transferTx.txId);
+      final walletsAfterDelete = await container.read(accountsControllerProvider.future);
+      expect(
+        walletsAfterDelete.firstWhere((w) => w.account.accountId == gcash.accountId).currentBalance,
+        closeTo(100.0, 0.001),
+      );
+    });
+
+    test('DashboardController.thisMonthSpending matches current month manual + receipt spending', () async {
+      final now = DateTime.now();
+      await service.saveReceipt(
+        Receipt(
+          receiptId: 'r-now',
+          name: 'Lunch',
+          store: 'Lunch',
+          date: now,
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-now',
+          receiptId: 'r-now',
+          itemName: 'Ramen',
+          itemPrice: 320.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId],
+        ),
+      );
+      await container.read(financeControllerProvider.notifier).addTransaction(
+            type: TransactionType.expense,
+            amount: 80.0,
+            currency: '₱',
+            title: 'Jeepney',
+            categoryId: FinanceCategory.transportId,
+            date: now,
+          );
+
+      final dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.thisMonthSpending.amountFor('₱'), closeTo(400.0, 0.001));
     });
   });
 }

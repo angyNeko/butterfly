@@ -3,6 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/utils/money_format.dart';
+import '../../accounts/controllers/accounts_controller.dart';
+import '../../accounts/views/widgets/account_picker_sheet.dart';
+import '../../categories/controllers/categories_controller.dart';
+import '../../categories/models/category_model.dart';
+import '../../categories/views/widgets/category_picker_sheet.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../controllers/receipt_detail_controller.dart';
 import '../models/item_model.dart';
@@ -90,6 +95,41 @@ class ReceiptDetailView extends ConsumerWidget {
     await ref
         .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
         .setCurrency(current, selected.isEmpty ? null : selected);
+  }
+
+  Future<void> _editCategory(
+    BuildContext context,
+    WidgetRef ref,
+    Receipt current,
+  ) async {
+    final selected = await showCategoryPickerSheet(
+      context,
+      filterType: CategoryType.expense,
+      selectedCategoryId: current.categoryId,
+      allowClear: true,
+      title: 'Receipt Category',
+    );
+    if (selected == null) return;
+    await ref
+        .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
+        .setCategory(current, selected.isEmpty ? null : selected);
+  }
+
+  Future<void> _editAccount(
+    BuildContext context,
+    WidgetRef ref,
+    Receipt current,
+  ) async {
+    final selected = await showAccountPickerSheet(
+      context,
+      selectedAccountId: current.accountId,
+      allowClear: true,
+      title: 'Paid With Wallet',
+    );
+    if (selected == null) return;
+    await ref
+        .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
+        .setAccount(current, selected.isEmpty ? null : selected);
   }
 
   Future<void> _confirmDeleteReceipt(
@@ -320,6 +360,16 @@ class ReceiptDetailView extends ConsumerWidget {
           final progress = detail.items.isEmpty
               ? 1.0
               : detail.taggedCount / detail.items.length;
+          final categoriesMap =
+              ref.watch(categoriesMapProvider).asData?.value ?? const {};
+          final currentCategory = detail.receipt.categoryId != null
+              ? categoriesMap[detail.receipt.categoryId]
+              : null;
+          final accountsMap =
+              ref.watch(accountsMapProvider).asData?.value ?? const {};
+          final currentAccount = detail.receipt.accountId != null
+              ? accountsMap[detail.receipt.accountId]
+              : null;
 
           return Column(
             children: [
@@ -329,6 +379,61 @@ class ReceiptDetailView extends ConsumerWidget {
                   imagePath: detail.receipt.receiptImg!,
                   storeName: detail.receipt.store,
                 ),
+
+              // Metadata Chips (Category + Paid With Wallet)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        avatar: Icon(
+                          currentCategory?.icon ?? Icons.label_outline,
+                          size: 16,
+                          color: currentCategory?.color ??
+                              theme.colorScheme.onSurfaceVariant,
+                        ),
+                        label: Text(currentCategory?.name ?? 'Add Category'),
+                        backgroundColor:
+                            currentCategory?.color.withValues(alpha: 0.12),
+                        side: currentCategory != null
+                            ? BorderSide(
+                                color: currentCategory.color
+                                    .withValues(alpha: 0.35),
+                              )
+                            : null,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            _editCategory(context, ref, detail.receipt),
+                      ),
+                      ActionChip(
+                        avatar: Icon(
+                          currentAccount?.icon ??
+                              Icons.account_balance_wallet_outlined,
+                          size: 16,
+                          color: currentAccount?.color ??
+                              theme.colorScheme.onSurfaceVariant,
+                        ),
+                        label: Text(currentAccount?.name ?? 'Paid With'),
+                        backgroundColor:
+                            currentAccount?.color.withValues(alpha: 0.12),
+                        side: currentAccount != null
+                            ? BorderSide(
+                                color: currentAccount.color
+                                    .withValues(alpha: 0.35),
+                              )
+                            : null,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            _editAccount(context, ref, detail.receipt),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
               // Items Header + Quick Tag All
               Padding(

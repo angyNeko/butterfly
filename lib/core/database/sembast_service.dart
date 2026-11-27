@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 import 'package:sembast/sembast_io.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../features/accounts/models/account_model.dart';
+import '../../features/categories/models/category_model.dart';
+import '../../features/finance/models/transaction_model.dart';
 import '../../features/people/models/person_model.dart';
 import '../../features/people/models/settlement_model.dart';
 import '../../features/receipts/models/receipt_model.dart';
@@ -21,6 +24,9 @@ class SembastService {
   final _receiptsStore = stringMapStoreFactory.store('receipts');
   final _settingsStore = stringMapStoreFactory.store('settings');
   final _settlementsStore = stringMapStoreFactory.store('settlements');
+  final _categoriesStore = stringMapStoreFactory.store('categories');
+  final _accountsStore = stringMapStoreFactory.store('accounts');
+  final _transactionsStore = stringMapStoreFactory.store('transactions');
 
   SembastService._(this._db);
 
@@ -33,6 +39,8 @@ class SembastService {
 
     await service._migrateReceiptImages();
     await service._ensureSelfPerson();
+    await service._ensureDefaultCategories();
+    await service._ensureDefaultAccount();
     return service;
   }
 
@@ -41,6 +49,8 @@ class SembastService {
   static Future<SembastService> createForTesting(Database db) async {
     final service = SembastService._(db);
     await service._ensureSelfPerson();
+    await service._ensureDefaultCategories();
+    await service._ensureDefaultAccount();
     return service;
   }
 
@@ -50,6 +60,29 @@ class SembastService {
     final existing = await _peopleStore.record(Person.selfId).get(_db);
     if (existing != null) return;
     await savePerson(Person(personId: Person.selfId, name: 'Me', isSelf: true));
+  }
+
+  /// Seeds built-in spending & income categories if they do not exist yet.
+  Future<void> _ensureDefaultCategories() async {
+    for (final cat in FinanceCategory.builtInDefaults()) {
+      final existing = await _categoriesStore.record(cat.categoryId).get(_db);
+      if (existing == null) {
+        await _categoriesStore.record(cat.categoryId).put(_db, cat.toMap());
+      }
+    }
+  }
+
+  /// Seeds the built-in default "Cash" wallet if no accounts exist yet.
+  Future<void> _ensureDefaultAccount() async {
+    final count = await _accountsStore.count(_db);
+    if (count > 0) return;
+    final defaultCurrency = await getSetting('default_currency');
+    final cash = Account.defaultCash(
+      currency: (defaultCurrency != null && defaultCurrency.isNotEmpty)
+          ? defaultCurrency
+          : '₱',
+    );
+    await _accountsStore.record(cash.accountId).put(_db, cash.toMap());
   }
 
   /// Moves receipt photos saved by earlier versions (in private app storage)
@@ -96,6 +129,81 @@ class SembastService {
       if (val is String) map[s.key] = val;
     }
     return map;
+  }
+
+  // --- CATEGORIES ---
+
+  Future<void> saveCategory(FinanceCategory category) async {
+    await _categoriesStore.record(category.categoryId).put(_db, category.toMap());
+  }
+
+  Future<List<FinanceCategory>> getAllCategories() async {
+    final snapshots = await _categoriesStore.find(_db);
+    final categories =
+        snapshots.map((s) => FinanceCategory.fromMap(s.value)).toList();
+    categories.sort(_compareCategories);
+    return categories;
+  }
+
+  Future<List<FinanceCategory>> getActiveCategories() async {
+    final all = await getAllCategories();
+    return all.where((c) => !c.archived).toList();
+  }
+
+  Future<void> archiveCategory(FinanceCategory category) async {
+    if (category.categoryId == FinanceCategory.otherId) return;
+    category.archived = true;
+    await saveCategory(category);
+  }
+
+  static int _compareCategories(FinanceCategory a, FinanceCategory b) {
+    if (a.categoryId == FinanceCategory.otherId) return 1;
+    if (b.categoryId == FinanceCategory.otherId) return -1;
+    if (a.isBuiltIn != b.isBuiltIn) return a.isBuiltIn ? -1 : 1;
+    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
+
+  // --- ACCOUNTS / WALLETS ---
+
+  Future<void> saveAccount(Account account) async {
+    await _accountsStore.record(account.accountId).put(_db, account.toMap());
+  }
+
+  Future<List<Account>> getAllAccounts() async {
+    final snapshots = await _accountsStore.find(_db);
+    final accounts = snapshots.map((s) => Account.fromMap(s.value)).toList();
+    accounts.sort((a, b) {
+      if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return accounts;
+  }
+
+  Future<List<Account>> getActiveAccounts() async {
+    final all = await getAllAccounts();
+    return all.where((a) => !a.archived).toList();
+  }
+
+  Future<void> archiveAccount(Account account) async {
+    if (account.isDefault) return;
+    account.archived = true;
+    await saveAccount(account);
+  }
+
+  // --- TRANSACTIONS ---
+
+  Future<void> saveTransaction(FinanceTransaction tx) async {
+    await _transactionsStore.record(tx.txId).put(_db, tx.toMap());
+  }
+
+  Future<void> deleteTransaction(String txId) async {
+    await _transactionsStore.record(txId).delete(_db);
+  }
+
+  Future<List<FinanceTransaction>> getAllTransactions() async {
+    final finder = Finder(sortOrders: [SortOrder('date', false)]);
+    final snapshots = await _transactionsStore.find(_db, finder: finder);
+    return snapshots.map((s) => FinanceTransaction.fromMap(s.value)).toList();
   }
 
   // --- PEOPLE ---
@@ -293,6 +401,7 @@ class SembastService {
   Future<List<Settlement>> settlePerson(
     String personId, {
     String defaultCurrency = '₱',
+    String? accountId,
   }) async {
     if (personId == Person.selfId) return const [];
 
@@ -323,6 +432,7 @@ class SembastService {
           date: now,
           itemIds: entry.value.map((i) => i.itemId).toList(),
           currency: entry.key,
+          accountId: accountId,
         ),
       );
     }

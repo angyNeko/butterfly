@@ -67,6 +67,22 @@ class ReceiptDetailController extends AsyncNotifier<ReceiptDetailState?> {
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  Future<void> setCategory(Receipt receipt, String? categoryId) async {
+    receipt.categoryId = (categoryId != null && categoryId.trim().isNotEmpty)
+        ? categoryId.trim()
+        : null;
+    await ref.read(dbProvider).saveReceipt(receipt);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  Future<void> setAccount(Receipt receipt, String? accountId) async {
+    receipt.accountId = (accountId != null && accountId.trim().isNotEmpty)
+        ? accountId.trim()
+        : null;
+    await ref.read(dbProvider).saveReceipt(receipt);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
   Future<void> tagAllUntagged(
     List<Item> items, {
     required List<String> assignedPersonIds,

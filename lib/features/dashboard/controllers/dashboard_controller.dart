@@ -5,6 +5,8 @@ import '../../../core/config/app_storage.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/database/sembast_service.dart';
 import '../../../core/utils/currency_totals.dart';
+import '../../finance/controllers/finance_controller.dart';
+import '../../finance/models/transaction_model.dart';
 import '../../people/models/person_model.dart';
 import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
@@ -23,11 +25,13 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
       db.getOtherActivePeople(),
       db.getAllReceipts(),
       db.getAllItems(),
+      db.getAllTransactions(),
     ]);
 
     final people = List<Person>.from(results[0] as List<Person>);
     final receipts = results[1] as List<Receipt>;
     final allItems = results[2] as List<Item>;
+    final allTransactions = results[3] as List<FinanceTransaction>;
     final receiptsMap = {for (final r in receipts) r.receiptId: r};
 
     final rawBalancesByCurrency = SembastService.computePersonBalancesByCurrency(
@@ -80,12 +84,21 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
     final recentReceipts = List<Receipt>.from(receipts)
       ..sort((a, b) => b.date.compareTo(a.date));
 
+    final thisMonthSpending = FinanceController.computeSpendingForMonth(
+      month: DateTime.now(),
+      defaultCurrency: defaultCurrency,
+      receipts: receipts,
+      items: allItems,
+      transactions: allTransactions,
+    );
+
     return DashboardSummary(
       people: people,
       balancesByPerson: balancesByPerson,
       unpaidItemCountsByPerson: unpaidItemCountsByPerson,
       grandTotal: grandTotal,
       myShare: myShare,
+      thisMonthSpending: thisMonthSpending,
       recentReceipts: recentReceipts,
       receiptTotals: receiptTotals,
       receiptItemCounts: receiptItemCounts,
@@ -145,6 +158,10 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
       }
       if (parsedData.receiptDate != null) {
         newReceipt.date = parsedData.receiptDate!;
+        receiptChanged = true;
+      }
+      if (parsedData.categoryId != null && parsedData.categoryId!.isNotEmpty) {
+        newReceipt.categoryId = parsedData.categoryId;
         receiptChanged = true;
       }
       if (receiptChanged) {

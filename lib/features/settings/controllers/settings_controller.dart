@@ -37,6 +37,7 @@ class SettingsController extends Notifier<SettingsState> {
       info = await PackageInfo.fromPlatform();
     } catch (_) {}
 
+    if (!ref.mounted) return;
     state = state.copyWith(
       apiKey: savedKey,
       currency: (savedCurrency != null && savedCurrency.isNotEmpty)

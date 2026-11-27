@@ -3,17 +3,20 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:uuid/uuid.dart';
+import '../../categories/models/category_model.dart';
 import '../models/item_model.dart';
 
 class ParsedReceiptData {
   final String? storeName;
   final DateTime? receiptDate;
   final String? currency;
+  final String? categoryId;
   final List<Item> items;
   ParsedReceiptData({
     this.storeName,
     this.receiptDate,
     this.currency,
+    this.categoryId,
     required this.items,
   });
 }
@@ -67,12 +70,14 @@ answering (a missed fee, discount, or quantity is the usual cause).
 
 CURRENCY: the ISO code if identifiable (e.g. "PHP" for ₱/P/PHP, "USD", "EUR"), otherwise the symbol.
 DATE: the transaction date as MM/DD/YYYY.
+CATEGORY: best matching category slug from ["food_dining", "groceries", "coffee_snacks", "transport", "shopping", "bills_utilities", "entertainment", "health", "other"].
 
 Respond ONLY with JSON in exactly this structure:
 {
   "storeName": "Store Name",
   "receiptDate": "MM/DD/YYYY",
   "currency": "PHP",
+  "category": "food_dining",
   "totalDue": 1425.60,
   "items": [
     {"itemName": "Set Meal A", "itemPrice": 299.00, "itemQty": 1, "components": ["Plain Rice", "Iced Tea"]},
@@ -204,10 +209,13 @@ Respond ONLY with JSON in exactly this structure:
     }
 
     final storeName = decoded['storeName']?.toString().trim();
+    final categoryId =
+        FinanceCategory.normalizeCategorySlug(decoded['category']?.toString());
     return ParsedReceiptData(
       storeName: storeName != null && storeName.isNotEmpty ? storeName : null,
       receiptDate: parsedDate,
       currency: detectedCurrency,
+      categoryId: categoryId,
       items: parsedItems,
     );
   }

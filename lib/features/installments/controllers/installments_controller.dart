@@ -28,6 +28,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     required double totalAmount,
     required int termMonths,
     required DateTime firstDueDate,
+    InstallmentFrequency frequency = InstallmentFrequency.monthly,
     Set<int> initiallyPaidIndices = const {},
     bool alreadyInCardBalance = false,
     String? categoryId,
@@ -39,6 +40,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       totalAmount: totalAmount,
       termMonths: termMonths,
       firstDueDate: firstDueDate,
+      frequency: frequency,
       initiallyPaidIndices: initiallyPaidIndices,
     );
 
@@ -73,6 +75,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       title: title.trim().isEmpty ? 'Installment Plan' : title.trim(),
       currency: account.currency,
       termMonths: termMonths,
+      frequency: frequency,
       totalAmount: double.parse(totalAmount.toStringAsFixed(2)),
       alreadyInCardBalance: alreadyInCardBalance,
       countsMiniPaymentAsSpending: !alreadyInCardBalance,

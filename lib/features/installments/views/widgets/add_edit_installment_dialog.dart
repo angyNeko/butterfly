@@ -43,8 +43,9 @@ class _AddInstallmentPlanSheetState
   final _customTermCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
-  /// `false` = user enters Total Bill (default); `true` = user enters Monthly Mini.
+  /// `false` = user enters Total Bill (default); `true` = user enters Per Mini.
   bool _perMiniMode = false;
+  InstallmentFrequency _frequency = InstallmentFrequency.monthly;
   int _termMonths = 3;
   DateTime _firstDueDate = DateTime.now();
   final Set<int> _paidIndices = <int>{};
@@ -52,7 +53,12 @@ class _AddInstallmentPlanSheetState
   String? _selectedCategoryId;
   bool _saving = false;
 
-  static const List<int> _presetTerms = [3, 6, 9, 12];
+  static const List<int> _monthlyPresetTerms = [3, 6, 9, 12];
+  static const List<int> _frequentPresetTerms = [6, 12, 18, 24];
+
+  List<int> get _presetTerms => _frequency == InstallmentFrequency.monthly
+      ? _monthlyPresetTerms
+      : _frequentPresetTerms;
 
   @override
   void dispose() {
@@ -77,6 +83,7 @@ class _AddInstallmentPlanSheetState
       totalAmount: _totalAmount,
       termMonths: _termMonths,
       firstDueDate: _firstDueDate,
+      frequency: _frequency,
       initiallyPaidIndices: _paidIndices,
     );
   }
@@ -84,6 +91,69 @@ class _AddInstallmentPlanSheetState
   double get _remainingAmount => _previewMinis
       .where((m) => !m.paid)
       .fold<double>(0.0, (s, m) => s + m.amount);
+
+  static String _ordinal(int day) {
+    if (day >= 11 && day <= 13) return '${day}th';
+    switch (day % 10) {
+      case 1:
+        return '${day}st';
+      case 2:
+        return '${day}nd';
+      case 3:
+        return '${day}rd';
+      default:
+        return '${day}th';
+    }
+  }
+
+  String? get _frequencyHint {
+    switch (_frequency) {
+      case InstallmentFrequency.monthly:
+        return null;
+      case InstallmentFrequency.semiMonthly:
+        final (firstDay, secondDay) = InstallmentPlan.semiMonthlyDayPair(
+          _firstDueDate,
+        );
+        final secondLabel = secondDay == 31 ? 'month-end' : _ordinal(secondDay);
+        return '2×/month schedule: ${_ordinal(firstDay)} & $secondLabel each month';
+      case InstallmentFrequency.biweekly:
+        return 'Every 14 days starting ${DateFormat.MMMd().format(_firstDueDate)}';
+    }
+  }
+
+  String _amountLabel(String cur) {
+    if (!_perMiniMode) return 'Total Installment Amount ($cur)';
+    switch (_frequency) {
+      case InstallmentFrequency.monthly:
+        return 'Monthly Mini Amount ($cur)';
+      case InstallmentFrequency.semiMonthly:
+        return 'Per-Payment Mini Amount ($cur)';
+      case InstallmentFrequency.biweekly:
+        return 'Biweekly Mini Amount ($cur)';
+    }
+  }
+
+  String _amountHelper(String cur) {
+    if (_totalAmount <= 0) {
+      return 'Include any interest/fee in the amount if applicable';
+    }
+    if (_perMiniMode) {
+      return switch (_frequency) {
+        InstallmentFrequency.monthly =>
+          'Total across $_termMonths mos: ${formatMoney(_totalAmount, cur)}',
+        InstallmentFrequency.semiMonthly =>
+          'Total across $_termMonths payments (2×/mo): ${formatMoney(_totalAmount, cur)}',
+        InstallmentFrequency.biweekly =>
+          'Total across $_termMonths payments (14d): ${formatMoney(_totalAmount, cur)}',
+      };
+    }
+    final perMini = formatMoney(_totalAmount / _termMonths, cur);
+    return switch (_frequency) {
+      InstallmentFrequency.monthly => '≈ $perMini / month',
+      InstallmentFrequency.semiMonthly => '≈ $perMini / payment (2×/mo)',
+      InstallmentFrequency.biweekly => '≈ $perMini / payment (every 14d)',
+    };
+  }
 
   Future<void> _pickFirstDueDate() async {
     final picked = await showDatePicker(
@@ -97,8 +167,8 @@ class _AddInstallmentPlanSheetState
     }
   }
 
-  void _setTerm(int months) {
-    final clamped = months.clamp(1, 48);
+  void _setTerm(int count) {
+    final clamped = count.clamp(1, 48);
     setState(() {
       _termMonths = clamped;
       _paidIndices.removeWhere((i) => i > clamped);
@@ -119,6 +189,7 @@ class _AddInstallmentPlanSheetState
             totalAmount: _totalAmount,
             termMonths: _termMonths,
             firstDueDate: _firstDueDate,
+            frequency: _frequency,
             initiallyPaidIndices: Set<int>.from(_paidIndices),
             alreadyInCardBalance: _alreadyInCardBalance,
             categoryId: _selectedCategoryId,
@@ -142,6 +213,7 @@ class _AddInstallmentPlanSheetState
     final minis = _previewMinis;
     final unpaidCount = minis.where((m) => !m.paid).length;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final freqHint = _frequencyHint;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -214,7 +286,7 @@ class _AddInstallmentPlanSheetState
                     selected: _perMiniMode,
                     segments: const [
                       HyperSegment<bool>(value: false, label: 'Total Amount'),
-                      HyperSegment<bool>(value: true, label: 'Per Mini / Mo'),
+                      HyperSegment<bool>(value: true, label: 'Per Mini'),
                     ],
                     onChanged: (v) => setState(() => _perMiniMode = v),
                   ),
@@ -226,22 +298,57 @@ class _AddInstallmentPlanSheetState
                     ),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      labelText: _perMiniMode
-                          ? 'Monthly Mini Amount ($cur)'
-                          : 'Total Installment Amount ($cur)',
+                      labelText: _amountLabel(cur),
                       hintText: _perMiniMode ? 'e.g. 1000' : 'e.g. 3000',
-                      helperText: _totalAmount > 0
-                          ? (_perMiniMode
-                                ? 'Total across $_termMonths mos: ${formatMoney(_totalAmount, cur)}'
-                                : '≈ ${formatMoney(_totalAmount / _termMonths, cur)} / month')
-                          : 'Include any interest/fee in the amount if applicable',
+                      helperText: _amountHelper(cur),
                     ),
                   ),
                   const SizedBox(height: 14),
 
-                  // Term selector
+                  // Payment cadence selector (Monthly, 2x/Month, Biweekly)
                   Text(
-                    'Installment Term',
+                    'Payment Schedule',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  HyperSegmentedControl<InstallmentFrequency>(
+                    selected: _frequency,
+                    segments: const [
+                      HyperSegment<InstallmentFrequency>(
+                        value: InstallmentFrequency.monthly,
+                        label: 'Monthly',
+                      ),
+                      HyperSegment<InstallmentFrequency>(
+                        value: InstallmentFrequency.semiMonthly,
+                        label: '2× / Month',
+                      ),
+                      HyperSegment<InstallmentFrequency>(
+                        value: InstallmentFrequency.biweekly,
+                        label: 'Biweekly',
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => _frequency = v),
+                  ),
+                  if (freqHint != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      freqHint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+
+                  // Term / payment count selector
+                  Text(
+                    _frequency == InstallmentFrequency.monthly
+                        ? 'Installment Term'
+                        : 'Number of Payments',
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -253,13 +360,17 @@ class _AddInstallmentPlanSheetState
                     runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      for (final months in _presetTerms)
+                      for (final count in _presetTerms)
                         ChoiceChip(
-                          label: Text('$months mos'),
-                          selected: _termMonths == months,
+                          label: Text(
+                            _frequency == InstallmentFrequency.monthly
+                                ? '$count mos'
+                                : '$count×',
+                          ),
+                          selected: _termMonths == count,
                           onSelected: (_) {
                             _customTermCtrl.clear();
-                            _setTerm(months);
+                            _setTerm(count);
                           },
                         ),
                       SizedBox(

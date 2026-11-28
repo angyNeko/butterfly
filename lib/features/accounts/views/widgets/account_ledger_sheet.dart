@@ -605,7 +605,7 @@ class _InstallmentPlanCard extends StatelessWidget {
                       Text(
                         plan.isCompleted
                             ? 'Completed · ${plan.termMonths}/${plan.termMonths} paid'
-                            : '${plan.paidCount}/${plan.termMonths} paid · ${formatMoney(plan.remainingAmount, plan.currency)} left',
+                            : '${plan.frequency == InstallmentFrequency.monthly ? '' : '${plan.frequency.shortLabel} · '}${plan.paidCount}/${plan.termMonths} paid · ${formatMoney(plan.remainingAmount, plan.currency)} left',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: plan.isCompleted
                               ? paidColor

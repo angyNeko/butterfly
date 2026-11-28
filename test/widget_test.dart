@@ -5401,5 +5401,247 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    test('semi-monthly (2x/month) & biweekly installment schedules generate exact due dates, clamp Feb, sum monthly due, and stay backward-compatible', () async {
+      // 1. 12x 2x/month plan starting Dec 15, 2026 -> 6 calendar months ending May 30, 2027
+      final payday15 = InstallmentPlan.generateMinis(
+        totalAmount: 12000.0,
+        termMonths: 12,
+        firstDueDate: DateTime(2026, 12, 15),
+        frequency: InstallmentFrequency.semiMonthly,
+      );
+      expect(payday15.length, 12);
+      expect(payday15[0].dueDate, DateTime(2026, 12, 15));
+      expect(payday15[1].dueDate, DateTime(2026, 12, 30));
+      expect(payday15[2].dueDate, DateTime(2027, 1, 15));
+      expect(payday15[3].dueDate, DateTime(2027, 1, 30));
+      expect(payday15[4].dueDate, DateTime(2027, 2, 15));
+      expect(payday15[5].dueDate, DateTime(2027, 2, 28)); // Feb clamped!
+      expect(payday15[6].dueDate, DateTime(2027, 3, 15));
+      expect(payday15[7].dueDate, DateTime(2027, 3, 30));
+      expect(payday15[11].dueDate, DateTime(2027, 5, 30));
+      expect(payday15.first.amount, closeTo(1000.0, 0.001));
+
+      // 2. Starting on 2nd cutoff (Nov 30) alternates cleanly to 15th & 30th
+      final payday30 = InstallmentPlan.generateMinis(
+        totalAmount: 4000.0,
+        termMonths: 4,
+        firstDueDate: DateTime(2026, 11, 30),
+        frequency: InstallmentFrequency.semiMonthly,
+      );
+      expect(payday30.map((m) => m.dueDate).toList(), [
+        DateTime(2026, 11, 30),
+        DateTime(2026, 12, 15),
+        DateTime(2026, 12, 30),
+        DateTime(2027, 1, 15),
+      ]);
+
+      // 3. Custom day pair (5th & 20th)
+      final customPair = InstallmentPlan.generateMinis(
+        totalAmount: 2000.0,
+        termMonths: 4,
+        firstDueDate: DateTime(2026, 12, 5),
+        frequency: InstallmentFrequency.semiMonthly,
+      );
+      expect(customPair.map((m) => m.dueDate).toList(), [
+        DateTime(2026, 12, 5),
+        DateTime(2026, 12, 20),
+        DateTime(2027, 1, 5),
+        DateTime(2027, 1, 20),
+      ]);
+
+      // 4. Month-end anchor (Jan 31 -> 15th & month-end)
+      final monthEnd = InstallmentPlan.generateMinis(
+        totalAmount: 2500.0,
+        termMonths: 5,
+        firstDueDate: DateTime(2027, 1, 31),
+        frequency: InstallmentFrequency.semiMonthly,
+      );
+      expect(monthEnd.map((m) => m.dueDate).toList(), [
+        DateTime(2027, 1, 31),
+        DateTime(2027, 2, 15),
+        DateTime(2027, 2, 28),
+        DateTime(2027, 3, 15),
+        DateTime(2027, 3, 31),
+      ]);
+
+      // 5. Biweekly (every 14 days)
+      final biweekly = InstallmentPlan.generateMinis(
+        totalAmount: 1500.0,
+        termMonths: 3,
+        firstDueDate: DateTime(2026, 12, 1),
+        frequency: InstallmentFrequency.biweekly,
+      );
+      expect(biweekly.map((m) => m.dueDate).toList(), [
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 15),
+        DateTime(2026, 12, 29),
+      ]);
+
+      // 6. dueThroughMonthAmount sums BOTH unpaid semi-monthly minis in Dec
+      final plan = InstallmentPlan(
+        planId: 'p-semi',
+        accountId: 'acc-bnpl',
+        title: 'BNPL 12x',
+        termMonths: 12,
+        frequency: InstallmentFrequency.semiMonthly,
+        totalAmount: 12000.0,
+        minis: payday15,
+      );
+      expect(
+        plan.dueThroughMonthAmount(DateTime(2026, 12, 10)),
+        closeTo(2000.0, 0.001),
+      );
+
+      // 7. Round-trip & backward compatibility (legacy v1.0.0 map without frequency)
+      final roundTrip = InstallmentPlan.fromMap(plan.toMap());
+      expect(roundTrip.frequency, InstallmentFrequency.semiMonthly);
+
+      final legacyMap = Map<String, dynamic>.from(plan.toMap())
+        ..remove('frequency');
+      final legacyPlan = InstallmentPlan.fromMap(legacyMap);
+      expect(legacyPlan.frequency, InstallmentFrequency.monthly);
+
+      // 8. Persists through InstallmentsController.createPlan
+      final db = await databaseFactoryMemory.openDatabase(
+        'semi_monthly_plan_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      final service = await SembastService.createForTesting(db);
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(() {
+        container.dispose();
+        db.close();
+      });
+
+      final bnpl = Account(
+        accountId: 'bnpl-1',
+        name: 'Sample BNPL',
+        type: AccountType.creditCard,
+        creditLimit: 20000.0,
+      );
+      await service.saveAccount(bnpl);
+
+      final created = await container
+          .read(installmentsControllerProvider.notifier)
+          .createPlan(
+            account: bnpl,
+            title: 'Gadget 12x',
+            totalAmount: 12000.0,
+            termMonths: 12,
+            firstDueDate: DateTime(2026, 12, 15),
+            frequency: InstallmentFrequency.semiMonthly,
+          );
+      final stored = (await service.getInstallmentPlanById(created.planId))!;
+      expect(stored.frequency, InstallmentFrequency.semiMonthly);
+      expect(stored.minis.length, 12);
+      expect(stored.minis.last.dueDate, DateTime(2027, 5, 30));
+    });
+
+    testWidgets(
+      'AddInstallmentPlanSheet creates a 12x 2x/month plan at 360x780 @ 1.15x without overflow',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final db = await databaseFactoryMemory.openDatabase(
+          'semi_monthly_sheet_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        late final SembastService service;
+        await tester.runAsync(() async {
+          service = await SembastService.createForTesting(db);
+        });
+        addTearDown(() => db.close());
+
+        final bnpl = Account(
+          accountId: 'bnpl-ui',
+          name: 'Sample BNPL',
+          type: AccountType.creditCard,
+          creditLimit: 20000.0,
+        );
+        await tester.runAsync(() => service.saveAccount(bnpl));
+
+        late BuildContext hostContext;
+        InstallmentPlan? createdPlan;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              builder: (context, inner) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.15)),
+                child: inner!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostContext = ctx;
+                    return Center(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          createdPlan = await showAddInstallmentPlanSheet(
+                            hostContext,
+                            account: bnpl,
+                          );
+                        },
+                        child: const Text('Open'),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        // Switch to 2x / Month and pick 12x preset
+        await tester.tap(find.text('2× / Month'));
+        await tester.pumpAndSettle();
+        expect(find.text('Number of Payments'), findsOneWidget);
+        expect(find.text('12×'), findsOneWidget);
+
+        await tester.tap(find.text('12×'));
+        await tester.pumpAndSettle();
+
+        // Switch to Per Mini and enter 500 -> 12x 500 = 6000
+        await tester.tap(find.text('Per Mini'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Plan Title'),
+          'Laptop Loan',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Per-Payment Mini Amount (₱)'),
+          '500',
+        );
+        await tester.pumpAndSettle();
+
+        // Verify Save button reflects 12 x 500 = 6,000 left
+        expect(find.textContaining('6,000'), findsWidgets);
+
+        await tester.tap(find.textContaining('Save Plan'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(createdPlan, isNotNull);
+        expect(createdPlan!.frequency, InstallmentFrequency.semiMonthly);
+        expect(createdPlan!.termMonths, 12);
+        expect(createdPlan!.totalAmount, closeTo(6000.0, 0.001));
+        expect(createdPlan!.minis.length, 12);
+      },
+    );
   });
 }

@@ -1,6 +1,26 @@
 import '../../../core/utils/currency_catalog.dart';
 
-/// A single monthly installment ("mini") inside an [InstallmentPlan].
+/// Billing cadence for an [InstallmentPlan].
+enum InstallmentFrequency {
+  monthly('monthly', 'Monthly', '1×/mo'),
+  semiMonthly('semi_monthly', '2× / Month', '2×/mo'),
+  biweekly('biweekly', 'Biweekly', '14d');
+
+  final String key;
+  final String label;
+  final String shortLabel;
+
+  const InstallmentFrequency(this.key, this.label, this.shortLabel);
+
+  static InstallmentFrequency fromKey(String? raw) {
+    return InstallmentFrequency.values.firstWhere(
+      (f) => f.key == raw,
+      orElse: () => InstallmentFrequency.monthly,
+    );
+  }
+}
+
+/// A single scheduled installment ("mini") inside an [InstallmentPlan].
 class InstallmentMini {
   /// 1-based installment sequence number (e.g. 1, 2, 3 of 3).
   final int index;
@@ -99,14 +119,20 @@ class InstallmentMini {
   }
 }
 
-/// An installment / split-bill plan (e.g., Atome 3-Pay, Luvit 3-6 mo, Maya CC
-/// installment, Lazada LazPayLater) linked to a credit card / BNPL [Account].
+/// An installment / split-bill plan (e.g., Atome 3-Pay, Luvit 3-6 mo, BillEase
+/// 12× 2×/month, Maya CC installment, Lazada LazPayLater) linked to a credit
+/// card / BNPL [Account].
 class InstallmentPlan {
   final String planId;
   final String accountId;
   String title;
   String currency;
+
+  /// Total number of scheduled installment payments ("minis"). Kept as
+  /// `termMonths` for backward compatibility with existing Sembast records and
+  /// Schema v2 backup files.
   int termMonths;
+  InstallmentFrequency frequency;
   double totalAmount;
 
   /// When `false` (default for direct Atome / Luvit / BNPL purchases), creating
@@ -141,6 +167,7 @@ class InstallmentPlan {
     required this.title,
     this.currency = CurrencyCatalog.defaultSymbol,
     required this.termMonths,
+    this.frequency = InstallmentFrequency.monthly,
     required this.totalAmount,
     this.alreadyInCardBalance = false,
     bool? countsMiniPaymentAsSpending,
@@ -187,12 +214,61 @@ class InstallmentPlan {
         .fold<double>(0.0, (s, m) => s + m.remainingAmount);
   }
 
-  /// Generates [termMonths] evenly-split minis starting at [firstDueDate],
-  /// rounding to centavos and putting any 1-centavo remainder on the last mini.
+  /// Returns the `(firstDay, secondDay)` monthly cutoff pair derived from
+  /// [anchor] for [InstallmentFrequency.semiMonthly] schedules:
+  /// - `day <= 15` → `(day, day + 15)` (e.g., 15th → 15 & 30; 5th → 5 & 20)
+  /// - `day in 16..30` → `(day - 15, day)` (e.g., 30th → 15 & 30; 20th → 5 & 20)
+  /// - `day == 31` → `(15, 31)` (15th & month-end)
+  static (int firstDay, int secondDay) semiMonthlyDayPair(DateTime anchor) {
+    final day = anchor.day;
+    if (day <= 15) return (day, day + 15);
+    if (day == 31) return (15, 31);
+    return (day - 15, day);
+  }
+
+  /// Returns the [stepIndex]-th (0-based) due date starting from [firstDueDate]
+  /// according to [frequency].
+  static DateTime dueDateAt(
+    DateTime firstDueDate,
+    int stepIndex,
+    InstallmentFrequency frequency,
+  ) {
+    final base = DateTime(
+      firstDueDate.year,
+      firstDueDate.month,
+      firstDueDate.day,
+    );
+    if (stepIndex <= 0) return base;
+    switch (frequency) {
+      case InstallmentFrequency.monthly:
+        return addMonthsClamped(base, stepIndex);
+      case InstallmentFrequency.biweekly:
+        return DateTime(base.year, base.month, base.day + (stepIndex * 14));
+      case InstallmentFrequency.semiMonthly:
+        final (firstDay, secondDay) = semiMonthlyDayPair(base);
+        final startSlot = base.day <= 15 ? 0 : 1;
+        final absoluteSlot = startSlot + stepIndex;
+        final monthOffset = absoluteSlot ~/ 2;
+        final isSecondSlot = (absoluteSlot % 2) == 1;
+
+        final totalMonths = (base.year * 12 + (base.month - 1)) + monthOffset;
+        final targetYear = totalMonths ~/ 12;
+        final targetMonth = (totalMonths % 12) + 1;
+        final maxDay = DateTime(targetYear, targetMonth + 1, 0).day;
+        final rawDay = isSecondSlot ? secondDay : firstDay;
+        final clampedDay = rawDay > maxDay ? maxDay : rawDay;
+        return DateTime(targetYear, targetMonth, clampedDay);
+    }
+  }
+
+  /// Generates [termMonths] evenly-split minis starting at [firstDueDate]
+  /// according to [frequency], rounding to centavos and putting any 1-centavo
+  /// remainder on the last mini.
   static List<InstallmentMini> generateMinis({
     required double totalAmount,
     required int termMonths,
     required DateTime firstDueDate,
+    InstallmentFrequency frequency = InstallmentFrequency.monthly,
     Set<int> initiallyPaidIndices = const {},
   }) {
     final count = termMonths < 1 ? 1 : termMonths;
@@ -203,7 +279,7 @@ class InstallmentPlan {
     return List<InstallmentMini>.generate(count, (i) {
       final index = i + 1;
       final cents = i == count - 1 ? baseCents + remainder : baseCents;
-      final due = addMonthsClamped(firstDueDate, i);
+      final due = dueDateAt(firstDueDate, i, frequency);
       final isPaid = initiallyPaidIndices.contains(index);
       return InstallmentMini(
         index: index,
@@ -232,6 +308,7 @@ class InstallmentPlan {
     'title': title,
     'currency': currency,
     'termMonths': termMonths,
+    'frequency': frequency.key,
     'totalAmount': totalAmount,
     'alreadyInCardBalance': alreadyInCardBalance,
     'countsMiniPaymentAsSpending': countsMiniPaymentAsSpending,
@@ -252,6 +329,7 @@ class InstallmentPlan {
       title: map['title'] as String? ?? 'Installment Plan',
       currency: (map['currency'] as String?) ?? CurrencyCatalog.defaultSymbol,
       termMonths: (map['termMonths'] as num?)?.toInt() ?? rawMinis.length,
+      frequency: InstallmentFrequency.fromKey(map['frequency'] as String?),
       totalAmount: (map['totalAmount'] as num?)?.toDouble() ?? 0.0,
       alreadyInCardBalance: alreadyInCard,
       countsMiniPaymentAsSpending:

@@ -3045,22 +3045,22 @@ void main() {
         isTrue,
       );
 
-      // 5. DailySpendGaugeChart color thresholds (Green -> Amber -> Orange -> Red)
+      // 5. DailySpendGaugeChart color thresholds (Green -> Yellow -> Red -> Darker Red for over budget)
       expect(
         DailySpendGaugeChart.gaugeColorForRatio(0.40),
-        const Color(0xFF4ADE80),
+        DailySpendGaugeChart.gradientGreen,
       );
       expect(
-        DailySpendGaugeChart.gaugeColorForRatio(0.75),
-        const Color(0xFFFFCA28),
+        DailySpendGaugeChart.gaugeColorForRatio(0.65),
+        DailySpendGaugeChart.gradientYellow,
       );
       expect(
         DailySpendGaugeChart.gaugeColorForRatio(0.95),
-        const Color(0xFFFF7043),
+        DailySpendGaugeChart.gradientRed,
       );
       expect(
         DailySpendGaugeChart.gaugeColorForRatio(1.15),
-        const Color(0xFFFF5252),
+        DailySpendGaugeChart.gradientDarkRed,
       );
     });
 

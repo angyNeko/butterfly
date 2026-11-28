@@ -6,12 +6,12 @@ import 'package:intl/intl.dart';
 import '../../../../core/utils/money_format.dart';
 import '../../models/finance_summary.dart';
 
-/// Half-circle (180°) daily spending gauge that shifts color as today's
-/// spending approaches or exceeds [dailyLimit]:
-/// - `< 70%`: Green (on track)
-/// - `70%–89%`: Amber (getting close)
-/// - `90%–99%`: Deep Orange (almost at limit)
-/// - `>= 100%`: Red (overspent today!)
+/// Half-circle (180°) daily spending gauge with a smooth gradient from
+/// Green → Yellow → Red → Darker Red (when over budget):
+/// - `< 50%`: Green (on track)
+/// - `50%–79%`: Yellow (mid-budget)
+/// - `80%–100%`: Red (approaching / at limit)
+/// - `> 100%`: Darker Red (over budget!)
 class DailySpendGaugeChart extends StatelessWidget {
   final double spentToday;
   final double dailyLimit;
@@ -28,17 +28,23 @@ class DailySpendGaugeChart extends StatelessWidget {
     this.onEditLimit,
   });
 
+  static const Color gradientGreen = Color(0xFF4ADE80);
+  static const Color gradientYellow = Color(0xFFFACC15);
+  static const Color gradientRed = Color(0xFFEF4444);
+  static const Color gradientDarkRed = Color(0xFFB91C1C);
+  static const Color gradientDeepDarkRed = Color(0xFF7F1D1D);
+
   static Color gaugeColorForRatio(double ratio, {bool onDark = true}) {
-    if (ratio >= 1.0) {
-      return onDark ? const Color(0xFFFF5252) : const Color(0xFFDC2626);
+    if (ratio > 1.0001) {
+      return onDark ? gradientDarkRed : const Color(0xFF991B1B);
     }
-    if (ratio >= 0.90) {
-      return onDark ? const Color(0xFFFF7043) : const Color(0xFFEA580C);
+    if (ratio >= 0.80) {
+      return onDark ? gradientRed : const Color(0xFFDC2626);
     }
-    if (ratio >= 0.70) {
-      return onDark ? const Color(0xFFFFCA28) : const Color(0xFFD97706);
+    if (ratio >= 0.50) {
+      return onDark ? gradientYellow : const Color(0xFFCA8A04);
     }
-    return onDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A);
+    return onDark ? gradientGreen : const Color(0xFF16A34A);
   }
 
   @override
@@ -221,15 +227,44 @@ class _HalfCircleGaugePainter extends CustomPainter {
     if (fraction > 0.002) {
       if (isOver) {
         final glowPaint = Paint()
-          ..color = arcColor.withValues(alpha: 0.30)
+          ..color = DailySpendGaugeChart.gradientDarkRed.withValues(alpha: 0.42)
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeWidth + 8
           ..strokeCap = StrokeCap.round;
         canvas.drawArc(rect, math.pi, math.pi, false, glowPaint);
       }
 
+      // Rotate SweepGradient by +90° so the 0°/360° seam sits safely at
+      // 6 o'clock (unused bottom), placing 0.25 at 9 o'clock (left 0%),
+      // 0.50 at 12 o'clock (top 50%), and 0.75 at 3 o'clock (right 100%).
+      final gradient = SweepGradient(
+        startAngle: 0.0,
+        endAngle: math.pi * 2,
+        transform: const GradientRotation(math.pi / 2),
+        colors: isOver
+            ? const [
+                DailySpendGaugeChart.gradientGreen,
+                DailySpendGaugeChart.gradientGreen,
+                DailySpendGaugeChart.gradientYellow,
+                DailySpendGaugeChart.gradientRed,
+                DailySpendGaugeChart.gradientDarkRed,
+                DailySpendGaugeChart.gradientDeepDarkRed,
+                DailySpendGaugeChart.gradientDeepDarkRed,
+              ]
+            : const [
+                DailySpendGaugeChart.gradientGreen,
+                DailySpendGaugeChart.gradientGreen,
+                DailySpendGaugeChart.gradientYellow,
+                DailySpendGaugeChart.gradientRed,
+                DailySpendGaugeChart.gradientRed,
+              ],
+        stops: isOver
+            ? const [0.0, 0.25, 0.40, 0.56, 0.68, 0.75, 1.0]
+            : const [0.0, 0.25, 0.50, 0.75, 1.0],
+      );
+
       final arcPaint = Paint()
-        ..color = arcColor
+        ..shader = gradient.createShader(rect)
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round;

@@ -65,7 +65,7 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
             val limitCompact = snapshot?.optString("dailyLimitCompact", "₱1k") ?: "₱1k"
             val ratio = WidgetDataStore.resolveDailyRatio(snapshot)
             val pct = WidgetDataStore.resolveDailyPercent(snapshot, ratio)
-            val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio >= 1.0
+            val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio > 1.0001
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
             val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
             val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {

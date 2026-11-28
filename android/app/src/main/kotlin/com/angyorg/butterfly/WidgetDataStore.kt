@@ -6,8 +6,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.widget.RemoteViews
@@ -116,15 +118,16 @@ object WidgetDataStore {
 
     fun gaugeColorForRatio(ratio: Double): Int {
         return when {
-            ratio >= 1.0 -> Color.parseColor("#FF5252") // Red (over limit)
-            ratio >= 0.90 -> Color.parseColor("#FF7043") // Deep Orange
-            ratio >= 0.70 -> Color.parseColor("#FFCA28") // Amber (close)
-            else -> Color.parseColor("#4ADE80") // Emerald Green (on track)
+            ratio > 1.0001 -> Color.parseColor("#B91C1C") // Darker Red (over budget)
+            ratio >= 0.80 -> Color.parseColor("#EF4444") // Red (near/at limit)
+            ratio >= 0.50 -> Color.parseColor("#FACC15") // Yellow (mid-budget)
+            else -> Color.parseColor("#4ADE80") // Green (on track)
         }
     }
 
     /**
-     * Renders a crisp 180-degree half-circle daily spend gauge bitmap.
+     * Renders a crisp 180-degree half-circle daily spend gauge bitmap with a
+     * smooth Green -> Yellow -> Red -> Darker Red (over budget) sweep gradient.
      * When [centerAmount] is provided, draws the amount inside the arch.
      */
     fun renderHalfCircleGaugeBitmap(
@@ -139,8 +142,7 @@ object WidgetDataStore {
         val canvas = Canvas(bitmap)
 
         val sweepFraction = ratio.coerceIn(0.0, 1.0).toFloat()
-        val isOver = ratio >= 1.0
-        val arcColor = gaugeColorForRatio(ratio)
+        val isOver = ratio > 1.0001
 
         val radius = min(width / 2f - strokeWidth, height - strokeWidth * 1.1f)
         val cx = width / 2f
@@ -158,15 +160,48 @@ object WidgetDataStore {
         if (sweepFraction > 0.005f) {
             if (isOver) {
                 val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(80, 255, 82, 82)
+                    color = Color.argb(110, 185, 28, 28)
                     style = Paint.Style.STROKE
                     this.strokeWidth = strokeWidth + 10f
                     strokeCap = Paint.Cap.ROUND
                 }
                 canvas.drawArc(rect, 180f, 180f, false, glowPaint)
             }
+
+            // Rotate SweepGradient by +90° so the 0°/360° seam sits at 6 o'clock:
+            // 0.25 = left (0%), 0.50 = top (50%), 0.75 = right (100%).
+            val colors = if (isOver) {
+                intArrayOf(
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#FACC15"),
+                    Color.parseColor("#EF4444"),
+                    Color.parseColor("#B91C1C"),
+                    Color.parseColor("#7F1D1D"),
+                    Color.parseColor("#7F1D1D"),
+                )
+            } else {
+                intArrayOf(
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#FACC15"),
+                    Color.parseColor("#EF4444"),
+                    Color.parseColor("#EF4444"),
+                )
+            }
+            val stops = if (isOver) {
+                floatArrayOf(0f, 0.25f, 0.40f, 0.56f, 0.68f, 0.75f, 1f)
+            } else {
+                floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f)
+            }
+            val sweepShader = SweepGradient(cx, cy, colors, stops).apply {
+                val matrix = Matrix()
+                matrix.postRotate(90f, cx, cy)
+                setLocalMatrix(matrix)
+            }
+
             val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = arcColor
+                shader = sweepShader
                 style = Paint.Style.STROKE
                 this.strokeWidth = strokeWidth
                 strokeCap = Paint.Cap.ROUND

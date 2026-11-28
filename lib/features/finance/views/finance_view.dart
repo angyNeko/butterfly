@@ -16,7 +16,6 @@ import '../../budgets/views/widgets/budgets_section_card.dart';
 import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../notifications/views/notification_inbox_view.dart';
 import '../../notifications/views/widgets/pending_notifications_banner.dart';
-import '../../receipts/views/receipt_detail_view.dart';
 import '../../recurring/controllers/recurring_controller.dart';
 import '../../recurring/views/widgets/add_edit_recurring_sheet.dart';
 import '../../recurring/views/widgets/recurring_section_card.dart';
@@ -24,10 +23,10 @@ import '../../settings/controllers/settings_controller.dart';
 import '../../settings/views/settings_view.dart';
 import '../controllers/finance_controller.dart';
 import '../models/finance_summary.dart';
+import 'activity_view.dart';
+import 'widgets/activity_feed_tile.dart';
 import 'widgets/add_edit_transaction_sheet.dart';
 import 'widgets/spending_charts.dart';
-
-enum _FeedFilter { all, expenses, income, transfers, receipts }
 
 class FinanceView extends ConsumerStatefulWidget {
   final bool showEmbeddedFab;
@@ -39,28 +38,7 @@ class FinanceView extends ConsumerStatefulWidget {
 }
 
 class _FinanceViewState extends ConsumerState<FinanceView> {
-  _FeedFilter _filter = _FeedFilter.all;
-
-  List<FinanceFeedItem> _applyFilter(List<FinanceFeedItem> items) {
-    switch (_filter) {
-      case _FeedFilter.all:
-        return items;
-      case _FeedFilter.expenses:
-        return items
-            .where(
-              (i) =>
-                  i.kind == FinanceFeedKind.expense ||
-                  i.kind == FinanceFeedKind.receipt,
-            )
-            .toList();
-      case _FeedFilter.income:
-        return items.where((i) => i.kind == FinanceFeedKind.income).toList();
-      case _FeedFilter.transfers:
-        return items.where((i) => i.kind == FinanceFeedKind.transfer).toList();
-      case _FeedFilter.receipts:
-        return items.where((i) => i.kind == FinanceFeedKind.receipt).toList();
-    }
-  }
+  static const int _recentMovementsLimit = 10;
 
   @override
   Widget build(BuildContext context) {
@@ -136,7 +114,12 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
             ],
           ),
           data: (summary) {
-            final filteredFeed = _applyFilter(summary.feedItems);
+            final allMovements = summary.feedItems
+                .where((item) => item.isMovement)
+                .toList();
+            final recentMovements = allMovements
+                .take(_recentMovementsLimit)
+                .toList();
 
             return RefreshIndicator(
               onRefresh: () async {
@@ -645,41 +628,53 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
 
                         const SizedBox(height: 18),
 
-                        // 7. Activity Feed
+                        // 7. Recent Activity (last 10 movements: payments & transfers)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
-                          child: Text(
-                            'Activity',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          padding: const EdgeInsets.fromLTRB(18, 0, 10, 8),
                           child: Row(
                             children: [
-                              for (final f in _FeedFilter.values) ...[
-                                FilterChip(
-                                  label: Text(_filterLabel(f)),
-                                  selected: _filter == f,
-                                  visualDensity: VisualDensity.compact,
-                                  onSelected: (_) =>
-                                      setState(() => _filter = f),
+                              Expanded(
+                                child: Text(
+                                  'Recent Activity',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
                                 ),
-                                const SizedBox(width: 8),
-                              ],
+                              ),
+                              TextButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const ActivityView(),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 16,
+                                ),
+                                iconAlignment: IconAlignment.end,
+                                label: const Text('View All'),
+                              ),
                             ],
                           ),
                         ),
-                        if (filteredFeed.isEmpty)
+                        if (recentMovements.isEmpty)
                           _EmptySectionCard(
                             icon: Icons.receipt_long_outlined,
-                            title: 'No matching activity',
+                            title: 'No recent movements',
                             subtitle:
-                                'Nothing recorded for this filter in $monthLabel.',
+                                'Payments and transfers recorded in $monthLabel will appear here.',
                           )
                         else
                           Padding(
@@ -689,32 +684,58 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                                 children: [
                                   for (
                                     var i = 0;
-                                    i < filteredFeed.length;
+                                    i < recentMovements.length;
                                     i++
                                   ) ...[
-                                    _ActivityFeedTile(
-                                      item: filteredFeed[i],
-                                      onTap: () {
-                                        final entry = filteredFeed[i];
-                                        if (entry.transaction != null) {
-                                          showAddEditTransactionSheet(
-                                            context,
-                                            existing: entry.transaction,
-                                          );
-                                        } else if (entry.receipt != null) {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => ReceiptDetailView(
-                                                receipt: entry.receipt!,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                    if (i < filteredFeed.length - 1)
+                                    ActivityFeedTile(item: recentMovements[i]),
+                                    if (i < recentMovements.length - 1)
                                       const Divider(height: 1, indent: 68),
+                                  ],
+                                  if (summary.feedItems.length >
+                                      recentMovements.length) ...[
+                                    const Divider(height: 1),
+                                    InkWell(
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                const ActivityView(),
+                                          ),
+                                        );
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                          horizontal: 16,
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              allMovements.length >
+                                                      _recentMovementsLimit
+                                                  ? 'See all ${allMovements.length} movements'
+                                                  : 'See all activity',
+                                              style: theme.textTheme.labelLarge
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .primary,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 18,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ],
                                 ],
                               ),
@@ -738,21 +759,6 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
             : null,
       ),
     );
-  }
-
-  String _filterLabel(_FeedFilter f) {
-    switch (f) {
-      case _FeedFilter.all:
-        return 'All';
-      case _FeedFilter.expenses:
-        return 'Expenses';
-      case _FeedFilter.income:
-        return 'Income';
-      case _FeedFilter.transfers:
-        return 'Transfers';
-      case _FeedFilter.receipts:
-        return 'Receipts';
-    }
   }
 }
 
@@ -1029,86 +1035,6 @@ class _CategorySpendRow extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ActivityFeedTile extends StatelessWidget {
-  final FinanceFeedItem item;
-  final VoidCallback onTap;
-
-  const _ActivityFeedTile({required this.item, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final Color iconColor;
-    final IconData iconData;
-    final String amountText;
-    final Color amountColor;
-
-    switch (item.kind) {
-      case FinanceFeedKind.income:
-        iconColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
-        iconData = item.category?.icon ?? Icons.arrow_downward_rounded;
-        amountText = '+${formatMoney(item.amount, item.currency)}';
-        amountColor = iconColor;
-        break;
-      case FinanceFeedKind.transfer:
-        iconColor = theme.colorScheme.primary;
-        iconData = Icons.swap_horiz_rounded;
-        amountText = formatMoney(item.amount, item.currency);
-        amountColor = theme.colorScheme.onSurface;
-        break;
-      case FinanceFeedKind.adjustment:
-        final isPos = item.amount >= 0;
-        iconColor = const Color(0xFFF59E0B);
-        iconData = item.title.toLowerCase().contains('opening')
-            ? Icons.flag_outlined
-            : Icons.tune_rounded;
-        amountText =
-            '${isPos ? "+" : "-"}${formatMoney(item.amount.abs(), item.currency)}';
-        amountColor = isPos
-            ? (isDark ? const Color(0xFF34D399) : Colors.green.shade700)
-            : theme.colorScheme.onSurface;
-        break;
-      case FinanceFeedKind.receipt:
-      case FinanceFeedKind.expense:
-        iconColor = item.category?.color ?? theme.colorScheme.secondary;
-        iconData = item.category?.icon ?? Icons.receipt_long_outlined;
-        amountText = '-${formatMoney(item.amount, item.currency)}';
-        amountColor = theme.colorScheme.onSurface;
-        break;
-    }
-
-    return ListTile(
-      onTap: onTap,
-      leading: CircleAvatar(
-        backgroundColor: iconColor.withValues(alpha: 0.15),
-        foregroundColor: iconColor,
-        child: Icon(iconData, size: 20),
-      ),
-      title: Text(
-        item.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(
-        '${item.subtitle} · ${DateFormat.MMMd().format(item.date)}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: Text(
-        amountText,
-        style: theme.textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.w700,
-          color: amountColor,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
     );
   }
 }

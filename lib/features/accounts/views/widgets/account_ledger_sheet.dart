@@ -463,19 +463,22 @@ class _AccountLedgerSheet extends ConsumerWidget {
                               final entry = entries[index];
                               final isPositive = entry.delta >= 0;
                               final positiveColor = isDark
-                                  ? Colors.green.shade300
+                                  ? const Color(0xFF34D399)
                                   : Colors.green.shade700;
+                              final negativeColor = isDark
+                                  ? const Color(0xFFF87171)
+                                  : const Color(0xFFDC2626);
                               final amountText =
                                   '${isPositive ? "+" : "-"}${formatMoney(entry.delta.abs(), entry.currency)}';
                               final badgeColor = entry.isOpeningBalance
                                   ? theme.colorScheme.primary
                                   : (entry.isAdjustment
-                                        ? Colors.amber.shade700
+                                        ? (isPositive
+                                              ? Colors.amber.shade700
+                                              : negativeColor)
                                         : (isPositive
                                               ? positiveColor
-                                              : theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant));
+                                              : negativeColor));
 
                               return ListTile(
                                 contentPadding: const EdgeInsets.symmetric(
@@ -518,7 +521,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                                     fontWeight: FontWeight.w700,
                                     color: isPositive
                                         ? positiveColor
-                                        : theme.colorScheme.onSurface,
+                                        : negativeColor,
                                     fontFeatures: const [
                                       FontFeature.tabularFigures(),
                                     ],

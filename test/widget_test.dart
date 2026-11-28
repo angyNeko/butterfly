@@ -29,7 +29,9 @@ import 'package:butterfly/features/dashboard/views/dashboard_view.dart';
 import 'package:butterfly/features/finance/controllers/finance_controller.dart';
 import 'package:butterfly/features/finance/models/finance_summary.dart';
 import 'package:butterfly/features/finance/models/transaction_model.dart';
+import 'package:butterfly/features/finance/views/activity_view.dart';
 import 'package:butterfly/features/finance/views/finance_view.dart';
+import 'package:butterfly/features/finance/views/widgets/activity_feed_tile.dart';
 import 'package:butterfly/features/finance/views/widgets/add_edit_transaction_sheet.dart';
 import 'package:butterfly/features/finance/views/widgets/spending_charts.dart';
 import 'package:butterfly/features/installments/controllers/installments_controller.dart';
@@ -6459,6 +6461,253 @@ void main() {
         expect(decoded['dailyRatio'], closeTo(0.3714, 0.001));
         expect(decoded['monthlyDue'], closeTo(1000.0, 0.01));
         expect(decoded['monthlyDueCompact'], '₱1k');
+      },
+    );
+
+    testWidgets(
+      'FinanceView shows only last 10 movements, colors negative movements red, and opens ActivityView for full history',
+      (tester) async {
+        // Unit check: movement classification & red color for negative movements
+        final expenseItem = FinanceFeedItem(
+          id: 'e1',
+          kind: FinanceFeedKind.expense,
+          title: 'Coffee',
+          subtitle: 'Food',
+          date: DateTime(2026, 11, 29),
+          amount: 180,
+          currency: '₱',
+        );
+        final incomeItem = FinanceFeedItem(
+          id: 'i1',
+          kind: FinanceFeedKind.income,
+          title: 'Salary',
+          subtitle: 'Maya',
+          date: DateTime(2026, 11, 29),
+          amount: 5000,
+          currency: '₱',
+        );
+        final transferItem = FinanceFeedItem(
+          id: 't1',
+          kind: FinanceFeedKind.transfer,
+          title: 'Card Payment',
+          subtitle: 'Maya → Black CC',
+          date: DateTime(2026, 11, 29),
+          amount: 1200,
+          currency: '₱',
+        );
+        final negAdjItem = FinanceFeedItem(
+          id: 'a1',
+          kind: FinanceFeedKind.adjustment,
+          title: 'Reconcile',
+          subtitle: 'Ledger · Maya',
+          date: DateTime(2026, 11, 29),
+          amount: -250,
+          currency: '₱',
+        );
+
+        expect(expenseItem.isMovement, isTrue);
+        expect(expenseItem.isNegative, isTrue);
+        expect(transferItem.isMovement, isTrue);
+        expect(transferItem.isNegative, isFalse);
+        expect(incomeItem.isMovement, isTrue);
+        expect(incomeItem.isPositive, isTrue);
+        expect(negAdjItem.isMovement, isFalse);
+        expect(negAdjItem.isNegative, isTrue);
+
+        expect(
+          ActivityFeedTile.amountColorFor(
+            expenseItem,
+            brightness: Brightness.dark,
+            neutralColor: Colors.white,
+          ),
+          ActivityFeedTile.negativeDark,
+        );
+        expect(
+          ActivityFeedTile.amountColorFor(
+            negAdjItem,
+            brightness: Brightness.light,
+            neutralColor: Colors.black,
+          ),
+          ActivityFeedTile.negativeLight,
+        );
+        expect(
+          ActivityFeedTile.amountColorFor(
+            incomeItem,
+            brightness: Brightness.dark,
+            neutralColor: Colors.white,
+          ),
+          ActivityFeedTile.positiveDark,
+        );
+        expect(
+          ActivityFeedTile.amountColorFor(
+            transferItem,
+            brightness: Brightness.dark,
+            neutralColor: Colors.white,
+          ),
+          Colors.white,
+        );
+
+        // Widget check: 12 movements + 1 adjustment -> FinanceView shows only last 10 movements
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        final now = DateTime.now();
+        final baseDay = DateTime(now.year, now.month, 1, 9, 0);
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'activity_page_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-maya',
+              name: 'Maya Wallet',
+              type: AccountType.ewallet,
+              currency: '₱',
+            ),
+          );
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-bpi',
+              name: 'BPI Savings',
+              type: AccountType.bank,
+              currency: '₱',
+            ),
+          );
+
+          // Add 12 movements (10 expenses + 2 transfers) with ascending timestamps
+          for (var i = 1; i <= 12; i++) {
+            final isTransfer = i == 11 || i == 12;
+            await service.saveTransaction(
+              FinanceTransaction(
+                txId: 'mv-$i',
+                type: isTransfer
+                    ? TransactionType.transfer
+                    : TransactionType.expense,
+                amount: 100.0 * i,
+                currency: '₱',
+                accountId: 'acc-maya',
+                toAccountId: isTransfer ? 'acc-bpi' : null,
+                title: 'Movement $i',
+                date: baseDay.add(Duration(hours: i)),
+              ),
+            );
+          }
+
+          // Add a ledger adjustment newer than all movements — must NOT appear in last-10 movements
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'adj-open',
+              type: TransactionType.adjustment,
+              amount: -50.0,
+              currency: '₱',
+              accountId: 'acc-maya',
+              title: 'Opening Balance Hold',
+              date: baseDay.add(const Duration(hours: 20)),
+            ),
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const FinanceView(),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+
+        // Scroll down to Recent Activity
+        await tester.scrollUntilVisible(
+          find.text('Recent Activity'),
+          400,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        // Must show exactly 10 ActivityFeedTile rows (newest 12 down to 3)
+        // and exclude Opening Balance adjustment + movements 1 & 2
+        expect(find.byType(ActivityFeedTile), findsNWidgets(10));
+        expect(
+          find.descendant(
+            of: find.byType(ActivityFeedTile),
+            matching: find.text('Movement 12'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ActivityFeedTile),
+            matching: find.text('Movement 10'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ActivityFeedTile),
+            matching: find.text('Opening Balance Hold'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ActivityFeedTile),
+            matching: find.text('Movement 2'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ActivityFeedTile),
+            matching: find.text('Movement 1'),
+          ),
+          findsNothing,
+        );
+
+        // Verify negative movement amount text is colored red
+        final expenseAmountFinder = find.descendant(
+          of: find.byType(ActivityFeedTile),
+          matching: find.text('-₱1,000.00'),
+        );
+        await tester.scrollUntilVisible(
+          expenseAmountFinder,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        final expenseText = tester.widget<Text>(expenseAmountFinder);
+        expect(expenseText.style?.color, ActivityFeedTile.negativeDark);
+
+        // Tap "See all 12 movements" footer to open the dedicated ActivityView page
+        final seeAllFinder = find.text('See all 12 movements');
+        await tester.scrollUntilVisible(
+          seeAllFinder,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(seeAllFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ActivityView), findsOneWidget);
+        expect(find.text('12 entries'), findsOneWidget);
+
+        // Older movement 1 is visible on ActivityView
+        await tester.scrollUntilVisible(
+          find.text('Movement 1'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Movement 1'), findsOneWidget);
       },
     );
   });

@@ -17,6 +17,7 @@ import '../../accounts/views/widgets/add_edit_account_dialog.dart';
 import '../../budgets/controllers/budgets_controller.dart';
 import '../../budgets/models/budget_model.dart';
 import '../../budgets/views/widgets/add_edit_budget_sheet.dart';
+import '../../finance/views/activity_view.dart';
 import '../../finance/views/widgets/add_edit_transaction_sheet.dart';
 import '../../finance/views/widgets/spending_charts.dart';
 import '../../installments/controllers/installments_controller.dart';
@@ -132,8 +133,19 @@ class DashboardView extends ConsumerWidget {
     final headerSliver = HyperSliverAppBar(
       title: appName,
       automaticallyImplyLeading: false,
-      collapsedTrailingReserve: 72,
+      collapsedTrailingReserve: 118,
       actions: [
+        HyperGlassIconButton(
+          tooltip: 'Activity',
+          icon: const Icon(Icons.history_rounded, size: 20),
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ActivityView()),
+            );
+          },
+        ),
+        const SizedBox(width: 8),
         Padding(
           padding: const EdgeInsets.only(right: 12),
           child: HyperGlassIconButton(

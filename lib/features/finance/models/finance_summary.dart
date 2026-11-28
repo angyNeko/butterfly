@@ -134,6 +134,22 @@ class FinanceFeedItem {
     this.transaction,
     this.receipt,
   });
+
+  /// True for real money movements (payments, receipts, transfers, income),
+  /// excluding non-movement ledger adjustments (e.g. Opening Balance or
+  /// balance reconciliations).
+  bool get isMovement => kind != FinanceFeedKind.adjustment;
+
+  /// True when this movement is an outflow / negative balance change.
+  bool get isNegative =>
+      kind == FinanceFeedKind.expense ||
+      kind == FinanceFeedKind.receipt ||
+      (kind == FinanceFeedKind.adjustment && amount < 0);
+
+  /// True when this movement is an inflow / positive balance change.
+  bool get isPositive =>
+      kind == FinanceFeedKind.income ||
+      (kind == FinanceFeedKind.adjustment && amount >= 0);
 }
 
 /// Monthly personal finance overview for [FinanceView].

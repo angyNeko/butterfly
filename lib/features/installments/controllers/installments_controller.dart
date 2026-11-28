@@ -30,19 +30,49 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     required DateTime firstDueDate,
     InstallmentFrequency frequency = InstallmentFrequency.monthly,
     Set<int> initiallyPaidIndices = const {},
+    List<InstallmentMini>? customMinis,
     bool alreadyInCardBalance = false,
     String? categoryId,
     String? notes,
   }) async {
     final db = ref.read(dbProvider);
     final planId = const Uuid().v4();
-    final minis = InstallmentPlan.generateMinis(
-      totalAmount: totalAmount,
-      termMonths: termMonths,
-      firstDueDate: firstDueDate,
-      frequency: frequency,
-      initiallyPaidIndices: initiallyPaidIndices,
-    );
+    final List<InstallmentMini> minis;
+    final int effectiveTermCount;
+    final double effectiveTotalAmount;
+
+    if (customMinis != null && customMinis.isNotEmpty) {
+      minis = List<InstallmentMini>.generate(customMinis.length, (i) {
+        final src = customMinis[i];
+        final cleanAmt = double.parse(src.amount.toStringAsFixed(2));
+        final due = DateTime(
+          src.dueDate.year,
+          src.dueDate.month,
+          src.dueDate.day,
+        );
+        return InstallmentMini(
+          index: i + 1,
+          amount: cleanAmt,
+          dueDate: due,
+          paid: src.paid,
+          paidDate: src.paid ? (src.paidDate ?? due) : null,
+        );
+      });
+      effectiveTermCount = minis.length;
+      effectiveTotalAmount = double.parse(
+        minis.fold<double>(0.0, (s, m) => s + m.amount).toStringAsFixed(2),
+      );
+    } else {
+      minis = InstallmentPlan.generateMinis(
+        totalAmount: totalAmount,
+        termMonths: termMonths,
+        firstDueDate: firstDueDate,
+        frequency: frequency,
+        initiallyPaidIndices: initiallyPaidIndices,
+      );
+      effectiveTermCount = termMonths;
+      effectiveTotalAmount = double.parse(totalAmount.toStringAsFixed(2));
+    }
 
     final remainingUnpaid = minis
         .where((m) => !m.paid)
@@ -62,7 +92,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
         accountId: account.accountId,
         title: 'Split Bill: $cleanTitle',
         notes:
-            '${minis.where((m) => !m.paid).length}/$termMonths unpaid minis locked on ${account.name}',
+            '${minis.where((m) => !m.paid).length}/$effectiveTermCount unpaid minis locked on ${account.name}',
         date: DateTime.now(),
         linkedInstallmentPlanId: planId,
       );
@@ -74,9 +104,9 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       accountId: account.accountId,
       title: title.trim().isEmpty ? 'Installment Plan' : title.trim(),
       currency: account.currency,
-      termMonths: termMonths,
+      termMonths: effectiveTermCount,
       frequency: frequency,
-      totalAmount: double.parse(totalAmount.toStringAsFixed(2)),
+      totalAmount: effectiveTotalAmount,
       alreadyInCardBalance: alreadyInCardBalance,
       countsMiniPaymentAsSpending: !alreadyInCardBalance,
       initialAdjustmentTxId: initialAdjTxId,

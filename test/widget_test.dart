@@ -32,6 +32,7 @@ import 'package:butterfly/features/finance/views/widgets/add_edit_transaction_sh
 import 'package:butterfly/features/finance/views/widgets/spending_charts.dart';
 import 'package:butterfly/features/installments/controllers/installments_controller.dart';
 import 'package:butterfly/features/installments/models/installment_plan_model.dart';
+import 'package:butterfly/features/installments/services/ai_installment_parser.dart';
 import 'package:butterfly/features/installments/services/installment_matcher.dart';
 import 'package:butterfly/features/installments/views/widgets/add_edit_installment_dialog.dart';
 import 'package:butterfly/features/notifications/controllers/notification_inbox_controller.dart';
@@ -5604,7 +5605,12 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
 
-        // Switch to 2x / Month and pick 12x preset
+        // Scroll down to Payment Schedule (first drag expands DraggableScrollableSheet)
+        final listView = find.byType(ListView).first;
+        await tester.drag(listView, const Offset(0, -200));
+        await tester.pumpAndSettle();
+        await tester.drag(listView, const Offset(0, -250));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('2× / Month'));
         await tester.pumpAndSettle();
         expect(find.text('Number of Payments'), findsOneWidget);
@@ -5613,7 +5619,10 @@ void main() {
         await tester.tap(find.text('12×'));
         await tester.pumpAndSettle();
 
-        // Switch to Per Mini and enter 500 -> 12x 500 = 6000
+        // Scroll back up to Per Mini & Plan Title / Amount
+        await tester.drag(listView, const Offset(0, 350));
+        await tester.pumpAndSettle();
+
         await tester.tap(find.text('Per Mini'));
         await tester.pumpAndSettle();
 
@@ -5641,6 +5650,220 @@ void main() {
         expect(createdPlan!.termMonths, 12);
         expect(createdPlan!.totalAmount, closeTo(6000.0, 0.001));
         expect(createdPlan!.minis.length, 12);
+      },
+    );
+
+    test('AiInstallmentParser parses uneven bills, drops zero-balance rows, deduplicates overlapping screenshots, detects 2x/month, and merges follow-up scans', () {
+      final rawJson = jsonEncode({
+        'title': 'Sample PayLater Bills',
+        'frequency': 'monthly',
+        'currency': 'PHP',
+        'totalPayable': 10000.0,
+        'minis': [
+          {'dueDate': '2026-12-16', 'amount': 0.0, 'paid': true},
+          {'dueDate': '2027-06-16', 'amount': 2500.0, 'paid': false},
+          {'dueDate': '2027-05-16', 'amount': 3500.0, 'paid': false},
+          // Overlapping duplicate from second screenshot:
+          {'dueDate': '2027-06-16', 'amount': 2500.0, 'paid': false},
+        ],
+        'note': 'Skipped 1 zero-balance month.',
+      });
+
+      final parsed = AiInstallmentParser.parseJsonResponse(rawJson);
+      expect(parsed.title, 'Sample PayLater Bills');
+      expect(parsed.currency, '₱');
+      expect(parsed.frequency, InstallmentFrequency.monthly);
+      expect(parsed.minis.length, 2);
+      expect(parsed.minis[0].dueDate, DateTime(2027, 5, 16));
+      expect(parsed.minis[0].amount, closeTo(3500.0, 0.001));
+      expect(parsed.minis[1].dueDate, DateTime(2027, 6, 16));
+      expect(parsed.minis[1].amount, closeTo(2500.0, 0.001));
+      expect(parsed.hasUnaccountedTotal, isTrue);
+      expect(parsed.missingFromTotalPayable, closeTo(4000.0, 0.001));
+
+      // Merge second scrolling screenshot (with duplicate Jun 16 + new Jul 16)
+      final merged = AiInstallmentParser.mergeMinis(
+        [
+          for (var i = 0; i < parsed.minis.length; i++)
+            parsed.minis[i].toInstallmentMini(i + 1),
+        ],
+        [
+          ParsedInstallmentMini(dueDate: DateTime(2027, 6, 16), amount: 2500.0),
+          ParsedInstallmentMini(dueDate: DateTime(2027, 7, 16), amount: 4000.0),
+        ],
+      );
+      expect(merged.length, 3);
+      expect(merged.map((m) => m.index).toList(), [1, 2, 3]);
+      expect(merged.map((m) => m.amount).toList(), [3500.0, 2500.0, 4000.0]);
+
+      // Auto-detects semi-monthly cadence from 15th & 30th dates even if JSON
+      // omits explicit frequency.
+      final semiJson = jsonEncode({
+        'title': 'BNPL 2x Plan',
+        'minis': [
+          {'dueDate': '2026-12-15', 'amount': 500.0, 'paid': false},
+          {'dueDate': '2026-12-30', 'amount': 500.0, 'paid': false},
+          {'dueDate': '2027-01-15', 'amount': 500.0, 'paid': false},
+        ],
+      });
+      final semiParsed = AiInstallmentParser.parseJsonResponse(semiJson);
+      expect(semiParsed.frequency, InstallmentFrequency.semiMonthly);
+    });
+
+    testWidgets(
+      'AddInstallmentPlanSheet scans screenshot, merges Scan More, edits a mini amount, and saves uneven custom plan at 360x780 @ 1.15x',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final db = await databaseFactoryMemory.openDatabase(
+          'ai_scan_sheet_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        late final SembastService service;
+        await tester.runAsync(() async {
+          service = await SembastService.createForTesting(db);
+        });
+        addTearDown(() => db.close());
+
+        final bnpl = Account(
+          accountId: 'bnpl-ai-ui',
+          name: 'Sample PayLater',
+          type: AccountType.creditCard,
+          creditLimit: 30000.0,
+        );
+        await tester.runAsync(() => service.saveAccount(bnpl));
+
+        var scanCall = 0;
+        Future<ParsedInstallmentData?> fakeScan() async {
+          scanCall++;
+          if (scanCall == 1) {
+            return ParsedInstallmentData(
+              title: 'PayLater Upcoming',
+              frequency: InstallmentFrequency.monthly,
+              totalPayable: 10000.0,
+              note: 'Skipped 2 zero-balance months.',
+              minis: [
+                ParsedInstallmentMini(
+                  dueDate: DateTime(2027, 5, 16),
+                  amount: 3500.0,
+                ),
+                ParsedInstallmentMini(
+                  dueDate: DateTime(2027, 6, 16),
+                  amount: 2500.0,
+                ),
+              ],
+            );
+          }
+          // Second screenshot overlaps Jun 16 and adds Jul 16
+          return ParsedInstallmentData(
+            title: 'PayLater Upcoming',
+            frequency: InstallmentFrequency.monthly,
+            totalPayable: 10000.0,
+            minis: [
+              ParsedInstallmentMini(
+                dueDate: DateTime(2027, 6, 16),
+                amount: 2500.0,
+              ),
+              ParsedInstallmentMini(
+                dueDate: DateTime(2027, 7, 16),
+                amount: 4000.0,
+              ),
+            ],
+          );
+        }
+
+        late BuildContext hostContext;
+        InstallmentPlan? createdPlan;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              builder: (context, inner) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.15)),
+                child: inner!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostContext = ctx;
+                    return Center(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          createdPlan = await showAddInstallmentPlanSheet(
+                            hostContext,
+                            account: bnpl,
+                            scanOverride: fakeScan,
+                          );
+                        },
+                        child: const Text('Open'),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        // 1st scan: 2 uneven minis (₱6,000 of ₱10,000 -> shows gap warning)
+        await tester.tap(find.text('Upload'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('more below'), findsOneWidget);
+        expect(find.text('Scan More'), findsOneWidget);
+
+        // 2nd scan (merge): adds Jul 16 ₱4,000 & deduplicates Jun 16 -> matches ₱10,000!
+        await tester.tap(find.text('Scan More'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Matches'), findsOneWidget);
+
+        // Manually edit Mini 3 from 4,000 -> 4,200
+        final listView = find.byType(ListView).first;
+        await tester.dragUntilVisible(
+          find.byTooltip('Edit mini 3'),
+          listView,
+          const Offset(0, -300),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Edit mini 3'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Mini Amount (₱)'),
+          '4200',
+        );
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        // Save uneven custom plan (3,500 + 2,500 + 4,200 = 10,200)
+        await tester.tap(find.textContaining('Save Plan'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(createdPlan, isNotNull);
+        expect(createdPlan!.title, 'PayLater Upcoming');
+        expect(createdPlan!.termMonths, 3);
+        expect(createdPlan!.totalAmount, closeTo(10200.0, 0.001));
+        expect(createdPlan!.minis.map((m) => m.amount).toList(), [
+          3500.0,
+          2500.0,
+          4200.0,
+        ]);
+        expect(createdPlan!.minis.map((m) => m.dueDate).toList(), [
+          DateTime(2027, 5, 16),
+          DateTime(2027, 6, 16),
+          DateTime(2027, 7, 16),
+        ]);
       },
     );
   });

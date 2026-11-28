@@ -24,6 +24,7 @@ import '../../settings/views/settings_view.dart';
 import '../controllers/finance_controller.dart';
 import '../models/finance_summary.dart';
 import 'activity_view.dart';
+import 'dues_view.dart';
 import 'widgets/activity_feed_tile.dart';
 import 'widgets/add_edit_transaction_sheet.dart';
 import 'widgets/spending_charts.dart';
@@ -359,8 +360,36 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                                 ),
                               ),
                               TextButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          DuesView(initialMonth: selectedMonth),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.calendar_month_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Dues'),
+                              ),
+                              TextButton.icon(
                                 onPressed: () =>
                                     showAddEditRecurringSheet(context),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
                                 icon: const Icon(Icons.add_rounded, size: 18),
                                 label: const Text('Add'),
                               ),

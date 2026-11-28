@@ -28,8 +28,10 @@ import 'package:butterfly/features/dashboard/models/dashboard_summary.dart';
 import 'package:butterfly/features/dashboard/views/dashboard_view.dart';
 import 'package:butterfly/features/finance/controllers/finance_controller.dart';
 import 'package:butterfly/features/finance/models/finance_summary.dart';
+import 'package:butterfly/features/finance/models/monthly_dues.dart';
 import 'package:butterfly/features/finance/models/transaction_model.dart';
 import 'package:butterfly/features/finance/views/activity_view.dart';
+import 'package:butterfly/features/finance/views/dues_view.dart';
 import 'package:butterfly/features/finance/views/finance_view.dart';
 import 'package:butterfly/features/finance/views/widgets/activity_feed_tile.dart';
 import 'package:butterfly/features/finance/views/widgets/add_edit_transaction_sheet.dart';
@@ -6708,6 +6710,191 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('Movement 1'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'DuesView groups monthly dues by Source and opens from Home Due card',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final now = DateTime.now();
+        final dueDate = DateTime(now.year, now.month, 25);
+        final nextMonth = DateTime(now.year, now.month + 1, 1);
+
+        final mayaLanders = Account(
+          accountId: 'acc-maya-landers',
+          name: 'Landers CC',
+          sourceName: 'Maya',
+          type: AccountType.creditCard,
+          currency: '₱',
+          colorValue: 0xFF00B14F,
+        );
+        final mayaBlack = Account(
+          accountId: 'acc-maya-black',
+          name: 'Black CC',
+          sourceName: 'Maya',
+          type: AccountType.creditCard,
+          currency: '₱',
+          colorValue: 0xFF1F2937,
+        );
+        final atomeCard = Account(
+          accountId: 'acc-atome',
+          name: 'Atome Card',
+          sourceName: 'Atome',
+          type: AccountType.creditCard,
+          currency: '₱',
+          colorValue: 0xFFF59E0B,
+        );
+
+        final planLanders = InstallmentPlan(
+          planId: 'plan-landers',
+          accountId: mayaLanders.accountId,
+          title: 'Grocery Split',
+          currency: '₱',
+          termMonths: 3,
+          totalAmount: 3000,
+          minis: [
+            InstallmentMini(index: 1, amount: 1000, dueDate: dueDate),
+            InstallmentMini(
+              index: 2,
+              amount: 1000,
+              dueDate: DateTime(nextMonth.year, nextMonth.month, 25),
+            ),
+          ],
+        );
+        final planBlack = InstallmentPlan(
+          planId: 'plan-black',
+          accountId: mayaBlack.accountId,
+          title: 'Laptop Installment',
+          currency: '₱',
+          termMonths: 6,
+          totalAmount: 15000,
+          minis: [
+            InstallmentMini(
+              index: 1,
+              amount: 2500,
+              dueDate: dueDate,
+              paid: true,
+            ),
+          ],
+        );
+        final planAtome = InstallmentPlan(
+          planId: 'plan-atome',
+          accountId: atomeCard.accountId,
+          title: 'Sneakers 3-Pay',
+          currency: '₱',
+          termMonths: 3,
+          totalAmount: 4500,
+          minis: [InstallmentMini(index: 1, amount: 1500, dueDate: dueDate)],
+        );
+        final recurringFiber = RecurringRule(
+          ruleId: 'rec-fiber',
+          title: 'PLDT Fiber',
+          type: TransactionType.expense,
+          amount: 1699,
+          currency: '₱',
+          accountId: mayaLanders.accountId,
+          frequency: RecurringFrequency.monthly,
+          nextDueDate: dueDate,
+        );
+
+        // Unit check on MonthlyDuesSnapshot grouping & future projection
+        final currentSnap = MonthlyDuesSnapshot.compute(
+          month: DateTime(now.year, now.month),
+          installmentPlans: [planLanders, planBlack, planAtome],
+          recurringRules: [recurringFiber],
+          accountsMap: {
+            mayaLanders.accountId: mayaLanders,
+            mayaBlack.accountId: mayaBlack,
+            atomeCard.accountId: atomeCard,
+          },
+          splitsYouOwe: 350,
+          currency: '₱',
+          now: now,
+        );
+        expect(currentSnap.bySource.length, 3); // Maya, Atome, Friends & Splits
+        expect(currentSnap.bySource.first.sourceName, 'Maya');
+        expect(currentSnap.bySource.first.remainingAmount, closeTo(2699, 0.01));
+        expect(currentSnap.bySource.first.paidAmount, closeTo(2500, 0.01));
+        expect(currentSnap.remainingAmount, closeTo(4549, 0.01));
+
+        // Future month projects recurring bills + next month's installment mini
+        final nextSnap = MonthlyDuesSnapshot.compute(
+          month: nextMonth,
+          installmentPlans: [planLanders, planBlack, planAtome],
+          recurringRules: [recurringFiber],
+          accountsMap: {
+            mayaLanders.accountId: mayaLanders,
+            mayaBlack.accountId: mayaBlack,
+            atomeCard.accountId: atomeCard,
+          },
+          splitsYouOwe: 350,
+          currency: '₱',
+          now: now,
+        );
+        expect(nextSnap.bySource.length, 1);
+        expect(nextSnap.bySource.first.sourceName, 'Maya');
+        expect(nextSnap.remainingAmount, closeTo(2699, 0.01));
+
+        // Widget test: Home -> tap Due card -> DuesView displays sources & toggles
+        late SembastService service;
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'dues_page_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          await service.saveAccount(mayaLanders);
+          await service.saveAccount(mayaBlack);
+          await service.saveAccount(atomeCard);
+          await service.saveInstallmentPlan(planLanders);
+          await service.saveInstallmentPlan(planBlack);
+          await service.saveInstallmentPlan(planAtome);
+          await service.saveRecurringRule(recurringFiber);
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const DashboardView(),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap the Home "Due · <Month>" KPI card
+        await tester.tap(find.textContaining('Due · '));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(DuesView), findsOneWidget);
+        expect(find.text('Monthly Dues'), findsOneWidget);
+        expect(find.text('Maya'), findsOneWidget);
+        expect(find.text('Atome'), findsOneWidget);
+        expect(find.text('Grocery Split'), findsOneWidget);
+        expect(find.text('PLDT Fiber'), findsOneWidget);
+        expect(find.text('Sneakers 3-Pay'), findsOneWidget);
+
+        // Switch to "By Due Date" mode
+        await tester.tap(find.text('By Due Date'));
+        await tester.pumpAndSettle();
+        expect(find.text('Grocery Split'), findsOneWidget);
+        expect(find.text('Sneakers 3-Pay'), findsOneWidget);
+
+        // Filter to Paid only -> shows Laptop Installment only
+        await tester.tap(find.text('Paid (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Laptop Installment'), findsOneWidget);
+        expect(find.text('Sneakers 3-Pay'), findsNothing);
       },
     );
   });

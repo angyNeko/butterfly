@@ -18,6 +18,7 @@ import '../../budgets/controllers/budgets_controller.dart';
 import '../../budgets/models/budget_model.dart';
 import '../../budgets/views/widgets/add_edit_budget_sheet.dart';
 import '../../finance/views/activity_view.dart';
+import '../../finance/views/dues_view.dart';
 import '../../finance/views/widgets/add_edit_transaction_sheet.dart';
 import '../../finance/views/widgets/spending_charts.dart';
 import '../../installments/controllers/installments_controller.dart';
@@ -241,9 +242,12 @@ class DashboardView extends ConsumerWidget {
                         installments: allInstallments,
                         recurringRules: allRecurringRules,
                         currency: cur,
-                        onTapDue: () => ref
-                            .read(navigationTabProvider.notifier)
-                            .selectTab(MainTabs.finance),
+                        onTapDue: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const DuesView()),
+                          );
+                        },
                         onTapCollect: () => ref
                             .read(navigationTabProvider.notifier)
                             .selectTab(MainTabs.people),

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/utils/money_format.dart';
 import '../../finance/models/transaction_model.dart';
+import '../../installments/models/installment_plan_model.dart';
 import '../../people/models/settlement_model.dart';
 import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
@@ -54,6 +55,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
       db.getAllItems(),
       db.getAllSettlements(),
       db.getAllTransactions(),
+      db.getAllInstallmentPlans(),
     ]);
 
     final accounts = List<Account>.from(results[0] as List<Account>);
@@ -63,6 +65,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     final transactions = List<FinanceTransaction>.from(
       results[4] as List<FinanceTransaction>,
     );
+    final installmentPlans = results[5] as List<InstallmentPlan>;
 
     // Migrate any legacy non-zero static `openingBalance` fields into real
     // accounting "Opening Balance" ledger line items (idempotent).
@@ -101,6 +104,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
       items: items,
       settlements: settlements,
       transactions: transactions,
+      installmentPlans: installmentPlans,
     );
   }
 
@@ -118,6 +122,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     required List<Item> items,
     required List<Settlement> settlements,
     List<FinanceTransaction> transactions = const [],
+    List<InstallmentPlan> installmentPlans = const [],
   }) {
     final receiptTotals = <String, double>{};
     for (final item in items) {
@@ -180,6 +185,14 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
       }
     }
 
+    final excludedInterestByAccount = <String, double>{};
+    for (final plan in installmentPlans) {
+      if (plan.isCompleted || !plan.hasExcludedInterest) continue;
+      excludedInterestByAccount[plan.accountId] =
+          (excludedInterestByAccount[plan.accountId] ?? 0.0) +
+          plan.unpaidInterestExcludedFromLimit;
+    }
+
     return [
       for (final account in accounts)
         AccountBalance(
@@ -187,6 +200,8 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
           currentBalance:
               account.openingBalance +
               (deltaByAccount[account.accountId] ?? 0.0),
+          interestExcludedFromLimit:
+              excludedInterestByAccount[account.accountId] ?? 0.0,
         ),
     ];
   }

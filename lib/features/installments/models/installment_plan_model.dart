@@ -135,6 +135,12 @@ class InstallmentPlan {
   InstallmentFrequency frequency;
   double totalAmount;
 
+  /// Fraction (0.0 to 1.0) of each unpaid mini representing installment
+  /// interest/fees NOT deducted from the card's credit limit (e.g. BNPL apps
+  /// where Used Credit tracks principal only while Total Payable includes
+  /// installment fees). Defaults to `0.0` (100% counts against credit limit).
+  double excludedInterestRatio;
+
   /// When `false` (default for direct Atome / Luvit / BNPL purchases), creating
   /// this plan posts an accounting liability adjustment for the unpaid balance
   /// (so Available Credit & Total Owed update immediately without spiking
@@ -169,6 +175,7 @@ class InstallmentPlan {
     required this.termMonths,
     this.frequency = InstallmentFrequency.monthly,
     required this.totalAmount,
+    double excludedInterestRatio = 0.0,
     this.alreadyInCardBalance = false,
     bool? countsMiniPaymentAsSpending,
     this.initialAdjustmentTxId,
@@ -176,7 +183,8 @@ class InstallmentPlan {
     this.notes,
     DateTime? createdAt,
     required List<InstallmentMini> minis,
-  }) : countsMiniPaymentAsSpending =
+  }) : excludedInterestRatio = excludedInterestRatio.clamp(0.0, 1.0),
+       countsMiniPaymentAsSpending =
            countsMiniPaymentAsSpending ?? !alreadyInCardBalance,
        createdAt = createdAt ?? DateTime.now(),
        minis = List<InstallmentMini>.from(minis);
@@ -192,6 +200,40 @@ class InstallmentPlan {
 
   double get remainingAmount =>
       minis.fold<double>(0.0, (s, m) => s + m.remainingAmount);
+
+  bool get hasExcludedInterest => excludedInterestRatio > 0.0001;
+
+  /// Portion of [remainingAmount] representing future installment interest/fees
+  /// that do NOT consume the card's credit limit.
+  double get unpaidInterestExcludedFromLimit => !hasExcludedInterest
+      ? 0.0
+      : (remainingAmount * excludedInterestRatio).clamp(0.0, remainingAmount);
+
+  /// Portion of [remainingAmount] currently occupying the card's credit limit.
+  double get remainingPrincipal =>
+      (remainingAmount - unpaidInterestExcludedFromLimit).clamp(
+        0.0,
+        remainingAmount,
+      );
+
+  /// Computes [excludedInterestRatio] from the unpaid payable total and either
+  /// the principal/used-credit amount or the excluded interest/fee amount.
+  static double computeExcludedInterestRatio({
+    required double unpaidPayable,
+    double? principalUsedCredit,
+    double? interestFees,
+  }) {
+    if (unpaidPayable <= 0.005) return 0.0;
+    var excluded = 0.0;
+    if (interestFees != null && interestFees > 0.005) {
+      excluded = interestFees;
+    } else if (principalUsedCredit != null &&
+        principalUsedCredit >= 0 &&
+        principalUsedCredit < unpaidPayable - 0.005) {
+      excluded = unpaidPayable - principalUsedCredit;
+    }
+    return (excluded / unpaidPayable).clamp(0.0, 1.0);
+  }
 
   double get monthlyAmount => minis.isEmpty ? 0.0 : minis.first.amount;
 
@@ -310,6 +352,7 @@ class InstallmentPlan {
     'termMonths': termMonths,
     'frequency': frequency.key,
     'totalAmount': totalAmount,
+    if (hasExcludedInterest) 'excludedInterestRatio': excludedInterestRatio,
     'alreadyInCardBalance': alreadyInCardBalance,
     'countsMiniPaymentAsSpending': countsMiniPaymentAsSpending,
     if (initialAdjustmentTxId != null)
@@ -331,6 +374,8 @@ class InstallmentPlan {
       termMonths: (map['termMonths'] as num?)?.toInt() ?? rawMinis.length,
       frequency: InstallmentFrequency.fromKey(map['frequency'] as String?),
       totalAmount: (map['totalAmount'] as num?)?.toDouble() ?? 0.0,
+      excludedInterestRatio:
+          (map['excludedInterestRatio'] as num?)?.toDouble() ?? 0.0,
       alreadyInCardBalance: alreadyInCard,
       countsMiniPaymentAsSpending:
           map['countsMiniPaymentAsSpending'] as bool? ?? !alreadyInCard,

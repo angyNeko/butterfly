@@ -161,7 +161,16 @@ class AccountBalance {
   final Account account;
   final double currentBalance;
 
-  const AccountBalance({required this.account, required this.currentBalance});
+  /// Portion of [amountOwed] that represents future installment interest/fees
+  /// NOT counted against the card's [creditLimit] (e.g. BNPL apps where Used
+  /// Credit tracks principal only while Total Payable includes fees).
+  final double interestExcludedFromLimit;
+
+  const AccountBalance({
+    required this.account,
+    required this.currentBalance,
+    this.interestExcludedFromLimit = 0.0,
+  });
 
   bool get isCreditCard => account.isCreditCard;
 
@@ -170,16 +179,26 @@ class AccountBalance {
       ? account.creditLimit
       : null;
 
-  /// For credit cards, how much is currently owed (positive number).
+  /// For credit cards, total cash currently owed (positive number).
   /// Spending makes `currentBalance` negative; paying the card raises it back toward 0.
   double get amountOwed =>
       account.isCreditCard && currentBalance < 0 ? -currentBalance : 0.0;
+
+  /// Portion of [creditLimit] currently consumed (excludes installment
+  /// interest/fees that the provider does not deduct from the credit limit).
+  double get creditUsed {
+    if (!account.isCreditCard) return 0.0;
+    final used = amountOwed - interestExcludedFromLimit;
+    return used < 0 ? 0.0 : used;
+  }
 
   /// Remaining available credit limit in real time (null for non-CC or unlimited CC).
   double? get availableCredit {
     final limit = creditLimit;
     if (limit == null) return null;
-    final avail = limit + currentBalance;
+    final avail = currentBalance >= 0
+        ? limit + currentBalance
+        : limit - creditUsed;
     return avail < 0 ? 0.0 : avail;
   }
 
@@ -187,6 +206,6 @@ class AccountBalance {
   double get utilizationFraction {
     final limit = creditLimit;
     if (limit == null || limit <= 0) return 0.0;
-    return (amountOwed / limit).clamp(0.0, 1.0);
+    return (creditUsed / limit).clamp(0.0, 1.0);
   }
 }

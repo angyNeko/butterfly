@@ -54,6 +54,7 @@ class _AddInstallmentPlanSheetState
   final _amountCtrl = TextEditingController();
   final _customTermCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+  final _limitInterestCtrl = TextEditingController();
 
   /// `false` = user enters Total Bill (default); `true` = user enters Per Mini.
   bool _perMiniMode = false;
@@ -62,6 +63,13 @@ class _AddInstallmentPlanSheetState
   DateTime _firstDueDate = DateTime.now();
   final Set<int> _paidIndices = <int>{};
   bool _alreadyInCardBalance = false;
+
+  /// When `true`, installment interest/fees are tracked in Total Owed but do
+  /// NOT consume the card's credit limit (e.g. LazPayLater Used Credit).
+  bool _excludeInterestFromLimit = false;
+
+  /// `false` = enter Used Credit (Principal); `true` = enter Interest / Fees.
+  bool _inputAsInterestFee = false;
   String? _selectedCategoryId;
   bool _saving = false;
 
@@ -77,6 +85,22 @@ class _AddInstallmentPlanSheetState
 
   bool get _isCustomSchedule => _customMinis != null;
 
+  bool get _hasCreditLimit =>
+      widget.account.isCreditCard && (widget.account.creditLimit ?? 0) > 0;
+
+  double get _excludedInterestRatio {
+    if (!_excludeInterestFromLimit || !_hasCreditLimit) return 0.0;
+    final raw = double.tryParse(
+      _limitInterestCtrl.text.trim().replaceAll(',', ''),
+    );
+    if (raw == null || raw < 0) return 0.0;
+    return InstallmentPlan.computeExcludedInterestRatio(
+      unpaidPayable: _remainingAmount,
+      principalUsedCredit: _inputAsInterestFee ? null : raw,
+      interestFees: _inputAsInterestFee ? raw : null,
+    );
+  }
+
   List<int> get _presetTerms => _frequency == InstallmentFrequency.monthly
       ? _monthlyPresetTerms
       : _frequentPresetTerms;
@@ -87,6 +111,7 @@ class _AddInstallmentPlanSheetState
     _amountCtrl.dispose();
     _customTermCtrl.dispose();
     _notesCtrl.dispose();
+    _limitInterestCtrl.dispose();
     super.dispose();
   }
 
@@ -335,6 +360,11 @@ class _AddInstallmentPlanSheetState
       if (result.totalPayable != null) {
         _aiReportedTotalPayable = result.totalPayable;
       }
+      if (result.usedCredit != null && _hasCreditLimit) {
+        _excludeInterestFromLimit = true;
+        _inputAsInterestFee = false;
+        _limitInterestCtrl.text = result.usedCredit!.toStringAsFixed(2);
+      }
       _aiNote = result.note;
     });
   }
@@ -439,6 +469,7 @@ class _AddInstallmentPlanSheetState
             frequency: _frequency,
             initiallyPaidIndices: Set<int>.from(_paidIndices),
             customMinis: _customMinis,
+            excludedInterestRatio: _excludedInterestRatio,
             alreadyInCardBalance: _alreadyInCardBalance,
             categoryId: _selectedCategoryId,
             notes: _notesCtrl.text,
@@ -866,6 +897,79 @@ class _AddInstallmentPlanSheetState
                     value: _alreadyInCardBalance,
                     onChanged: (v) => setState(() => _alreadyInCardBalance = v),
                   ),
+
+                  if (_hasCreditLimit) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Interest doesn\'t use credit limit',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        _excludeInterestFromLimit
+                            ? 'Total Owed tracks full payable · Available Credit reserves principal only'
+                            : 'Turn on if your app only deducts principal (not fees) from your credit limit',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      value: _excludeInterestFromLimit,
+                      onChanged: (v) =>
+                          setState(() => _excludeInterestFromLimit = v),
+                    ),
+                    if (_excludeInterestFromLimit) ...[
+                      HyperSegmentedControl<bool>(
+                        selected: _inputAsInterestFee,
+                        segments: const [
+                          HyperSegment<bool>(
+                            value: false,
+                            label: 'Used Credit',
+                          ),
+                          HyperSegment<bool>(
+                            value: true,
+                            label: 'Interest / Fees',
+                          ),
+                        ],
+                        onChanged: (v) => setState(() {
+                          _inputAsInterestFee = v;
+                          _limitInterestCtrl.clear();
+                        }),
+                      ),
+                      const SizedBox(height: 8),
+                      Builder(
+                        builder: (context) {
+                          final ratio = _excludedInterestRatio;
+                          final excluded = _remainingAmount * ratio;
+                          final principal = (_remainingAmount - excluded).clamp(
+                            0.0,
+                            _remainingAmount,
+                          );
+                          return TextField(
+                            controller: _limitInterestCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: _inputAsInterestFee
+                                  ? 'Interest / Fees Not in Limit ($cur)'
+                                  : 'Used Credit / Principal ($cur)',
+                              hintText: _inputAsInterestFee
+                                  ? 'e.g. 2500'
+                                  : 'e.g. 10000',
+                              helperText: (_remainingAmount > 0 && ratio > 0)
+                                  ? 'Uses ${formatMoney(principal, cur)} of limit · ${formatMoney(excluded, cur)} interest excluded'
+                                  : 'Enter the principal deducted from your credit limit',
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
 
                   // Interactive checklist of minis to tick paid or customize individually
                   if (minis.isNotEmpty) ...[

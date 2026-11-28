@@ -755,17 +755,19 @@ class _TotalOwedCard extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     var ccOwed = 0.0;
+    var ccUsed = 0.0;
     var ccLimit = 0.0;
     for (final b in balances) {
       if (!b.isCreditCard) continue;
       ccOwed += b.amountOwed;
+      ccUsed += b.creditUsed;
       if (b.creditLimit != null && b.creditLimit! > 0) {
         ccLimit += b.creditLimit!;
       }
     }
     final splitsYouOwe = summary.youOweTotal.amountFor(currency);
     final totalYouOwe = ccOwed + splitsYouOwe;
-    final utilFraction = ccLimit > 0 ? (ccOwed / ccLimit).clamp(0.0, 1.0) : 0.0;
+    final utilFraction = ccLimit > 0 ? (ccUsed / ccLimit).clamp(0.0, 1.0) : 0.0;
     final owedColor = totalYouOwe <= 0.005
         ? (isDark ? const Color(0xFF34D399) : const Color(0xFF16A34A))
         : (utilFraction >= 0.70

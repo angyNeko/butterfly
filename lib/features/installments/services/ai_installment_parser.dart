@@ -35,6 +35,11 @@ class ParsedInstallmentData {
   final InstallmentFrequency frequency;
   final String? currency;
   final double? totalPayable;
+
+  /// Optional principal / "Used credit" shown on a credit-limit summary
+  /// screenshot when the provider only deducts principal (not future interest)
+  /// from the card's credit limit.
+  final double? usedCredit;
   final String? note;
   final List<ParsedInstallmentMini> minis;
 
@@ -43,6 +48,7 @@ class ParsedInstallmentData {
     this.frequency = InstallmentFrequency.monthly,
     this.currency,
     this.totalPayable,
+    this.usedCredit,
     this.note,
     required this.minis,
   });
@@ -110,10 +116,12 @@ EXTRACTION RULES
    - "semi_monthly" if due dates happen twice per month (e.g. 15th & 30th, 5th & 20th, 10th & 25th).
    - "biweekly" if due dates are spaced exactly 14 days apart.
    - "monthly" otherwise (including monthly bill statements).
-6. TOTAL PAYABLE: If the screenshot prints an overall remaining payable total
-   (e.g. "Total payable amount", "Remaining balance"), return it as "totalPayable"
-   (use the total payable INCLUDING interest/fees, NOT "Used credit" principal-only if both appear).
-   Otherwise null.
+6. TOTAL PAYABLE & USED CREDIT:
+   - If the screenshot prints an overall remaining payable total (e.g. "Total payable amount",
+     "Remaining balance"), return it as "totalPayable" (INCLUDING interest/fees).
+   - If any uploaded screenshot ALSO shows a principal-only "Used credit" / "Principal balance"
+     amount that is separate from Total Payable (e.g. LazPayLater Credit History), return that
+     as "usedCredit". Otherwise null.
 7. SUMMARY-ONLY SCREENSHOTS: If only the next payment and a remaining balance / total payable
    are shown (without listing all future dates), return the visible upcoming payment(s) in "minis",
    set "totalPayable" to the printed remaining payable balance, and explain in "note" what else
@@ -125,15 +133,16 @@ EXTRACTION RULES
 
 Respond ONLY with JSON in exactly this structure:
 {
-  "title": "LazPayLater Bills",
+  "title": "PayLater Bills",
   "frequency": "monthly",
   "currency": "PHP",
-  "totalPayable": 16560.43,
+  "totalPayable": 12000.00,
+  "usedCredit": 9000.00,
   "minis": [
-    {"dueDate": "2027-05-16", "amount": 5552.13, "paid": false},
-    {"dueDate": "2027-06-16", "amount": 4465.95, "paid": false}
+    {"dueDate": "2027-05-16", "amount": 4000.00, "paid": false},
+    {"dueDate": "2027-06-16", "amount": 3000.00, "paid": false}
   ],
-  "note": "Skipped 5 zero-balance advance-paid months."
+  "note": "Skipped 2 zero-balance advance-paid months."
 }
 ''');
 
@@ -196,6 +205,7 @@ Respond ONLY with JSON in exactly this structure:
     }
 
     final totalPayable = _parseAmount(decoded['totalPayable']);
+    final usedCredit = _parseAmount(decoded['usedCredit']);
     final rawNote = decoded['note']?.toString().trim();
     final note =
         (rawNote != null &&
@@ -231,6 +241,9 @@ Respond ONLY with JSON in exactly this structure:
       currency: currency,
       totalPayable: (totalPayable != null && totalPayable > 0.005)
           ? double.parse(totalPayable.toStringAsFixed(2))
+          : null,
+      usedCredit: (usedCredit != null && usedCredit > 0.005)
+          ? double.parse(usedCredit.toStringAsFixed(2))
           : null,
       note: note,
       minis: deduped,

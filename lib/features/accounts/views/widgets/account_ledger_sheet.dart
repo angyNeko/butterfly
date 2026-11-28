@@ -180,7 +180,9 @@ class _AccountLedgerSheet extends ConsumerWidget {
                             children: [
                               Expanded(
                                 child: Text(
-                                  'Owed ${formatMoney(balance.amountOwed, acc.currency)}',
+                                  balance.interestExcludedFromLimit > 0.005
+                                      ? 'Owed ${formatMoney(balance.amountOwed, acc.currency)} · ${formatMoney(balance.creditUsed, acc.currency)} on limit'
+                                      : 'Owed ${formatMoney(balance.amountOwed, acc.currency)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelSmall?.copyWith(
@@ -613,6 +615,17 @@ class _InstallmentPlanCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      if (plan.hasExcludedInterest && !plan.isCompleted) ...[
+                        const SizedBox(height: 1),
+                        Text(
+                          'On limit: ${formatMoney(plan.remainingPrincipal, plan.currency)} · ${formatMoney(plan.unpaidInterestExcludedFromLimit, plan.currency)} interest',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

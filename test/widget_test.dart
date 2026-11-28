@@ -5866,5 +5866,131 @@ void main() {
         ]);
       },
     );
+
+    test('installment interest excluded from credit limit keeps Available Credit accurate across creation, partial payment, full payoff, and unmark', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'excluded_interest_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      final service = await SembastService.createForTesting(db);
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(() {
+        container.dispose();
+        db.close();
+      });
+
+      final bnpl = Account(
+        accountId: 'bnpl-interest',
+        name: 'PayLater Card',
+        type: AccountType.creditCard,
+        creditLimit: 50000.0,
+      );
+      final wallet = Account(
+        accountId: 'wallet-interest',
+        name: 'Main Wallet',
+        type: AccountType.ewallet,
+        openingBalance: 20000.0,
+      );
+      await service.saveAccount(bnpl);
+      await service.saveAccount(wallet);
+
+      // Total Payable = ₱15,000 (3 x ₱5,000), Principal / Used Credit = ₱12,000
+      // (₱3,000 interest = 20% excluded from credit limit).
+      final ratio = InstallmentPlan.computeExcludedInterestRatio(
+        unpaidPayable: 15000.0,
+        principalUsedCredit: 12000.0,
+      );
+      expect(ratio, closeTo(0.20, 0.0001));
+
+      final instCtrl = container.read(installmentsControllerProvider.notifier);
+      final plan = await instCtrl.createPlan(
+        account: bnpl,
+        title: 'Multi-Order Bills',
+        totalAmount: 15000.0,
+        termMonths: 3,
+        firstDueDate: DateTime(2027, 5, 16),
+        excludedInterestRatio: ratio,
+      );
+
+      Future<AccountBalance> readBnpl() async {
+        final all = await container.read(accountsControllerProvider.future);
+        return all.firstWhere((b) => b.account.accountId == bnpl.accountId);
+      }
+
+      // 1. Creation: Total Owed = 15,000, Credit Used = 12,000, Avail = 38,000
+      var bal = await readBnpl();
+      expect(bal.amountOwed, closeTo(15000.0, 0.01));
+      expect(bal.interestExcludedFromLimit, closeTo(3000.0, 0.01));
+      expect(bal.creditUsed, closeTo(12000.0, 0.01));
+      expect(bal.availableCredit, closeTo(38000.0, 0.01));
+      expect(bal.utilizationFraction, closeTo(0.24, 0.001));
+
+      // 2. Pay Mini 1 (₱5,000): Owed -> 10,000, Credit Used -> 8,000, Avail -> 42,000
+      await instCtrl.payMini(
+        plan: plan,
+        miniIndex: 1,
+        fromAccountId: wallet.accountId,
+      );
+      bal = await readBnpl();
+      expect(bal.amountOwed, closeTo(10000.0, 0.01));
+      expect(bal.creditUsed, closeTo(8000.0, 0.01));
+      expect(bal.availableCredit, closeTo(42000.0, 0.01));
+
+      // 3. Partial advance payment of ₱2,500 on Mini 2: Owed -> 7,500, Avail -> 44,000
+      var reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      await instCtrl.payMiniPartial(
+        plan: reloaded,
+        miniIndex: 2,
+        amountPaid: 2500.0,
+        fromAccountId: wallet.accountId,
+      );
+      bal = await readBnpl();
+      expect(bal.amountOwed, closeTo(7500.0, 0.01));
+      expect(bal.creditUsed, closeTo(6000.0, 0.01));
+      expect(bal.availableCredit, closeTo(44000.0, 0.01));
+
+      // 4. Finish Mini 2 (₱2,500 left) + Mini 3 (₱5,000): Owed -> 0, Avail -> 50,000
+      reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      await instCtrl.payMini(
+        plan: reloaded,
+        miniIndex: 2,
+        fromAccountId: wallet.accountId,
+      );
+      reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      await instCtrl.payMini(
+        plan: reloaded,
+        miniIndex: 3,
+        fromAccountId: wallet.accountId,
+      );
+      bal = await readBnpl();
+      expect(bal.amountOwed, closeTo(0.0, 0.01));
+      expect(bal.creditUsed, closeTo(0.0, 0.01));
+      expect(bal.availableCredit, closeTo(50000.0, 0.01));
+
+      // 5. Unmark Mini 3 -> cleanly reverts Owed to 5,000 & Avail to 46,000
+      reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      await instCtrl.unmarkMiniPaid(plan: reloaded, miniIndex: 3);
+      bal = await readBnpl();
+      expect(bal.amountOwed, closeTo(5000.0, 0.01));
+      expect(bal.creditUsed, closeTo(4000.0, 0.01));
+      expect(bal.availableCredit, closeTo(46000.0, 0.01));
+
+      // 6. AiInstallmentParser extracts usedCredit alongside totalPayable
+      final parsed = AiInstallmentParser.parseJsonResponse(
+        jsonEncode({
+          'title': 'PayLater Bills',
+          'frequency': 'monthly',
+          'totalPayable': 15000.0,
+          'usedCredit': 12000.0,
+          'minis': [
+            {'dueDate': '2027-05-16', 'amount': 5000.0, 'paid': false},
+            {'dueDate': '2027-06-16', 'amount': 5000.0, 'paid': false},
+            {'dueDate': '2027-07-16', 'amount': 5000.0, 'paid': false},
+          ],
+        }),
+      );
+      expect(parsed.usedCredit, closeTo(12000.0, 0.001));
+    });
   });
 }

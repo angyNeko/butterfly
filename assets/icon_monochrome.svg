@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="1024" height="1024">
+  <defs>
+    <mask id="cutouts">
+      <rect width="108" height="108" fill="white" />
+      <!-- Cut out the signature diagonal white forewing bands & hindwing eyespot pupils -->
+      <g id="wing-cuts">
+        <path d="M 69.2,30.2 C 72.0,29.0 74.8,29.0 76.2,30.6 C 75.2,33.2 72.8,34.8 69.8,34.8 C 68.4,33.4 68.2,31.6 69.2,30.2 Z" fill="black" />
+        <path d="M 71.2,35.6 C 74.2,34.4 77.2,34.8 78.8,36.6 C 77.8,39.2 75.0,40.6 72.0,40.2 C 70.4,38.8 70.2,37.0 71.2,35.6 Z" fill="black" />
+        <path d="M 73.6,41.2 C 76.8,40.2 79.8,40.8 81.0,42.8 C 79.8,45.2 77.0,46.2 74.0,45.4 C 72.6,44.0 72.6,42.4 73.6,41.2 Z" fill="black" />
+        <path d="M 75.6,46.8 C 78.2,46.2 80.2,46.8 80.8,48.6 C 79.4,50.8 76.8,51.4 74.8,50.4 C 74.0,49.0 74.4,47.6 75.6,46.8 Z" fill="black" />
+        <circle cx="74.6" cy="63.6" r="2.2" fill="black" />
+        <circle cx="71.6" cy="70.9" r="2.6" fill="black" />
+        <circle cx="64.8" cy="75.5" r="2.0" fill="black" />
+      </g>
+      <use href="#wing-cuts" transform="translate(108, 0) scale(-1, 1)" />
+    </mask>
+    <g id="mono-wing">
+      <path d="M 55.2,44.8 C 62.2,32.8 75.0,25.2 86.0,27.4 C 89.4,28.1 90.2,32.2 88.2,38.0 C 86.5,42.8 84.2,47.4 81.6,51.0 C 78.6,55.2 71.8,56.8 64.2,55.8 C 60.4,55.2 57.2,54.2 55.2,53.2 Z" fill="#FFFFFF" />
+      <path d="M 55.2,52.6 C 64.6,52.2 76.6,55.4 80.0,61.8 C 81.4,64.6 80.8,67.6 79.6,70.0 C 79.2,73.2 77.2,76.2 74.0,78.0 C 72.2,80.4 68.8,81.8 65.4,81.4 C 60.8,80.8 57.0,77.2 55.2,72.0 Z" fill="#FFFFFF" />
+    </g>
+  </defs>
+
+  <g mask="url(#cutouts)">
+    <use href="#mono-wing" transform="translate(108, 0) scale(-1, 1)" />
+    <use href="#mono-wing" />
+  </g>
+
+  <!-- Body & Antennae -->
+  <path d="M 52.8,39.4 C 50.8,34.4 48.0,30.2 45.2,28.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+  <path d="M 55.2,39.4 C 57.2,34.4 60.0,30.2 62.8,28.4" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" />
+  <circle cx="45.0" cy="28.3" r="1.4" fill="#FFFFFF" />
+  <circle cx="63.0" cy="28.3" r="1.4" fill="#FFFFFF" />
+  <circle cx="54" cy="40.8" r="2.4" fill="#FFFFFF" />
+  <ellipse cx="54" cy="48.0" rx="2.6" ry="5.6" fill="#FFFFFF" />
+  <path d="M 52.1,53.2 C 51.9,59.4 52.6,67.2 54.0,71.2 C 55.4,67.2 56.1,59.4 55.9,53.2 Z" fill="#FFFFFF" />
+</svg>

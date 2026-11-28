@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Warm crimson smoked HyperOS 4 Soft Light Glass when over limit -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#DB46141C"
+                android:endColor="#EC17090D" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <!-- Top-lit sheen & crimson luminous rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#24FF8A80"
+                android:endColor="#00FFFFFF" />
+            <corners android:radius="24dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#52FF6B6B" />
+        </shape>
+    </item>
+</layer-list>

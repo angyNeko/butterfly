@@ -1,0 +1,272 @@
+import '../../../core/utils/currency_catalog.dart';
+
+/// A single monthly installment ("mini") inside an [InstallmentPlan].
+class InstallmentMini {
+  /// 1-based installment sequence number (e.g. 1, 2, 3 of 3).
+  final int index;
+  double amount;
+  DateTime dueDate;
+  bool paid;
+  DateTime? paidDate;
+
+  /// Links to the [FinanceTransaction.txId] that paid this mini (null if marked
+  /// as already paid historically without a wallet debit).
+  String? paidTxId;
+
+  /// Cumulative advance / partial payment made toward this mini before it is
+  /// fully settled (e.g. paying part of a Lazada LazPayLater month early).
+  double paidAmount;
+
+  /// Transaction IDs of partial / advance payments applied to this mini.
+  List<String> partialTxIds;
+
+  InstallmentMini({
+    required this.index,
+    required this.amount,
+    required this.dueDate,
+    this.paid = false,
+    this.paidDate,
+    this.paidTxId,
+    double? paidAmount,
+    List<String>? partialTxIds,
+  }) : paidAmount = paid ? amount : (paidAmount ?? 0.0),
+       partialTxIds = List<String>.from(partialTxIds ?? const []);
+
+  double get effectivePaidAmount =>
+      paid ? amount : paidAmount.clamp(0.0, amount);
+
+  double get remainingAmount =>
+      paid ? 0.0 : (amount - paidAmount).clamp(0.0, amount);
+
+  bool get hasPartialPayment => !paid && paidAmount > 0.005;
+
+  InstallmentMini copyWith({
+    int? index,
+    double? amount,
+    DateTime? dueDate,
+    bool? paid,
+    DateTime? paidDate,
+    bool clearPaidDate = false,
+    String? paidTxId,
+    bool clearPaidTxId = false,
+    double? paidAmount,
+    List<String>? partialTxIds,
+  }) {
+    final nextPaid = paid ?? this.paid;
+    final nextAmount = amount ?? this.amount;
+    return InstallmentMini(
+      index: index ?? this.index,
+      amount: nextAmount,
+      dueDate: dueDate ?? this.dueDate,
+      paid: nextPaid,
+      paidDate: clearPaidDate ? null : (paidDate ?? this.paidDate),
+      paidTxId: clearPaidTxId ? null : (paidTxId ?? this.paidTxId),
+      paidAmount: paidAmount ?? (nextPaid ? nextAmount : this.paidAmount),
+      partialTxIds: partialTxIds ?? this.partialTxIds,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+    'index': index,
+    'amount': amount,
+    'dueDate': dueDate.toIso8601String(),
+    'paid': paid,
+    if (paidDate != null) 'paidDate': paidDate!.toIso8601String(),
+    if (paidTxId != null) 'paidTxId': paidTxId,
+    if (paidAmount > 0.005 && !paid) 'paidAmount': paidAmount,
+    if (partialTxIds.isNotEmpty) 'partialTxIds': partialTxIds,
+  };
+
+  factory InstallmentMini.fromMap(Map<String, dynamic> map) {
+    final paid = map['paid'] as bool? ?? false;
+    final amount = (map['amount'] as num).toDouble();
+    return InstallmentMini(
+      index: (map['index'] as num).toInt(),
+      amount: amount,
+      dueDate: DateTime.parse(map['dueDate'] as String),
+      paid: paid,
+      paidDate: map['paidDate'] != null
+          ? DateTime.tryParse(map['paidDate'] as String)
+          : null,
+      paidTxId: map['paidTxId'] as String?,
+      paidAmount: paid
+          ? amount
+          : ((map['paidAmount'] as num?)?.toDouble() ?? 0.0),
+      partialTxIds:
+          (map['partialTxIds'] as List?)?.map((e) => e.toString()).toList() ??
+          const [],
+    );
+  }
+}
+
+/// An installment / split-bill plan (e.g., Atome 3-Pay, Luvit 3-6 mo, Maya CC
+/// installment, Lazada LazPayLater) linked to a credit card / BNPL [Account].
+class InstallmentPlan {
+  final String planId;
+  final String accountId;
+  String title;
+  String currency;
+  int termMonths;
+  double totalAmount;
+
+  /// When `false` (default for direct Atome / Luvit / BNPL purchases), creating
+  /// this plan posts an accounting liability adjustment for the unpaid balance
+  /// (so Available Credit & Total Owed update immediately without spiking
+  /// today's Daily Spend), and paying each mini counts toward that day's spend
+  /// (Option 1).
+  ///
+  /// When `true` (converting a statement of already-logged card purchases),
+  /// creating the plan does not re-add the principal to the card balance, and
+  /// paying each mini is treated as a pure debt transfer so spending is never
+  /// double-counted.
+  bool alreadyInCardBalance;
+
+  /// Whether paying a mini of this plan counts toward Daily/Monthly Spending
+  /// (Option 1 = `true` when `!alreadyInCardBalance`).
+  bool countsMiniPaymentAsSpending;
+
+  /// Optional link to the initial liability adjustment transaction posted when
+  /// the plan was created (cleaned up if the plan is deleted).
+  String? initialAdjustmentTxId;
+
+  /// Optional category assigned when mini payments count toward spending.
+  String? categoryId;
+  String? notes;
+  final DateTime createdAt;
+  List<InstallmentMini> minis;
+
+  InstallmentPlan({
+    required this.planId,
+    required this.accountId,
+    required this.title,
+    this.currency = CurrencyCatalog.defaultSymbol,
+    required this.termMonths,
+    required this.totalAmount,
+    this.alreadyInCardBalance = false,
+    bool? countsMiniPaymentAsSpending,
+    this.initialAdjustmentTxId,
+    this.categoryId,
+    this.notes,
+    DateTime? createdAt,
+    required List<InstallmentMini> minis,
+  }) : countsMiniPaymentAsSpending =
+           countsMiniPaymentAsSpending ?? !alreadyInCardBalance,
+       createdAt = createdAt ?? DateTime.now(),
+       minis = List<InstallmentMini>.from(minis);
+
+  int get paidCount => minis.where((m) => m.paid).length;
+
+  int get unpaidCount => minis.where((m) => !m.paid).length;
+
+  bool get isCompleted => minis.isNotEmpty && unpaidCount == 0;
+
+  double get paidAmount =>
+      minis.fold<double>(0.0, (s, m) => s + m.effectivePaidAmount);
+
+  double get remainingAmount =>
+      minis.fold<double>(0.0, (s, m) => s + m.remainingAmount);
+
+  double get monthlyAmount => minis.isEmpty ? 0.0 : minis.first.amount;
+
+  /// The earliest unpaid mini (by dueDate, then index), or `null` if fully paid.
+  InstallmentMini? get nextUnpaidMini {
+    final unpaid = minis.where((m) => !m.paid).toList()
+      ..sort((a, b) {
+        final cmp = a.dueDate.compareTo(b.dueDate);
+        return cmp != 0 ? cmp : a.index.compareTo(b.index);
+      });
+    return unpaid.isEmpty ? null : unpaid.first;
+  }
+
+  /// Sum of unpaid minis (remaining amounts) that are overdue or due within the
+  /// current month.
+  double dueThroughMonthAmount(DateTime reference) {
+    final endOfMonth = DateTime(reference.year, reference.month + 1, 0, 23, 59);
+    return minis
+        .where((m) => !m.paid && !m.dueDate.isAfter(endOfMonth))
+        .fold<double>(0.0, (s, m) => s + m.remainingAmount);
+  }
+
+  /// Generates [termMonths] evenly-split minis starting at [firstDueDate],
+  /// rounding to centavos and putting any 1-centavo remainder on the last mini.
+  static List<InstallmentMini> generateMinis({
+    required double totalAmount,
+    required int termMonths,
+    required DateTime firstDueDate,
+    Set<int> initiallyPaidIndices = const {},
+  }) {
+    final count = termMonths < 1 ? 1 : termMonths;
+    final totalCents = (totalAmount * 100).round();
+    final baseCents = totalCents ~/ count;
+    final remainder = totalCents - (baseCents * count);
+
+    return List<InstallmentMini>.generate(count, (i) {
+      final index = i + 1;
+      final cents = i == count - 1 ? baseCents + remainder : baseCents;
+      final due = addMonthsClamped(firstDueDate, i);
+      final isPaid = initiallyPaidIndices.contains(index);
+      return InstallmentMini(
+        index: index,
+        amount: cents / 100.0,
+        dueDate: due,
+        paid: isPaid,
+        paidDate: isPaid ? due : null,
+      );
+    });
+  }
+
+  /// Adds [monthsToAdd] calendar months while clamping the day to the target
+  /// month's last day (e.g. Jan 31 + 1 month → Feb 28/29).
+  static DateTime addMonthsClamped(DateTime date, int monthsToAdd) {
+    final totalMonths = (date.year * 12 + (date.month - 1)) + monthsToAdd;
+    final targetYear = totalMonths ~/ 12;
+    final targetMonth = (totalMonths % 12) + 1;
+    final maxDay = DateTime(targetYear, targetMonth + 1, 0).day;
+    final clampedDay = date.day > maxDay ? maxDay : date.day;
+    return DateTime(targetYear, targetMonth, clampedDay);
+  }
+
+  Map<String, dynamic> toMap() => {
+    'planId': planId,
+    'accountId': accountId,
+    'title': title,
+    'currency': currency,
+    'termMonths': termMonths,
+    'totalAmount': totalAmount,
+    'alreadyInCardBalance': alreadyInCardBalance,
+    'countsMiniPaymentAsSpending': countsMiniPaymentAsSpending,
+    if (initialAdjustmentTxId != null)
+      'initialAdjustmentTxId': initialAdjustmentTxId,
+    if (categoryId != null) 'categoryId': categoryId,
+    if (notes != null) 'notes': notes,
+    'createdAt': createdAt.toIso8601String(),
+    'minis': minis.map((m) => m.toMap()).toList(),
+  };
+
+  factory InstallmentPlan.fromMap(Map<String, dynamic> map) {
+    final rawMinis = map['minis'] as List? ?? const [];
+    final alreadyInCard = map['alreadyInCardBalance'] as bool? ?? false;
+    return InstallmentPlan(
+      planId: map['planId'] as String,
+      accountId: map['accountId'] as String,
+      title: map['title'] as String? ?? 'Installment Plan',
+      currency: (map['currency'] as String?) ?? CurrencyCatalog.defaultSymbol,
+      termMonths: (map['termMonths'] as num?)?.toInt() ?? rawMinis.length,
+      totalAmount: (map['totalAmount'] as num?)?.toDouble() ?? 0.0,
+      alreadyInCardBalance: alreadyInCard,
+      countsMiniPaymentAsSpending:
+          map['countsMiniPaymentAsSpending'] as bool? ?? !alreadyInCard,
+      initialAdjustmentTxId: map['initialAdjustmentTxId'] as String?,
+      categoryId: map['categoryId'] as String?,
+      notes: map['notes'] as String?,
+      createdAt: map['createdAt'] != null
+          ? DateTime.parse(map['createdAt'] as String)
+          : DateTime.now(),
+      minis: rawMinis
+          .map(
+            (e) => InstallmentMini.fromMap(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList(),
+    );
+  }
+}

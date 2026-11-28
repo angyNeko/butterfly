@@ -1,0 +1,641 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+
+import '../../../core/theme/hyper_glass.dart';
+import '../../../core/utils/money_format.dart';
+import '../../accounts/controllers/accounts_controller.dart';
+import '../../accounts/models/account_model.dart';
+import '../../accounts/views/widgets/account_picker_sheet.dart';
+import '../../categories/controllers/categories_controller.dart';
+import '../../categories/models/category_model.dart';
+import '../../categories/views/widgets/category_picker_sheet.dart';
+import '../../finance/models/transaction_model.dart';
+import '../../receipts/views/widgets/scan_receipt_flow.dart';
+import '../controllers/notification_inbox_controller.dart';
+import '../models/captured_notification.dart';
+import 'notification_settings_view.dart';
+
+class NotificationInboxView extends ConsumerWidget {
+  const NotificationInboxView({super.key});
+
+  Future<void> _openEditAndConfirmSheet(
+    BuildContext context,
+    FinanceTransaction tx,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ConfirmNotificationSheet(tx: tx),
+    );
+  }
+
+  Future<void> _splitOrScanReceipt(
+    BuildContext context,
+    WidgetRef ref,
+    FinanceTransaction tx,
+  ) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Scan Receipt with Camera'),
+              subtitle: const Text(
+                'Links this payment automatically to prevent double-counting',
+              ),
+              onTap: () => Navigator.pop(sheetCtx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pick Receipt from Gallery'),
+              onTap: () => Navigator.pop(sheetCtx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !context.mounted) return;
+    await scanReceiptAndOpenDetail(context, ref, source, linkTransaction: tx);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final inboxAsync = ref.watch(notificationInboxControllerProvider);
+    final categoriesMap =
+        ref.watch(categoriesMapProvider).asData?.value ?? const {};
+    final accountsMap =
+        ref.watch(accountsMapProvider).asData?.value ?? const {};
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Notification Inbox'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.tune_outlined),
+            tooltip: 'Notification Capture Settings & Test Trigger',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const NotificationSettingsView(),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+      body: inboxAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, _) => Center(child: Text('Error loading inbox: $err')),
+        data: (pending) {
+          if (pending.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.notifications_none_outlined,
+                      size: 64,
+                      color: theme.colorScheme.outline,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'No pending notifications',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Captured Google Wallet, GCash, Maya, and bank alerts will appear here for one-tap review.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const NotificationSettingsView(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.notifications_active_outlined),
+                      label: const Text('Setup & Test Trigger'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: () async {
+              await ref
+                  .read(notificationInboxControllerProvider.notifier)
+                  .drainNativeInbox();
+              await ref
+                  .read(notificationInboxControllerProvider.notifier)
+                  .refresh();
+            },
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              itemCount: pending.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final tx = pending[index];
+                final cat = tx.categoryId != null
+                    ? categoriesMap[tx.categoryId!]
+                    : null;
+                final account = tx.accountId != null
+                    ? accountsMap[tx.accountId!]
+                    : null;
+                final toAccount = tx.toAccountId != null
+                    ? accountsMap[tx.toAccountId!]
+                    : null;
+
+                return _PendingNotificationCard(
+                  tx: tx,
+                  category: cat,
+                  account: account,
+                  toAccount: toAccount,
+                  onConfirm: () async {
+                    await ref
+                        .read(notificationInboxControllerProvider.notifier)
+                        .confirmTransaction(tx);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Logged "${tx.title}"')),
+                      );
+                    }
+                  },
+                  onEdit: () => _openEditAndConfirmSheet(context, tx),
+                  onSplitReceipt: () => _splitOrScanReceipt(context, ref, tx),
+                  onIgnore: () async {
+                    await ref
+                        .read(notificationInboxControllerProvider.notifier)
+                        .ignoreTransaction(tx);
+                  },
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PendingNotificationCard extends StatelessWidget {
+  final FinanceTransaction tx;
+  final FinanceCategory? category;
+  final Account? account;
+  final Account? toAccount;
+  final VoidCallback onConfirm;
+  final VoidCallback onEdit;
+  final VoidCallback onSplitReceipt;
+  final VoidCallback onIgnore;
+
+  const _PendingNotificationCard({
+    required this.tx,
+    required this.category,
+    required this.account,
+    this.toAccount,
+    required this.onConfirm,
+    required this.onEdit,
+    required this.onSplitReceipt,
+    required this.onIgnore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isIncome = tx.type == TransactionType.income;
+    final isTransfer = tx.type == TransactionType.transfer;
+    final amountColor = isTransfer
+        ? theme.colorScheme.primary
+        : (isIncome ? Colors.green.shade600 : theme.colorScheme.error);
+    final sourceLabel = SupportedFinanceApp.displayNameForPackage(
+      tx.notificationPackage,
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor:
+                      (category?.color ?? theme.colorScheme.primary).withValues(
+                        alpha: 0.15,
+                      ),
+                  foregroundColor: category?.color ?? theme.colorScheme.primary,
+                  child: Icon(
+                    isTransfer
+                        ? Icons.swap_horiz_rounded
+                        : (category?.icon ??
+                              (isIncome
+                                  ? Icons.arrow_downward_rounded
+                                  : Icons.notifications_active_outlined)),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tx.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$sourceLabel • ${DateFormat.MMMd().add_jm().format(tx.date)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '${isTransfer ? "" : (isIncome ? "+" : "-")}${formatMoney(tx.amount, tx.currency)}',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: amountColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            if (tx.rawNotificationText != null &&
+                tx.rawNotificationText!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.5,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  tx.rawNotificationText!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (isTransfer) ...[
+                  _InfoChip(
+                    icon:
+                        account?.icon ?? Icons.account_balance_wallet_outlined,
+                    label: 'From: ${account?.name ?? "Select"}',
+                    color: account?.color,
+                  ),
+                  _InfoChip(
+                    icon: toAccount?.icon ?? Icons.arrow_forward_rounded,
+                    label: 'To: ${toAccount?.name ?? "Select"}',
+                    color: toAccount?.color,
+                  ),
+                ] else ...[
+                  _InfoChip(
+                    icon: category?.icon ?? Icons.label_outline,
+                    label: category?.name ?? 'Uncategorized',
+                    color: category?.color,
+                  ),
+                  _InfoChip(
+                    icon:
+                        account?.icon ?? Icons.account_balance_wallet_outlined,
+                    label: account?.name ?? 'No wallet matched',
+                    color: account?.color,
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: onConfirm,
+                    icon: const Icon(Icons.check, size: 18),
+                    label: const Text('Confirm'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(onPressed: onEdit, child: const Text('Edit')),
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  tooltip: 'Split / Scan Receipt',
+                  onPressed: onSplitReceipt,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Ignore',
+                  onPressed: onIgnore,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  const _InfoChip({required this.icon, required this.label, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final effectiveColor = color ?? theme.colorScheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: effectiveColor.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: effectiveColor),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: effectiveColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConfirmNotificationSheet extends ConsumerStatefulWidget {
+  final FinanceTransaction tx;
+
+  const _ConfirmNotificationSheet({required this.tx});
+
+  @override
+  ConsumerState<_ConfirmNotificationSheet> createState() =>
+      _ConfirmNotificationSheetState();
+}
+
+class _ConfirmNotificationSheetState
+    extends ConsumerState<_ConfirmNotificationSheet> {
+  late TextEditingController _titleCtrl;
+  late TextEditingController _amountCtrl;
+  late TransactionType _type;
+  String? _categoryId;
+  String? _accountId;
+  String? _toAccountId;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleCtrl = TextEditingController(text: widget.tx.title);
+    _amountCtrl = TextEditingController(
+      text: widget.tx.amount.toStringAsFixed(2),
+    );
+    _type = widget.tx.type;
+    _categoryId = widget.tx.categoryId;
+    _accountId = widget.tx.accountId;
+    _toAccountId = widget.tx.toAccountId;
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final amount = double.tryParse(_amountCtrl.text.trim());
+    if (amount == null || amount <= 0 || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(notificationInboxControllerProvider.notifier)
+          .confirmTransaction(
+            widget.tx,
+            title: _titleCtrl.text.trim(),
+            amount: amount,
+            type: _type,
+            categoryId: _categoryId,
+            updateCategory: true,
+            accountId: _accountId,
+            updateAccount: true,
+            toAccountId: _toAccountId,
+            updateToAccount: true,
+          );
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final categoriesMap =
+        ref.watch(categoriesMapProvider).asData?.value ?? const {};
+    final accountsMap =
+        ref.watch(accountsMapProvider).asData?.value ?? const {};
+    final category = _categoryId != null ? categoriesMap[_categoryId!] : null;
+    final account = _accountId != null ? accountsMap[_accountId!] : null;
+    final toAccount = _toAccountId != null ? accountsMap[_toAccountId!] : null;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const HyperSheetHandle(),
+            Text(
+              'Review & Confirm Payment',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 12),
+            HyperSegmentedControl<TransactionType>(
+              selected: _type,
+              segments: const [
+                HyperSegment(
+                  value: TransactionType.expense,
+                  label: 'Expense',
+                  icon: Icons.arrow_upward_rounded,
+                ),
+                HyperSegment(
+                  value: TransactionType.income,
+                  label: 'Income',
+                  icon: Icons.arrow_downward_rounded,
+                ),
+                HyperSegment(
+                  value: TransactionType.transfer,
+                  label: 'Transfer',
+                  icon: Icons.swap_horiz_rounded,
+                ),
+              ],
+              onChanged: (next) => setState(() => _type = next),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _titleCtrl,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Merchant / Title (saved for future notifications)',
+                prefixIcon: Icon(Icons.storefront_outlined),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Amount (${widget.tx.currency})',
+                prefixIcon: const Icon(Icons.payments_outlined),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_type != TransactionType.transfer)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  category?.icon ?? Icons.label_outline,
+                  color: category?.color,
+                ),
+                title: Text(category?.name ?? 'Choose Category'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final selected = await showCategoryPickerSheet(
+                    context,
+                    filterType: _type == TransactionType.income
+                        ? CategoryType.income
+                        : CategoryType.expense,
+                    selectedCategoryId: _categoryId,
+                    allowClear: true,
+                  );
+                  if (selected != null) {
+                    setState(
+                      () => _categoryId = selected.isEmpty ? null : selected,
+                    );
+                  }
+                },
+              ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                account?.icon ?? Icons.account_balance_wallet_outlined,
+                color: account?.color,
+              ),
+              title: Text(
+                _type == TransactionType.transfer
+                    ? 'From: ${account?.name ?? "Choose Source Wallet"}'
+                    : (account?.name ?? 'Choose Wallet'),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final selected = await showAccountPickerSheet(
+                  context,
+                  selectedAccountId: _accountId,
+                  allowClear: true,
+                );
+                if (selected != null) {
+                  setState(
+                    () => _accountId = selected.isEmpty ? null : selected,
+                  );
+                }
+              },
+            ),
+            if (_type == TransactionType.transfer)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  toAccount?.icon ?? Icons.account_balance_wallet_outlined,
+                  color: toAccount?.color,
+                ),
+                title: Text(
+                  'To: ${toAccount?.name ?? "Choose Destination Wallet / Card"}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final selected = await showAccountPickerSheet(
+                    context,
+                    selectedAccountId: _toAccountId,
+                    excludeAccountId: _accountId,
+                    allowClear: true,
+                    title: 'Destination Wallet / Card',
+                  );
+                  if (selected != null) {
+                    setState(
+                      () => _toAccountId = selected.isEmpty ? null : selected,
+                    );
+                  }
+                },
+              ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.check),
+              label: Text(
+                _type == TransactionType.transfer
+                    ? 'Confirm Transfer'
+                    : 'Confirm & Remember Merchant',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

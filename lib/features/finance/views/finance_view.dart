@@ -2,22 +2,36 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/theme/hyper_glass.dart';
 import '../../../core/utils/currency_totals.dart';
 import '../../../core/utils/money_format.dart';
 import '../../accounts/controllers/accounts_controller.dart';
-import '../../accounts/models/account_model.dart';
+import '../../accounts/views/widgets/account_balance_card.dart';
+import '../../accounts/views/widgets/account_ledger_sheet.dart';
 import '../../accounts/views/widgets/add_edit_account_dialog.dart';
+import '../../budgets/controllers/budgets_controller.dart';
+import '../../budgets/views/widgets/add_edit_budget_sheet.dart';
+import '../../budgets/views/widgets/budgets_section_card.dart';
+import '../../notifications/controllers/notification_inbox_controller.dart';
+import '../../notifications/views/notification_inbox_view.dart';
+import '../../notifications/views/widgets/pending_notifications_banner.dart';
 import '../../receipts/views/receipt_detail_view.dart';
+import '../../recurring/controllers/recurring_controller.dart';
+import '../../recurring/views/widgets/add_edit_recurring_sheet.dart';
+import '../../recurring/views/widgets/recurring_section_card.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../../settings/views/settings_view.dart';
 import '../controllers/finance_controller.dart';
 import '../models/finance_summary.dart';
 import 'widgets/add_edit_transaction_sheet.dart';
+import 'widgets/spending_charts.dart';
 
 enum _FeedFilter { all, expenses, income, transfers, receipts }
 
 class FinanceView extends ConsumerStatefulWidget {
-  const FinanceView({super.key});
+  final bool showEmbeddedFab;
+
+  const FinanceView({super.key, this.showEmbeddedFab = true});
 
   @override
   ConsumerState<FinanceView> createState() => _FinanceViewState();
@@ -51,41 +65,44 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
   Widget build(BuildContext context) {
     final summaryAsync = ref.watch(financeControllerProvider);
     final accountsAsync = ref.watch(accountsControllerProvider);
+    final budgetsAsync = ref.watch(budgetsControllerProvider);
+    final recurringAsync = ref.watch(recurringControllerProvider);
+    final dueRecurring = ref.watch(dueManualRecurringRulesProvider);
     final selectedMonth = ref.watch(selectedMonthProvider);
     final defaultCurrency = ref.watch(currencyProvider);
+    final pendingNotifCount = ref.watch(
+      notificationInboxControllerProvider.select(
+        (async) => async.asData?.value.length ?? 0,
+      ),
+    );
     final theme = Theme.of(context);
-
     final monthLabel = DateFormat.yMMM().format(selectedMonth);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Finance'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.chevron_left),
-            tooltip: 'Previous Month',
-            onPressed: () =>
-                ref.read(selectedMonthProvider.notifier).previousMonth(),
+    final headerSliver = HyperSliverAppBar(
+      title: 'Finance',
+      automaticallyImplyLeading: false,
+      collapsedTrailingReserve: 118,
+      actions: [
+        HyperGlassIconButton(
+          tooltip: 'Notification Inbox',
+          icon: Badge(
+            isLabelVisible: pendingNotifCount > 0,
+            label: Text(pendingNotifCount > 99 ? '99+' : '$pendingNotifCount'),
+            child: const Icon(Icons.notifications_outlined, size: 20),
           ),
-          TextButton(
-            onPressed: () =>
-                ref.read(selectedMonthProvider.notifier).resetToCurrent(),
-            child: Text(
-              monthLabel,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.chevron_right),
-            tooltip: 'Next Month',
-            onPressed: () =>
-                ref.read(selectedMonthProvider.notifier).nextMonth(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotificationInboxView()),
+            );
+          },
+        ),
+        const SizedBox(width: 8),
+        Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: HyperGlassIconButton(
             tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined, size: 20),
             onPressed: () {
               Navigator.push(
                 context,
@@ -93,268 +110,606 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
               );
             },
           ),
-        ],
-      ),
-      body: summaryAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error loading finance: $err')),
-        data: (summary) {
-          final filteredFeed = _applyFilter(summary.feedItems);
+        ),
+      ],
+    );
 
-          return RefreshIndicator(
-            onRefresh: () async {
-              await Future.wait([
-                ref.read(financeControllerProvider.notifier).refresh(),
-                ref.read(accountsControllerProvider.notifier).refresh(),
-              ]);
-            },
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 96),
-              children: [
-                // 1. Monthly Cashflow Hero Card
-                _CashflowHeroCard(
-                  monthLabel: DateFormat.yMMMM().format(summary.month),
-                  spendingTotals: summary.spendingTotals,
-                  incomeTotals: summary.incomeTotals,
-                  netTotals: summary.netTotals,
-                  defaultCurrency: defaultCurrency,
-                ),
+    return HyperAmbientCanvas(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: summaryAsync.when(
+          loading: () => CustomScrollView(
+            slivers: [
+              headerSliver,
+              const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ],
+          ),
+          error: (err, _) => CustomScrollView(
+            slivers: [
+              headerSliver,
+              SliverFillRemaining(
+                child: Center(child: Text('Error loading finance: $err')),
+              ),
+            ],
+          ),
+          data: (summary) {
+            final filteredFeed = _applyFilter(summary.feedItems);
 
-                // 2. Wallets / Accounts Strip
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Wallets',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+            return RefreshIndicator(
+              onRefresh: () async {
+                await ref
+                    .read(notificationInboxControllerProvider.notifier)
+                    .drainNativeInbox();
+                await ref
+                    .read(recurringControllerProvider.notifier)
+                    .processAutoLogDueRules();
+                await Future.wait([
+                  ref.read(financeControllerProvider.notifier).refresh(),
+                  ref.read(accountsControllerProvider.notifier).refresh(),
+                ]);
+              },
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  headerSliver,
+                  SliverPadding(
+                    padding: const EdgeInsets.only(
+                      bottom: HyperTokens.floatingNavClearance,
+                    ),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate([
+                        // 0. HyperOS 4 Month Switcher Pill (keeps AppBar clean & overflow-free)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                          child: HyperGlassCard(
+                            borderRadius: HyperTokens.pillRadius,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.chevron_left_rounded),
+                                  tooltip: 'Previous Month',
+                                  onPressed: () => ref
+                                      .read(selectedMonthProvider.notifier)
+                                      .previousMonth(),
+                                ),
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(
+                                      HyperTokens.pillRadius,
+                                    ),
+                                    onTap: () => ref
+                                        .read(selectedMonthProvider.notifier)
+                                        .resetToCurrent(),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 8,
+                                      ),
+                                      child: Text(
+                                        DateFormat.yMMMM().format(
+                                          selectedMonth,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.chevron_right_rounded),
+                                  tooltip: 'Next Month',
+                                  onPressed: () => ref
+                                      .read(selectedMonthProvider.notifier)
+                                      .nextMonth(),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => showAddEditAccountDialog(context),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Add Wallet'),
-                      ),
-                    ],
-                  ),
-                ),
-                accountsAsync.when(
-                  loading: () => const SizedBox(
-                    height: 98,
-                    child: Center(child: CircularProgressIndicator()),
-                  ),
-                  error: (e, _) => Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text('Error loading wallets: $e'),
-                  ),
-                  data: (balances) => SizedBox(
-                    height: 102,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: balances.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, index) => _WalletCard(
-                        balance: balances[index],
-                        onTap: () => showAddEditAccountDialog(
-                          context,
-                          existing: balances[index].account,
+
+                        // 1. Monthly Cashflow + Daily Average Hero Card
+                        _CashflowHeroCard(
+                          monthLabel: monthLabel,
+                          todaySpending: summary.todaySpending,
+                          dailyAverage: summary.dailyAverage,
+                          primaryCurrency: summary.primaryCurrency,
+                          spendingTotals: summary.spendingTotals,
+                          incomeTotals: summary.incomeTotals,
+                          netTotals: summary.netTotals,
+                          defaultCurrency: defaultCurrency,
                         ),
-                      ),
-                    ),
-                  ),
-                ),
 
-                const SizedBox(height: 16),
+                        // 1b. Pending Captured Notifications Banner
+                        const PendingNotificationsBanner(),
 
-                // 3. Spending by Category
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text(
-                    'Spending by Category',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (summary.categoryBreakdown.isEmpty)
-                  _EmptySectionCard(
-                    icon: Icons.pie_chart_outline,
-                    title: 'No spending in $monthLabel',
-                    subtitle:
-                        'Tag yourself as "Me" on receipt items or log an expense using + below.',
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          children: [
-                            for (var i = 0;
-                                i < summary.categoryBreakdown.length;
-                                i++) ...[
-                              _CategorySpendRow(
-                                item: summary.categoryBreakdown[i],
-                                defaultCurrency: defaultCurrency,
-                              ),
-                              if (i < summary.categoryBreakdown.length - 1)
-                                const SizedBox(height: 12),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // 4. Top Places (when available)
-                if (summary.topStores.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: Text(
-                      'Top Places',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Card(
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < summary.topStores.length; i++) ...[
-                            ListTile(
-                              dense: true,
-                              leading: CircleAvatar(
-                                radius: 16,
-                                backgroundColor:
-                                    theme.colorScheme.secondaryContainer,
-                                foregroundColor:
-                                    theme.colorScheme.onSecondaryContainer,
+                        // 2. Wallets & Credit Cards Strip
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 10, 6),
+                          child: Row(
+                            children: [
+                              Expanded(
                                 child: Text(
-                                  '${i + 1}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                                  'Wallets & Cards',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
                                   ),
                                 ),
                               ),
-                              title: Text(
-                                summary.topStores[i].storeName,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
+                              TextButton.icon(
+                                onPressed: () =>
+                                    showAddEditAccountDialog(context),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Add'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        accountsAsync.when(
+                          loading: () => const SizedBox(
+                            height: 142,
+                            child: Center(child: CircularProgressIndicator()),
+                          ),
+                          error: (e, _) => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Text('Error loading wallets: $e'),
+                          ),
+                          data: (balances) => SizedBox(
+                            height: 142,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              itemCount: balances.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 10),
+                              itemBuilder: (context, index) =>
+                                  AccountBalanceCard(
+                                    balance: balances[index],
+                                    onTap: () => showAccountLedgerSheet(
+                                      context,
+                                      initialBalance: balances[index],
+                                    ),
+                                  ),
+                            ),
+                          ),
+                        ),
+
+                        // 2b. Due Manual Recurring Banner (if any)
+                        if (dueRecurring.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                            child: DueRecurringBanner(dueRules: dueRecurring),
+                          ),
+
+                        const SizedBox(height: 14),
+
+                        // 2c. Monthly Budgets Section (Overall + Per-Category)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Monthly Budgets',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
                                 ),
-                                overflow: TextOverflow.ellipsis,
                               ),
-                              subtitle: Text(
-                                '${summary.topStores[i].entryCount} ${summary.topStores[i].entryCount == 1 ? "visit" : "visits"}',
+                              TextButton.icon(
+                                onPressed: () =>
+                                    showAddEditBudgetSheet(context),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Add'),
                               ),
-                              trailing: Text(
-                                summary.topStores[i].totals
-                                    .format(defaultCurrency),
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: BudgetsSectionCard(
+                            budgets: budgetsAsync.asData?.value ?? const [],
+                          ),
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        // 2d. Recurring Bills & Income Section
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Recurring Bills & Income',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () =>
+                                    showAddEditRecurringSheet(context),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Add'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: RecurringSectionCard(
+                            rules: recurringAsync.asData?.value ?? const [],
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // 3. Daily Spending Bar Chart (7 Days)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Daily Spending',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Avg ${formatMoney(summary.dailyAverage, summary.primaryCurrency)}/day',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.end,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: HyperGlassCard(
+                            padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+                            child: DailySpendingBarChart(
+                              points: summary.last7Days,
+                              currency: summary.primaryCurrency,
+                              average: summary.dailyAverage,
+                              height: 124,
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // 3b. Bills & Debt Paid vs. Daily Spending Chart
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Bills & Debt Paid',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  '${formatMoney(summary.billsVsDaily.billsTotal, summary.primaryCurrency)} paid',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.end,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: HyperGlassCard(
+                            padding: const EdgeInsets.all(16),
+                            child: BillsVsDailyChart(
+                              summary: summary.billsVsDaily,
+                              currency: summary.primaryCurrency,
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // 4. Spending by Category (Donut Chart + Breakdown Rows)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                          child: Text(
+                            'Spending by Category',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                        if (summary.categoryBreakdown.isEmpty)
+                          _EmptySectionCard(
+                            icon: Icons.pie_chart_outline,
+                            title: 'No spending in $monthLabel',
+                            subtitle: 'Tag yourself as "Me" on receipt items or log an expense using + below.',
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: HyperGlassCard(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                children: [
+                                  Center(
+                                    child: CategoryDonutChart(
+                                      categories: summary.categoryBreakdown,
+                                      centerAmountLabel: summary.spendingTotals
+                                          .format(defaultCurrency),
+                                      centerSubtitle: DateFormat.MMM().format(
+                                        summary.month,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  for (
+                                    var i = 0;
+                                    i < summary.categoryBreakdown.length;
+                                    i++
+                                  ) ...[
+                                    _CategorySpendRow(
+                                      item: summary.categoryBreakdown[i],
+                                      defaultCurrency: defaultCurrency,
+                                    ),
+                                    if (i <
+                                        summary.categoryBreakdown.length - 1)
+                                      const SizedBox(height: 12),
                                   ],
-                                ),
+                                ],
                               ),
                             ),
-                            if (i < summary.topStores.length - 1)
-                              const Divider(height: 1, indent: 56),
-                          ],
+                          ),
+
+                        // 5. 6-Month Spending vs. Income Trend
+                        if (summary.sixMonthTrend.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                            child: Text(
+                              '6-Month Trend',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: HyperGlassCard(
+                              padding: const EdgeInsets.all(16),
+                              child: MonthlyCashflowChart(
+                                points: summary.sixMonthTrend,
+                                currency: summary.primaryCurrency,
+                              ),
+                            ),
+                          ),
                         ],
-                      ),
+
+                        // 6. Top Places (when available)
+                        if (summary.topStores.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                            child: Text(
+                              'Top Places',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: HyperGlassCard(
+                              child: Column(
+                                children: [
+                                  for (
+                                    var i = 0;
+                                    i < summary.topStores.length;
+                                    i++
+                                  ) ...[
+                                    ListTile(
+                                      dense: true,
+                                      leading: CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor: theme
+                                            .colorScheme
+                                            .secondaryContainer,
+                                        foregroundColor: theme
+                                            .colorScheme
+                                            .onSecondaryContainer,
+                                        child: Text(
+                                          '${i + 1}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      title: Text(
+                                        summary.topStores[i].storeName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        '${summary.topStores[i].entryCount} ${summary.topStores[i].entryCount == 1 ? "visit" : "visits"}',
+                                      ),
+                                      trailing: Text(
+                                        summary.topStores[i].totals.format(
+                                          defaultCurrency,
+                                        ),
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ),
+                                    if (i < summary.topStores.length - 1)
+                                      const Divider(height: 1, indent: 56),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 18),
+
+                        // 7. Activity Feed
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                          child: Text(
+                            'Activity',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          child: Row(
+                            children: [
+                              for (final f in _FeedFilter.values) ...[
+                                FilterChip(
+                                  label: Text(_filterLabel(f)),
+                                  selected: _filter == f,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) =>
+                                      setState(() => _filter = f),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (filteredFeed.isEmpty)
+                          _EmptySectionCard(
+                            icon: Icons.receipt_long_outlined,
+                            title: 'No matching activity',
+                            subtitle:
+                                'Nothing recorded for this filter in $monthLabel.',
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: HyperGlassCard(
+                              child: Column(
+                                children: [
+                                  for (
+                                    var i = 0;
+                                    i < filteredFeed.length;
+                                    i++
+                                  ) ...[
+                                    _ActivityFeedTile(
+                                      item: filteredFeed[i],
+                                      onTap: () {
+                                        final entry = filteredFeed[i];
+                                        if (entry.transaction != null) {
+                                          showAddEditTransactionSheet(
+                                            context,
+                                            existing: entry.transaction,
+                                          );
+                                        } else if (entry.receipt != null) {
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => ReceiptDetailView(
+                                                receipt: entry.receipt!,
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                    if (i < filteredFeed.length - 1)
+                                      const Divider(height: 1, indent: 68),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                      ]),
                     ),
                   ),
                 ],
-
-                const SizedBox(height: 16),
-
-                // 5. Activity Feed
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text(
-                    'Activity',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Row(
-                    children: [
-                      for (final f in _FeedFilter.values) ...[
-                        FilterChip(
-                          label: Text(_filterLabel(f)),
-                          selected: _filter == f,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => setState(() => _filter = f),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                    ],
-                  ),
-                ),
-                if (filteredFeed.isEmpty)
-                  _EmptySectionCard(
-                    icon: Icons.receipt_long_outlined,
-                    title: 'No matching activity',
-                    subtitle: 'Nothing recorded for this filter in $monthLabel.',
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Card(
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < filteredFeed.length; i++) ...[
-                            _ActivityFeedTile(
-                              item: filteredFeed[i],
-                              onTap: () {
-                                final entry = filteredFeed[i];
-                                if (entry.transaction != null) {
-                                  showAddEditTransactionSheet(
-                                    context,
-                                    existing: entry.transaction,
-                                  );
-                                } else if (entry.receipt != null) {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => ReceiptDetailView(
-                                        receipt: entry.receipt!,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
-                            if (i < filteredFeed.length - 1)
-                              const Divider(height: 1, indent: 68),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'finance_fab',
-        onPressed: () => showAddEditTransactionSheet(context),
-        icon: const Icon(Icons.add),
-        label: const Text('Add Entry'),
+              ),
+            );
+          },
+        ),
+        floatingActionButton: widget.showEmbeddedFab
+            ? FloatingActionButton.extended(
+                heroTag: 'finance_fab',
+                onPressed: () => showAddEditTransactionSheet(context),
+                icon: const Icon(Icons.add),
+                label: const Text('Add Entry'),
+              )
+            : null,
       ),
     );
   }
@@ -377,6 +732,9 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
 
 class _CashflowHeroCard extends StatelessWidget {
   final String monthLabel;
+  final CurrencyTotals todaySpending;
+  final double dailyAverage;
+  final String primaryCurrency;
   final CurrencyTotals spendingTotals;
   final CurrencyTotals incomeTotals;
   final CurrencyTotals netTotals;
@@ -384,6 +742,9 @@ class _CashflowHeroCard extends StatelessWidget {
 
   const _CashflowHeroCard({
     required this.monthLabel,
+    required this.todaySpending,
+    required this.dailyAverage,
+    required this.primaryCurrency,
     required this.spendingTotals,
     required this.incomeTotals,
     required this.netTotals,
@@ -395,21 +756,29 @@ class _CashflowHeroCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final gradientColors = isDark
-        ? [const Color(0xFF173D4A), const Color(0xFF0E2933)]
-        : [const Color(0xFF0F6B6E), const Color(0xFF0A4C52)];
+        ? [const Color(0xFF152C4B), const Color(0xFF0E1828)]
+        : [const Color(0xFF2563EB), const Color(0xFF1E40AF)];
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      margin: const EdgeInsets.fromLTRB(16, 2, 16, 14),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: gradientColors,
         ),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(28),
         border: Border.all(
-          color: Colors.white.withValues(alpha: isDark ? 0.10 : 0.18),
+          color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.24),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF2563EB)
+                .withValues(alpha: isDark ? 0.18 : 0.22),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
@@ -419,16 +788,41 @@ class _CashflowHeroCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  Icons.insights_outlined,
+                  Icons.insights_rounded,
                   size: 18,
-                  color: Colors.white.withValues(alpha: 0.85),
+                  color: Colors.white.withValues(alpha: 0.9),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'My Spending · $monthLabel',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    'My Spending · $monthLabel',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.92),
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(HyperTokens.pillRadius),
+                  ),
+                  child: Text(
+                    'Today ${todaySpending.format(defaultCurrency)}',
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ],
@@ -454,18 +848,27 @@ class _CashflowHeroCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: _HeroStat(
-                    icon: Icons.arrow_downward,
+                    icon: Icons.today_outlined,
+                    iconColor: Colors.lightBlueAccent.shade100,
+                    label: 'Daily Avg',
+                    value: formatMoney(dailyAverage, primaryCurrency),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _HeroStat(
+                    icon: Icons.arrow_downward_rounded,
                     iconColor: Colors.greenAccent.shade200,
                     label: 'Income',
                     value: incomeTotals.format(defaultCurrency),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _HeroStat(
-                    icon: Icons.balance,
+                    icon: Icons.balance_rounded,
                     iconColor: Colors.amberAccent.shade100,
-                    label: 'Net Cashflow',
+                    label: 'Net',
                     value: netTotals.format(defaultCurrency),
                   ),
                 ),
@@ -500,106 +903,35 @@ class _HeroStat extends StatelessWidget {
           children: [
             Icon(icon, size: 13, color: iconColor),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.white.withValues(alpha: 0.78),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.white.withValues(alpha: 0.78),
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 2),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-            fontFeatures: [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _WalletCard extends StatelessWidget {
-  final AccountBalance balance;
-  final VoidCallback onTap;
-
-  const _WalletCard({required this.balance, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final acc = balance.account;
-
-    return SizedBox(
-      width: 170,
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 15,
-                      backgroundColor: acc.color.withValues(alpha: 0.16),
-                      foregroundColor: acc.color,
-                      child: Icon(acc.icon, size: 16),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            acc.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            acc.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  formatMoney(balance.currentBalance, acc.currency),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: balance.currentBalance < 0
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -608,10 +940,7 @@ class _CategorySpendRow extends StatelessWidget {
   final CategorySpend item;
   final String defaultCurrency;
 
-  const _CategorySpendRow({
-    required this.item,
-    required this.defaultCurrency,
-  });
+  const _CategorySpendRow({required this.item, required this.defaultCurrency});
 
   @override
   Widget build(BuildContext context) {
@@ -636,12 +965,16 @@ class _CategorySpendRow extends StatelessWidget {
                 children: [
                   Text(
                     cat.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   Text(
                     '${item.entryCount} ${item.entryCount == 1 ? "entry" : "entries"} · $pct%',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -649,6 +982,7 @@ class _CategorySpendRow extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               item.totals.format(defaultCurrency),
               style: theme.textTheme.titleSmall?.copyWith(
@@ -660,7 +994,7 @@ class _CategorySpendRow extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(99),
           child: LinearProgressIndicator(
             value: item.shareFraction,
             minHeight: 5,
@@ -691,16 +1025,28 @@ class _ActivityFeedTile extends StatelessWidget {
 
     switch (item.kind) {
       case FinanceFeedKind.income:
-        iconColor = isDark ? Colors.green.shade300 : Colors.green.shade700;
-        iconData = item.category?.icon ?? Icons.arrow_downward;
+        iconColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
+        iconData = item.category?.icon ?? Icons.arrow_downward_rounded;
         amountText = '+${formatMoney(item.amount, item.currency)}';
         amountColor = iconColor;
         break;
       case FinanceFeedKind.transfer:
         iconColor = theme.colorScheme.primary;
-        iconData = Icons.swap_horiz;
+        iconData = Icons.swap_horiz_rounded;
         amountText = formatMoney(item.amount, item.currency);
         amountColor = theme.colorScheme.onSurface;
+        break;
+      case FinanceFeedKind.adjustment:
+        final isPos = item.amount >= 0;
+        iconColor = const Color(0xFFF59E0B);
+        iconData = item.title.toLowerCase().contains('opening')
+            ? Icons.flag_outlined
+            : Icons.tune_rounded;
+        amountText =
+            '${isPos ? "+" : "-"}${formatMoney(item.amount.abs(), item.currency)}';
+        amountColor = isPos
+            ? (isDark ? const Color(0xFF34D399) : Colors.green.shade700)
+            : theme.colorScheme.onSurface;
         break;
       case FinanceFeedKind.receipt:
       case FinanceFeedKind.expense:
@@ -757,29 +1103,27 @@ class _EmptySectionCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              Icon(icon, size: 34, color: theme.colorScheme.outline),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            Icon(icon, size: 34, color: theme.colorScheme.outline),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

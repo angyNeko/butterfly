@@ -13,7 +13,8 @@ Future<String?> showReceiptCurrencyDialog(
   required String? currentOverride,
   required String defaultCurrency,
 }) async {
-  final isCustom = currentOverride != null &&
+  final isCustom =
+      currentOverride != null &&
       currentOverride.isNotEmpty &&
       !CurrencyCatalog.quickSymbols.contains(currentOverride);
 

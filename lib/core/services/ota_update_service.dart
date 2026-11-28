@@ -59,13 +59,22 @@ class OtaUpdateService {
     final info = await PackageInfo.fromPlatform();
     final isDev = info.packageName.endsWith('.dev');
 
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
     try {
       final request = await client.getUrl(Uri.parse(_latestReleaseUrl));
-      request.headers.set(HttpHeaders.userAgentHeader, 'Butterfly-Android/${info.version}');
-      request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Butterfly-Android/${info.version}',
+      );
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'application/vnd.github+json',
+      );
 
-      final response = await request.close().timeout(const Duration(seconds: 15));
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
       final body = await response.transform(utf8.decoder).join();
 
       if (response.statusCode == HttpStatus.notFound) {
@@ -83,7 +92,8 @@ class OtaUpdateService {
       }
 
       final release = parseLatestRelease(body);
-      final hasUpdate = release != null && isNewerVersion(release.version, info.version);
+      final hasUpdate =
+          release != null && isNewerVersion(release.version, info.version);
 
       return UpdateCheckResult(
         currentVersion: info.version,
@@ -117,11 +127,15 @@ class OtaUpdateService {
       await updatesDir.create(recursive: true);
     }
 
-    final safeName = release.apkName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final safeName = release.apkName.replaceAll(
+      RegExp(r'[^A-Za-z0-9._-]'),
+      '_',
+    );
     final targetFile = File(p.join(updatesDir.path, safeName));
     final partFile = File('${targetFile.path}.part');
 
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
     IOSink? sink;
     try {
       final request = await client.getUrl(Uri.parse(release.apkUrl));
@@ -174,7 +188,8 @@ class OtaUpdateService {
 
   static Future<bool> requestInstallPermission() async {
     if (!Platform.isAndroid) return false;
-    return await _channel.invokeMethod<bool>('requestInstallPermission') ?? false;
+    return await _channel.invokeMethod<bool>('requestInstallPermission') ??
+        false;
   }
 
   static Future<void> installApk(String apkPath) async {
@@ -223,7 +238,9 @@ class OtaUpdateService {
       apkUrl: chosen['browser_download_url'] as String,
       apkName: chosen['name'] as String,
       apkSizeBytes: (chosen['size'] as num?)?.toInt(),
-      publishedAt: publishedRaw != null ? DateTime.tryParse(publishedRaw) : null,
+      publishedAt: publishedRaw != null
+          ? DateTime.tryParse(publishedRaw)
+          : null,
       htmlUrl: decoded['html_url'] as String?,
     );
   }
@@ -236,7 +253,9 @@ class OtaUpdateService {
     final curParts = _parseSemverParts(current);
     if (cParts == null || curParts == null) return false;
 
-    final maxLen = cParts.length > curParts.length ? cParts.length : curParts.length;
+    final maxLen = cParts.length > curParts.length
+        ? cParts.length
+        : curParts.length;
     for (var i = 0; i < maxLen; i++) {
       final a = i < cParts.length ? cParts[i] : 0;
       final b = i < curParts.length ? curParts[i] : 0;

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../../core/theme/hyper_glass.dart';
 import '../../../../core/utils/currency_catalog.dart';
 import '../../../accounts/controllers/accounts_controller.dart';
 import '../../../accounts/models/account_model.dart';
@@ -22,10 +23,8 @@ Future<void> showAddEditTransactionSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => _AddEditTransactionSheet(
-      existing: existing,
-      initialType: initialType,
-    ),
+    builder: (context) =>
+        _AddEditTransactionSheet(existing: existing, initialType: initialType),
   );
 }
 
@@ -33,10 +32,7 @@ class _AddEditTransactionSheet extends ConsumerStatefulWidget {
   final FinanceTransaction? existing;
   final TransactionType initialType;
 
-  const _AddEditTransactionSheet({
-    this.existing,
-    required this.initialType,
-  });
+  const _AddEditTransactionSheet({this.existing, required this.initialType});
 
   @override
   ConsumerState<_AddEditTransactionSheet> createState() =>
@@ -55,6 +51,7 @@ class _AddEditTransactionSheetState
   String? _accountId;
   String? _toAccountId;
   late DateTime _date;
+  bool _excludeFromDailySpend = false;
   bool _saving = false;
   String? _errorText;
 
@@ -71,15 +68,17 @@ class _AddEditTransactionSheetState
     _titleCtrl = TextEditingController(text: existing?.title ?? '');
     _notesCtrl = TextEditingController(text: existing?.notes ?? '');
     _currency = existing?.currency ?? defaultCurrency;
-    _categoryId = existing?.categoryId ??
+    _categoryId =
+        existing?.categoryId ??
         (_type == TransactionType.income
             ? FinanceCategory.salaryId
             : _type == TransactionType.expense
-                ? FinanceCategory.foodDiningId
-                : null);
+            ? FinanceCategory.foodDiningId
+            : null);
     _accountId = existing?.accountId ?? Account.defaultCashId;
     _toAccountId = existing?.toAccountId;
     _date = existing?.date ?? DateTime.now();
+    _excludeFromDailySpend = existing?.excludeFromDailySpend ?? false;
   }
 
   @override
@@ -130,10 +129,10 @@ class _AddEditTransactionSheetState
       title: isDestination
           ? 'To Wallet'
           : (_type == TransactionType.income
-              ? 'Deposit To Wallet'
-              : _type == TransactionType.transfer
-                  ? 'From Wallet'
-                  : 'Paid With Wallet'),
+                ? 'Deposit To Wallet'
+                : _type == TransactionType.transfer
+                ? 'From Wallet'
+                : 'Paid With Wallet'),
     );
     if (selected == null || selected.isEmpty) return;
 
@@ -174,10 +173,18 @@ class _AddEditTransactionSheetState
   }
 
   Future<void> _save() async {
-    final parsedAmount =
-        double.tryParse(_amountCtrl.text.trim().replaceAll(',', ''));
-    if (parsedAmount == null || parsedAmount <= 0) {
-      setState(() => _errorText = 'Please enter a valid amount greater than 0.');
+    final parsedAmount = double.tryParse(
+      _amountCtrl.text.trim().replaceAll(',', ''),
+    );
+    final isAdjustment = _type == TransactionType.adjustment;
+    if (parsedAmount == null ||
+        (!isAdjustment && parsedAmount <= 0) ||
+        (isAdjustment && parsedAmount.abs() < 0.005)) {
+      setState(
+        () => _errorText = isAdjustment
+            ? 'Please enter a non-zero adjustment amount (positive or negative).'
+            : 'Please enter a valid amount greater than 0.',
+      );
       return;
     }
 
@@ -189,7 +196,9 @@ class _AddEditTransactionSheetState
         return;
       }
       if (_accountId == _toAccountId) {
-        setState(() => _errorText = 'Source and destination wallets must differ.');
+        setState(
+          () => _errorText = 'Source and destination wallets must differ.',
+        );
         return;
       }
     }
@@ -202,7 +211,9 @@ class _AddEditTransactionSheetState
     try {
       final ctrl = ref.read(financeControllerProvider.notifier);
       final title = _titleCtrl.text.trim().isEmpty
-          ? (_type == TransactionType.transfer ? 'Wallet Transfer' : _type.label)
+          ? (_type == TransactionType.transfer
+                ? 'Wallet Transfer'
+                : _type.label)
           : _titleCtrl.text.trim();
       final notes = _notesCtrl.text.trim();
 
@@ -214,11 +225,17 @@ class _AddEditTransactionSheetState
         existing.title = title;
         existing.notes = notes.isNotEmpty ? notes : null;
         existing.categoryId =
-            _type == TransactionType.transfer ? null : _categoryId;
+            (_type == TransactionType.transfer || isAdjustment)
+            ? null
+            : _categoryId;
         existing.accountId = _accountId;
-        existing.toAccountId =
-            _type == TransactionType.transfer ? _toAccountId : null;
+        existing.toAccountId = _type == TransactionType.transfer
+            ? _toAccountId
+            : null;
         existing.date = _date;
+        existing.excludeFromDailySpend = _type == TransactionType.expense
+            ? _excludeFromDailySpend
+            : false;
         await ctrl.updateTransaction(existing);
       } else {
         await ctrl.addTransaction(
@@ -231,6 +248,7 @@ class _AddEditTransactionSheetState
           toAccountId: _toAccountId,
           notes: notes,
           date: _date,
+          excludeFromDailySpend: _excludeFromDailySpend,
         );
       }
       if (mounted) Navigator.pop(context);
@@ -275,7 +293,8 @@ class _AddEditTransactionSheetState
     final isEditing = widget.existing != null;
     final categoriesMap =
         ref.watch(categoriesMapProvider).asData?.value ?? const {};
-    final accountsMap = ref.watch(accountsMapProvider).asData?.value ?? const {};
+    final accountsMap =
+        ref.watch(accountsMapProvider).asData?.value ?? const {};
 
     final category = _categoryId != null ? categoriesMap[_categoryId!] : null;
     final account = _accountId != null ? accountsMap[_accountId!] : null;
@@ -298,24 +317,14 @@ class _AddEditTransactionSheetState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
+              const HyperSheetHandle(),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       isEditing ? 'Edit Transaction' : 'New Transaction',
                       style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -332,28 +341,38 @@ class _AddEditTransactionSheetState
               ),
               const SizedBox(height: 12),
 
-              // Transaction type toggle
-              SegmentedButton<TransactionType>(
-                segments: const [
-                  ButtonSegment(
-                    value: TransactionType.expense,
-                    label: Text('Expense'),
-                    icon: Icon(Icons.arrow_upward, size: 16),
+              // Transaction type toggle (HyperOS 4 overflow-proof sliding pill)
+              if (_type == TransactionType.adjustment)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Chip(
+                    avatar: const Icon(Icons.tune, size: 16),
+                    label: const Text('Ledger Adjustment'),
+                    visualDensity: VisualDensity.compact,
                   ),
-                  ButtonSegment(
-                    value: TransactionType.income,
-                    label: Text('Income'),
-                    icon: Icon(Icons.arrow_downward, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: TransactionType.transfer,
-                    label: Text('Transfer'),
-                    icon: Icon(Icons.swap_horiz, size: 16),
-                  ),
-                ],
-                selected: {_type},
-                onSelectionChanged: (sel) => _onTypeChanged(sel.first),
-              ),
+                )
+              else
+                HyperSegmentedControl<TransactionType>(
+                  selected: _type,
+                  segments: const [
+                    HyperSegment(
+                      value: TransactionType.expense,
+                      label: 'Expense',
+                      icon: Icons.arrow_upward_rounded,
+                    ),
+                    HyperSegment(
+                      value: TransactionType.income,
+                      label: 'Income',
+                      icon: Icons.arrow_downward_rounded,
+                    ),
+                    HyperSegment(
+                      value: TransactionType.transfer,
+                      label: 'Transfer',
+                      icon: Icons.swap_horiz_rounded,
+                    ),
+                  ],
+                  onChanged: _onTypeChanged,
+                ),
 
               const SizedBox(height: 14),
 
@@ -362,15 +381,25 @@ class _AddEditTransactionSheetState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 112,
+                    width: 118,
                     child: DropdownButtonFormField<String>(
                       initialValue: _currency,
-                      decoration: const InputDecoration(labelText: 'Currency'),
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 14,
+                        ),
+                      ),
                       items: [
                         for (final symbol in currencyOptions)
                           DropdownMenuItem(
                             value: symbol,
-                            child: Text(CurrencyCatalog.shortLabel(symbol)),
+                            child: Text(
+                              CurrencyCatalog.shortLabel(symbol),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: (val) {
@@ -383,14 +412,18 @@ class _AddEditTransactionSheetState
                     child: TextField(
                       controller: _amountCtrl,
                       autofocus: !isEditing,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: _type == TransactionType.adjustment,
+                      ),
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Amount',
+                      decoration: InputDecoration(
+                        labelText: _type == TransactionType.adjustment
+                            ? 'Adjustment (+/-)'
+                            : 'Amount',
                         hintText: '0.00',
                       ),
                     ),
@@ -407,26 +440,33 @@ class _AddEditTransactionSheetState
                   labelText: _type == TransactionType.income
                       ? 'Source / Title'
                       : _type == TransactionType.transfer
-                          ? 'Description (Optional)'
-                          : 'Merchant / Title',
+                      ? 'Description (Optional)'
+                      : _type == TransactionType.adjustment
+                      ? 'Adjustment Label'
+                      : 'Merchant / Title',
                   hintText: _type == TransactionType.income
                       ? 'e.g. Monthly Salary, Freelance'
                       : _type == TransactionType.transfer
-                          ? 'e.g. Cash-in to GCash'
-                          : 'e.g. Coffee, Grab Ride, Electric Bill',
+                      ? 'e.g. Cash-in to GCash'
+                      : _type == TransactionType.adjustment
+                      ? 'e.g. Opening Balance, Balance Adjustment'
+                      : 'e.g. Coffee, Grab Ride, Electric Bill',
                 ),
               ),
 
               const SizedBox(height: 10),
 
-              // Category selector (hidden for transfers)
-              if (_type != TransactionType.transfer)
+              // Category selector (hidden for transfers & ledger adjustments)
+              if (_type != TransactionType.transfer &&
+                  _type != TransactionType.adjustment)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
-                    backgroundColor: (category?.color ?? theme.colorScheme.primary)
-                        .withValues(alpha: 0.16),
-                    foregroundColor: category?.color ?? theme.colorScheme.primary,
+                    backgroundColor:
+                        (category?.color ?? theme.colorScheme.primary)
+                            .withValues(alpha: 0.16),
+                    foregroundColor:
+                        category?.color ?? theme.colorScheme.primary,
                     child: Icon(
                       category?.icon ?? Icons.category_outlined,
                       size: 20,
@@ -454,8 +494,8 @@ class _AddEditTransactionSheetState
                   _type == TransactionType.transfer
                       ? 'From Wallet'
                       : (_type == TransactionType.income
-                          ? 'To Wallet'
-                          : 'Wallet'),
+                            ? 'To Wallet'
+                            : 'Wallet'),
                 ),
                 subtitle: Text(account?.name ?? 'Select wallet'),
                 trailing: const Icon(Icons.chevron_right),
@@ -463,7 +503,7 @@ class _AddEditTransactionSheetState
               ),
 
               // Destination wallet selector (Transfer only)
-              if (_type == TransactionType.transfer)
+              if (_type == TransactionType.transfer) ...[
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
@@ -477,11 +517,54 @@ class _AddEditTransactionSheetState
                       size: 20,
                     ),
                   ),
-                  title: const Text('To Wallet'),
-                  subtitle: Text(toAccount?.name ?? 'Choose destination wallet'),
+                  title: Text(
+                    toAccount?.isCreditCard == true
+                        ? 'Pay Credit Card'
+                        : 'To Wallet',
+                  ),
+                  subtitle: Text(
+                    toAccount != null
+                        ? (toAccount.isCreditCard
+                              ? '${toAccount.name} • Restores credit limit'
+                              : toAccount.name)
+                        : 'Choose destination wallet or card',
+                  ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _pickAccount(isDestination: true),
                 ),
+                if (toAccount?.isCreditCard == true)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer.withValues(
+                        alpha: 0.45,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.credit_score_outlined,
+                          size: 16,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Deducts from ${account?.name ?? "source"} and restores ${toAccount!.name} credit limit in real time.',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
 
               // Date selector
               ListTile(
@@ -496,6 +579,20 @@ class _AddEditTransactionSheetState
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _pickDate,
               ),
+
+              if (_type == TransactionType.expense)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _excludeFromDailySpend,
+                  onChanged: (v) => setState(() => _excludeFromDailySpend = v),
+                  title: const Text(
+                    'Fixed Bill (Exclude from Daily Gauge)',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Still counts in Bills Paid, Monthly Spending & Wallet Balance.',
+                  ),
+                ),
 
               const SizedBox(height: 6),
 

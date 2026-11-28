@@ -1,17 +1,23 @@
-# butterfly
+# Butterfly (Red Cracker)
 
-A new Flutter project.
+Offline-first Android receipt splitter and personal finance tracker built with Flutter and Riverpod.
 
-## Getting Started
+## Features
+- **Receipt Splitting & AI Scan**: Snap or share receipts, split items across people (including yourself), track balances to collect, pick settlement dates, and batch-collect across multiple people.
+- **Daily Spend Gauge & Analytics**: Color-coded daily discretionary spend gauge, monthly cashflow charts, category breakdowns, and Bills & Debt Paid tracking.
+- **Wallets, Credit Cards & BNPL Splits**: Track cash, e-wallets, bank accounts, credit card limits/utilization, balance reconciliation, and installment plans with partial/advance payments.
+- **Budgets & Recurring Rules**: Monthly overall and per-category budgets, semi-monthly/monthly recurring income, transfers, and fixed bills with automatic daily-gauge exclusion.
+- **Android Notification Auto-Logging**: Local-only `NotificationListenerService` for supported payment apps with merchant cleanup, duplicate guards, and optional real-time balance updates.
+- **Home Screen Widgets**: Stackable `2×2` Daily Spend Gauge, `2×2` Owed & Wallets, and adaptive `2×1`/`1×2` Daily Spend Mini widgets.
+- **Local Data Ownership**: All data stays on-device in Sembast (`Documents/Butterfly/`) with versioned migrations, pre-upgrade `.db` snapshots, JSON backup/restore (Schema v2), and CSV exports. Android Auto Backup is disabled by default.
 
-This project is a starting point for a Flutter application.
+## Development
+```bash
+flutter pub get
+flutter analyze --fatal-infos --fatal-warnings
+flutter test
+flutter build apk --release
+```
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Release Signing
+Release builds read signing credentials from `android/key.properties` (ignored by git) or CI secrets. Without `key.properties`, local release dry-runs fall back to the debug signing config.

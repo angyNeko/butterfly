@@ -15,21 +15,22 @@ class TagItemSheet extends ConsumerStatefulWidget {
   final Item? item;
   final List<Item>? bulkItems;
   final String currency;
-  final Future<void> Function(List<String> personIds, bool splitEqually)? onBulkSave;
+  final Future<void> Function(List<String> personIds, bool splitEqually)?
+  onBulkSave;
 
   const TagItemSheet({
     super.key,
     required Item this.item,
     required this.currency,
-  })  : bulkItems = null,
-        onBulkSave = null;
+  }) : bulkItems = null,
+       onBulkSave = null;
 
   const TagItemSheet.bulk({
     super.key,
     required List<Item> this.bulkItems,
     required this.currency,
     required Future<void> Function(List<String> personIds, bool splitEqually)
-        this.onBulkSave,
+    this.onBulkSave,
   }) : item = null;
 
   @override
@@ -45,7 +46,9 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedIds = List<String>.from(widget.item?.assignedPersonIds ?? const []);
+    _selectedIds = List<String>.from(
+      widget.item?.assignedPersonIds ?? const [],
+    );
     _splitEqually = (widget.item?.splitType ?? 'equal') == 'equal';
   }
 
@@ -54,7 +57,9 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
       if (_selectedIds.isEmpty) return;
       await widget.onBulkSave!(_selectedIds, _splitEqually);
     } else {
-      await ref.read(itemTaggingControllerProvider).saveTags(
+      await ref
+          .read(itemTaggingControllerProvider)
+          .saveTags(
             widget.item!,
             assignedPersonIds: _selectedIds,
             splitEqually: _splitEqually,
@@ -74,12 +79,16 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
         : widget.item!.itemName;
     final subtitle = _isBulk ? null : widget.item!.componentsLabel;
     final totalAmount = _isBulk
-        ? widget.bulkItems!
-            .fold<double>(0.0, (sum, i) => sum + (i.itemPrice * i.itemQty))
+        ? widget.bulkItems!.fold<double>(
+            0.0,
+            (sum, i) => sum + (i.itemPrice * i.itemQty),
+          )
         : (widget.item!.itemPrice * widget.item!.itemQty);
 
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
         constraints: BoxConstraints(
@@ -161,15 +170,22 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
             // Split preview banner
             if (_selectedIds.isNotEmpty) ...[
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer.withValues(alpha: 0.45),
+                  color: theme.colorScheme.primaryContainer.withValues(
+                    alpha: 0.45,
+                  ),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   children: [
                     Icon(
-                      _selectedIds.length == 1 ? Icons.person : Icons.call_split,
+                      _selectedIds.length == 1
+                          ? Icons.person
+                          : Icons.call_split,
                       size: 18,
                       color: theme.colorScheme.primary,
                     ),
@@ -179,7 +195,7 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
                         _selectedIds.length == 1
                             ? 'Assigned to 1 person (${formatMoney(totalAmount, c)})'
                             : 'Split ${_selectedIds.length} ways: ${formatMoney(totalAmount / _selectedIds.length, c)} each'
-                                '${_selectedIds.contains(Person.selfId) ? " (your share isn't collected)" : ''}',
+                                  '${_selectedIds.contains(Person.selfId) ? " (your share isn't collected)" : ''}',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -216,9 +232,15 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
                         value: isSelected,
                         title: Row(
                           children: [
-                            Text(
-                              person.name,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            Flexible(
+                              child: Text(
+                                person.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                             if (person.isSelf) ...[
                               const SizedBox(width: 8),
@@ -244,20 +266,26 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
                           ],
                         ),
                         subtitle: person.isSelf
-                            ? const Text('My spending — excluded from collection')
+                            ? const Text(
+                                'My spending — excluded from collection',
+                              )
                             : null,
                         secondary: CircleAvatar(
                           backgroundColor: isSelected
                               ? avatarColor
                               : avatarColor.withValues(alpha: 0.18),
-                          foregroundColor: isSelected ? Colors.white : avatarColor,
+                          foregroundColor: isSelected
+                              ? Colors.white
+                              : avatarColor,
                           child: person.isSelf
                               ? const Icon(Icons.person, size: 20)
                               : Text(
                                   person.name.isNotEmpty
                                       ? person.name[0].toUpperCase()
                                       : '?',
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                         ),
                         onChanged: (checked) {
@@ -290,9 +318,12 @@ class _TagItemSheetState extends ConsumerState<TagItemSheet> {
                 _isBulk
                     ? 'Apply to ${widget.bulkItems!.length} Items'
                     : (_selectedIds.isEmpty
-                        ? 'Remove Tagging'
-                        : 'Save Assignment (${_selectedIds.length})'),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ? 'Remove Tagging'
+                          : 'Save Assignment (${_selectedIds.length})'),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],

@@ -26,7 +26,9 @@ class _AddOrEditItemDialogState extends State<AddOrEditItemDialog> {
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.existingItem?.itemName ?? '');
+    _nameController = TextEditingController(
+      text: widget.existingItem?.itemName ?? '',
+    );
     _priceController = TextEditingController(
       text: widget.existingItem != null
           ? widget.existingItem!.itemPrice.toStringAsFixed(2)
@@ -86,7 +88,9 @@ class _AddOrEditItemDialogState extends State<AddOrEditItemDialog> {
                       border: const OutlineInputBorder(),
                       prefixText: widget.currency,
                     ),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                   ),
                 ),
                 if (!isEditing) ...[

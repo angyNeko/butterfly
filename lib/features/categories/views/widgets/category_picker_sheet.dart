@@ -68,10 +68,7 @@ class _CategoryPickerSheet extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    'Color',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
+                  Text('Color', style: Theme.of(context).textTheme.labelMedium),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -97,10 +94,7 @@ class _CategoryPickerSheet extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    'Icon',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
+                  Text('Icon', style: Theme.of(context).textTheme.labelMedium),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -121,8 +115,8 @@ class _CategoryPickerSheet extends ConsumerWidget {
                                 color: selectedIcon == key
                                     ? Color(selectedColor)
                                     : Theme.of(context)
-                                        .colorScheme
-                                        .outlineVariant,
+                                          .colorScheme
+                                          .outlineVariant,
                               ),
                             ),
                             child: Icon(
@@ -131,8 +125,8 @@ class _CategoryPickerSheet extends ConsumerWidget {
                               color: selectedIcon == key
                                   ? Color(selectedColor)
                                   : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                                        .colorScheme
+                                        .onSurfaceVariant,
                             ),
                           ),
                         ),

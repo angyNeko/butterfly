@@ -36,22 +36,39 @@ class CurrencyTotals {
 
   bool get hasPositiveBalance => byCurrency.values.any((v) => v > 0.005);
 
+  bool get hasNegativeBalance => byCurrency.values.any((v) => v < -0.005);
+
+  bool get hasNonZeroBalance => byCurrency.values.any((v) => v.abs() >= 0.005);
+
+  /// True when every non-zero currency bucket is negative (you owe them).
+  bool get isNetYouOwe => hasNegativeBalance && !hasPositiveBalance;
+
+  /// Returns a copy where every currency bucket is converted to its absolute value.
+  CurrencyTotals abs() => CurrencyTotals._(
+    Map.unmodifiable({
+      for (final entry in byCurrency.entries) entry.key: entry.value.abs(),
+    }),
+  );
+
   double amountFor(String currency) => byCurrency[currency] ?? 0.0;
 
-  double get _fallbackSum =>
-      byCurrency.values.fold<double>(0.0, (sum, v) => sum + v);
+  double get _fallbackAbsSum =>
+      byCurrency.values.fold<double>(0.0, (sum, v) => sum + v.abs());
 
-  /// Sorts higher balances first (preferring [defaultCurrency] when present).
+  /// Sorts unsettled balances first (largest magnitude first in [defaultCurrency]),
+  /// followed by settled people.
   int compareDescending(CurrencyTotals other, String defaultCurrency) {
-    final thisOwes = hasPositiveBalance ? 1 : 0;
-    final otherOwes = other.hasPositiveBalance ? 1 : 0;
-    if (thisOwes != otherOwes) return otherOwes.compareTo(thisOwes);
+    final thisActive = hasNonZeroBalance ? 1 : 0;
+    final otherActive = other.hasNonZeroBalance ? 1 : 0;
+    if (thisActive != otherActive) return otherActive.compareTo(thisActive);
 
-    final primaryCmp =
-        other.amountFor(defaultCurrency).compareTo(amountFor(defaultCurrency));
+    final primaryCmp = other
+        .amountFor(defaultCurrency)
+        .abs()
+        .compareTo(amountFor(defaultCurrency).abs());
     if (primaryCmp != 0) return primaryCmp;
 
-    return other._fallbackSum.compareTo(_fallbackSum);
+    return other._fallbackAbsSum.compareTo(_fallbackAbsSum);
   }
 
   /// Formats all non-zero currency buckets, placing [defaultCurrency] first.

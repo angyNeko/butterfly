@@ -58,6 +58,11 @@ class Account {
   String currency;
   double openingBalance;
 
+  /// Optional credit limit for [AccountType.creditCard] accounts.
+  /// Available credit is computed in real time as `creditLimit + currentBalance`
+  /// (where spending reduces `currentBalance` below 0 and CC payments raise it back).
+  double? creditLimit;
+
   /// Optional last 4 card/account digits used for notification auto-matching.
   String? lastFourDigits;
 
@@ -74,12 +79,15 @@ class Account {
     this.type = AccountType.cash,
     this.currency = CurrencyCatalog.defaultSymbol,
     this.openingBalance = 0.0,
+    this.creditLimit,
     this.lastFourDigits,
     List<String>? matchKeywords,
     this.colorValue = 0xFF00796B,
     this.archived = false,
     this.isDefault = false,
   }) : matchKeywords = matchKeywords ?? [];
+
+  bool get isCreditCard => type == AccountType.creditCard;
 
   Color get color => Color(colorValue);
 
@@ -94,36 +102,37 @@ class Account {
   }
 
   Map<String, dynamic> toMap() => {
-        'accountId': accountId,
-        'name': name,
-        'type': type.name,
-        'currency': currency,
-        'openingBalance': openingBalance,
-        if (lastFourDigits != null && lastFourDigits!.isNotEmpty)
-          'lastFourDigits': lastFourDigits,
-        if (matchKeywords.isNotEmpty) 'matchKeywords': matchKeywords,
-        'colorValue': colorValue,
-        'archived': archived,
-        'isDefault': isDefault,
-      };
+    'accountId': accountId,
+    'name': name,
+    'type': type.name,
+    'currency': currency,
+    'openingBalance': openingBalance,
+    if (creditLimit != null && creditLimit! > 0) 'creditLimit': creditLimit,
+    if (lastFourDigits != null && lastFourDigits!.isNotEmpty)
+      'lastFourDigits': lastFourDigits,
+    if (matchKeywords.isNotEmpty) 'matchKeywords': matchKeywords,
+    'colorValue': colorValue,
+    'archived': archived,
+    'isDefault': isDefault,
+  };
 
   factory Account.fromMap(Map<String, dynamic> map) => Account(
-        accountId: map['accountId'] as String,
-        name: map['name'] as String,
-        type: AccountType.fromString(map['type'] as String?),
-        currency:
-            (map['currency'] as String?) ?? CurrencyCatalog.defaultSymbol,
-        openingBalance: (map['openingBalance'] as num?)?.toDouble() ?? 0.0,
-        lastFourDigits: map['lastFourDigits'] as String?,
-        matchKeywords: List<String>.from(
-          map['matchKeywords'] as List? ?? const [],
-        ),
-        colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF00796B,
-        archived: map['archived'] as bool? ?? false,
-        isDefault: map['isDefault'] as bool? ?? false,
-      );
+    accountId: map['accountId'] as String,
+    name: map['name'] as String,
+    type: AccountType.fromString(map['type'] as String?),
+    currency: (map['currency'] as String?) ?? CurrencyCatalog.defaultSymbol,
+    openingBalance: (map['openingBalance'] as num?)?.toDouble() ?? 0.0,
+    creditLimit: (map['creditLimit'] as num?)?.toDouble(),
+    lastFourDigits: map['lastFourDigits'] as String?,
+    matchKeywords: List<String>.from(map['matchKeywords'] as List? ?? const []),
+    colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF00796B,
+    archived: map['archived'] as bool? ?? false,
+    isDefault: map['isDefault'] as bool? ?? false,
+  );
 
-  static Account defaultCash({String currency = CurrencyCatalog.defaultSymbol}) {
+  static Account defaultCash({
+    String currency = CurrencyCatalog.defaultSymbol,
+  }) {
     return Account(
       accountId: defaultCashId,
       name: 'Cash',
@@ -152,8 +161,32 @@ class AccountBalance {
   final Account account;
   final double currentBalance;
 
-  const AccountBalance({
-    required this.account,
-    required this.currentBalance,
-  });
+  const AccountBalance({required this.account, required this.currentBalance});
+
+  bool get isCreditCard => account.isCreditCard;
+
+  double? get creditLimit =>
+      account.isCreditCard && (account.creditLimit ?? 0) > 0
+      ? account.creditLimit
+      : null;
+
+  /// For credit cards, how much is currently owed (positive number).
+  /// Spending makes `currentBalance` negative; paying the card raises it back toward 0.
+  double get amountOwed =>
+      account.isCreditCard && currentBalance < 0 ? -currentBalance : 0.0;
+
+  /// Remaining available credit limit in real time (null for non-CC or unlimited CC).
+  double? get availableCredit {
+    final limit = creditLimit;
+    if (limit == null) return null;
+    final avail = limit + currentBalance;
+    return avail < 0 ? 0.0 : avail;
+  }
+
+  /// Fraction of credit limit currently utilized (0.0 to 1.0).
+  double get utilizationFraction {
+    final limit = creditLimit;
+    if (limit == null || limit <= 0) return 0.0;
+    return (amountOwed / limit).clamp(0.0, 1.0);
+  }
 }

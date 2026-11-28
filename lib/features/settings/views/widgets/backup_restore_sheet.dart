@@ -14,10 +14,8 @@ Future<BackupFileEntry?> showBackupPickerSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => _BackupRestoreSheet(
-      backups: backups,
-      folderLabel: folderLabel,
-    ),
+    builder: (context) =>
+        _BackupRestoreSheet(backups: backups, folderLabel: folderLabel),
   );
 }
 
@@ -25,10 +23,7 @@ class _BackupRestoreSheet extends StatelessWidget {
   final List<BackupFileEntry> backups;
   final String folderLabel;
 
-  const _BackupRestoreSheet({
-    required this.backups,
-    required this.folderLabel,
-  });
+  const _BackupRestoreSheet({required this.backups, required this.folderLabel});
 
   String _formatSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -144,9 +139,8 @@ class _BackupRestoreSheet extends StatelessWidget {
                       subtitle: Text(
                         isValid
                             ? '${dateFmt.format(summary.exportedAt ?? entry.modifiedAt)} • '
-                                '${_formatSize(entry.sizeBytes)}\n'
-                                '${summary.receiptsCount} receipts • ${summary.itemsCount} items • '
-                                '${summary.peopleCount} people'
+                                  '${_formatSize(entry.sizeBytes)} • v${summary.schemaVersion}\n'
+                                  '${summary.hasFinanceData ? '${summary.accountsCount} wallets • ${summary.transactionsCount} entries • ${summary.receiptsCount} receipts' : '${summary.receiptsCount} receipts • ${summary.itemsCount} items • ${summary.peopleCount} people'}'
                             : 'Invalid or corrupted backup file',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: isValid
@@ -158,7 +152,9 @@ class _BackupRestoreSheet extends StatelessWidget {
                       trailing: isValid
                           ? const Icon(Icons.chevron_right)
                           : null,
-                      onTap: isValid ? () => Navigator.pop(context, entry) : null,
+                      onTap: isValid
+                          ? () => Navigator.pop(context, entry)
+                          : null,
                     );
                   },
                 ),

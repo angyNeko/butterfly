@@ -41,7 +41,8 @@ class AppStorage {
   }
 
   /// The app's display name, e.g. "Red Cracker" or "Red Cracker (Dev)".
-  static Future<String> appName() async => (await PackageInfo.fromPlatform()).appName;
+  static Future<String> appName() async =>
+      (await PackageInfo.fromPlatform()).appName;
 
   /// Ensures the target directories exist and returns the full path for butterfly.db.
   /// Copies a database from a previous storage location the first time it runs.
@@ -60,7 +61,9 @@ class AppStorage {
 
   /// The folder that receipt photos are stored in (created if missing).
   static Future<Directory> getImagesDir() async {
-    final imagesDir = Directory(p.join((await _getAppDir()).path, _imagesFolderName));
+    final imagesDir = Directory(
+      p.join((await _getAppDir()).path, _imagesFolderName),
+    );
     if (!await imagesDir.exists()) {
       await imagesDir.create(recursive: true);
     }
@@ -69,7 +72,10 @@ class AppStorage {
 
   /// Copies a picked/captured photo into the receipts folder and returns the stored file.
   /// Photos are deliberately not added to the media index, so they stay out of the gallery.
-  static Future<File> saveReceiptImage(String sourcePath, String fileName) async {
+  static Future<File> saveReceiptImage(
+    String sourcePath,
+    String fileName,
+  ) async {
     final imagesDir = await getImagesDir();
     return File(sourcePath).copy(p.join(imagesDir.path, fileName));
   }
@@ -117,8 +123,60 @@ class AppStorage {
         .whereType<File>()
         .where((f) => f.path.toLowerCase().endsWith('.json'))
         .toList();
-    files.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    files.sort(
+      (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+    );
     return files;
+  }
+
+  /// Copies the raw Sembast database file to `backups/auto_pre_upgrade_*.db`
+  /// before an app-version or schema-version upgrade, retaining the latest 3
+  /// safety snapshots so a future update can never silently lose user data.
+  static Future<File?> createPreUpgradeSnapshot(
+    String dbPath, {
+    String label = 'upgrade',
+  }) async {
+    try {
+      final dbFile = File(dbPath);
+      if (!await dbFile.exists()) return null;
+      final size = await dbFile.length();
+      if (size == 0) return null;
+
+      final backupsDir = await getBackupsDir();
+      final safeLabel = label.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final stamp = DateTime.now().toIso8601String().replaceAll(
+        RegExp(r'[:.]'),
+        '-',
+      );
+      final target = File(
+        p.join(backupsDir.path, 'auto_pre_${safeLabel}_$stamp.db'),
+      );
+      await dbFile.copy(target.path);
+
+      // Keep only the 3 newest auto-upgrade snapshots to avoid storage bloat.
+      final snapshots =
+          backupsDir
+              .listSync()
+              .whereType<File>()
+              .where(
+                (f) =>
+                    p.basename(f.path).startsWith('auto_pre_') &&
+                    f.path.endsWith('.db'),
+              )
+              .toList()
+            ..sort(
+              (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+            );
+      for (final old in snapshots.skip(3)) {
+        try {
+          await old.delete();
+        } catch (_) {}
+      }
+      return target;
+    } catch (_) {
+      // Never block app startup if safety snapshot fails (e.g. unit tests).
+      return null;
+    }
   }
 
   static Future<Directory> _getAppDir() async {
@@ -127,10 +185,14 @@ class AppStorage {
 
     final Directory baseDir;
     if (Platform.isAndroid) {
-      final documentsPath = await _channel.invokeMethod<String>('getPublicDocumentsPath');
+      final documentsPath = await _channel.invokeMethod<String>(
+        'getPublicDocumentsPath',
+      );
       baseDir = Directory(p.join(documentsPath!, await _folderName()));
     } else {
-      baseDir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'butterfly'));
+      baseDir = Directory(
+        p.join((await getApplicationDocumentsDirectory()).path, 'butterfly'),
+      );
     }
 
     if (!await baseDir.exists()) {
@@ -145,7 +207,9 @@ class AppStorage {
     final info = await PackageInfo.fromPlatform();
     final name = info.appName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').trim();
     if (name.isNotEmpty) return name;
-    return info.packageName.endsWith('.dev') ? 'Red Cracker (Dev)' : 'Red Cracker';
+    return info.packageName.endsWith('.dev')
+        ? 'Red Cracker (Dev)'
+        : 'Red Cracker';
   }
 
   /// Drops a `.nomedia` marker so gallery apps skip everything in [dir], then asks
@@ -167,9 +231,13 @@ class AppStorage {
 
     // Earlier builds of the public-folder version were named after the project.
     if (Platform.isAndroid) {
-      final documentsPath = await _channel.invokeMethod<String>('getPublicDocumentsPath');
+      final documentsPath = await _channel.invokeMethod<String>(
+        'getPublicDocumentsPath',
+      );
       final info = await PackageInfo.fromPlatform();
-      final oldFolder = info.packageName.endsWith('.dev') ? 'Butterfly (Dev)' : 'Butterfly';
+      final oldFolder = info.packageName.endsWith('.dev')
+          ? 'Butterfly (Dev)'
+          : 'Butterfly';
       candidates.add(p.join(documentsPath!, oldFolder, _dbFileName));
     }
 

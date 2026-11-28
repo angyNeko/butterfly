@@ -6,13 +6,14 @@ import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
 import 'person_model.dart';
 
-/// Immutable snapshot of all collectable people and their outstanding balances.
+/// Immutable snapshot of all counterparties and their two-way balances.
 class PeopleOverview {
   final List<Person> people;
   final Map<String, CurrencyTotals> balancesByPerson;
   final Map<String, List<Item>> itemsByPerson;
   final Map<String, Receipt> receiptsMap;
   final CurrencyTotals grandTotal;
+  final CurrencyTotals youOweTotal;
 
   const PeopleOverview({
     required this.people,
@@ -20,6 +21,7 @@ class PeopleOverview {
     required this.itemsByPerson,
     required this.receiptsMap,
     required this.grandTotal,
+    this.youOweTotal = const CurrencyTotals.empty(),
   });
 
   CurrencyTotals balanceFor(String personId) =>
@@ -31,7 +33,11 @@ class PeopleOverview {
   int get owingCount =>
       people.where((p) => balanceFor(p.personId).hasPositiveBalance).length;
 
-  int get settledCount => people.length - owingCount;
+  int get youOweCount =>
+      people.where((p) => balanceFor(p.personId).hasNegativeBalance).length;
+
+  int get settledCount =>
+      people.where((p) => !balanceFor(p.personId).hasNonZeroBalance).length;
 
   List<Person> filterByQuery(String query) {
     final clean = query.trim().toLowerCase();
@@ -62,15 +68,22 @@ class PeopleOverview {
         return rb.date.compareTo(ra.date);
       });
 
+    final totalLine = total.isNetYouOwe
+        ? 'You Owe ${person.name}: ${total.abs().format(defaultCurrency)}'
+        : 'Total Owed: ${total.format(defaultCurrency)}';
+
     final buf = StringBuffer()
       ..writeln('Bill Summary for ${person.name}')
-      ..writeln('Total Owed: ${total.format(defaultCurrency)}');
+      ..writeln(totalLine);
 
     for (final rid in receiptIds) {
       final receipt = receiptsMap[rid];
       final symbol = resolveReceiptCurrency(receipt, defaultCurrency);
+      final paidTag = (receipt != null && !receipt.isPaidBySelf)
+          ? ' [Paid by ${person.name}]'
+          : '';
       final header = receipt != null
-          ? '${receipt.store} (${DateFormat.yMMMd().format(receipt.date)})'
+          ? '${receipt.store} (${DateFormat.yMMMd().format(receipt.date)})$paidTag'
           : 'Receipt';
       buf
         ..writeln()
@@ -80,8 +93,9 @@ class PeopleOverview {
         final splitSuffix = item.assignedPersonIds.length > 1
             ? ' (÷${item.assignedPersonIds.length})'
             : '';
+        final prefix = (receipt != null && !receipt.isPaidBySelf) ? '-' : '';
         buf.writeln(
-          '• ${item.itemName}$splitSuffix: ${formatMoney(item.sharePerPerson, symbol)}',
+          '• ${item.itemName}$splitSuffix: $prefix${formatMoney(item.sharePerPerson, symbol)}',
         );
       }
     }

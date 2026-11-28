@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../database/database_provider.dart';
 
 class ThemeController extends Notifier<ThemeMode> {
@@ -33,5 +34,6 @@ class ThemeController extends Notifier<ThemeMode> {
   }
 }
 
-final themeControllerProvider =
-    NotifierProvider<ThemeController, ThemeMode>(ThemeController.new);
+final themeControllerProvider = NotifierProvider<ThemeController, ThemeMode>(
+  ThemeController.new,
+);

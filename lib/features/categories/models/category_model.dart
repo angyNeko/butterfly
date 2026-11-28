@@ -47,24 +47,24 @@ class FinanceCategory {
   }
 
   Map<String, dynamic> toMap() => {
-        'categoryId': categoryId,
-        'name': name,
-        'iconKey': iconKey,
-        'colorValue': colorValue,
-        'type': type.name,
-        'isBuiltIn': isBuiltIn,
-        'archived': archived,
-      };
+    'categoryId': categoryId,
+    'name': name,
+    'iconKey': iconKey,
+    'colorValue': colorValue,
+    'type': type.name,
+    'isBuiltIn': isBuiltIn,
+    'archived': archived,
+  };
 
   factory FinanceCategory.fromMap(Map<String, dynamic> map) => FinanceCategory(
-        categoryId: map['categoryId'] as String,
-        name: map['name'] as String,
-        iconKey: map['iconKey'] as String? ?? 'category',
-        colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF607D8B,
-        type: CategoryType.fromString(map['type'] as String?),
-        isBuiltIn: map['isBuiltIn'] as bool? ?? false,
-        archived: map['archived'] as bool? ?? false,
-      );
+    categoryId: map['categoryId'] as String,
+    name: map['name'] as String,
+    iconKey: map['iconKey'] as String? ?? 'category',
+    colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF607D8B,
+    type: CategoryType.fromString(map['type'] as String?),
+    isBuiltIn: map['isBuiltIn'] as bool? ?? false,
+    archived: map['archived'] as bool? ?? false,
+  );
 
   // Built-in category IDs
   static const String foodDiningId = 'food_dining';
@@ -80,100 +80,103 @@ class FinanceCategory {
   static const String otherId = 'other';
 
   static List<FinanceCategory> builtInDefaults() => [
-        FinanceCategory(
-          categoryId: foodDiningId,
-          name: 'Food & Dining',
-          iconKey: 'restaurant',
-          colorValue: 0xFFE65100,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: groceriesId,
-          name: 'Groceries',
-          iconKey: 'shopping_cart',
-          colorValue: 0xFF2E7D32,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: coffeeSnacksId,
-          name: 'Coffee & Snacks',
-          iconKey: 'local_cafe',
-          colorValue: 0xFF6D4C41,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: transportId,
-          name: 'Transport',
-          iconKey: 'directions_car',
-          colorValue: 0xFF1565C0,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: shoppingId,
-          name: 'Shopping',
-          iconKey: 'shopping_bag',
-          colorValue: 0xFF8E24AA,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: billsUtilitiesId,
-          name: 'Bills & Utilities',
-          iconKey: 'bolt',
-          colorValue: 0xFFF9A825,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: entertainmentId,
-          name: 'Entertainment',
-          iconKey: 'movie',
-          colorValue: 0xFFC2185B,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: healthId,
-          name: 'Health',
-          iconKey: 'medical_services',
-          colorValue: 0xFFD32F2F,
-          type: CategoryType.expense,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: salaryId,
-          name: 'Salary',
-          iconKey: 'payments',
-          colorValue: 0xFF00796B,
-          type: CategoryType.income,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: freelanceId,
-          name: 'Freelance & Bonus',
-          iconKey: 'work',
-          colorValue: 0xFF00838F,
-          type: CategoryType.income,
-          isBuiltIn: true,
-        ),
-        FinanceCategory(
-          categoryId: otherId,
-          name: 'Other',
-          iconKey: 'category',
-          colorValue: 0xFF546E7A,
-          type: CategoryType.both,
-          isBuiltIn: true,
-        ),
-      ];
+    FinanceCategory(
+      categoryId: foodDiningId,
+      name: 'Food & Dining',
+      iconKey: 'restaurant',
+      colorValue: 0xFFE65100,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: groceriesId,
+      name: 'Groceries',
+      iconKey: 'shopping_cart',
+      colorValue: 0xFF2E7D32,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: coffeeSnacksId,
+      name: 'Coffee & Snacks',
+      iconKey: 'local_cafe',
+      colorValue: 0xFF6D4C41,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: transportId,
+      name: 'Transport',
+      iconKey: 'directions_car',
+      colorValue: 0xFF1565C0,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: shoppingId,
+      name: 'Shopping',
+      iconKey: 'shopping_bag',
+      colorValue: 0xFF8E24AA,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: billsUtilitiesId,
+      name: 'Bills & Utilities',
+      iconKey: 'bolt',
+      colorValue: 0xFFF9A825,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: entertainmentId,
+      name: 'Entertainment',
+      iconKey: 'movie',
+      colorValue: 0xFFC2185B,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: healthId,
+      name: 'Health',
+      iconKey: 'medical_services',
+      colorValue: 0xFFD32F2F,
+      type: CategoryType.expense,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: salaryId,
+      name: 'Salary',
+      iconKey: 'payments',
+      colorValue: 0xFF00796B,
+      type: CategoryType.income,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: freelanceId,
+      name: 'Freelance & Bonus',
+      iconKey: 'work',
+      colorValue: 0xFF00838F,
+      type: CategoryType.income,
+      isBuiltIn: true,
+    ),
+    FinanceCategory(
+      categoryId: otherId,
+      name: 'Other',
+      iconKey: 'category',
+      colorValue: 0xFF546E7A,
+      type: CategoryType.both,
+      isBuiltIn: true,
+    ),
+  ];
 
   /// Maps raw AI or user-provided category labels to a known built-in slug.
   static String? normalizeCategorySlug(String? raw) {
     if (raw == null) return null;
-    final clean = raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final clean = raw.trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]+'),
+      '_',
+    );
     if (clean.isEmpty) return null;
 
     const knownIds = {
@@ -191,34 +194,61 @@ class FinanceCategory {
     };
     if (knownIds.contains(clean)) return clean;
 
-    if (clean.contains('grocer') || clean.contains('supermarket') || clean.contains('mart')) {
+    if (clean.contains('grocer') ||
+        clean.contains('supermarket') ||
+        clean.contains('mart')) {
       return groceriesId;
     }
-    if (clean.contains('coffee') || clean.contains('cafe') || clean.contains('snack') || clean.contains('bakery')) {
+    if (clean.contains('coffee') ||
+        clean.contains('cafe') ||
+        clean.contains('snack') ||
+        clean.contains('bakery')) {
       return coffeeSnacksId;
     }
-    if (clean.contains('food') || clean.contains('dining') || clean.contains('restaurant') || clean.contains('meal')) {
+    if (clean.contains('food') ||
+        clean.contains('dining') ||
+        clean.contains('restaurant') ||
+        clean.contains('meal')) {
       return foodDiningId;
     }
-    if (clean.contains('transport') || clean.contains('fuel') || clean.contains('gas') || clean.contains('ride') || clean.contains('parking')) {
+    if (clean.contains('transport') ||
+        clean.contains('fuel') ||
+        clean.contains('gas') ||
+        clean.contains('ride') ||
+        clean.contains('parking')) {
       return transportId;
     }
-    if (clean.contains('shop') || clean.contains('retail') || clean.contains('cloth') || clean.contains('tech')) {
+    if (clean.contains('shop') ||
+        clean.contains('retail') ||
+        clean.contains('cloth') ||
+        clean.contains('tech')) {
       return shoppingId;
     }
-    if (clean.contains('bill') || clean.contains('util') || clean.contains('electric') || clean.contains('internet') || clean.contains('rent')) {
+    if (clean.contains('bill') ||
+        clean.contains('util') ||
+        clean.contains('electric') ||
+        clean.contains('internet') ||
+        clean.contains('rent')) {
       return billsUtilitiesId;
     }
-    if (clean.contains('entertain') || clean.contains('movie') || clean.contains('game') || clean.contains('music')) {
+    if (clean.contains('entertain') ||
+        clean.contains('movie') ||
+        clean.contains('game') ||
+        clean.contains('music')) {
       return entertainmentId;
     }
-    if (clean.contains('health') || clean.contains('pharm') || clean.contains('med') || clean.contains('clinic')) {
+    if (clean.contains('health') ||
+        clean.contains('pharm') ||
+        clean.contains('med') ||
+        clean.contains('clinic')) {
       return healthId;
     }
     if (clean.contains('salary') || clean.contains('payroll')) {
       return salaryId;
     }
-    if (clean.contains('freelance') || clean.contains('bonus') || clean.contains('income')) {
+    if (clean.contains('freelance') ||
+        clean.contains('bonus') ||
+        clean.contains('income')) {
       return freelanceId;
     }
     return otherId;

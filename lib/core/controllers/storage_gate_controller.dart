@@ -54,11 +54,13 @@ class StorageGateController extends ChangeNotifier {
   Future<void> _loadMetadata() async {
     final location = await AppStorage.displayLocation();
     final appName = await AppStorage.appName();
-    _emit(_state.copyWith(
-      location: location,
-      appName: appName.isNotEmpty ? appName : _state.appName,
-      error: _state.error,
-    ));
+    _emit(
+      _state.copyWith(
+        location: location,
+        appName: appName.isNotEmpty ? appName : _state.appName,
+        error: _state.error,
+      ),
+    );
   }
 
   Future<void> openIfAllowed() async {
@@ -70,10 +72,9 @@ class StorageGateController extends ChangeNotifier {
       final db = await SembastService.create();
       _emit(_state.copyWith(status: StorageGateStatus.ready, db: db));
     } catch (e) {
-      _emit(_state.copyWith(
-        status: StorageGateStatus.error,
-        error: e.toString(),
-      ));
+      _emit(
+        _state.copyWith(status: StorageGateStatus.error, error: e.toString()),
+      );
     }
   }
 

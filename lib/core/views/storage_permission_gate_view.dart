@@ -7,9 +7,14 @@ import '../theme/app_theme.dart';
 /// Presentation shell that observes [StorageGateController] and builds the app
 /// once storage access is granted and the database is open.
 class StoragePermissionGateView extends StatefulWidget {
-  const StoragePermissionGateView({super.key, required this.builder});
+  const StoragePermissionGateView({
+    super.key,
+    required this.builder,
+    this.appName = 'Red Cracker',
+  });
 
   final Widget Function(SembastService db) builder;
+  final String appName;
 
   @override
   State<StoragePermissionGateView> createState() =>
@@ -77,7 +82,7 @@ class _StoragePermissionGateViewState extends State<StoragePermissionGateView>
     if (app != null) return app;
 
     return MaterialApp(
-      title: 'Butterfly',
+      title: widget.appName,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       debugShowCheckedModeBanner: false,
@@ -154,9 +159,17 @@ class _CenteredMessage extends StatelessWidget {
           children: [
             Icon(icon, size: 64, color: theme.colorScheme.primary),
             const SizedBox(height: 24),
-            Text(title, style: theme.textTheme.headlineSmall, textAlign: TextAlign.center),
+            Text(
+              title,
+              style: theme.textTheme.headlineSmall,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 12),
-            Text(message, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+            Text(
+              message,
+              style: theme.textTheme.bodyMedium,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 32),
             action,
           ],

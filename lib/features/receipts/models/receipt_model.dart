@@ -1,3 +1,5 @@
+import '../../people/models/person_model.dart';
+
 class Receipt {
   String receiptId;
   String name;
@@ -10,8 +12,17 @@ class Receipt {
   /// Optional default category for items on this receipt.
   String? categoryId;
 
-  /// Optional wallet/account used to pay this receipt.
+  /// Optional wallet/account used to pay this receipt (applies when paid by self).
   String? accountId;
+
+  /// Person who fronted the payment for this receipt (defaults to [Person.selfId]).
+  String paidByPersonId;
+
+  /// SHA-256 hex digest of the receipt image bytes for exact duplicate detection.
+  String? imageHash;
+
+  /// Optional printed receipt/invoice/OR/order number for duplicate detection.
+  String? receiptNumber;
 
   Receipt({
     required this.receiptId,
@@ -23,7 +34,15 @@ class Receipt {
     this.currency,
     this.categoryId,
     this.accountId,
-  });
+    String? paidByPersonId,
+    this.imageHash,
+    this.receiptNumber,
+  }) : paidByPersonId =
+           (paidByPersonId != null && paidByPersonId.trim().isNotEmpty)
+           ? paidByPersonId.trim()
+           : Person.selfId;
+
+  bool get isPaidBySelf => paidByPersonId == Person.selfId;
 
   Map<String, dynamic> toMap() {
     return {
@@ -36,6 +55,9 @@ class Receipt {
       'currency': currency,
       if (categoryId != null) 'categoryId': categoryId,
       if (accountId != null) 'accountId': accountId,
+      if (!isPaidBySelf) 'paidByPersonId': paidByPersonId,
+      if (imageHash != null) 'imageHash': imageHash,
+      if (receiptNumber != null) 'receiptNumber': receiptNumber,
     };
   }
 
@@ -50,6 +72,9 @@ class Receipt {
       currency: map['currency'] as String?,
       categoryId: map['categoryId'] as String?,
       accountId: map['accountId'] as String?,
+      paidByPersonId: map['paidByPersonId'] as String?,
+      imageHash: map['imageHash'] as String?,
+      receiptNumber: map['receiptNumber'] as String?,
     );
   }
 }

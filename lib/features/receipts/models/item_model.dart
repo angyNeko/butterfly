@@ -31,19 +31,22 @@ class Item {
     List<String>? settledPersonIds,
     List<String>? components,
     this.categoryId,
-  })  : settledPersonIds = settledPersonIds ?? [],
-        components = components ?? [];
+  }) : settledPersonIds = settledPersonIds ?? [],
+       components = components ?? [];
 
   /// Components as one line, or null when the item has none.
-  String? get componentsLabel => components.isEmpty ? null : components.join(' · ');
+  String? get componentsLabel =>
+      components.isEmpty ? null : components.join(' · ');
 
   /// One assignee's share of this item.
-  double get sharePerPerson =>
-      assignedPersonIds.isEmpty ? 0.0 : (itemPrice * itemQty) / assignedPersonIds.length;
+  double get sharePerPerson => assignedPersonIds.isEmpty
+      ? 0.0
+      : (itemPrice * itemQty) / assignedPersonIds.length;
 
   /// Whether [personId] is assigned and has not paid their share yet.
   bool isOutstandingFor(String personId) =>
-      assignedPersonIds.contains(personId) && !settledPersonIds.contains(personId);
+      assignedPersonIds.contains(personId) &&
+      !settledPersonIds.contains(personId);
 
   Map<String, dynamic> toMap() {
     return {
@@ -69,7 +72,9 @@ class Item {
       itemQty: map['itemQty'] as int,
       splitType: map['splitType'] as String,
       assignedPersonIds: List<String>.from(map['assignedPersonIds']),
-      settledPersonIds: List<String>.from(map['settledPersonIds'] as List? ?? const []),
+      settledPersonIds: List<String>.from(
+        map['settledPersonIds'] as List? ?? const [],
+      ),
       components: List<String>.from(map['components'] as List? ?? const []),
       categoryId: map['categoryId'] as String?,
     );

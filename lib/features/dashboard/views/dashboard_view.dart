@@ -4,120 +4,42 @@ import 'package:flutter_speed_dial/flutter_speed_dial.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/database/database_provider.dart';
+import '../../../core/theme/hyper_glass.dart';
+import '../../../core/utils/money_format.dart';
 import '../../../core/views/main_view.dart';
+import '../../accounts/controllers/accounts_controller.dart';
+import '../../accounts/models/account_model.dart';
+import '../../accounts/views/widgets/account_balance_card.dart';
+import '../../accounts/views/widgets/account_ledger_sheet.dart';
+import '../../accounts/views/widgets/add_edit_account_dialog.dart';
+import '../../budgets/controllers/budgets_controller.dart';
+import '../../budgets/models/budget_model.dart';
+import '../../budgets/views/widgets/add_edit_budget_sheet.dart';
 import '../../finance/views/widgets/add_edit_transaction_sheet.dart';
+import '../../finance/views/widgets/spending_charts.dart';
+import '../../installments/controllers/installments_controller.dart';
+import '../../installments/models/installment_plan_model.dart';
+import '../../notifications/views/widgets/pending_notifications_banner.dart';
 import '../../people/views/people_view.dart';
 import '../../people/views/widgets/add_person_dialog.dart';
 import '../../receipts/views/receipt_detail_view.dart';
 import '../../receipts/views/untagged_items_view.dart';
 import '../../receipts/views/widgets/new_manual_receipt_dialog.dart';
+import '../../receipts/views/widgets/scan_receipt_flow.dart';
+import '../../recurring/controllers/recurring_controller.dart';
+import '../../recurring/views/widgets/recurring_section_card.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../../settings/views/settings_view.dart';
 import '../controllers/dashboard_controller.dart';
-import 'widgets/grand_total_card.dart';
+import '../models/dashboard_summary.dart';
 import 'widgets/person_balance_card.dart';
 import 'widgets/recent_receipt_tile.dart';
 
 class DashboardView extends ConsumerWidget {
-  const DashboardView({super.key});
+  final bool showEmbeddedFab;
 
-  Future<void> _scanReceipt(
-    BuildContext context,
-    WidgetRef ref,
-    ImageSource source,
-  ) async {
-    final controller = ref.read(dashboardControllerProvider.notifier);
-    final apiKey = await controller.getGeminiApiKey();
-
-    if (apiKey.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Please set your Gemini API key in Settings first'),
-            action: SnackBarAction(
-              label: 'Settings',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SettingsView()),
-                );
-              },
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    final pickedFile = await ImagePicker().pickImage(source: source);
-    if (pickedFile == null || !context.mounted) return;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => Dialog(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(width: 20),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Scanning receipt...',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Gemini Vision is reading line items',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    try {
-      final outcome = await controller.importAndParseReceipt(
-        pickedFile.path,
-        apiKey,
-      );
-
-      if (!context.mounted) return;
-      Navigator.pop(context); // Dismiss loading dialog
-      if (outcome.parseNote != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Receipt saved! (Note: ${outcome.parseNote})')),
-        );
-      }
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => ReceiptDetailView(receipt: outcome.receipt),
-        ),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      Navigator.pop(context);
-      final errorMsg = e.toString().replaceAll('Exception: ', '');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Scan failed: $errorMsg')),
-      );
-    }
-  }
+  const DashboardView({super.key, this.showEmbeddedFab = true});
 
   Future<void> _createManualReceipt(BuildContext context) async {
     final receipt = await showNewManualReceiptDialog(context);
@@ -131,19 +53,90 @@ class DashboardView extends ConsumerWidget {
     }
   }
 
+  Future<void> _editDailySpendLimit(
+    BuildContext context,
+    WidgetRef ref,
+    double currentLimit,
+    String currency,
+  ) async {
+    final ctrl = TextEditingController(text: currentLimit.toStringAsFixed(0));
+    final updated = await showDialog<double>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Daily Spend Limit'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Daily Limit ($currency)',
+            hintText: 'e.g. 1000',
+            helperText: 'Gauge turns amber near limit and red when overspent',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final val = double.tryParse(ctrl.text.trim().replaceAll(',', ''));
+              if (val != null && val > 0) Navigator.pop(context, val);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (updated != null) {
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .saveDailySpendLimit(updated);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summaryAsync = ref.watch(dashboardControllerProvider);
+    final accountsAsync = ref.watch(accountsControllerProvider);
+    final installmentsAsync = ref.watch(installmentsControllerProvider);
+    final dueRecurring = ref.watch(dueManualRecurringRulesProvider);
+    final overallBudget = ref
+        .watch(currentMonthOverallBudgetProvider)
+        .asData
+        ?.value;
     final cur = ref.watch(currencyProvider);
+    final dailyLimit = ref.watch(dailySpendLimitProvider);
+    final appName = ref.watch(appNameProvider);
     final theme = Theme.of(context);
+    final balances = accountsAsync.asData?.value ?? const <AccountBalance>[];
+    final activeInstallments =
+        (installmentsAsync.asData?.value ?? const <InstallmentPlan>[])
+            .where((p) => !p.isCompleted)
+            .toList();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Butterfly'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
+    final todayAmount =
+        summaryAsync.asData?.value.todaySpending.amountFor(
+          summaryAsync.asData?.value.primaryCurrency ?? cur,
+        ) ??
+        0.0;
+    final ratio = dailyLimit > 0 ? todayAmount / dailyLimit : 0.0;
+    final ambientTint = ratio >= 1.0
+        ? const Color(0xFFEF4444)
+        : (ratio >= 0.70 ? const Color(0xFFF59E0B) : theme.colorScheme.primary);
+
+    final headerSliver = HyperSliverAppBar(
+      title: appName,
+      automaticallyImplyLeading: false,
+      collapsedTrailingReserve: 72,
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: HyperGlassIconButton(
             tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined, size: 20),
             onPressed: () {
               Navigator.push(
                 context,
@@ -151,98 +144,530 @@ class DashboardView extends ConsumerWidget {
               );
             },
           ),
+        ),
+      ],
+    );
+
+    return HyperAmbientCanvas(
+      accentColor: ambientTint,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: summaryAsync.when(
+          loading: () => CustomScrollView(
+            slivers: [
+              headerSliver,
+              const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ],
+          ),
+          error: (err, _) => CustomScrollView(
+            slivers: [
+              headerSliver,
+              SliverFillRemaining(
+                child: Center(child: Text('Error loading dashboard: $err')),
+              ),
+            ],
+          ),
+          data: (summary) => RefreshIndicator(
+            onRefresh: () => Future.wait([
+              ref.read(dashboardControllerProvider.notifier).refresh(),
+              ref.read(accountsControllerProvider.notifier).refresh(),
+            ]),
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                headerSliver,
+                SliverPadding(
+                  padding: const EdgeInsets.only(
+                    bottom: HyperTokens.floatingNavClearance,
+                  ),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      // 1. Daily Spending Half-Circle Gauge Hero + Quick Scan Receipt
+                      _DailySpendingGaugeHeroCard(
+                        summary: summary,
+                        currency: cur,
+                        dailyLimit: dailyLimit,
+                        onEditLimit: () =>
+                            _editDailySpendLimit(context, ref, dailyLimit, cur),
+                        onScanReceipt: () => scanReceiptAndOpenDetail(
+                          context,
+                          ref,
+                          ImageSource.camera,
+                        ),
+                        onAddExpense: () =>
+                            showAddEditTransactionSheet(context),
+                        onOpenFinance: () => ref
+                            .read(navigationTabProvider.notifier)
+                            .selectTab(MainTabs.finance),
+                        onUntaggedTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const UntaggedItemsView(),
+                            ),
+                          );
+                        },
+                      ),
+
+                      // 1b. Pending Captured Notifications Banner
+                      const PendingNotificationsBanner(),
+
+                      // 1c. Due Manual Recurring Bills / Income Banner
+                      if (dueRecurring.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: DueRecurringBanner(dueRules: dueRecurring),
+                        ),
+
+                      // 2. Total Amount Owed Visual Card (Credit Cards + Split Bills + Splits)
+                      _TotalOwedCard(
+                        summary: summary,
+                        balances: balances,
+                        activeInstallments: activeInstallments,
+                        currency: cur,
+                        onTapOwed: () => ref
+                            .read(navigationTabProvider.notifier)
+                            .selectTab(MainTabs.finance),
+                        onTapCollect: () => ref
+                            .read(navigationTabProvider.notifier)
+                            .selectTab(MainTabs.people),
+                      ),
+
+                      // 2b. Compact Monthly Budget Safe-to-Spend Strip (when set)
+                      if (overallBudget != null)
+                        _HomeMonthlyBudgetStrip(
+                          progress: overallBudget,
+                          onTap: () => showAddEditBudgetSheet(
+                            context,
+                            existing: overallBudget.budget,
+                          ),
+                        ),
+
+                      // 3. Live Wallets & Credit Cards Strip (tap to Reconcile & Ledger)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 4, 10, 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Wallets & Cards',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: () =>
+                                  showAddEditAccountDialog(context),
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('Add'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      accountsAsync.when(
+                        loading: () => const SizedBox(
+                          height: 142,
+                          child: Center(child: CircularProgressIndicator()),
+                        ),
+                        error: (_, _) => const SizedBox.shrink(),
+                        data: (acctBalances) => SizedBox(
+                          height: 142,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: acctBalances.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 10),
+                            itemBuilder: (context, index) => AccountBalanceCard(
+                              balance: acctBalances[index],
+                              onTap: () => showAccountLedgerSheet(
+                                context,
+                                initialBalance: acctBalances[index],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // 4. Recent Receipts Section (core receipt-first workflow)
+                      _SectionHeader(
+                        title: 'Recent Receipts',
+                        onViewAll: () => ref
+                            .read(navigationTabProvider.notifier)
+                            .selectTab(MainTabs.receipts),
+                      ),
+                      if (summary.recentReceipts.isEmpty)
+                        _EmptyCard(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'No receipts yet',
+                          subtitle: 'Scan a receipt to track your daily spending and split with friends',
+                          action: FilledButton.tonalIcon(
+                            onPressed: () => scanReceiptAndOpenDetail(
+                              context,
+                              ref,
+                              ImageSource.camera,
+                            ),
+                            icon: const Icon(
+                              Icons.camera_alt_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Scan Receipt'),
+                          ),
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: summary.recentReceipts.length > 5
+                              ? 5
+                              : summary.recentReceipts.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final receipt = summary.recentReceipts[index];
+                            return RecentReceiptTile(
+                              receipt: receipt,
+                              total: summary.totalForReceipt(receipt.receiptId),
+                              itemCount: summary.itemCountForReceipt(
+                                receipt.receiptId,
+                              ),
+                              untaggedCount: summary.untaggedCountForReceipt(
+                                receipt.receiptId,
+                              ),
+                              defaultCurrency: cur,
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        ReceiptDetailView(receipt: receipt),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+
+                      const SizedBox(height: 18),
+
+                      // 5. People Balances Section
+                      _SectionHeader(
+                        title: 'People Balances',
+                        onViewAll: () => ref
+                            .read(navigationTabProvider.notifier)
+                            .selectTab(MainTabs.people),
+                      ),
+                      if (summary.people.isEmpty)
+                        _EmptyCard(
+                          icon: Icons.person_add_outlined,
+                          title: 'No people added yet',
+                          subtitle: 'Add friends or housemates to start splitting bills',
+                          action: FilledButton.tonalIcon(
+                            onPressed: () {
+                              showDialog(
+                                context: context,
+                                builder: (context) => const AddPersonDialog(),
+                              );
+                            },
+                            icon: const Icon(Icons.person_add, size: 18),
+                            label: const Text('Add Person'),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  crossAxisSpacing: 12.0,
+                                  mainAxisSpacing: 12.0,
+                                  mainAxisExtent: 158,
+                                ),
+                            itemCount: summary.people.length > 4
+                                ? 4
+                                : summary.people.length,
+                            itemBuilder: (context, index) {
+                              final person = summary.people[index];
+                              return PersonBalanceCard(
+                                person: person,
+                                total: summary.balanceFor(person.personId),
+                                unpaidItemCount: summary.unpaidItemCountFor(
+                                  person.personId,
+                                ),
+                                currency: cur,
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => PeopleView(
+                                        initialPersonId: person.personId,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                    ]),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        floatingActionButton: showEmbeddedFab
+            ? SpeedDial(
+                heroTag: 'dashboard_fab',
+                icon: Icons.add,
+                activeIcon: Icons.close,
+                spacing: 12,
+                overlayColor: Colors.black,
+                overlayOpacity: 0.45,
+                children: [
+                  SpeedDialChild(
+                    child: const Icon(Icons.camera_alt_outlined),
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    foregroundColor: theme.colorScheme.onPrimaryContainer,
+                    label: 'Scan Receipt',
+                    onTap: () => scanReceiptAndOpenDetail(
+                      context,
+                      ref,
+                      ImageSource.camera,
+                    ),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.photo_library_outlined),
+                    backgroundColor: theme.colorScheme.secondaryContainer,
+                    foregroundColor: theme.colorScheme.onSecondaryContainer,
+                    label: 'Upload from Gallery',
+                    onTap: () => scanReceiptAndOpenDetail(
+                      context,
+                      ref,
+                      ImageSource.gallery,
+                    ),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.add_card_outlined),
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    foregroundColor: theme.colorScheme.onPrimaryContainer,
+                    label: 'Add Transaction',
+                    onTap: () => showAddEditTransactionSheet(context),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.edit_note),
+                    backgroundColor: theme.colorScheme.tertiaryContainer,
+                    foregroundColor: theme.colorScheme.onTertiaryContainer,
+                    label: 'Manual Receipt',
+                    onTap: () => _createManualReceipt(context),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.person_add_outlined),
+                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                    foregroundColor: theme.colorScheme.onSurface,
+                    label: 'Add Person',
+                    onTap: () {
+                      showDialog(
+                        context: context,
+                        builder: (context) => const AddPersonDialog(),
+                      );
+                    },
+                  ),
+                ],
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+class _DailySpendingGaugeHeroCard extends StatelessWidget {
+  final DashboardSummary summary;
+  final String currency;
+  final double dailyLimit;
+  final VoidCallback onEditLimit;
+  final VoidCallback onScanReceipt;
+  final VoidCallback onAddExpense;
+  final VoidCallback onOpenFinance;
+  final VoidCallback onUntaggedTap;
+
+  const _DailySpendingGaugeHeroCard({
+    required this.summary,
+    required this.currency,
+    required this.dailyLimit,
+    required this.onEditLimit,
+    required this.onScanReceipt,
+    required this.onAddExpense,
+    required this.onOpenFinance,
+    required this.onUntaggedTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final todayAmount = summary.todaySpending.amountFor(
+      summary.primaryCurrency,
+    );
+    final ratio = dailyLimit > 0 ? todayAmount / dailyLimit : 0.0;
+
+    // HyperOS 4 Soft Light Glass hero card: ambient-tinted smoked glass in dark
+    // mode, luminous atmospheric sapphire/coral glass in light mode.
+    final List<Color> gradientColors;
+    final Color glowColor;
+    if (ratio >= 1.0) {
+      gradientColors = isDark
+          ? [const Color(0xFF471820), const Color(0xFF1F0E15)]
+          : [const Color(0xFFBE2032), const Color(0xFF7A1525)];
+      glowColor = const Color(0xFFEF4444);
+    } else if (ratio >= 0.70) {
+      gradientColors = isDark
+          ? [const Color(0xFF3B2B14), const Color(0xFF1A1612)]
+          : [const Color(0xFFB45309), const Color(0xFF78350F)];
+      glowColor = const Color(0xFFF59E0B);
+    } else {
+      gradientColors = isDark
+          ? [const Color(0xFF142A47), const Color(0xFF0E1726)]
+          : [const Color(0xFF2563EB), const Color(0xFF1D4ED8)];
+      glowColor = const Color(0xFF3B82F6);
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradientColors,
+        ),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.24),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: glowColor.withValues(alpha: isDark ? 0.22 : 0.24),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
         ],
       ),
-      body: summaryAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error loading dashboard: $err')),
-        data: (summary) => RefreshIndicator(
-          onRefresh: () =>
-              ref.read(dashboardControllerProvider.notifier).refresh(),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 96),
-            children: [
-              // 1. Hero Total Card
-              GrandTotalCard(
-                total: summary.grandTotal,
-                myShare: summary.myShare,
-                currency: cur,
-                peopleCount: summary.people.length,
-                receiptsCount: summary.recentReceipts.length,
-                untaggedCount: summary.untaggedCount,
-                onUntaggedTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const UntaggedItemsView(),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+        child: Column(
+          children: [
+            // Clean 2-element header row so "Daily Spend · Nov 28" NEVER truncates.
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.today_rounded,
+                    size: 14,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Daily Spend · ${DateFormat.MMMd().format(DateTime.now())}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.95),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.1,
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: onOpenFinance,
+                  borderRadius: BorderRadius.circular(HyperTokens.pillRadius),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(
+                        HyperTokens.pillRadius,
+                      ),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    child: Text(
+                      '${DateFormat.MMM().format(DateTime.now())} ${summary.thisMonthSpending.format(currency)}',
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
 
-              // 1b. This Month's Personal Spending Glance Card
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
+            if (summary.untaggedCount > 0) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Material(
+                  color: Colors.amber.shade400.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(HyperTokens.pillRadius),
                   child: InkWell(
-                    onTap: () => ref
-                        .read(navigationTabProvider.notifier)
-                        .selectTab(MainTabs.finance),
-                    child: Padding(
+                    onTap: onUntaggedTap,
+                    borderRadius: BorderRadius.circular(HyperTokens.pillRadius),
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          HyperTokens.pillRadius,
+                        ),
+                        border: Border.all(
+                          color: Colors.amber.shade300.withValues(alpha: 0.65),
+                        ),
                       ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          CircleAvatar(
-                            radius: 18,
-                            backgroundColor:
-                                theme.colorScheme.secondaryContainer,
-                            foregroundColor:
-                                theme.colorScheme.onSecondaryContainer,
-                            child: const Icon(
-                              Icons.pie_chart_outline,
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'My Spending · ${DateFormat.MMM().format(DateTime.now())}',
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  summary.thisMonthSpending.format(cur),
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            'Finance',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
                           Icon(
-                            Icons.chevron_right,
-                            size: 18,
-                            color: theme.colorScheme.primary,
+                            Icons.label_off_outlined,
+                            size: 12,
+                            color: Colors.amber.shade100,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${summary.untaggedCount} untagged ${summary.untaggedCount == 1 ? "item" : "items"}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.amber.shade100,
+                            ),
                           ),
                         ],
                       ),
@@ -250,162 +675,269 @@ class DashboardView extends ConsumerWidget {
                   ),
                 ),
               ),
-
-              // 2. People Balances Section
-              _SectionHeader(
-                title: 'People Balances',
-                onViewAll: () => ref
-                    .read(navigationTabProvider.notifier)
-                    .selectTab(MainTabs.people),
-              ),
-              if (summary.people.isEmpty)
-                _EmptyCard(
-                  icon: Icons.person_add_outlined,
-                  title: 'No people added yet',
-                  subtitle: 'Add friends or housemates to start splitting bills',
-                  action: FilledButton.tonalIcon(
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) => const AddPersonDialog(),
-                      );
-                    },
-                    icon: const Icon(Icons.person_add, size: 18),
-                    label: const Text('Add Person'),
-                  ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 12.0,
-                      mainAxisSpacing: 12.0,
-                      childAspectRatio: 1.08,
-                    ),
-                    itemCount:
-                        summary.people.length > 4 ? 4 : summary.people.length,
-                    itemBuilder: (context, index) {
-                      final person = summary.people[index];
-                      return PersonBalanceCard(
-                        person: person,
-                        total: summary.balanceFor(person.personId),
-                        unpaidItemCount:
-                            summary.unpaidItemCountFor(person.personId),
-                        currency: cur,
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  PeopleView(initialPersonId: person.personId),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-
-              const SizedBox(height: 18),
-
-              // 3. Recent Receipts Section
-              _SectionHeader(
-                title: 'Recent Receipts',
-                onViewAll: () => ref
-                    .read(navigationTabProvider.notifier)
-                    .selectTab(MainTabs.receipts),
-              ),
-              if (summary.recentReceipts.isEmpty)
-                const _EmptyCard(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'No receipts yet',
-                  subtitle: 'Scan a receipt or create one manually using + below',
-                )
-              else
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: summary.recentReceipts.length > 5
-                      ? 5
-                      : summary.recentReceipts.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final receipt = summary.recentReceipts[index];
-                    return RecentReceiptTile(
-                      receipt: receipt,
-                      total: summary.totalForReceipt(receipt.receiptId),
-                      itemCount: summary.itemCountForReceipt(receipt.receiptId),
-                      untaggedCount:
-                          summary.untaggedCountForReceipt(receipt.receiptId),
-                      defaultCurrency: cur,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                ReceiptDetailView(receipt: receipt),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
             ],
-          ),
+
+            const SizedBox(height: 8),
+            DailySpendGaugeChart(
+              spentToday: todayAmount,
+              dailyLimit: dailyLimit,
+              currency: summary.primaryCurrency,
+              onDarkHero: true,
+              onEditLimit: onEditLimit,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF0B1220),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: onScanReceipt,
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    label: const Text(
+                      'Scan Receipt',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: onAddExpense,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Log'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-      floatingActionButton: SpeedDial(
-        heroTag: 'dashboard_fab',
-        icon: Icons.add,
-        activeIcon: Icons.close,
-        spacing: 12,
-        overlayColor: Colors.black,
-        overlayOpacity: 0.45,
+    );
+  }
+}
+
+/// Visual at-a-glance Soft Light Glass cards for Total Amount Owed
+/// (Credit Cards + Split Bills + Splits you owe) alongside To Collect.
+class _TotalOwedCard extends StatelessWidget {
+  final DashboardSummary summary;
+  final List<AccountBalance> balances;
+  final List<InstallmentPlan> activeInstallments;
+  final String currency;
+  final VoidCallback onTapOwed;
+  final VoidCallback onTapCollect;
+
+  const _TotalOwedCard({
+    required this.summary,
+    required this.balances,
+    this.activeInstallments = const [],
+    required this.currency,
+    required this.onTapOwed,
+    required this.onTapCollect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    var ccOwed = 0.0;
+    var ccLimit = 0.0;
+    for (final b in balances) {
+      if (!b.isCreditCard) continue;
+      ccOwed += b.amountOwed;
+      if (b.creditLimit != null && b.creditLimit! > 0) {
+        ccLimit += b.creditLimit!;
+      }
+    }
+    final splitsYouOwe = summary.youOweTotal.amountFor(currency);
+    final totalYouOwe = ccOwed + splitsYouOwe;
+    final utilFraction = ccLimit > 0 ? (ccOwed / ccLimit).clamp(0.0, 1.0) : 0.0;
+    final owedColor = totalYouOwe <= 0.005
+        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF16A34A))
+        : (utilFraction >= 0.70
+              ? theme.colorScheme.error
+              : const Color(0xFFF59E0B));
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Row(
         children: [
-          SpeedDialChild(
-            child: const Icon(Icons.camera_alt_outlined),
-            backgroundColor: theme.colorScheme.primaryContainer,
-            foregroundColor: theme.colorScheme.onPrimaryContainer,
-            label: 'Scan Receipt',
-            onTap: () => _scanReceipt(context, ref, ImageSource.camera),
+          Expanded(
+            child: HyperGlassCard(
+              borderRadius: 22,
+              onTap: onTapOwed,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: owedColor.withValues(alpha: 0.16),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.credit_card_rounded,
+                          size: 14,
+                          color: owedColor,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Total Owed',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMoney(totalYouOwe, currency),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: totalYouOwe > 0.005
+                            ? owedColor
+                            : theme.colorScheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: ccLimit > 0
+                          ? utilFraction
+                          : (totalYouOwe > 0 ? 1.0 : 0.0),
+                      minHeight: 5,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                      color: owedColor,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    activeInstallments.isNotEmpty
+                        ? '${activeInstallments.length} split ${activeInstallments.length == 1 ? "bill" : "bills"} · ${ccLimit > 0 ? "CC ${(utilFraction * 100).round()}%" : "active"}'
+                        : (ccLimit > 0
+                              ? 'CC ${(utilFraction * 100).round()}% of ${formatMoney(ccLimit, currency)}'
+                              : (totalYouOwe <= 0.005
+                                    ? 'No unpaid debt'
+                                    : 'Cards + splits')),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.5,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          SpeedDialChild(
-            child: const Icon(Icons.photo_library_outlined),
-            backgroundColor: theme.colorScheme.secondaryContainer,
-            foregroundColor: theme.colorScheme.onSecondaryContainer,
-            label: 'Upload from Gallery',
-            onTap: () => _scanReceipt(context, ref, ImageSource.gallery),
-          ),
-          SpeedDialChild(
-            child: const Icon(Icons.add_card_outlined),
-            backgroundColor: theme.colorScheme.primaryContainer,
-            foregroundColor: theme.colorScheme.onPrimaryContainer,
-            label: 'Add Transaction',
-            onTap: () => showAddEditTransactionSheet(context),
-          ),
-          SpeedDialChild(
-            child: const Icon(Icons.edit_note),
-            backgroundColor: theme.colorScheme.tertiaryContainer,
-            foregroundColor: theme.colorScheme.onTertiaryContainer,
-            label: 'Manual Receipt',
-            onTap: () => _createManualReceipt(context),
-          ),
-          SpeedDialChild(
-            child: const Icon(Icons.person_add_outlined),
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
-            foregroundColor: theme.colorScheme.onSurface,
-            label: 'Add Person',
-            onTap: () {
-              showDialog(
-                context: context,
-                builder: (context) => const AddPersonDialog(),
-              );
-            },
+          const SizedBox(width: 10),
+          Expanded(
+            child: HyperGlassCard(
+              borderRadius: 22,
+              onTap: onTapCollect,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.secondary.withValues(
+                            alpha: 0.16,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.people_rounded,
+                          size: 14,
+                          color: theme.colorScheme.secondary,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'To Collect',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      summary.grandTotal.format(currency),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.secondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: summary.grandTotal.isNotEmpty ? 1.0 : 0.0,
+                      minHeight: 5,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                      color: theme.colorScheme.secondary.withValues(
+                        alpha: 0.75,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${summary.recentReceipts.length} ${summary.recentReceipts.length == 1 ? "receipt" : "receipts"} · Splits',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.5,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -423,14 +955,18 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 8, 6),
+      padding: const EdgeInsets.fromLTRB(18, 4, 10, 6),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+              ),
             ),
           ),
           TextButton(
@@ -440,11 +976,87 @@ class _SectionHeader extends StatelessWidget {
               children: [
                 Text('View All'),
                 SizedBox(width: 2),
-                Icon(Icons.chevron_right, size: 18),
+                Icon(Icons.chevron_right_rounded, size: 18),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HomeMonthlyBudgetStrip extends StatelessWidget {
+  final BudgetProgress progress;
+  final VoidCallback onTap;
+
+  const _HomeMonthlyBudgetStrip({required this.progress, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cur = progress.budget.currency;
+    final color = progress.isExceeded
+        ? const Color(0xFFEF4444)
+        : (progress.isWarning
+              ? const Color(0xFFF59E0B)
+              : theme.colorScheme.secondary);
+    final pct = (progress.utilization * 100).round();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: HyperGlassCard(
+        borderRadius: 20,
+        tintColor: progress.isExceeded || progress.isWarning ? color : null,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.pie_chart_outline_rounded, size: 17, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Monthly Budget · $pct%',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    progress.isExceeded
+                        ? 'Over ${formatMoney(progress.remaining.abs(), cur)}'
+                        : 'Safe ${formatMoney(progress.dailySafeToSpend, cur)}/day',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(HyperTokens.pillRadius),
+              child: LinearProgressIndicator(
+                value: progress.utilization.clamp(0.0, 1.0),
+                minHeight: 5,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -468,35 +1080,30 @@ class _EmptyCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            children: [
-              Icon(icon, size: 38, color: theme.colorScheme.outline),
-              const SizedBox(height: 10),
-              Text(
-                title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          children: [
+            Icon(icon, size: 38, color: theme.colorScheme.outline),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  subtitle!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                subtitle!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
-              ],
-              if (action != null) ...[
-                const SizedBox(height: 14),
-                action!,
-              ],
+                textAlign: TextAlign.center,
+              ),
             ],
-          ),
+            if (action != null) ...[const SizedBox(height: 14), action!],
+          ],
         ),
       ),
     );

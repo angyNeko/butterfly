@@ -1,27 +1,69 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:butterfly/core/database/database_provider.dart';
 import 'package:butterfly/core/database/sembast_service.dart';
 import 'package:butterfly/core/services/data_transfer_service.dart';
+import 'package:butterfly/core/services/home_widget_service.dart';
 import 'package:butterfly/core/services/ota_update_service.dart';
+import 'package:butterfly/core/services/share_intent_service.dart';
+import 'package:butterfly/core/theme/app_theme.dart';
 import 'package:butterfly/core/theme/theme_controller.dart';
+import 'package:butterfly/core/views/main_view.dart';
 import 'package:butterfly/core/utils/currency_totals.dart';
 import 'package:butterfly/core/utils/money_format.dart';
 import 'package:butterfly/features/accounts/controllers/accounts_controller.dart';
 import 'package:butterfly/features/accounts/models/account_model.dart';
+import 'package:butterfly/features/accounts/views/widgets/account_ledger_sheet.dart';
+import 'package:butterfly/features/accounts/views/widgets/add_edit_account_dialog.dart';
+import 'package:butterfly/features/budgets/controllers/budgets_controller.dart';
+import 'package:butterfly/features/budgets/models/budget_model.dart';
+import 'package:butterfly/features/budgets/views/widgets/add_edit_budget_sheet.dart';
+import 'package:butterfly/features/budgets/views/widgets/budgets_section_card.dart';
 import 'package:butterfly/features/categories/controllers/categories_controller.dart';
 import 'package:butterfly/features/categories/models/category_model.dart';
 import 'package:butterfly/features/dashboard/controllers/dashboard_controller.dart';
+import 'package:butterfly/features/dashboard/views/dashboard_view.dart';
 import 'package:butterfly/features/finance/controllers/finance_controller.dart';
 import 'package:butterfly/features/finance/models/finance_summary.dart';
 import 'package:butterfly/features/finance/models/transaction_model.dart';
+import 'package:butterfly/features/finance/views/finance_view.dart';
+import 'package:butterfly/features/finance/views/widgets/add_edit_transaction_sheet.dart';
+import 'package:butterfly/features/finance/views/widgets/spending_charts.dart';
+import 'package:butterfly/features/installments/controllers/installments_controller.dart';
+import 'package:butterfly/features/installments/models/installment_plan_model.dart';
+import 'package:butterfly/features/installments/services/installment_matcher.dart';
+import 'package:butterfly/features/installments/views/widgets/add_edit_installment_dialog.dart';
+import 'package:butterfly/features/notifications/controllers/notification_inbox_controller.dart';
+import 'package:butterfly/features/notifications/controllers/notification_settings_controller.dart';
+import 'package:butterfly/features/notifications/models/captured_notification.dart';
+import 'package:butterfly/features/notifications/models/merchant_rule_model.dart';
+import 'package:butterfly/features/notifications/services/account_matcher.dart';
+import 'package:butterfly/features/notifications/services/merchant_resolver.dart';
+import 'package:butterfly/features/notifications/services/notification_parser.dart';
+import 'package:butterfly/features/notifications/services/notification_platform_service.dart';
 import 'package:butterfly/features/people/controllers/people_controller.dart';
 import 'package:butterfly/features/people/models/person_model.dart';
+import 'package:butterfly/features/people/views/people_view.dart';
+import 'package:butterfly/features/people/views/widgets/settle_balance_dialog.dart';
 import 'package:butterfly/features/receipts/controllers/receipt_detail_controller.dart';
 import 'package:butterfly/features/receipts/controllers/receipts_controller.dart';
 import 'package:butterfly/features/receipts/controllers/untagged_items_controller.dart';
 import 'package:butterfly/features/receipts/models/item_model.dart';
+import 'package:butterfly/features/receipts/models/receipt_detail_state.dart';
 import 'package:butterfly/features/receipts/models/receipt_model.dart';
+import 'package:butterfly/features/receipts/models/receipt_summary.dart';
 import 'package:butterfly/features/receipts/services/ai_receipt_parser.dart';
+import 'package:butterfly/features/receipts/services/receipt_dedupe.dart';
+import 'package:butterfly/features/receipts/views/receipt_detail_view.dart';
+import 'package:butterfly/features/receipts/views/receipts_view.dart';
+import 'package:butterfly/features/recurring/controllers/recurring_controller.dart';
+import 'package:butterfly/features/recurring/models/recurring_rule_model.dart';
+import 'package:butterfly/features/recurring/views/widgets/add_edit_recurring_sheet.dart';
+import 'package:butterfly/features/recurring/views/widgets/recurring_section_card.dart';
+import 'package:butterfly/features/settings/views/settings_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sembast/sembast_memory.dart';
@@ -42,7 +84,11 @@ void main() {
       expect(empty.hasPositiveBalance, isFalse);
       expect(empty.format('₱'), '₱0.00');
 
-      final multi = CurrencyTotals.fromMap({'\$': 25.0, '₱': 1425.6, '€': 0.001});
+      final multi = CurrencyTotals.fromMap({
+        '\$': 25.0,
+        '₱': 1425.6,
+        '€': 0.001,
+      });
       expect(multi.isMultiCurrency, isTrue);
       expect(multi.hasPositiveBalance, isTrue);
       expect(multi.amountFor('€'), 0.0);
@@ -119,127 +165,142 @@ void main() {
       await db.close();
     });
 
-    test('creates built-in Me person and protects it from delete/archive', () async {
-      final active = await service.getActivePeople();
-      expect(active.length, 1);
-      expect(active.first.personId, Person.selfId);
-      expect(active.first.isSelf, isTrue);
+    test(
+      'creates built-in Me person and protects it from delete/archive',
+      () async {
+        final active = await service.getActivePeople();
+        expect(active.length, 1);
+        expect(active.first.personId, Person.selfId);
+        expect(active.first.isSelf, isTrue);
 
-      await service.deletePerson(Person.selfId);
-      await service.archivePerson(active.first);
+        await service.deletePerson(Person.selfId);
+        await service.archivePerson(active.first);
 
-      final stillThere = await service.getActivePeople();
-      expect(stillThere.length, 1);
-      expect(await service.getOtherActivePeople(), isEmpty);
-    });
+        final stillThere = await service.getActivePeople();
+        expect(stillThere.length, 1);
+        expect(await service.getOtherActivePeople(), isEmpty);
+      },
+    );
 
-    test('balances, collectionPoolTotal, and settlePerson keep Me share intact', () async {
-      final alice = Person(personId: 'alice', name: 'Alice');
-      await service.savePerson(alice);
+    test(
+      'balances, collectionPoolTotal, and settlePerson keep Me share intact',
+      () async {
+        final alice = Person(personId: 'alice', name: 'Alice');
+        await service.savePerson(alice);
 
-      final shared = Item(
-        itemId: 'item-1',
-        receiptId: 'rec-1',
-        itemName: 'Shared Pizza',
-        itemPrice: 300.0,
-        itemQty: 1,
-        splitType: 'equal',
-        assignedPersonIds: [Person.selfId, 'alice'],
-      );
-      await service.saveItem(shared);
+        final shared = Item(
+          itemId: 'item-1',
+          receiptId: 'rec-1',
+          itemName: 'Shared Pizza',
+          itemPrice: 300.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, 'alice'],
+        );
+        await service.saveItem(shared);
 
-      final before = await service.getPersonBalances();
-      expect(before[Person.selfId], 150.0);
-      expect(before['alice'], 150.0);
-      expect(SembastService.collectionPoolTotal(before), 150.0);
+        final before = await service.getPersonBalances();
+        expect(before[Person.selfId], 150.0);
+        expect(before['alice'], 150.0);
+        expect(SembastService.collectionPoolTotal(before), 150.0);
 
-      final settlements = await service.settlePerson('alice');
-      expect(settlements.length, 1);
-      expect(settlements.first.amount, 150.0);
-      expect(settlements.first.currency, '₱');
-      expect(settlements.first.itemIds, ['item-1']);
+        final settlements = await service.settlePerson('alice');
+        expect(settlements.length, 1);
+        expect(settlements.first.amount, 150.0);
+        expect(settlements.first.currency, '₱');
+        expect(settlements.first.itemIds, ['item-1']);
 
-      final after = await service.getPersonBalances();
-      expect(after[Person.selfId], 150.0);
-      expect(after['alice'], isNull);
-      expect(SembastService.collectionPoolTotal(after), 0.0);
+        final after = await service.getPersonBalances();
+        expect(after[Person.selfId], 150.0);
+        expect(after['alice'], isNull);
+        expect(SembastService.collectionPoolTotal(after), 0.0);
 
-      final history = await service.getSettlementsForPerson('alice');
-      expect(history.length, 1);
-      expect(history.first.amount, 150.0);
-      expect(history.first.currency, '₱');
-    });
+        final history = await service.getSettlementsForPerson('alice');
+        expect(history.length, 1);
+        expect(history.first.amount, 150.0);
+        expect(history.first.currency, '₱');
+      },
+    );
 
-    test('deletePerson removes personId from assigned and settled item lists', () async {
-      final alice = Person(personId: 'alice', name: 'Alice');
-      final bob = Person(personId: 'bob', name: 'Bob');
-      await service.savePerson(alice);
-      await service.savePerson(bob);
+    test(
+      'deletePerson removes personId from assigned and settled item lists',
+      () async {
+        final alice = Person(personId: 'alice', name: 'Alice');
+        final bob = Person(personId: 'bob', name: 'Bob');
+        await service.savePerson(alice);
+        await service.savePerson(bob);
 
-      final item = Item(
-        itemId: 'item-1',
-        receiptId: 'rec-1',
-        itemName: 'Pasta',
-        itemPrice: 200.0,
-        itemQty: 1,
-        splitType: 'equal',
-        assignedPersonIds: ['alice', 'bob'],
-        settledPersonIds: ['alice'],
-      );
-      await service.saveItem(item);
+        final item = Item(
+          itemId: 'item-1',
+          receiptId: 'rec-1',
+          itemName: 'Pasta',
+          itemPrice: 200.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice', 'bob'],
+          settledPersonIds: ['alice'],
+        );
+        await service.saveItem(item);
 
-      await service.deletePerson('alice');
+        await service.deletePerson('alice');
 
-      final updatedItems = await service.getAllItems();
-      expect(updatedItems.single.assignedPersonIds, ['bob']);
-      expect(updatedItems.single.settledPersonIds, isEmpty);
-      expect((await service.getAllPeople()).any((p) => p.personId == 'alice'), isFalse);
-    });
+        final updatedItems = await service.getAllItems();
+        expect(updatedItems.single.assignedPersonIds, ['bob']);
+        expect(updatedItems.single.settledPersonIds, isEmpty);
+        expect(
+          (await service.getAllPeople()).any((p) => p.personId == 'alice'),
+          isFalse,
+        );
+      },
+    );
 
-    test('deleteReceipt atomically removes the receipt and only its items', () async {
-      final r1 = Receipt(
-        receiptId: 'r1',
-        name: 'Cafe',
-        store: 'Cafe',
-        date: DateTime(2026, 11, 20),
-      );
-      final r2 = Receipt(
-        receiptId: 'r2',
-        name: 'Bakery',
-        store: 'Bakery',
-        date: DateTime(2026, 11, 21),
-      );
-      await service.saveReceipt(r1);
-      await service.saveReceipt(r2);
-
-      await service.saveItem(
-        Item(
-          itemId: 'i1',
+    test(
+      'deleteReceipt atomically removes the receipt and only its items',
+      () async {
+        final r1 = Receipt(
           receiptId: 'r1',
-          itemName: 'Latte',
-          itemPrice: 120,
-          itemQty: 1,
-          splitType: 'equal',
-        ),
-      );
-      await service.saveItem(
-        Item(
-          itemId: 'i2',
+          name: 'Cafe',
+          store: 'Cafe',
+          date: DateTime(2026, 11, 20),
+        );
+        final r2 = Receipt(
           receiptId: 'r2',
-          itemName: 'Bread',
-          itemPrice: 80,
-          itemQty: 1,
-          splitType: 'equal',
-        ),
-      );
+          name: 'Bakery',
+          store: 'Bakery',
+          date: DateTime(2026, 11, 21),
+        );
+        await service.saveReceipt(r1);
+        await service.saveReceipt(r2);
 
-      await service.deleteReceipt('r1');
+        await service.saveItem(
+          Item(
+            itemId: 'i1',
+            receiptId: 'r1',
+            itemName: 'Latte',
+            itemPrice: 120,
+            itemQty: 1,
+            splitType: 'equal',
+          ),
+        );
+        await service.saveItem(
+          Item(
+            itemId: 'i2',
+            receiptId: 'r2',
+            itemName: 'Bread',
+            itemPrice: 80,
+            itemQty: 1,
+            splitType: 'equal',
+          ),
+        );
 
-      expect(await service.getReceiptById('r1'), isNull);
-      expect(await service.getReceiptById('r2'), isNotNull);
-      final remainingItems = await service.getAllItems();
-      expect(remainingItems.map((i) => i.itemId).toList(), ['i2']);
-    });
+        await service.deleteReceipt('r1');
+
+        expect(await service.getReceiptById('r1'), isNull);
+        expect(await service.getReceiptById('r2'), isNotNull);
+        final remainingItems = await service.getAllItems();
+        expect(remainingItems.map((i) => i.itemId).toList(), ['i2']);
+      },
+    );
 
     test('ThemeController persists and reloads ThemeMode', () async {
       final container1 = ProviderContainer(
@@ -248,7 +309,9 @@ void main() {
       addTearDown(container1.dispose);
 
       expect(container1.read(themeControllerProvider), ThemeMode.system);
-      await container1.read(themeControllerProvider.notifier).setTheme(ThemeMode.dark);
+      await container1
+          .read(themeControllerProvider.notifier)
+          .setTheme(ThemeMode.dark);
       expect(container1.read(themeControllerProvider), ThemeMode.dark);
 
       final container2 = ProviderContainer(
@@ -276,7 +339,9 @@ void main() {
       );
       await service.saveReceipt(receipt);
 
-      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+      final alice = await container
+          .read(peopleControllerProvider.notifier)
+          .addPerson('Alice');
       final detailSub = container.listen(
         receiptDetailControllerProvider('rec-1'),
         (_, _) {},
@@ -287,24 +352,34 @@ void main() {
           .read(receiptDetailControllerProvider('rec-1').notifier)
           .addItems(name: 'Coffee', price: 200.0, qty: 1);
 
-      var detail = await container.read(receiptDetailControllerProvider('rec-1').future);
+      var detail = await container.read(
+        receiptDetailControllerProvider('rec-1').future,
+      );
       expect(detail!.items.length, 1);
       expect(detail.untaggedCount, 1);
 
-      await container.read(itemTaggingControllerProvider).saveTags(
+      await container
+          .read(itemTaggingControllerProvider)
+          .saveTags(
             detail.items.first,
             assignedPersonIds: [Person.selfId, alice.personId],
             splitEqually: true,
           );
 
-      final dashboard = await container.read(dashboardControllerProvider.future);
+      final dashboard = await container.read(
+        dashboardControllerProvider.future,
+      );
       expect(dashboard.untaggedCount, 0);
       expect(dashboard.grandTotal.amountFor('₱'), 100.0);
       expect(dashboard.myShare.amountFor('₱'), 100.0);
       expect(dashboard.unpaidItemCountFor(alice.personId), 1);
 
-      await container.read(peopleControllerProvider.notifier).settlePerson(alice.personId);
-      final afterSettle = await container.read(dashboardControllerProvider.future);
+      await container
+          .read(peopleControllerProvider.notifier)
+          .settlePerson(alice.personId);
+      final afterSettle = await container.read(
+        dashboardControllerProvider.future,
+      );
       expect(afterSettle.grandTotal.isEmpty, isTrue);
       expect(afterSettle.myShare.amountFor('₱'), 100.0);
       expect(afterSettle.unpaidItemCountFor(alice.personId), 0);
@@ -320,7 +395,9 @@ void main() {
       container.listen(peopleControllerProvider, (_, _) {});
       container.listen(untaggedItemsControllerProvider, (_, _) {});
 
-      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+      final alice = await container
+          .read(peopleControllerProvider.notifier)
+          .addPerson('Alice');
 
       final phpReceipt = Receipt(
         receiptId: 'r-php',
@@ -373,18 +450,25 @@ void main() {
       );
       container.read(dataRevisionProvider.notifier).bump();
 
-      final dashboard = await container.read(dashboardControllerProvider.future);
+      final dashboard = await container.read(
+        dashboardControllerProvider.future,
+      );
       expect(dashboard.grandTotal.isMultiCurrency, isTrue);
       expect(dashboard.grandTotal.amountFor('₱'), 200.0);
       expect(dashboard.grandTotal.amountFor('\$'), 10.0);
       expect(dashboard.grandTotal.format('₱'), '₱200.00 + \$10.00');
       expect(dashboard.myShare.format('₱'), '\$10.00');
 
-      final untagged = await container.read(untaggedItemsControllerProvider.future);
+      final untagged = await container.read(
+        untaggedItemsControllerProvider.future,
+      );
       expect(untagged.totalAmount.format('₱'), '\$15.00');
 
       final overview = await container.read(peopleControllerProvider.future);
-      expect(overview.balanceFor(alice.personId).format('₱'), '₱200.00 + \$10.00');
+      expect(
+        overview.balanceFor(alice.personId).format('₱'),
+        '₱200.00 + \$10.00',
+      );
       final shareText = overview.buildShareSummary(alice, '₱');
       expect(shareText, contains('Total Owed: ₱200.00 + \$10.00'));
       expect(shareText, contains('• Cable (÷2): \$10.00'));
@@ -422,7 +506,9 @@ void main() {
         date: DateTime(2026, 11, 27),
       );
 
-      final alice = await container.read(peopleControllerProvider.notifier).addPerson('Alice');
+      final alice = await container
+          .read(peopleControllerProvider.notifier)
+          .addPerson('Alice');
 
       final olderDetailSub = container.listen(
         receiptDetailControllerProvider(older.receiptId),
@@ -454,7 +540,9 @@ void main() {
       expect(summaries.first.isFullyTagged, isFalse);
 
       // Untagged items grouped newest receipt first
-      final untagged = await container.read(untaggedItemsControllerProvider.future);
+      final untagged = await container.read(
+        untaggedItemsControllerProvider.future,
+      );
       expect(untagged.totalCount, 3);
       expect(untagged.totalAmount.amountFor('₱'), 820.0);
       expect(untagged.groups.length, 2);
@@ -480,78 +568,93 @@ void main() {
       expect(afterBulk.first.isFullyTagged, isTrue);
       expect(afterBulk.first.receipt.date, DateTime(2026, 11, 28));
 
-      final untaggedAfter = await container.read(untaggedItemsControllerProvider.future);
+      final untaggedAfter = await container.read(
+        untaggedItemsControllerProvider.future,
+      );
       expect(untaggedAfter.totalCount, 1);
       expect(untaggedAfter.groups.single.receipt?.store, 'Bakery');
     });
 
-    test('PeopleOverview sorts debtors first and builds shareable bill summary', () async {
-      final container = ProviderContainer(
-        overrides: [dbProvider.overrideWithValue(service)],
-      );
-      addTearDown(container.dispose);
+    test(
+      'PeopleOverview sorts debtors first and builds shareable bill summary',
+      () async {
+        final container = ProviderContainer(
+          overrides: [dbProvider.overrideWithValue(service)],
+        );
+        addTearDown(container.dispose);
 
-      container.listen(peopleControllerProvider, (_, _) {});
+        container.listen(peopleControllerProvider, (_, _) {});
 
-      final peopleCtrl = container.read(peopleControllerProvider.notifier);
-      final zoe = await peopleCtrl.addPerson('Zoe');
-      final alice = await peopleCtrl.addPerson('Alice');
-      final bob = await peopleCtrl.addPerson('Bob');
+        final peopleCtrl = container.read(peopleControllerProvider.notifier);
+        final zoe = await peopleCtrl.addPerson('Zoe');
+        final alice = await peopleCtrl.addPerson('Alice');
+        final bob = await peopleCtrl.addPerson('Bob');
 
-      final receipt = Receipt(
-        receiptId: 'rec-dinner',
-        name: 'Jollibee',
-        store: 'Jollibee',
-        date: DateTime(2026, 11, 25),
-      );
-      await service.saveReceipt(receipt);
+        final receipt = Receipt(
+          receiptId: 'rec-dinner',
+          name: 'Jollibee',
+          store: 'Jollibee',
+          date: DateTime(2026, 11, 25),
+        );
+        await service.saveReceipt(receipt);
 
-      await service.saveItem(
-        Item(
-          itemId: 'i1',
-          receiptId: receipt.receiptId,
-          itemName: 'Chickenjoy',
-          itemPrice: 200.0,
-          itemQty: 1,
-          splitType: 'equal',
-          assignedPersonIds: [zoe.personId],
-        ),
-      );
-      await service.saveItem(
-        Item(
-          itemId: 'i2',
-          receiptId: receipt.receiptId,
-          itemName: 'Shared Fries',
-          itemPrice: 100.0,
-          itemQty: 1,
-          splitType: 'equal',
-          assignedPersonIds: [zoe.personId, bob.personId],
-        ),
-      );
-      await peopleCtrl.refresh();
+        await service.saveItem(
+          Item(
+            itemId: 'i1',
+            receiptId: receipt.receiptId,
+            itemName: 'Chickenjoy',
+            itemPrice: 200.0,
+            itemQty: 1,
+            splitType: 'equal',
+            assignedPersonIds: [zoe.personId],
+          ),
+        );
+        await service.saveItem(
+          Item(
+            itemId: 'i2',
+            receiptId: receipt.receiptId,
+            itemName: 'Shared Fries',
+            itemPrice: 100.0,
+            itemQty: 1,
+            splitType: 'equal',
+            assignedPersonIds: [zoe.personId, bob.personId],
+          ),
+        );
+        await peopleCtrl.refresh();
 
-      final overview = await container.read(peopleControllerProvider.future);
-      // Zoe (250) > Bob (50) > Alice (0)
-      expect(overview.people.map((p) => p.name).toList(), ['Zoe', 'Bob', 'Alice']);
-      expect(overview.owingCount, 2);
-      expect(overview.settledCount, 1);
+        final overview = await container.read(peopleControllerProvider.future);
+        // Zoe (250) > Bob (50) > Alice (0)
+        expect(overview.people.map((p) => p.name).toList(), [
+          'Zoe',
+          'Bob',
+          'Alice',
+        ]);
+        expect(overview.owingCount, 2);
+        expect(overview.settledCount, 1);
 
-      final summaryText = overview.buildShareSummary(zoe, '₱');
-      expect(summaryText, contains('Bill Summary for Zoe'));
-      expect(summaryText, contains('Total Owed: ₱250.00'));
-      expect(summaryText, contains('Jollibee (Nov 25, 2026)'));
-      expect(summaryText, contains('• Chickenjoy: ₱200.00'));
-      expect(summaryText, contains('• Shared Fries (÷2): ₱50.00'));
+        final summaryText = overview.buildShareSummary(zoe, '₱');
+        expect(summaryText, contains('Bill Summary for Zoe'));
+        expect(summaryText, contains('Total Owed: ₱250.00'));
+        expect(summaryText, contains('Jollibee (Nov 25, 2026)'));
+        expect(summaryText, contains('• Chickenjoy: ₱200.00'));
+        expect(summaryText, contains('• Shared Fries (÷2): ₱50.00'));
 
-      final settledText = overview.buildShareSummary(alice, '₱');
-      expect(settledText, contains('all settled'));
-    });
+        final settledText = overview.buildShareSummary(alice, '₱');
+        expect(settledText, contains('all settled'));
+      },
+    );
   });
 
   group('AiReceiptParser', () {
     test('parseReceiptDate parses MM/DD/YYYY and YYYY-MM-DD and rejects invalid dates', () {
-      expect(AiReceiptParser.parseReceiptDate('11/27/2026'), DateTime(2026, 11, 27));
-      expect(AiReceiptParser.parseReceiptDate('2026-11-27'), DateTime(2026, 11, 27));
+      expect(
+        AiReceiptParser.parseReceiptDate('11/27/2026'),
+        DateTime(2026, 11, 27),
+      );
+      expect(
+        AiReceiptParser.parseReceiptDate('2026-11-27'),
+        DateTime(2026, 11, 27),
+      );
       expect(AiReceiptParser.parseReceiptDate('02/30/2026'), isNull);
       expect(AiReceiptParser.parseReceiptDate('not-a-date'), isNull);
       expect(AiReceiptParser.parseReceiptDate(''), isNull);
@@ -596,8 +699,10 @@ void main() {
       expect(OtaUpdateService.isNewerVersion('invalid', '1.0.0'), isFalse);
     });
 
-    test('parseLatestRelease prefers release APK and ignores non-APK assets', () {
-      const sampleJson = '''
+    test(
+      'parseLatestRelease prefers release APK and ignores non-APK assets',
+      () {
+        const sampleJson = '''
       {
         "tag_name": "v1.1.0",
         "body": "Added OTA updates",
@@ -623,15 +728,19 @@ void main() {
       }
       ''';
 
-      final release = OtaUpdateService.parseLatestRelease(sampleJson);
-      expect(release, isNotNull);
-      expect(release!.tagName, 'v1.1.0');
-      expect(release.version, '1.1.0');
-      expect(release.apkName, 'red-cracker-v1.1.0-release.apk');
-      expect(release.apkUrl, 'https://example.com/red-cracker-v1.1.0-release.apk');
-      expect(release.apkSizeBytes, 21000000);
-      expect(release.releaseNotes, 'Added OTA updates');
-    });
+        final release = OtaUpdateService.parseLatestRelease(sampleJson);
+        expect(release, isNotNull);
+        expect(release!.tagName, 'v1.1.0');
+        expect(release.version, '1.1.0');
+        expect(release.apkName, 'red-cracker-v1.1.0-release.apk');
+        expect(
+          release.apkUrl,
+          'https://example.com/red-cracker-v1.1.0-release.apk',
+        );
+        expect(release.apkSizeBytes, 21000000);
+        expect(release.releaseNotes, 'Added OTA updates');
+      },
+    );
 
     test('parseLatestRelease returns null when no APK asset is attached', () {
       const noApkJson = '''
@@ -717,9 +826,17 @@ void main() {
       expect(await dstService.getSetting('gemini_api_key'), 'DEVICE_OWN_KEY');
       expect(await dstService.getSetting('default_currency'), '\$');
       expect(await dstService.getSetting('theme_mode'), 'dark');
-      expect((await dstService.getOtherActivePeople()).map((p) => p.name).toList(), ['Alice']);
-      expect((await dstService.getAllReceipts()).single.store, 'Cafe, "Downtown"');
-      expect((await dstService.getAllItems()).single.settledPersonIds, ['alice']);
+      expect(
+        (await dstService.getOtherActivePeople()).map((p) => p.name).toList(),
+        ['Alice'],
+      );
+      expect(
+        (await dstService.getAllReceipts()).single.store,
+        'Cafe, "Downtown"',
+      );
+      expect((await dstService.getAllItems()).single.settledPersonIds, [
+        'alice',
+      ]);
       expect((await dstService.getAllSettlements()).length, 1);
     });
 
@@ -792,15 +909,15 @@ void main() {
       expect(lines.length, 3);
       expect(
         lines[0].trim(),
-        'Date,Store,Currency,Item,Components,Qty,Unit Price,Line Total,Assigned To,Settled By,Status',
+        'Date,Store,Currency,Item,Components,Qty,Unit Price,Line Total,Assigned To,Settled By,Status,Date Settled',
       );
       expect(
         lines[1].trim(),
-        '2026-11-25,"Joe\'s Diner, ""Main""",\$,"Burger, Combo",Fries · Cola,1,12.50,12.50,Alice,,Unsettled',
+        '2026-11-25,"Joe\'s Diner, ""Main""",\$,"Burger, Combo",Fries · Cola,1,12.50,12.50,Alice,,Unsettled,',
       );
       expect(
         lines[2].trim(),
-        '2026-11-25,"Joe\'s Diner, ""Main""",\$,Water,,1,2.00,2.00,,,Untagged',
+        '2026-11-25,"Joe\'s Diner, ""Main""",\$,Water,,1,2.00,2.00,,,Untagged,',
       );
     });
   });
@@ -813,7 +930,9 @@ void main() {
 
     setUp(() async {
       counter++;
-      db = await databaseFactoryMemory.openDatabase('categories_test_$counter.db');
+      db = await databaseFactoryMemory.openDatabase(
+        'categories_test_$counter.db',
+      );
       service = await SembastService.createForTesting(db);
       container = ProviderContainer(
         overrides: [dbProvider.overrideWithValue(service)],
@@ -825,45 +944,84 @@ void main() {
       await db.close();
     });
 
-    test('seeds default categories on init and supports CRUD + archiving', () async {
-      final seeded = await container.read(categoriesControllerProvider.future);
-      expect(seeded.length, FinanceCategory.builtInDefaults().length);
-      expect(seeded.any((c) => c.categoryId == FinanceCategory.foodDiningId), isTrue);
-      expect(seeded.last.categoryId, FinanceCategory.otherId);
+    test(
+      'seeds default categories on init and supports CRUD + archiving',
+      () async {
+        final seeded = await container.read(
+          categoriesControllerProvider.future,
+        );
+        expect(seeded.length, FinanceCategory.builtInDefaults().length);
+        expect(
+          seeded.any((c) => c.categoryId == FinanceCategory.foodDiningId),
+          isTrue,
+        );
+        expect(seeded.last.categoryId, FinanceCategory.otherId);
 
-      final ctrl = container.read(categoriesControllerProvider.notifier);
-      final pets = await ctrl.addCategory(
-        name: 'Pets',
-        iconKey: 'pets',
-        colorValue: 0xFF00796B,
-      );
+        final ctrl = container.read(categoriesControllerProvider.notifier);
+        final pets = await ctrl.addCategory(
+          name: 'Pets',
+          iconKey: 'pets',
+          colorValue: 0xFF00796B,
+        );
 
-      final afterAdd = await container.read(categoriesControllerProvider.future);
-      expect(afterAdd.any((c) => c.categoryId == pets.categoryId && c.name == 'Pets'), isTrue);
+        final afterAdd = await container.read(
+          categoriesControllerProvider.future,
+        );
+        expect(
+          afterAdd.any(
+            (c) => c.categoryId == pets.categoryId && c.name == 'Pets',
+          ),
+          isTrue,
+        );
 
-      await ctrl.archiveCategory(pets);
-      final afterArchive = await container.read(categoriesControllerProvider.future);
-      expect(afterArchive.any((c) => c.categoryId == pets.categoryId), isFalse);
+        await ctrl.archiveCategory(pets);
+        final afterArchive = await container.read(
+          categoriesControllerProvider.future,
+        );
+        expect(
+          afterArchive.any((c) => c.categoryId == pets.categoryId),
+          isFalse,
+        );
 
-      // Archived category remains resolvable via categoriesMapProvider for historical items
-      final allMap = await container.read(categoriesMapProvider.future);
-      expect(allMap[pets.categoryId]?.archived, isTrue);
+        // Archived category remains resolvable via categoriesMapProvider for historical items
+        final allMap = await container.read(categoriesMapProvider.future);
+        expect(allMap[pets.categoryId]?.archived, isTrue);
 
-      // Built-in "Other" cannot be archived
-      final other = allMap[FinanceCategory.otherId]!;
-      await ctrl.archiveCategory(other);
-      final activeAfterOther = await container.read(categoriesControllerProvider.future);
-      expect(activeAfterOther.any((c) => c.categoryId == FinanceCategory.otherId), isTrue);
-    });
+        // Built-in "Other" cannot be archived
+        final other = allMap[FinanceCategory.otherId]!;
+        await ctrl.archiveCategory(other);
+        final activeAfterOther = await container.read(
+          categoriesControllerProvider.future,
+        );
+        expect(
+          activeAfterOther.any((c) => c.categoryId == FinanceCategory.otherId),
+          isTrue,
+        );
+      },
+    );
 
-    test('normalizeCategorySlug and AiReceiptParser extract categoryId accurately', () {
-      expect(FinanceCategory.normalizeCategorySlug('food_dining'), FinanceCategory.foodDiningId);
-      expect(FinanceCategory.normalizeCategorySlug('Supermarket'), FinanceCategory.groceriesId);
-      expect(FinanceCategory.normalizeCategorySlug('Coffee Shop'), FinanceCategory.coffeeSnacksId);
-      expect(FinanceCategory.normalizeCategorySlug('Unknown Stuff'), FinanceCategory.otherId);
-      expect(FinanceCategory.normalizeCategorySlug(''), isNull);
+    test(
+      'normalizeCategorySlug and AiReceiptParser extract categoryId accurately',
+      () {
+        expect(
+          FinanceCategory.normalizeCategorySlug('food_dining'),
+          FinanceCategory.foodDiningId,
+        );
+        expect(
+          FinanceCategory.normalizeCategorySlug('Supermarket'),
+          FinanceCategory.groceriesId,
+        );
+        expect(
+          FinanceCategory.normalizeCategorySlug('Coffee Shop'),
+          FinanceCategory.coffeeSnacksId,
+        );
+        expect(
+          FinanceCategory.normalizeCategorySlug('Unknown Stuff'),
+          FinanceCategory.otherId,
+        );
+        expect(FinanceCategory.normalizeCategorySlug(''), isNull);
 
-      const sample = '''
+        const sample = '''
       {
         "storeName": "Starbucks",
         "receiptDate": "11/26/2026",
@@ -875,35 +1033,41 @@ void main() {
         ]
       }
       ''';
-      final parsed = AiReceiptParser.parseJsonResponse(sample);
-      expect(parsed.categoryId, FinanceCategory.coffeeSnacksId);
-    });
+        final parsed = AiReceiptParser.parseJsonResponse(sample);
+        expect(parsed.categoryId, FinanceCategory.coffeeSnacksId);
+      },
+    );
 
-    test('ReceiptDetailController sets and clears receipt categoryId', () async {
-      final receipt = Receipt(
-        receiptId: 'r-cat',
-        name: 'Puregold',
-        store: 'Puregold',
-        date: DateTime(2026, 11, 26),
-      );
-      await service.saveReceipt(receipt);
+    test(
+      'ReceiptDetailController sets and clears receipt categoryId',
+      () async {
+        final receipt = Receipt(
+          receiptId: 'r-cat',
+          name: 'Puregold',
+          store: 'Puregold',
+          date: DateTime(2026, 11, 26),
+        );
+        await service.saveReceipt(receipt);
 
-      final sub = container.listen(
-        receiptDetailControllerProvider('r-cat'),
-        (_, _) {},
-      );
-      addTearDown(sub.close);
+        final sub = container.listen(
+          receiptDetailControllerProvider('r-cat'),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
 
-      final ctrl = container.read(receiptDetailControllerProvider('r-cat').notifier);
-      await ctrl.setCategory(receipt, FinanceCategory.groceriesId);
+        final ctrl = container.read(
+          receiptDetailControllerProvider('r-cat').notifier,
+        );
+        await ctrl.setCategory(receipt, FinanceCategory.groceriesId);
 
-      var reloaded = await service.getReceiptById('r-cat');
-      expect(reloaded?.categoryId, FinanceCategory.groceriesId);
+        var reloaded = await service.getReceiptById('r-cat');
+        expect(reloaded?.categoryId, FinanceCategory.groceriesId);
 
-      await ctrl.setCategory(reloaded!, null);
-      reloaded = await service.getReceiptById('r-cat');
-      expect(reloaded?.categoryId, isNull);
-    });
+        await ctrl.setCategory(reloaded!, null);
+        reloaded = await service.getReceiptById('r-cat');
+        expect(reloaded?.categoryId, isNull);
+      },
+    );
   });
 
   group('Wallets / Accounts (Iteration 1.3)', () {
@@ -914,7 +1078,9 @@ void main() {
 
     setUp(() async {
       counter++;
-      db = await databaseFactoryMemory.openDatabase('accounts_test_$counter.db');
+      db = await databaseFactoryMemory.openDatabase(
+        'accounts_test_$counter.db',
+      );
       service = await SembastService.createForTesting(db);
       container = ProviderContainer(
         overrides: [dbProvider.overrideWithValue(service)],
@@ -945,20 +1111,29 @@ void main() {
 
       final afterAdd = await container.read(accountsControllerProvider.future);
       expect(afterAdd.length, 2);
-      final gcashBal = afterAdd.firstWhere((b) => b.account.accountId == gcash.accountId);
+      final gcashBal = afterAdd.firstWhere(
+        (b) => b.account.accountId == gcash.accountId,
+      );
       expect(gcashBal.currentBalance, 2500.0);
       expect(gcashBal.account.subtitle, 'E-Wallet •••• 1234');
 
       // Archiving hides from active list, keeps in lookup map
       await ctrl.archiveAccount(gcash);
-      final afterArchive = await container.read(accountsControllerProvider.future);
-      expect(afterArchive.any((b) => b.account.accountId == gcash.accountId), isFalse);
+      final afterArchive = await container.read(
+        accountsControllerProvider.future,
+      );
+      expect(
+        afterArchive.any((b) => b.account.accountId == gcash.accountId),
+        isFalse,
+      );
       final allMap = await container.read(accountsMapProvider.future);
       expect(allMap[gcash.accountId]?.archived, isTrue);
 
       // Built-in default Cash cannot be archived
       await ctrl.archiveAccount(seeded.single.account);
-      final stillHasCash = await container.read(accountsControllerProvider.future);
+      final stillHasCash = await container.read(
+        accountsControllerProvider.future,
+      );
       expect(stillHasCash.single.account.accountId, Account.defaultCashId);
     });
 
@@ -997,11 +1172,17 @@ void main() {
 
       // Paid full ₱400 receipt from BDO -> 1000 - 400 = 600
       var balances = await container.read(accountsControllerProvider.future);
-      var bdoBal = balances.firstWhere((b) => b.account.accountId == bdo.accountId);
+      var bdoBal = balances.firstWhere(
+        (b) => b.account.accountId == bdo.accountId,
+      );
       expect(bdoBal.currentBalance, closeTo(600.0, 0.001));
 
       // Alice pays back her ₱200 share into BDO -> 600 + 200 = 800
-      await service.settlePerson('alice', defaultCurrency: '₱', accountId: bdo.accountId);
+      await service.settlePerson(
+        'alice',
+        defaultCurrency: '₱',
+        accountId: bdo.accountId,
+      );
       container.read(dataRevisionProvider.notifier).bump();
 
       balances = await container.read(accountsControllerProvider.future);
@@ -1015,9 +1196,14 @@ void main() {
       );
       addTearDown(sub.close);
 
-      final detailCtrl = container.read(receiptDetailControllerProvider('r-wallet').notifier);
+      final detailCtrl = container.read(
+        receiptDetailControllerProvider('r-wallet').notifier,
+      );
       await detailCtrl.setAccount(receipt, Account.defaultCashId);
-      expect((await service.getReceiptById('r-wallet'))?.accountId, Account.defaultCashId);
+      expect(
+        (await service.getReceiptById('r-wallet'))?.accountId,
+        Account.defaultCashId,
+      );
       await detailCtrl.setAccount(receipt, null);
       expect((await service.getReceiptById('r-wallet'))?.accountId, isNull);
     });
@@ -1138,20 +1324,40 @@ void main() {
 
       // Category breakdown: Food & Dining (250) first, Coffee & Snacks (150) second
       expect(summary.categoryBreakdown.length, 2);
-      expect(summary.categoryBreakdown[0].category.categoryId, FinanceCategory.foodDiningId);
-      expect(summary.categoryBreakdown[0].totals.amountFor('₱'), closeTo(250.0, 0.001));
-      expect(summary.categoryBreakdown[0].shareFraction, closeTo(250.0 / 400.0, 0.001));
-      expect(summary.categoryBreakdown[1].category.categoryId, FinanceCategory.coffeeSnacksId);
+      expect(
+        summary.categoryBreakdown[0].category.categoryId,
+        FinanceCategory.foodDiningId,
+      );
+      expect(
+        summary.categoryBreakdown[0].totals.amountFor('₱'),
+        closeTo(250.0, 0.001),
+      );
+      expect(
+        summary.categoryBreakdown[0].shareFraction,
+        closeTo(250.0 / 400.0, 0.001),
+      );
+      expect(
+        summary.categoryBreakdown[1].category.categoryId,
+        FinanceCategory.coffeeSnacksId,
+      );
 
       // Feed includes income + Starbucks + Jollibee receipt, but NOT the linked duplicate tx
       expect(summary.feedItems.length, 3);
-      expect(summary.feedItems.any((f) => f.title == 'Jollibee Card Swipe'), isFalse);
-      expect(summary.feedItems.any((f) => f.kind == FinanceFeedKind.receipt), isTrue);
+      expect(
+        summary.feedItems.any((f) => f.title == 'Jollibee Card Swipe'),
+        isFalse,
+      );
+      expect(
+        summary.feedItems.any((f) => f.kind == FinanceFeedKind.receipt),
+        isTrue,
+      );
 
       // Cash wallet balance: 0 opening - 500 receipt - 150 Starbucks + 2000 income = 1350
       // (linked receipt tx is NOT subtracted twice!)
       final wallets = await container.read(accountsControllerProvider.future);
-      final cash = wallets.firstWhere((w) => w.account.accountId == Account.defaultCashId);
+      final cash = wallets.firstWhere(
+        (w) => w.account.accountId == Account.defaultCashId,
+      );
       expect(cash.currentBalance, closeTo(1350.0, 0.001));
     });
 
@@ -1189,21 +1395,32 @@ void main() {
       );
 
       final wallets = await container.read(accountsControllerProvider.future);
-      final cashBal = wallets.firstWhere((w) => w.account.accountId == Account.defaultCashId);
-      final gcashBal = wallets.firstWhere((w) => w.account.accountId == gcash.accountId);
+      final cashBal = wallets.firstWhere(
+        (w) => w.account.accountId == Account.defaultCashId,
+      );
+      final gcashBal = wallets.firstWhere(
+        (w) => w.account.accountId == gcash.accountId,
+      );
       expect(cashBal.currentBalance, closeTo(600.0, 0.001));
       expect(gcashBal.currentBalance, closeTo(500.0, 0.001));
 
       final summary = await container.read(financeControllerProvider.future);
       expect(summary.spendingTotals.isEmpty, isTrue);
       expect(summary.incomeTotals.amountFor('₱'), closeTo(1000.0, 0.001));
-      expect(summary.feedItems.any((f) => f.kind == FinanceFeedKind.transfer), isTrue);
+      expect(
+        summary.feedItems.any((f) => f.kind == FinanceFeedKind.transfer),
+        isTrue,
+      );
 
       // Delete transfer restores balances
       await financeCtrl.deleteTransaction(transferTx.txId);
-      final walletsAfterDelete = await container.read(accountsControllerProvider.future);
+      final walletsAfterDelete = await container.read(
+        accountsControllerProvider.future,
+      );
       expect(
-        walletsAfterDelete.firstWhere((w) => w.account.accountId == gcash.accountId).currentBalance,
+        walletsAfterDelete
+            .firstWhere((w) => w.account.accountId == gcash.accountId)
+            .currentBalance,
         closeTo(100.0, 0.001),
       );
     });
@@ -1211,12 +1428,7 @@ void main() {
     test('DashboardController.thisMonthSpending matches current month manual + receipt spending', () async {
       final now = DateTime.now();
       await service.saveReceipt(
-        Receipt(
-          receiptId: 'r-now',
-          name: 'Lunch',
-          store: 'Lunch',
-          date: now,
-        ),
+        Receipt(receiptId: 'r-now', name: 'Lunch', store: 'Lunch', date: now),
       );
       await service.saveItem(
         Item(
@@ -1229,7 +1441,9 @@ void main() {
           assignedPersonIds: [Person.selfId],
         ),
       );
-      await container.read(financeControllerProvider.notifier).addTransaction(
+      await container
+          .read(financeControllerProvider.notifier)
+          .addTransaction(
             type: TransactionType.expense,
             amount: 80.0,
             currency: '₱',
@@ -1241,5 +1455,3951 @@ void main() {
       final dash = await container.read(dashboardControllerProvider.future);
       expect(dash.thisMonthSpending.amountFor('₱'), closeTo(400.0, 0.001));
     });
+  });
+
+  group('Phase 2.1 — Two-Way Split Ledger & Who Paid', () {
+    late Database db;
+    late SembastService service;
+    late ProviderContainer container;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db = await databaseFactoryMemory.openDatabase('phase21_test_$counter.db');
+      service = await SembastService.createForTesting(db);
+      container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+    });
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    test('computes two-way balances, keeps Me spending intact, and ignores wallet when other person paid', () async {
+      final now = DateTime.now();
+      final alice = Person(personId: 'alice', name: 'Alice');
+      final bob = Person(personId: 'bob', name: 'Bob');
+      await service.savePerson(alice);
+      await service.savePerson(bob);
+
+      final accountsCtrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await accountsCtrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 1000.0,
+      );
+
+      // Receipt 1: Alice paid ₱400 dinner split Me + Alice -> You owe Alice ₱200
+      final rAlice = Receipt(
+        receiptId: 'r-alice',
+        name: 'Dinner',
+        store: 'Dinner',
+        date: now,
+        paidByPersonId: alice.personId,
+        accountId: gcash.accountId, // Should NOT deduct from your wallet!
+      );
+      await service.saveReceipt(rAlice);
+      await service.saveItem(
+        Item(
+          itemId: 'i-a1',
+          receiptId: 'r-alice',
+          itemName: 'Steak',
+          itemPrice: 400.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, alice.personId],
+        ),
+      );
+
+      // Receipt 2: You paid ₱300 coffee from GCash split Me + Bob -> Bob owes you ₱150
+      final rSelf = Receipt(
+        receiptId: 'r-self',
+        name: 'Cafe',
+        store: 'Cafe',
+        date: now,
+        paidByPersonId: Person.selfId,
+        accountId: gcash.accountId,
+      );
+      await service.saveReceipt(rSelf);
+      await service.saveItem(
+        Item(
+          itemId: 'i-s1',
+          receiptId: 'r-self',
+          itemName: 'Latte Pair',
+          itemPrice: 300.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, bob.personId],
+        ),
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+
+      final people = await container.read(peopleControllerProvider.future);
+      expect(
+        people.balanceFor(alice.personId).amountFor('₱'),
+        closeTo(-200.0, 0.001),
+      );
+      expect(people.balanceFor(alice.personId).isNetYouOwe, isTrue);
+      expect(
+        people.balanceFor(bob.personId).amountFor('₱'),
+        closeTo(150.0, 0.001),
+      );
+      expect(people.grandTotal.amountFor('₱'), closeTo(150.0, 0.001));
+      expect(people.youOweTotal.amountFor('₱'), closeTo(200.0, 0.001));
+      expect(people.owingCount, 1);
+      expect(people.youOweCount, 1);
+      expect(people.unpaidItemsFor(alice.personId).length, 1);
+
+      // Share summary for Alice reflects "You Owe"
+      final aliceSummary = people.buildShareSummary(alice, '₱');
+      expect(aliceSummary, contains('You Owe Alice: ₱200.00'));
+      expect(aliceSummary, contains('[Paid by Alice]'));
+
+      // Dashboard exposes grandTotal, youOweTotal, and Me's full spending (200 + 150 = 350)
+      final dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.grandTotal.amountFor('₱'), closeTo(150.0, 0.001));
+      expect(dash.youOweTotal.amountFor('₱'), closeTo(200.0, 0.001));
+      expect(dash.myShare.amountFor('₱'), closeTo(350.0, 0.001));
+      expect(dash.thisMonthSpending.amountFor('₱'), closeTo(350.0, 0.001));
+
+      // GCash only deducted ₱300 (your receipt), NOT Alice's ₱400 -> 1000 - 300 = 700
+      var wallets = await container.read(accountsControllerProvider.future);
+      expect(
+        wallets
+            .firstWhere((w) => w.account.accountId == gcash.accountId)
+            .currentBalance,
+        closeTo(700.0, 0.001),
+      );
+
+      // Settle with Alice from GCash: you pay Alice ₱200 -> GCash becomes 700 - 200 = 500
+      final settlements = await container
+          .read(peopleControllerProvider.notifier)
+          .settlePerson(alice.personId, accountId: gcash.accountId);
+      expect(settlements.single.amount, closeTo(-200.0, 0.001));
+      expect(settlements.single.isYouPaidThem, isTrue);
+      expect(settlements.single.selfSettledItemIds, ['i-a1']);
+
+      wallets = await container.read(accountsControllerProvider.future);
+      expect(
+        wallets
+            .firstWhere((w) => w.account.accountId == gcash.accountId)
+            .currentBalance,
+        closeTo(500.0, 0.001),
+      );
+
+      // Alice is now settled, while Me's personal spending remains ₱350!
+      final afterPeople = await container.read(peopleControllerProvider.future);
+      expect(afterPeople.balanceFor(alice.personId).hasNonZeroBalance, isFalse);
+      final afterDash = await container.read(
+        dashboardControllerProvider.future,
+      );
+      expect(afterDash.myShare.amountFor('₱'), closeTo(350.0, 0.001));
+      expect(afterDash.thisMonthSpending.amountFor('₱'), closeTo(350.0, 0.001));
+    });
+
+    test('nets mutual debts with same person and ReceiptDetailController.setPaidBy clears wallet when not self', () async {
+      final alice = Person(personId: 'alice', name: 'Alice');
+      await service.savePerson(alice);
+
+      final r1 = Receipt(
+        receiptId: 'r1',
+        name: 'Lunch',
+        store: 'Lunch',
+        date: DateTime(2026, 11, 20),
+        paidByPersonId: Person.selfId,
+        accountId: Account.defaultCashId,
+      );
+      await service.saveReceipt(r1);
+      await service.saveItem(
+        Item(
+          itemId: 'i1',
+          receiptId: 'r1',
+          itemName: 'Meal',
+          itemPrice: 600.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, alice.personId], // Alice owes +300
+        ),
+      );
+
+      final r2 = Receipt(
+        receiptId: 'r2',
+        name: 'Grab',
+        store: 'Grab',
+        date: DateTime(2026, 11, 21),
+        paidByPersonId: alice.personId,
+      );
+      await service.saveReceipt(r2);
+      await service.saveItem(
+        Item(
+          itemId: 'i2',
+          receiptId: 'r2',
+          itemName: 'Ride',
+          itemPrice: 200.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, alice.personId], // You owe -100
+        ),
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+
+      // Net with Alice: +300 - 100 = +200 (Alice owes you ₱200)
+      final people = await container.read(peopleControllerProvider.future);
+      expect(
+        people.balanceFor(alice.personId).amountFor('₱'),
+        closeTo(200.0, 0.001),
+      );
+      expect(people.unpaidItemsFor(alice.personId).length, 2);
+
+      // Switching r1 payer to Alice clears its accountId
+      final sub = container.listen(
+        receiptDetailControllerProvider('r1'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      await container
+          .read(receiptDetailControllerProvider('r1').notifier)
+          .setPaidBy(r1, alice.personId);
+      final updatedR1 = await service.getReceiptById('r1');
+      expect(updatedR1?.paidByPersonId, alice.personId);
+      expect(updatedR1?.accountId, isNull);
+    });
+  });
+
+  group('Phase 2.2 — Partial Settlements, Wallet Selection & Undo', () {
+    late Database db;
+    late SembastService service;
+    late ProviderContainer container;
+    var counter = 0;
+
+    setUp(() async {
+      counter++;
+      db = await databaseFactoryMemory.openDatabase('phase22_test_$counter.db');
+      service = await SembastService.createForTesting(db);
+      container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+    });
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    test(
+      'settles a subset of items into chosen wallet and undoes cleanly',
+      () async {
+        final alice = Person(personId: 'alice', name: 'Alice');
+        await service.savePerson(alice);
+
+        final maya = await container
+            .read(accountsControllerProvider.notifier)
+            .addAccount(
+              name: 'Maya',
+              type: AccountType.ewallet,
+              currency: '₱',
+              openingBalance: 500.0,
+            );
+
+        // Receipt 1 (you paid): Alice owes ₱120 on i1, ₱80 on i2
+        await service.saveReceipt(
+          Receipt(
+            receiptId: 'r1',
+            name: 'Cafe',
+            store: 'Cafe',
+            date: DateTime(2026, 11, 20),
+          ),
+        );
+        await service.saveItem(
+          Item(
+            itemId: 'i1',
+            receiptId: 'r1',
+            itemName: 'Latte',
+            itemPrice: 120.0,
+            itemQty: 1,
+            splitType: 'equal',
+            assignedPersonIds: [alice.personId],
+          ),
+        );
+        await service.saveItem(
+          Item(
+            itemId: 'i2',
+            receiptId: 'r1',
+            itemName: 'Cake',
+            itemPrice: 80.0,
+            itemQty: 1,
+            splitType: 'equal',
+            assignedPersonIds: [alice.personId],
+          ),
+        );
+
+        // Receipt 2 (Alice paid): You owe Alice ₱50 on i3
+        await service.saveReceipt(
+          Receipt(
+            receiptId: 'r2',
+            name: 'Snacks',
+            store: 'Snacks',
+            date: DateTime(2026, 11, 21),
+            paidByPersonId: alice.personId,
+          ),
+        );
+        await service.saveItem(
+          Item(
+            itemId: 'i3',
+            receiptId: 'r2',
+            itemName: 'Chips',
+            itemPrice: 100.0,
+            itemQty: 1,
+            splitType: 'equal',
+            assignedPersonIds: [Person.selfId, alice.personId],
+          ),
+        );
+        container.read(dataRevisionProvider.notifier).bump();
+
+        // Partial settle: only i1 (+120) and i3 (-50) -> net +70 into Maya
+        final peopleCtrl = container.read(peopleControllerProvider.notifier);
+        final settlements = await peopleCtrl.settlePerson(
+          alice.personId,
+          accountId: maya.accountId,
+          onlyItemIds: {'i1', 'i3'},
+        );
+
+        expect(settlements.length, 1);
+        final s = settlements.single;
+        expect(s.amount, closeTo(70.0, 0.001));
+        expect(s.accountId, maya.accountId);
+        expect(s.itemIds.toSet(), {'i1', 'i3'});
+        expect(s.selfSettledItemIds, ['i3']);
+
+        // Remaining balance with Alice is just i2 (+80)
+        var people = await container.read(peopleControllerProvider.future);
+        expect(
+          people.balanceFor(alice.personId).amountFor('₱'),
+          closeTo(80.0, 0.001),
+        );
+        expect(
+          people.unpaidItemsFor(alice.personId).map((i) => i.itemId).toList(),
+          ['i2'],
+        );
+
+        // Maya balance increased by +70 -> 570
+        var wallets = await container.read(accountsControllerProvider.future);
+        expect(
+          wallets
+              .firstWhere((w) => w.account.accountId == maya.accountId)
+              .currentBalance,
+          closeTo(570.0, 0.001),
+        );
+
+        // Undo settlement -> restores i1 & i3, reverses Maya back to 500, removes history record
+        await peopleCtrl.undoSettlement(s);
+
+        people = await container.read(peopleControllerProvider.future);
+        // Net back to +120 + 80 - 50 = +150
+        expect(
+          people.balanceFor(alice.personId).amountFor('₱'),
+          closeTo(150.0, 0.001),
+        );
+        expect(people.unpaidItemsFor(alice.personId).length, 3);
+
+        wallets = await container.read(accountsControllerProvider.future);
+        expect(
+          wallets
+              .firstWhere((w) => w.account.accountId == maya.accountId)
+              .currentBalance,
+          closeTo(500.0, 0.001),
+        );
+        expect(await service.getSettlementsForPerson(alice.personId), isEmpty);
+      },
+    );
+  });
+
+  group('Phase 2.3 — Per-Receipt Split Summary', () {
+    test('computes per-person splits, untagged total, settled flag, and shareable text', () {
+      final me = Person(personId: Person.selfId, name: 'Me', isSelf: true);
+      final alice = Person(personId: 'alice', name: 'Alice');
+      final bob = Person(personId: 'bob', name: 'Bob');
+
+      final receipt = Receipt(
+        receiptId: 'r-split',
+        name: 'Samgyup',
+        store: 'Samgyup',
+        date: DateTime(2026, 11, 28),
+        paidByPersonId: alice.personId,
+      );
+
+      final items = [
+        Item(
+          itemId: 'i1',
+          receiptId: 'r-split',
+          itemName: 'Grill Set',
+          itemPrice: 600.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, alice.personId, bob.personId],
+          settledPersonIds: [Person.selfId], // Me already settled
+        ),
+        Item(
+          itemId: 'i2',
+          receiptId: 'r-split',
+          itemName: 'Extra Cheese',
+          itemPrice: 100.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [bob.personId],
+        ),
+        Item(
+          itemId: 'i3',
+          receiptId: 'r-split',
+          itemName: 'Drinks',
+          itemPrice: 150.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: const [],
+        ),
+      ];
+
+      final state = ReceiptDetailState(
+        receipt: receipt,
+        items: items,
+        activePeople: [me, alice, bob],
+        peopleMap: {me.personId: me, alice.personId: alice, bob.personId: bob},
+      );
+
+      expect(state.total, closeTo(850.0, 0.001));
+      expect(state.untaggedCount, 1);
+      expect(state.untaggedTotal, closeTo(150.0, 0.001));
+
+      final splits = state.personSplits;
+      expect(splits.length, 3);
+      // Payer (Alice) is sorted first
+      expect(splits[0].personId, alice.personId);
+      expect(splits[0].isPayer, isTrue);
+      expect(splits[0].totalShare, closeTo(200.0, 0.001));
+
+      // Next highest share is Bob (200 + 100 = 300)
+      expect(splits[1].personId, bob.personId);
+      expect(splits[1].totalShare, closeTo(300.0, 0.001));
+      expect(splits[1].itemCount, 2);
+      expect(splits[1].allSettled, isFalse);
+
+      // Me (200, all settled)
+      expect(splits[2].personId, Person.selfId);
+      expect(splits[2].totalShare, closeTo(200.0, 0.001));
+      expect(splits[2].allSettled, isTrue);
+
+      final text = state.buildReceiptSplitText('₱');
+      expect(text, contains('Samgyup'));
+      expect(text, contains('Paid by: Alice'));
+      expect(text, contains('Total: ₱850.00'));
+      expect(text, contains('• Alice (Paid): ₱200.00 (1 item)'));
+      expect(text, contains('• Bob: ₱300.00 (2 items)'));
+      expect(text, contains('• Me (Settled): ₱200.00 (1 item)'));
+      expect(text, contains('• Untagged: ₱150.00 (1 item)'));
+    });
+
+    testWidgets(
+      'ReceiptsView exposes Scan Receipt, Gallery, and Manual Receipt actions',
+      (tester) async {
+        late SembastService service;
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'receipts_view_scan_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: ReceiptsView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+
+        // Empty state quick actions
+        expect(find.text('Scan Receipt'), findsOneWidget);
+        expect(find.text('Gallery'), findsOneWidget);
+        expect(find.text('Manual'), findsOneWidget);
+
+        // Tapping Scan Receipt without an API key prompts to configure Settings
+        await tester.tap(find.text('Scan Receipt'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Please set your Gemini API key in Settings first'),
+          findsOneWidget,
+        );
+
+        // Opening the Receipts SpeedDial exposes all three receipt creation options
+        await tester.tap(find.byIcon(Icons.add));
+        await tester.pumpAndSettle();
+        expect(find.text('Upload from Gallery'), findsOneWidget);
+        expect(find.text('Manual Receipt'), findsOneWidget);
+        expect(find.text('Scan Receipt'), findsNWidgets(2));
+      },
+    );
+
+    test('ShareIntentService consumes pending shared images and dispatches warm-start shares', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      String? pending = '/cache/shared_receipt_cold.jpg';
+      messenger.setMockMethodCallHandler(ShareIntentService.channel, (
+        call,
+      ) async {
+        if (call.method == 'consumePendingSharedImage') {
+          final current = pending;
+          pending = null;
+          return current;
+        }
+        return null;
+      });
+      addTearDown(() {
+        ShareIntentService.clearOnSharedImage();
+        messenger.setMockMethodCallHandler(ShareIntentService.channel, null);
+      });
+
+      // Cold-start consume returns path once, then null
+      expect(
+        await ShareIntentService.consumePendingSharedImage(),
+        '/cache/shared_receipt_cold.jpg',
+      );
+      expect(await ShareIntentService.consumePendingSharedImage(), isNull);
+
+      // Warm-start callback receives paths pushed from native onNewIntent
+      final received = <String>[];
+      ShareIntentService.setOnSharedImage(received.add);
+
+      const codec = StandardMethodCodec();
+      final message = codec.encodeMethodCall(
+        const MethodCall('onSharedImage', '/cache/shared_receipt_warm.jpg'),
+      );
+      await messenger.handlePlatformMessage(
+        ShareIntentService.channel.name,
+        message,
+        (_) {},
+      );
+      expect(received, ['/cache/shared_receipt_warm.jpg']);
+    });
+
+    test('ReceiptDedupe detects exact image hashes, receipt numbers, and store/date/total matches', () async {
+      final hashA1 = ReceiptDedupe.fingerprintBytes(
+        Uint8List.fromList([1, 2, 3, 4]),
+      );
+      final hashA2 = ReceiptDedupe.fingerprintBytes(
+        Uint8List.fromList([1, 2, 3, 4]),
+      );
+      final hashB = ReceiptDedupe.fingerprintBytes(
+        Uint8List.fromList([1, 2, 3, 5]),
+      );
+      expect(hashA1, hashA2);
+      expect(hashA1, isNot(hashB));
+
+      final existing = Receipt(
+        receiptId: 'r-existing',
+        name: 'PPI HOLDINGS, INC.',
+        store: 'PPI HOLDINGS, INC.',
+        date: DateTime(2026, 11, 27),
+        currency: '₱',
+        receiptNumber: 'SI-0012345',
+      );
+      final totals = {'r-existing': 1425.60};
+
+      // 1. Matches by normalized receipt number
+      final byNum = ReceiptDedupe.findContentDuplicate(
+        existingReceipts: [existing],
+        existingTotals: totals,
+        store: 'PPI Holdings Inc',
+        date: DateTime(2026, 11, 27),
+        total: 1400.00,
+        currency: '₱',
+        receiptNumber: 'SI 0012345',
+      );
+      expect(byNum?.reason, ReceiptDuplicateReason.sameReceiptNumber);
+      expect(byNum?.existingReceipt.receiptId, 'r-existing');
+
+      // 2. Matches by normalized store + same day + same total (even without receipt #)
+      final byContent = ReceiptDedupe.findContentDuplicate(
+        existingReceipts: [existing],
+        existingTotals: totals,
+        store: 'ppi holdings inc',
+        date: DateTime(2026, 11, 27, 14, 30),
+        total: 1425.60,
+        currency: '₱',
+      );
+      expect(byContent?.reason, ReceiptDuplicateReason.sameStoreDateTotal);
+
+      // 3. Different total on same day -> NOT flagged
+      final diffTotal = ReceiptDedupe.findContentDuplicate(
+        existingReceipts: [existing],
+        existingTotals: totals,
+        store: 'PPI HOLDINGS, INC.',
+        date: DateTime(2026, 11, 27),
+        total: 299.00,
+        currency: '₱',
+      );
+      expect(diffTotal, isNull);
+
+      // 4. Different date -> NOT flagged
+      final diffDate = ReceiptDedupe.findContentDuplicate(
+        existingReceipts: [existing],
+        existingTotals: totals,
+        store: 'PPI HOLDINGS, INC.',
+        date: DateTime(2026, 11, 28),
+        total: 1425.60,
+        currency: '₱',
+      );
+      expect(diffDate, isNull);
+
+      // 5. AiReceiptParser extracts receiptNumber
+      final parsed = AiReceiptParser.parseJsonResponse('''
+      {
+        "storeName": "PPI HOLDINGS, INC.",
+        "receiptDate": "11/27/2026",
+        "receiptNumber": "SI-0012345",
+        "currency": "PHP",
+        "category": "food_dining",
+        "totalDue": 299.00,
+        "items": [{"itemName": "SM MY BOX RICE", "itemPrice": 299.00, "itemQty": 1}]
+      }
+      ''');
+      expect(parsed.receiptNumber, 'SI-0012345');
+    });
+
+    test('ReceiptsController blocks exact-image re-scans without calling AI and withholds content duplicates', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'receipt_dedupe_ctrl_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final tempDir = await Directory.systemTemp.createTemp(
+        'butterfly_dedupe_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final photo1 = File('${tempDir.path}/receipt_a.jpg')
+        ..writeAsBytesSync([10, 20, 30, 40, 50]);
+      final photo2DifferentBytes = File('${tempDir.path}/receipt_b.jpg')
+        ..writeAsBytesSync([99, 88, 77, 66, 55]);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(receiptsControllerProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      var parserCalls = 0;
+      Future<ParsedReceiptData?> fakeParser(File _, String _) async {
+        parserCalls++;
+        return ParsedReceiptData(
+          storeName: 'PPI HOLDINGS, INC.',
+          receiptDate: DateTime(2026, 11, 27),
+          currency: '₱',
+          categoryId: 'food_dining',
+          receiptNumber: 'SI-998877',
+          items: [
+            Item(
+              itemId: 'i-$parserCalls',
+              receiptId: '',
+              itemName: 'SM MY BOX RICE',
+              itemPrice: 299.00,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: [],
+            ),
+          ],
+        );
+      }
+
+      Future<File> fakeSaveImage(String src, String fileName) async {
+        final dst = File('${tempDir.path}/$fileName');
+        await File(src).copy(dst.path);
+        return dst;
+      }
+
+      final ctrl = container.read(receiptsControllerProvider.notifier);
+
+      // 1. First scan succeeds and persists receipt
+      final first = await ctrl.importAndParseReceipt(
+        photo1.path,
+        'fake-key',
+        parser: fakeParser,
+        saveImage: fakeSaveImage,
+      );
+      expect(first.isDuplicate, isFalse);
+      expect(parserCalls, 1);
+      expect((await service.getAllReceipts()).length, 1);
+
+      // 2. Re-sharing the exact same photo is blocked BEFORE calling Gemini Vision
+      final secondSamePhoto = await ctrl.importAndParseReceipt(
+        photo1.path,
+        'fake-key',
+        parser: fakeParser,
+        saveImage: fakeSaveImage,
+      );
+      expect(secondSamePhoto.isDuplicate, isTrue);
+      expect(secondSamePhoto.duplicateReason, ReceiptDuplicateReason.sameImage);
+      expect(secondSamePhoto.duplicateOf!.receiptId, first.receipt.receiptId);
+      expect(parserCalls, 1); // Zero extra Gemini API calls!
+      expect((await service.getAllReceipts()).length, 1);
+
+      // 3. Re-photographing the same receipt (different JPEG bytes) is caught after parsing and withheld
+      final thirdRephoto = await ctrl.importAndParseReceipt(
+        photo2DifferentBytes.path,
+        'fake-key',
+        parser: fakeParser,
+        saveImage: fakeSaveImage,
+      );
+      expect(thirdRephoto.isDuplicate, isTrue);
+      expect(
+        thirdRephoto.duplicateReason,
+        ReceiptDuplicateReason.sameReceiptNumber,
+      );
+      expect(thirdRephoto.pendingScan, isNotNull);
+      expect((await service.getAllReceipts()).length, 1);
+
+      // 4. Explicit override commits the pending scan
+      final committed = await ctrl.commitPendingScan(
+        thirdRephoto.pendingScan!,
+        saveImage: fakeSaveImage,
+      );
+      expect(committed.receiptId, isNot(first.receipt.receiptId));
+      expect((await service.getAllReceipts()).length, 2);
+    });
+  });
+
+  group('Phase 3 — Android Notification Auto-Capture, Matching & Reconciliation', () {
+    test('NotificationParser parses Google Wallet, GCash, Maya, and bank alerts & drops noise', () {
+      final baseTs = DateTime(2026, 11, 28, 12, 30).millisecondsSinceEpoch;
+
+      // 1. Google Wallet tap (PHP + Visa last 4)
+      final gw1 = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'Jollibee',
+          text: '₱299.00 with Visa •••• 1234',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(gw1, isNotNull);
+      expect(gw1!.type, TransactionType.expense);
+      expect(gw1.amount, closeTo(299.0, 0.001));
+      expect(gw1.currency, '₱');
+      expect(gw1.merchant, 'Jollibee');
+      expect(gw1.lastFourDigits, '1234');
+      expect(gw1.cardNetwork, 'Visa');
+
+      // 2. Google Wallet USD + Mastercard last 4
+      final gw2 = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'Google Store',
+          text: '\$12.50 with Mastercard •••• 5678',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(gw2, isNotNull);
+      expect(gw2!.amount, closeTo(12.50, 0.001));
+      expect(gw2.currency, '\$');
+      expect(gw2.lastFourDigits, '5678');
+      expect(gw2.cardNetwork, 'Mastercard');
+
+      // 3. Google Wallet refund -> income
+      final gwRefund = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'Grab',
+          text: 'Refund of ₱145.00 to Visa •••• 1234',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(gwRefund, isNotNull);
+      expect(gwRefund!.type, TransactionType.income);
+      expect(gwRefund.amount, closeTo(145.0, 0.001));
+
+      // 4. GCash payment & receive
+      final gcashPay = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.gcashPackage,
+          title: 'GCash',
+          text: 'You have paid PHP 450.00 to STARBUCKS BGC. Ref No. 982341',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(gcashPay, isNotNull);
+      expect(gcashPay!.type, TransactionType.expense);
+      expect(gcashPay.amount, closeTo(450.0, 0.001));
+      expect(gcashPay.currency, '₱');
+      expect(gcashPay.merchant.toUpperCase(), contains('STARBUCKS BGC'));
+
+      final gcashReceive = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.gcashPackage,
+          title: 'GCash',
+          text: 'You have received PHP 1,200.00 from JUAN DELA CRUZ.',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(gcashReceive, isNotNull);
+      expect(gcashReceive!.type, TransactionType.income);
+      expect(gcashReceive.amount, closeTo(1200.0, 0.001));
+      expect(gcashReceive.merchant.toUpperCase(), contains('JUAN DELA CRUZ'));
+
+      // 5. Maya payment
+      final mayaPay = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Maya',
+          text: 'Your Maya card ending in 7890 was charged PHP 320.50 at MERCURY DRUG.',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(mayaPay, isNotNull);
+      expect(mayaPay!.type, TransactionType.expense);
+      expect(mayaPay.amount, closeTo(320.50, 0.001));
+      expect(mayaPay.lastFourDigits, '7890');
+      expect(mayaPay.merchant.toUpperCase(), contains('MERCURY DRUG'));
+
+      // 6. Bank alert (BPI)
+      final bpiAlert = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.bpiPackage,
+          title: 'BPI Debit Alert',
+          text: 'PHP 2,500.00 was debited from account ending 4321 at SM HYPERMARKET.',
+          postTimeMillis: baseTs,
+        ),
+      );
+      expect(bpiAlert, isNotNull);
+      expect(bpiAlert!.type, TransactionType.expense);
+      expect(bpiAlert.amount, closeTo(2500.0, 0.001));
+      expect(bpiAlert.lastFourDigits, '4321');
+
+      // 7. Noise filtering: OTP, login alert, declined payment, promo -> null
+      expect(
+        NotificationParser.parse(
+          CapturedNotification(
+            packageName: SupportedFinanceApp.gcashPackage,
+            title: 'GCash OTP',
+            text: 'Your One-Time PIN is 123456. Never share this OTP.',
+            postTimeMillis: baseTs,
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        NotificationParser.parse(
+          CapturedNotification(
+            packageName: SupportedFinanceApp.bpiPackage,
+            title: 'Payment Declined',
+            text: 'Your transaction of PHP 500.00 was declined due to insufficient funds.',
+            postTimeMillis: baseTs,
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        NotificationParser.parse(
+          CapturedNotification(
+            packageName: SupportedFinanceApp.mayaPackage,
+            title: 'Promo Cashback',
+            text: 'Get up to PHP 500 cashback on your next purchase!',
+            postTimeMillis: baseTs,
+          ),
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'AccountMatcher prioritizes lastFourDigits over keywords over app name',
+      () {
+        final baseTs = DateTime(2026, 11, 28, 12, 30).millisecondsSinceEpoch;
+        final bdoVisa = Account(
+          accountId: 'acc-bdo',
+          name: 'BDO Visa',
+          type: AccountType.creditCard,
+          currency: '₱',
+          lastFourDigits: '1234',
+          matchKeywords: ['Google Wallet', 'Visa'],
+        );
+        final ubMaster = Account(
+          accountId: 'acc-ub',
+          name: 'UB Mastercard',
+          type: AccountType.creditCard,
+          currency: '₱',
+          lastFourDigits: '5678',
+          matchKeywords: ['Google Wallet', 'Mastercard'],
+        );
+        final gcashWallet = Account(
+          accountId: 'acc-gcash',
+          name: 'My E-Wallet',
+          type: AccountType.ewallet,
+          currency: '₱',
+          matchKeywords: ['GCash'],
+        );
+
+        final parsedCard2 = NotificationParser.parse(
+          CapturedNotification(
+            packageName: SupportedFinanceApp.googleWalletPackage,
+            title: 'Starbucks',
+            text: '₱185.00 with Mastercard •••• 5678',
+            postTimeMillis: baseTs,
+          ),
+        )!;
+        final matched2 = AccountMatcher.match(
+          parsed: parsedCard2,
+          activeAccounts: [bdoVisa, ubMaster, gcashWallet],
+        );
+        expect(matched2?.accountId, 'acc-ub');
+
+        final parsedGcash = NotificationParser.parse(
+          CapturedNotification(
+            packageName: SupportedFinanceApp.gcashPackage,
+            title: 'GCash',
+            text: 'You have paid PHP 99.00 to 7-ELEVEN.',
+            postTimeMillis: baseTs,
+          ),
+        )!;
+        final matchedGcash = AccountMatcher.match(
+          parsed: parsedGcash,
+          activeAccounts: [bdoVisa, ubMaster, gcashWallet],
+        );
+        expect(matchedGcash?.accountId, 'acc-gcash');
+      },
+    );
+
+    test('NotificationInboxController ingests, deduplicates, learns MerchantRules, and reconciles with receipts without double-counting', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'phase3_inbox_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      // Seed a wallet with last 4 digits = 1234
+      final visa = await container
+          .read(accountsControllerProvider.notifier)
+          .addAccount(
+            name: 'BPI Visa',
+            type: AccountType.creditCard,
+            currency: '₱',
+            openingBalance: 5000.0,
+            lastFourDigits: '1234',
+          );
+
+      final inboxCtrl = container.read(
+        notificationInboxControllerProvider.notifier,
+      );
+      final t0 = DateTime(2026, 11, 28, 12, 0);
+
+      // 1. Ingest a Google Wallet payment -> lands in Pending Inbox
+      final captured1 = CapturedNotification(
+        packageName: SupportedFinanceApp.googleWalletPackage,
+        title: 'PPI HOLDINGS INC',
+        text: '₱600.00 with Visa •••• 1234',
+        postTimeMillis: t0.millisecondsSinceEpoch,
+      );
+      final tx1 = await inboxCtrl.ingestCapturedNotification(captured1);
+      expect(tx1, isNotNull);
+      expect(tx1!.status, TransactionStatus.pending);
+      expect(tx1.accountId, visa.accountId);
+      expect(tx1.amount, closeTo(600.0, 0.001));
+
+      // Duplicate within 2-minute bucket is ignored
+      final dup = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'PPI HOLDINGS INC',
+          text: '₱600.00 with Visa •••• 1234',
+          postTimeMillis: t0
+              .add(const Duration(seconds: 30))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(dup, isNull);
+
+      // Real test trigger with same text still gets captured (distinct test dedupeKey)
+      final testTx = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'PPI HOLDINGS INC',
+          text: '₱600.00 with Visa •••• 1234',
+          postTimeMillis: t0
+              .add(const Duration(seconds: 35))
+              .millisecondsSinceEpoch,
+          isTestTrigger: true,
+        ),
+      );
+      expect(testTx, isNotNull);
+      await inboxCtrl.ignoreTransaction(testTx!);
+
+      // 2. Confirm tx1 with clean display name & category -> learns MerchantRule
+      await inboxCtrl.confirmTransaction(
+        tx1,
+        title: 'Pizza Hut',
+        categoryId: FinanceCategory.foodDiningId,
+        updateCategory: true,
+      );
+
+      final learned = await service.getMerchantRuleByNormalized(
+        NotificationParser.normalizeMerchant('PPI HOLDINGS INC'),
+      );
+      expect(learned, isNotNull);
+      expect(learned!.displayName, 'Pizza Hut');
+      expect(learned.categoryId, FinanceCategory.foodDiningId);
+
+      // Enable auto-confirm for known merchants
+      await service.saveSetting(
+        NotificationSettingsController.keyAutoConfirm,
+        'true',
+      );
+
+      // Next notification from PPI HOLDINGS INC (10 minutes later) auto-renames & auto-confirms!
+      final tx2 = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'PPI HOLDINGS INC',
+          text: '₱350.00 with Visa •••• 1234',
+          postTimeMillis: t0
+              .add(const Duration(minutes: 10))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(tx2, isNotNull);
+      expect(tx2!.title, 'Pizza Hut');
+      expect(tx2.categoryId, FinanceCategory.foodDiningId);
+      expect(tx2.status, TransactionStatus.confirmed);
+
+      // 3. Smart Receipt Reconciliation: scan/save a ₱600 receipt from Pizza Hut
+      final receipt = Receipt(
+        receiptId: 'r-pizza',
+        name: 'Pizza Hut',
+        store: 'Pizza Hut',
+        date: t0.add(const Duration(minutes: 5)),
+        currency: '₱',
+      );
+      await service.saveReceipt(receipt);
+      await service.saveItem(
+        Item(
+          itemId: 'i-p1',
+          receiptId: 'r-pizza',
+          itemName: 'Pepperoni Box',
+          itemPrice: 600.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId],
+        ),
+      );
+
+      final matches = await inboxCtrl.findMatchingTransactionsForReceiptModel(
+        receipt,
+      );
+      expect(matches.length, 1);
+      expect(matches.single.txId, tx1.txId);
+
+      await inboxCtrl.linkTransactionToReceipt(tx: tx1, receipt: receipt);
+
+      // Receipt inherits wallet & category from linked payment notification
+      final updatedReceipt = await service.getReceiptById('r-pizza');
+      expect(updatedReceipt?.accountId, visa.accountId);
+      expect(updatedReceipt?.categoryId, FinanceCategory.foodDiningId);
+
+      // FinanceController & AccountsController must NOT double-count ₱600!
+      // Total spending for Nov 2026 = ₱600 (receipt) + ₱350 (tx2) = ₱950
+      container.read(selectedMonthProvider.notifier).setMonth(t0);
+      final finance = await container.read(financeControllerProvider.future);
+      expect(finance.spendingTotals.amountFor('₱'), closeTo(950.0, 0.001));
+
+      // BPI Visa wallet balance = 5000 - 600 (receipt) - 350 (tx2) = 4050
+      final wallets = await container.read(accountsControllerProvider.future);
+      final visaBal = wallets.firstWhere(
+        (w) => w.account.accountId == visa.accountId,
+      );
+      expect(visaBal.currentBalance, closeTo(4050.0, 0.001));
+    });
+
+    test('MerchantResolver resolves built-in PH merchants, legal names, and POS suffixes offline', () {
+      final res = MerchantResolver.resolveOffline(
+        rawMerchant: 'STARBUCKS BGC',
+        type: TransactionType.expense,
+      );
+      expect(res.categoryId, FinanceCategory.coffeeSnacksId);
+      expect(res.displayName, 'Starbucks');
+      expect(res.matchedBrandAlias, isTrue);
+
+      final ppi = MerchantResolver.resolveOffline(
+        rawMerchant: 'PPI HOLDINGS, INC.',
+        type: TransactionType.expense,
+      );
+      expect(ppi.displayName, 'Pizza Hut');
+      expect(ppi.categoryId, FinanceCategory.foodDiningId);
+
+      final mcd = MerchantResolver.resolveOffline(
+        rawMerchant: 'GOLDEN ARCHES DEV CORP',
+        type: TransactionType.expense,
+      );
+      expect(mcd.displayName, "McDonald's");
+      expect(mcd.categoryId, FinanceCategory.foodDiningId);
+
+      final grab = MerchantResolver.resolveOffline(
+        rawMerchant: 'GRAB* TRANSPORT',
+        type: TransactionType.expense,
+      );
+      expect(grab.displayName, 'Grab');
+      expect(grab.categoryId, FinanceCategory.transportId);
+
+      // Unknown POS merchant gets corporate suffixes stripped and Title Cased
+      final custom = MerchantResolver.resolveOffline(
+        rawMerchant: 'COFFEE PROJECT BGC BRANCH #042',
+        type: TransactionType.expense,
+      );
+      expect(custom.displayName, 'Coffee Project BGC');
+      expect(custom.categoryId, FinanceCategory.coffeeSnacksId);
+    });
+
+    test('NotificationPlatformService dispatches live captured events via MethodChannel', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(NotificationPlatformService.channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        if (call.method == 'postTestNotification') return true;
+        if (call.method == 'setKeepAliveEnabled') return true;
+        return null;
+      });
+      addTearDown(() {
+        NotificationPlatformService.clearOnNotificationCaptured();
+        messenger.setMockMethodCallHandler(
+          NotificationPlatformService.channel,
+          null,
+        );
+      });
+
+      final received = <String>[];
+      NotificationPlatformService.setOnNotificationCaptured(received.add);
+
+      const codec = StandardMethodCodec();
+      const sampleJson =
+          '{"packageName":"com.google.android.apps.walletnfcrel","title":"Jollibee","text":"₱299.00 with Visa •••• 1234","postTime":1700000000000,"isTestTrigger":true}';
+      await messenger.handlePlatformMessage(
+        NotificationPlatformService.channel.name,
+        codec.encodeMethodCall(
+          const MethodCall('onNotificationCaptured', sampleJson),
+        ),
+        (_) {},
+      );
+      expect(received, [sampleJson]);
+    });
+  });
+
+  group(
+    'ReceiptDetailView — UX, State Preservation & Untagged-First Ordering',
+    () {
+      testWidgets(
+        'keeps receipt image hidden after tagging and always puts untagged items on top',
+        (tester) async {
+          tester.view.physicalSize = const Size(412, 915);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          late SembastService service;
+          late Receipt receipt;
+          late Item itemTagged;
+          late Item itemUntaggedA;
+          late Item itemUntaggedB;
+
+          await tester.runAsync(() async {
+            final db = await databaseFactoryMemory.openDatabase(
+              'receipt_detail_ux_${DateTime.now().microsecondsSinceEpoch}.db',
+            );
+            addTearDown(db.close);
+            service = await SembastService.createForTesting(db);
+
+            await service.savePerson(Person(personId: 'alice', name: 'Alice'));
+            receipt = Receipt(
+              receiptId: 'r-ux',
+              name: 'Pizza Place',
+              store: 'Pizza Place',
+              date: DateTime(2026, 11, 28),
+              receiptImg: '/nonexistent/receipt_test.jpg',
+            );
+            await service.saveReceipt(receipt);
+
+            // Save tagged item FIRST in DB, untagged items AFTER
+            itemTagged = Item(
+              itemId: 'i-tagged',
+              receiptId: 'r-ux',
+              itemName: 'Already Tagged Pizza',
+              itemPrice: 300.0,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: ['alice'],
+            );
+            itemUntaggedA = Item(
+              itemId: 'i-untagged-a',
+              receiptId: 'r-ux',
+              itemName: 'Untagged Fries',
+              itemPrice: 120.0,
+              itemQty: 1,
+              splitType: 'equal',
+            );
+            itemUntaggedB = Item(
+              itemId: 'i-untagged-b',
+              receiptId: 'r-ux',
+              itemName: 'Untagged Soda',
+              itemPrice: 60.0,
+              itemQty: 1,
+              splitType: 'equal',
+            );
+            await service.saveItem(itemTagged);
+            await service.saveItem(itemUntaggedA);
+            await service.saveItem(itemUntaggedB);
+          });
+
+          final container = ProviderContainer(
+            overrides: [dbProvider.overrideWithValue(service)],
+          );
+          addTearDown(container.dispose);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(home: ReceiptDetailView(receipt: receipt)),
+            ),
+          );
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 80)),
+          );
+          await tester.pumpAndSettle();
+
+          // 1. Untagged items appear ABOVE already-tagged items
+          final untaggedAY = tester.getTopLeft(find.text('Untagged Fries')).dy;
+          final untaggedBY = tester.getTopLeft(find.text('Untagged Soda')).dy;
+          final taggedY = tester
+              .getTopLeft(find.text('Already Tagged Pizza'))
+              .dy;
+          expect(untaggedAY, lessThan(taggedY));
+          expect(untaggedBY, lessThan(taggedY));
+          expect(find.text('TAGGED (1)'), findsOneWidget);
+
+          // 2. Hide receipt image preview
+          await tester.tap(find.byTooltip('Hide preview'));
+          await tester.pumpAndSettle();
+          expect(find.text('Show Receipt Image'), findsOneWidget);
+
+          // 3. Tag "Untagged Fries" via controller (same dataRevisionProvider bump as TagItemSheet)
+          await tester.runAsync(() async {
+            await container
+                .read(itemTaggingControllerProvider)
+                .saveTags(
+                  itemUntaggedA,
+                  assignedPersonIds: ['alice'],
+                  splitEqually: true,
+                );
+            await Future<void>.delayed(const Duration(milliseconds: 80));
+          });
+          await tester.pumpAndSettle();
+
+          // Receipt image MUST remain hidden (not re-expanded!)
+          expect(find.text('Show Receipt Image'), findsOneWidget);
+
+          // "Untagged Soda" is now on top, and "Untagged Fries" moved below under TAGGED (2)
+          expect(find.text('TAGGED (2)'), findsOneWidget);
+          final sodaYAfter = tester.getTopLeft(find.text('Untagged Soda')).dy;
+          final friesYAfter = tester.getTopLeft(find.text('Untagged Fries')).dy;
+          expect(sodaYAfter, lessThan(friesYAfter));
+        },
+      );
+    },
+  );
+
+  group('Real-Time Balances, Credit Card Limits, Daily Graphs & Home Widgets', () {
+    test('Credit Card limits auto-update on spend & payment, and Maya Wallet <-> Maya Savings notifications move balances in real time', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'realtime_cc_maya_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final accountsCtrl = container.read(accountsControllerProvider.notifier);
+      final mayaWallet = await accountsCtrl.addAccount(
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 10000.0,
+        matchKeywords: ['Maya Wallet'],
+      );
+      final mayaSavings = await accountsCtrl.addAccount(
+        name: 'Maya Savings',
+        type: AccountType.bank,
+        currency: '₱',
+        openingBalance: 25000.0,
+        matchKeywords: ['Maya Savings'],
+      );
+      final bpiCard = await accountsCtrl.addAccount(
+        name: 'BPI Visa',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 50000.0,
+        lastFourDigits: '1234',
+        matchKeywords: ['BPI Visa', 'BPI Credit Card'],
+      );
+
+      final inboxCtrl = container.read(
+        notificationInboxControllerProvider.notifier,
+      );
+      final t0 = DateTime(2026, 11, 28, 10, 0);
+
+      // 1. Spend ₱2,000 on BPI Visa -> owed ₱2,000, available credit ₱48,000
+      await container
+          .read(financeControllerProvider.notifier)
+          .addTransaction(
+            type: TransactionType.expense,
+            amount: 2000.0,
+            currency: '₱',
+            title: 'Pizza Hut',
+            categoryId: FinanceCategory.foodDiningId,
+            accountId: bpiCard.accountId,
+            date: t0,
+          );
+
+      var balances = await container.read(accountsControllerProvider.future);
+      var cardBal = balances.firstWhere(
+        (b) => b.account.accountId == bpiCard.accountId,
+      );
+      expect(cardBal.amountOwed, closeTo(2000.0, 0.001));
+      expect(cardBal.availableCredit, closeTo(48000.0, 0.001));
+      expect(cardBal.utilizationFraction, closeTo(2000.0 / 50000.0, 0.001));
+
+      // 2. Notification: Maya Wallet -> Maya Savings ₱1,500 moves balances in real time!
+      final transferTx = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Maya',
+          text: 'You moved ₱1,500.00 from Maya Wallet to Maya Savings.',
+          postTimeMillis: t0
+              .add(const Duration(minutes: 5))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(transferTx, isNotNull);
+      expect(transferTx!.type, TransactionType.transfer);
+      expect(transferTx.status, TransactionStatus.confirmed);
+      expect(transferTx.accountId, mayaWallet.accountId);
+      expect(transferTx.toAccountId, mayaSavings.accountId);
+
+      balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == mayaWallet.accountId)
+            .currentBalance,
+        closeTo(8500.0, 0.001),
+      );
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == mayaSavings.accountId)
+            .currentBalance,
+        closeTo(26500.0, 0.001),
+      );
+
+      // 3. Notification: Pay BPI Visa Credit Card ₱2,000 from Maya Wallet -> restores full ₱50,000 limit!
+      final payCcTx = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Credit Card Payment',
+          text: 'You paid PHP 2,000.00 from Maya Wallet to BPI Visa Credit Card ending in 1234.',
+          postTimeMillis: t0
+              .add(const Duration(minutes: 10))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(payCcTx, isNotNull);
+      expect(payCcTx!.type, TransactionType.transfer);
+      expect(payCcTx.status, TransactionStatus.confirmed);
+      expect(payCcTx.accountId, mayaWallet.accountId);
+      expect(payCcTx.toAccountId, bpiCard.accountId);
+
+      balances = await container.read(accountsControllerProvider.future);
+      cardBal = balances.firstWhere(
+        (b) => b.account.accountId == bpiCard.accountId,
+      );
+      final walletBal = balances.firstWhere(
+        (b) => b.account.accountId == mayaWallet.accountId,
+      );
+      expect(walletBal.currentBalance, closeTo(6500.0, 0.001));
+      expect(cardBal.amountOwed, closeTo(0.0, 0.001));
+      expect(cardBal.availableCredit, closeTo(50000.0, 0.001));
+    });
+
+    test('computes daily spending, 7-day series, 6-month trend, and HomeWidgetService JSON snapshot', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'daily_charts_widget_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final now = DateTime.now();
+      final yesterday = now.subtract(const Duration(days: 1));
+      final lastMonth = DateTime(now.year, now.month - 1, 15);
+
+      await container
+          .read(accountsControllerProvider.notifier)
+          .addAccount(
+            name: 'BPI Visa',
+            type: AccountType.creditCard,
+            currency: '₱',
+            openingBalance: -1000.0,
+            creditLimit: 50000.0,
+            lastFourDigits: '1234',
+          );
+
+      final finCtrl = container.read(financeControllerProvider.notifier);
+      await finCtrl.addTransaction(
+        type: TransactionType.expense,
+        amount: 350.0,
+        currency: '₱',
+        title: 'Coffee & Lunch',
+        categoryId: FinanceCategory.foodDiningId,
+        date: now,
+      );
+      await finCtrl.addTransaction(
+        type: TransactionType.expense,
+        amount: 700.0,
+        currency: '₱',
+        title: 'Groceries',
+        categoryId: FinanceCategory.groceriesId,
+        date: yesterday,
+      );
+      await finCtrl.addTransaction(
+        type: TransactionType.income,
+        amount: 25000.0,
+        currency: '₱',
+        title: 'Salary',
+        categoryId: FinanceCategory.salaryId,
+        date: lastMonth,
+      );
+
+      final dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.todaySpending.amountFor('₱'), closeTo(350.0, 0.001));
+      expect(dash.last7Days.length, 7);
+      expect(dash.last7Days.last.isToday, isTrue);
+      expect(dash.last7Days.last.amount, closeTo(350.0, 0.001));
+      expect(dash.last7Days[5].amount, closeTo(700.0, 0.001));
+
+      final fin = await container.read(financeControllerProvider.future);
+      expect(fin.sixMonthTrend.length, 6);
+      expect(fin.sixMonthTrend[4].income, closeTo(25000.0, 0.001));
+
+      // Home widget snapshot JSON contains daily gauge limit, total owed, and card limit info
+      final accounts = await container.read(accountsControllerProvider.future);
+      final jsonStr = HomeWidgetService.buildSnapshotJson(
+        dashboard: dash,
+        accounts: accounts,
+        defaultCurrency: '₱',
+        dailyLimit: 500.0,
+        now: now,
+      );
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      expect(decoded['todayFormatted'], '₱350.00');
+      expect(decoded['dailyLimit'], 500.0);
+      expect(decoded['dailyRatio'], closeTo(0.7, 0.001));
+      expect(decoded['isOverLimit'], isFalse);
+      expect(decoded['totalOwed'], closeTo(1000.0, 0.001));
+      expect((decoded['last7Days'] as List).length, 7);
+      final widgetAccounts = decoded['accounts'] as List;
+      expect(
+        widgetAccounts.any(
+          (a) =>
+              (a as Map<String, dynamic>)['name'].toString().contains(
+                'BPI Visa',
+              ) &&
+              a['hasLimit'] == true &&
+              a['utilizationPercent'] == 2,
+        ),
+        isTrue,
+      );
+    });
+
+    test('Accounting-style Opening Balance and Balance Reconciliation post ledger line items without skewing spending', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'accounting_reconcile_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final accCtrl = container.read(accountsControllerProvider.notifier);
+
+      // 1. Opening Balance is stored as a ledger line item, not static field
+      final maya = await accCtrl.addAccount(
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 10000.0,
+      );
+      expect(maya.openingBalance, 0.0);
+
+      final bpi = await accCtrl.addAccount(
+        name: 'BPI Visa',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: -1500.0,
+        creditLimit: 50000.0,
+        lastFourDigits: '1234',
+      );
+      expect(bpi.openingBalance, 0.0);
+
+      var balances = await container.read(accountsControllerProvider.future);
+      var mayaBal = balances.firstWhere(
+        (b) => b.account.accountId == maya.accountId,
+      );
+      var bpiBal = balances.firstWhere(
+        (b) => b.account.accountId == bpi.accountId,
+      );
+      expect(mayaBal.currentBalance, closeTo(10000.0, 0.001));
+      expect(bpiBal.amountOwed, closeTo(1500.0, 0.001));
+      expect(bpiBal.availableCredit, closeTo(48500.0, 0.001));
+
+      // Verify Opening Balance appears in ledger
+      final initialLedger = await container.read(
+        accountLedgerProvider(maya.accountId).future,
+      );
+      expect(initialLedger.length, 1);
+      expect(initialLedger.first.title, 'Opening Balance');
+      expect(initialLedger.first.delta, closeTo(10000.0, 0.001));
+
+      // 2. Reconcile Maya Wallet from 10,000 down to actual 9,250 -> -750 adjustment
+      final adjTx = await accCtrl.reconcileAccountBalance(
+        current: mayaBal,
+        actualTargetBalance: 9250.0,
+        notes: 'Cash count check',
+      );
+      expect(adjTx, isNotNull);
+      expect(adjTx!.type, TransactionType.adjustment);
+      expect(adjTx.title, 'Balance Adjustment');
+      expect(adjTx.amount, closeTo(-750.0, 0.001));
+
+      // 3. Reconcile Credit Card owed from 1,500 to 2,200 (-2200) -> -700 adjustment
+      final ccAdj = await accCtrl.reconcileAccountBalance(
+        current: bpiBal,
+        actualTargetBalance: -2200.0,
+      );
+      expect(ccAdj, isNotNull);
+      expect(ccAdj!.amount, closeTo(-700.0, 0.001));
+
+      balances = await container.read(accountsControllerProvider.future);
+      mayaBal = balances.firstWhere(
+        (b) => b.account.accountId == maya.accountId,
+      );
+      bpiBal = balances.firstWhere((b) => b.account.accountId == bpi.accountId);
+      expect(mayaBal.currentBalance, closeTo(9250.0, 0.001));
+      expect(bpiBal.amountOwed, closeTo(2200.0, 0.001));
+      expect(bpiBal.availableCredit, closeTo(47800.0, 0.001));
+
+      // 4. Adjustments MUST NOT skew Daily Spending / Monthly Spending / Income
+      final fin = await container.read(financeControllerProvider.future);
+      expect(fin.spendingTotals.amountFor('₱'), 0.0);
+      expect(fin.incomeTotals.amountFor('₱'), 0.0);
+      expect(
+        fin.feedItems.any((f) => f.kind == FinanceFeedKind.adjustment),
+        isTrue,
+      );
+
+      // 5. DailySpendGaugeChart color thresholds (Green -> Amber -> Orange -> Red)
+      expect(
+        DailySpendGaugeChart.gaugeColorForRatio(0.40),
+        const Color(0xFF4ADE80),
+      );
+      expect(
+        DailySpendGaugeChart.gaugeColorForRatio(0.75),
+        const Color(0xFFFFCA28),
+      );
+      expect(
+        DailySpendGaugeChart.gaugeColorForRatio(0.95),
+        const Color(0xFFFF7043),
+      );
+      expect(
+        DailySpendGaugeChart.gaugeColorForRatio(1.15),
+        const Color(0xFFFF5252),
+      );
+    });
+
+    testWidgets(
+      'DashboardView renders DailySpendGaugeChart & Total Owed while FinanceView renders full charts cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'charts_render_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-bpi',
+              name: 'BPI Visa',
+              type: AccountType.creditCard,
+              currency: '₱',
+              openingBalance: -1500.0,
+              creditLimit: 50000.0,
+              lastFourDigits: '1234',
+            ),
+          );
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'tx-today',
+              type: TransactionType.expense,
+              amount: 420.0,
+              currency: '₱',
+              categoryId: FinanceCategory.foodDiningId,
+              accountId: 'acc-bpi',
+              title: 'Jollibee',
+              date: DateTime.now(),
+            ),
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: DashboardView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(DailySpendGaugeChart), findsOneWidget);
+        expect(find.text('Total Owed'), findsOneWidget);
+        expect(find.text('To Collect'), findsOneWidget);
+        expect(find.text('Scan Receipt'), findsWidgets);
+        expect(find.text('BPI Visa'), findsOneWidget);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: FinanceView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byType(DailySpendingBarChart),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.byType(DailySpendingBarChart), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byType(CategoryDonutChart),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.byType(CategoryDonutChart), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byType(MonthlyCashflowChart),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.byType(MonthlyCashflowChart), findsOneWidget);
+      },
+    );
+  });
+
+  group('Split Bills & Installments (Atome, Luvit, Maya CC) — Option 1 & Auto-Tick', () {
+    test('generates centavo-accurate minis with pre-ticked paid minis, Option 1 daily spend, and unmark undo', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'installments_option1_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final accCtrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await accCtrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 5000.0,
+      );
+      final atome = await accCtrl.addAccount(
+        name: 'Atome',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 10000.0,
+        matchKeywords: ['Atome'],
+      );
+
+      final instCtrl = container.read(installmentsControllerProvider.notifier);
+      final now = DateTime.now();
+
+      // Create ₱3,000 / 3-mo plan with Mini 1/3 already ticked as paid
+      final plan = await instCtrl.createPlan(
+        account: atome,
+        title: 'Atome Sneakers',
+        totalAmount: 3000.0,
+        termMonths: 3,
+        firstDueDate: DateTime(now.year, now.month - 1, now.day),
+        initiallyPaidIndices: {1},
+        categoryId: FinanceCategory.shoppingId,
+      );
+
+      expect(plan.paidCount, 1);
+      expect(plan.unpaidCount, 2);
+      expect(plan.remainingAmount, closeTo(2000.0, 0.001));
+
+      // Unpaid ₱2,000 immediately locks Atome Owed & Available Credit,
+      // while today's Daily Spend stays ₱0.00 (Option 1)!
+      var balances = await container.read(accountsControllerProvider.future);
+      var atomeBal = balances.firstWhere(
+        (b) => b.account.accountId == atome.accountId,
+      );
+      expect(atomeBal.amountOwed, closeTo(2000.0, 0.001));
+      expect(atomeBal.availableCredit, closeTo(8000.0, 0.001));
+
+      var dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.todaySpending.amountFor('₱'), closeTo(0.0, 0.001));
+
+      // Pay Mini 2/3 (₱1,000) from GCash -> GCash drops to 4,000, Atome Owed
+      // drops to 1,000, Available Credit rises to 9,000, AND Daily Spend = ₱1,000!
+      final payTx = await instCtrl.payMini(
+        plan: plan,
+        miniIndex: 2,
+        fromAccountId: gcash.accountId,
+        paidDate: now,
+      );
+      expect(payTx, isNotNull);
+      expect(payTx!.countsAsInstallmentSpending, isTrue);
+
+      balances = await container.read(accountsControllerProvider.future);
+      atomeBal = balances.firstWhere(
+        (b) => b.account.accountId == atome.accountId,
+      );
+      final gcashBal = balances.firstWhere(
+        (b) => b.account.accountId == gcash.accountId,
+      );
+      expect(gcashBal.currentBalance, closeTo(4000.0, 0.001));
+      expect(atomeBal.amountOwed, closeTo(1000.0, 0.001));
+      expect(atomeBal.availableCredit, closeTo(9000.0, 0.001));
+
+      dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.todaySpending.amountFor('₱'), closeTo(1000.0, 0.001));
+
+      // Unmark Mini 2/3 -> cleanly reverts GCash, Atome Owed, and Daily Spend!
+      final reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      await instCtrl.unmarkMiniPaid(plan: reloaded, miniIndex: 2);
+
+      balances = await container.read(accountsControllerProvider.future);
+      atomeBal = balances.firstWhere(
+        (b) => b.account.accountId == atome.accountId,
+      );
+      expect(atomeBal.amountOwed, closeTo(2000.0, 0.001));
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == gcash.accountId)
+            .currentBalance,
+        closeTo(5000.0, 0.001),
+      );
+      dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.todaySpending.amountFor('₱'), closeTo(0.0, 0.001));
+    });
+
+    test('notification auto-ticks Atome & Luvit minis, prevents cross-app double-tick, backfills source wallet, and handles combined cycle payments', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'installments_notif_autotick_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final accCtrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await accCtrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 10000.0,
+      );
+      final maya = await accCtrl.addAccount(
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 10000.0,
+        matchKeywords: ['Maya Wallet'],
+      );
+      final atome = await accCtrl.addAccount(
+        name: 'Atome',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 15000.0,
+        matchKeywords: ['Atome'],
+      );
+      final luvit = await accCtrl.addAccount(
+        name: 'Luvit',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 20000.0,
+        matchKeywords: ['Luvit', 'WeFund'],
+      );
+
+      final instCtrl = container.read(installmentsControllerProvider.notifier);
+      final inboxCtrl = container.read(
+        notificationInboxControllerProvider.notifier,
+      );
+      final t0 = DateTime.now();
+
+      // Plan A on Atome: 3 x ₱1,000 (Mini 1 already paid)
+      final atomePlan = await instCtrl.createPlan(
+        account: atome,
+        title: 'Atome Uniqlo',
+        totalAmount: 3000.0,
+        termMonths: 3,
+        firstDueDate: DateTime(t0.year, t0.month - 1, t0.day),
+        initiallyPaidIndices: {1},
+      );
+
+      // 1. GCash notification arrives first: "You have paid PHP 1,000.00 to ATOME"
+      final gcashTx = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.gcashPackage,
+          title: 'GCash',
+          text: 'You have paid PHP 1,000.00 to ATOME. Ref No. 441209',
+          postTimeMillis: t0.millisecondsSinceEpoch,
+        ),
+      );
+      expect(gcashTx, isNotNull);
+      expect(gcashTx!.status, TransactionStatus.confirmed);
+      expect(gcashTx.accountId, gcash.accountId);
+      expect(gcashTx.toAccountId, atome.accountId);
+      expect(gcashTx.linkedInstallmentPlanId, atomePlan.planId);
+      expect(gcashTx.linkedInstallmentIndices, [2]);
+      expect(gcashTx.countsAsInstallmentSpending, isTrue);
+
+      var savedAtome = (await service.getInstallmentPlanById(
+        atomePlan.planId,
+      ))!;
+      expect(savedAtome.paidCount, 2); // Mini 2/3 auto-ticked!
+      expect(savedAtome.minis[1].paid, isTrue);
+      expect(savedAtome.minis[2].paid, isFalse);
+
+      // 2. Atome's own confirmation arrives 10s later -> cross-app duplicate guard
+      // MUST NOT create a 2nd transfer or double-tick Mini 3/3!
+      final atomeDup = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.atomePackage,
+          title: 'Atome',
+          text:
+              'Payment of ₱1,000.00 received! Your installment has been paid.',
+          postTimeMillis: t0
+              .add(const Duration(seconds: 10))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(atomeDup?.txId, gcashTx.txId);
+
+      savedAtome = (await service.getInstallmentPlanById(atomePlan.planId))!;
+      expect(savedAtome.paidCount, 2); // Still 2/3 — Mini 3/3 untouched!
+
+      // 3. Reverse order on Luvit: Luvit's own notification arrives FIRST
+      // (without source wallet) -> ticks Mini 1/3 immediately; then Maya arrives
+      // 8s later -> backfills accountId = Maya Wallet without double-ticking!
+      final luvitPlan1 = await instCtrl.createPlan(
+        account: luvit,
+        title: 'Luvit Nov Bill',
+        totalAmount: 3600.0,
+        termMonths: 3,
+        firstDueDate: t0,
+      );
+
+      final luvitFirst = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.luvitPackage,
+          title: 'Luvit',
+          text: 'Thank you for your payment of ₱1,200.00. Your credit limit has been restored.',
+          postTimeMillis: t0
+              .add(const Duration(minutes: 20))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(luvitFirst, isNotNull);
+      expect(luvitFirst!.status, TransactionStatus.confirmed);
+      expect(luvitFirst.accountId, isNull); // Source wallet unknown yet
+      expect(luvitFirst.toAccountId, luvit.accountId);
+      expect(luvitFirst.linkedInstallmentIndices, [1]);
+
+      final mayaBackfill = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Maya',
+          text: 'You paid ₱1,200.00 from Maya Wallet to Luvit.',
+          postTimeMillis: t0
+              .add(const Duration(minutes: 20, seconds: 8))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      expect(mayaBackfill?.txId, luvitFirst.txId);
+      expect(mayaBackfill?.accountId, maya.accountId); // Backfilled!
+
+      final savedLuvit1 = (await service.getInstallmentPlanById(
+        luvitPlan1.planId,
+      ))!;
+      expect(savedLuvit1.paidCount, 1); // Did NOT double-tick Mini 2/3!
+
+      final balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == maya.accountId)
+            .currentBalance,
+        closeTo(8800.0, 0.001),
+      );
+
+      // 4. Combined billing-cycle match across 2 active Luvit plans
+      // (Plan 1 Mini 2 = ₱1,200 + Plan 2 Mini 1 = ₱500 = ₱1,700)
+      final luvitPlan2 = await instCtrl.createPlan(
+        account: luvit,
+        title: 'Luvit Headphones',
+        totalAmount: 1500.0,
+        termMonths: 3,
+        firstDueDate: t0.add(const Duration(days: 5)),
+      );
+      final combinedMatch = InstallmentMatcher.matchMinisForPayment(
+        accountId: luvit.accountId,
+        amount: 1700.0,
+        paymentDate: t0.add(const Duration(days: 10)),
+        plans: [savedLuvit1, luvitPlan2],
+      );
+      expect(combinedMatch.kind, InstallmentMatchKind.combinedCycle);
+      expect(combinedMatch.matches.length, 2);
+    });
+  });
+
+  group(
+    'HyperOS 4 UI & narrow-screen overflow audit (360x780 @ 1.15x scale)',
+    () {
+      Future<SembastService> seedRealisticData(WidgetTester tester) async {
+        late SembastService service;
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'hyperos4_audit_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          final now = DateTime.now();
+          final atome = Account(
+            accountId: 'acc-atome',
+            name: 'Atome PayLater Card',
+            type: AccountType.creditCard,
+            currency: '₱',
+            openingBalance: 0.0,
+            creditLimit: 50000.0,
+            lastFourDigits: '4321',
+          );
+          final gcash = Account(
+            accountId: 'acc-gcash',
+            name: 'GCash Main Wallet',
+            type: AccountType.ewallet,
+            currency: '₱',
+            openingBalance: 0.0,
+          );
+          await service.saveAccount(atome);
+          await service.saveAccount(gcash);
+
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'tx-open-gcash',
+              type: TransactionType.adjustment,
+              amount: 12500.50,
+              currency: '₱',
+              accountId: gcash.accountId,
+              title: 'Opening Balance',
+              date: now.subtract(const Duration(days: 5)),
+            ),
+          );
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'tx-today-1',
+              type: TransactionType.expense,
+              amount: 1125.00,
+              currency: '₱',
+              categoryId: FinanceCategory.foodDiningId,
+              accountId: gcash.accountId,
+              title: 'Jollibee Supermeal & Coffee',
+              date: now,
+            ),
+          );
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'tx-pending-1',
+              type: TransactionType.expense,
+              amount: 299.00,
+              currency: '₱',
+              categoryId: FinanceCategory.foodDiningId,
+              accountId: atome.accountId,
+              title: 'Jollibee',
+              source: TransactionSource.notification,
+              status: TransactionStatus.pending,
+              date: now,
+            ),
+          );
+
+          final alex = Person(personId: 'p-alex', name: 'Alexandar Dela Cruz');
+          await service.savePerson(alex);
+
+          final receipt = Receipt(
+            receiptId: 'r-dinner',
+            name: 'Dinner Split',
+            store: 'Manam Comfort Filipino',
+            date: now,
+            currency: '₱',
+            accountId: gcash.accountId,
+          );
+          await service.saveReceipt(receipt);
+          await service.saveItem(
+            Item(
+              itemId: 'i-1',
+              receiptId: receipt.receiptId,
+              itemName: 'House Crispy Sisig',
+              itemPrice: 997.0,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: [alex.personId],
+            ),
+          );
+          await service.saveItem(
+            Item(
+              itemId: 'i-2',
+              receiptId: receipt.receiptId,
+              itemName: 'Sinigang na Beef Short Rib',
+              itemPrice: 545.0,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: const [],
+            ),
+          );
+
+          final container = ProviderContainer(
+            overrides: [dbProvider.overrideWithValue(service)],
+          );
+          addTearDown(container.dispose);
+          await container
+              .read(installmentsControllerProvider.notifier)
+              .createPlan(
+                account: atome,
+                title: 'Atome Running Shoes',
+                totalAmount: 3000.0,
+                termMonths: 3,
+                firstDueDate: now.subtract(const Duration(days: 15)),
+                initiallyPaidIndices: const {1},
+              );
+
+          // Seed Phase 4.1 Monthly Budgets & Phase 4.2 Recurring Rules
+          await service.saveBudget(
+            Budget(
+              budgetId: 'b-overall',
+              amount: 25000.0,
+              currency: '₱',
+              updatedAt: now,
+            ),
+          );
+          await service.saveBudget(
+            Budget(
+              budgetId: 'b-food',
+              categoryId: FinanceCategory.foodDiningId,
+              amount: 6000.0,
+              currency: '₱',
+              updatedAt: now,
+            ),
+          );
+          await service.saveRecurringRule(
+            RecurringRule(
+              ruleId: 'rec-internet',
+              title: 'Fiber Internet Bill',
+              type: TransactionType.expense,
+              amount: 1500.0,
+              currency: '₱',
+              categoryId: FinanceCategory.billsUtilitiesId,
+              accountId: gcash.accountId,
+              frequency: RecurringFrequency.monthly,
+              nextDueDate: DateTime(now.year, now.month, now.day),
+              autoLog: false,
+              active: true,
+            ),
+          );
+          await service.saveRecurringRule(
+            RecurringRule(
+              ruleId: 'rec-spotify',
+              title: 'Spotify Duo',
+              type: TransactionType.expense,
+              amount: 229.0,
+              currency: '₱',
+              categoryId: FinanceCategory.entertainmentId,
+              accountId: atome.accountId,
+              frequency: RecurringFrequency.monthly,
+              nextDueDate: DateTime(
+                now.year,
+                now.month,
+                now.day,
+              ).add(const Duration(days: 4)),
+              autoLog: true,
+              active: true,
+            ),
+          );
+        });
+        return service;
+      }
+
+      Widget wrapNarrow({
+        required SembastService service,
+        required Widget child,
+        required ThemeData theme,
+      }) {
+        return ProviderScope(
+          overrides: [dbProvider.overrideWithValue(service)],
+          child: MaterialApp(
+            theme: theme,
+            builder: (context, inner) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.15)),
+              child: inner!,
+            ),
+            home: child,
+          ),
+        );
+      }
+
+      testWidgets(
+        'all 4 tabs, floating dock, Quick Actions, and Settings render without overflow',
+        (tester) async {
+          tester.view.physicalSize = const Size(360, 780);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final service = await seedRealisticData(tester);
+
+          // Pump MainView in Dark mode (HyperOS 4 primary surface)
+          await tester.pumpWidget(
+            wrapNarrow(
+              service: service,
+              theme: AppTheme.darkTheme,
+              child: const MainView(),
+            ),
+          );
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 120)),
+          );
+          await tester.pumpAndSettle();
+
+          // Home tab checks (incl. Phase 4.1 budget strip, 4.2 due recurring banner & collapsible header)
+          expect(find.byType(DailySpendGaugeChart), findsOneWidget);
+          expect(find.text('1 untagged item'), findsOneWidget);
+          await tester.drag(
+            find.byType(CustomScrollView).first,
+            const Offset(0, -320),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(DueRecurringBanner), findsOneWidget);
+          expect(find.textContaining('Fiber Internet Bill'), findsOneWidget);
+          expect(find.textContaining('Monthly Budget'), findsOneWidget);
+
+          // Tap floating '+' action orb to open frosted Quick Actions sheet
+          await tester.tap(find.byTooltip('Quick Actions'));
+          await tester.pumpAndSettle();
+          expect(find.text('Quick Actions'), findsOneWidget);
+          expect(find.text('Scan Receipt'), findsWidgets);
+          Navigator.of(tester.element(find.text('Quick Actions'))).pop();
+          await tester.pumpAndSettle();
+
+          // Switch to Finance tab and scroll down through budgets, recurring, & charts
+          await tester.tap(find.text('Finance'));
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.byType(DailySpendingBarChart),
+            320,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(find.byType(DailySpendingBarChart), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.byType(BudgetsSectionCard),
+            320,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(find.byType(BudgetsSectionCard), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.byType(RecurringSectionCard),
+            320,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(find.byType(RecurringSectionCard), findsOneWidget);
+
+          // Switch to Receipts tab
+          await tester.tap(find.text('Receipts'));
+          await tester.pumpAndSettle();
+          expect(find.text('Manam Comfort Filipino'), findsOneWidget);
+
+          // Switch to People tab
+          await tester.tap(find.text('People'));
+          await tester.pumpAndSettle();
+          expect(find.text('Alexandar Dela Cruz'), findsOneWidget);
+
+          // SettingsView in Light mode
+          await tester.pumpWidget(
+            wrapNarrow(
+              service: service,
+              theme: AppTheme.lightTheme,
+              child: const SettingsView(),
+            ),
+          );
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('APPEARANCE'), findsOneWidget);
+          expect(find.text('Default Currency'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'dialogs & bottom sheets render without overflow at 360x780 @ 1.15x',
+        (tester) async {
+          tester.view.physicalSize = const Size(360, 780);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final service = await seedRealisticData(tester);
+
+          late BuildContext hostContext;
+          late AccountBalance atomeBalance;
+          await tester.runAsync(() async {
+            final container = ProviderContainer(
+              overrides: [dbProvider.overrideWithValue(service)],
+            );
+            addTearDown(container.dispose);
+            final balances = await container.read(
+              accountsControllerProvider.future,
+            );
+            atomeBalance = balances.firstWhere(
+              (b) => b.account.accountId == 'acc-atome',
+            );
+          });
+
+          await tester.pumpWidget(
+            wrapNarrow(
+              service: service,
+              theme: AppTheme.darkTheme,
+              child: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostContext = ctx;
+                    return const Center(child: Text('Host'));
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // 1. AddEditAccountDialog (Credit Card)
+          showAddEditAccountDialog(hostContext, existing: atomeBalance.account);
+          await tester.pumpAndSettle();
+          expect(find.text('Edit Credit Card'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+
+          // 2. AddEditTransactionSheet
+          showAddEditTransactionSheet(hostContext);
+          await tester.pumpAndSettle();
+          expect(find.text('New Transaction'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+
+          // 3. AddInstallmentPlanSheet
+          showAddInstallmentPlanSheet(
+            hostContext,
+            account: atomeBalance.account,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Split Bill / Installment'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+
+          // 4. AccountLedgerSheet with active split bill
+          showAccountLedgerSheet(hostContext, initialBalance: atomeBalance);
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Split Bills & Installments'), findsOneWidget);
+          expect(find.text('Atome Running Shoes'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+
+          // 5. AddEditBudgetSheet (Phase 4.1)
+          showAddEditBudgetSheet(hostContext);
+          await tester.pumpAndSettle();
+          expect(find.text('New Monthly Budget'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+
+          // 6. AddEditRecurringSheet (Phase 4.2)
+          showAddEditRecurringSheet(hostContext);
+          await tester.pumpAndSettle();
+          expect(find.text('New Recurring Bill / Income'), findsOneWidget);
+          Navigator.of(hostContext).pop();
+          await tester.pumpAndSettle();
+        },
+      );
+    },
+  );
+
+  group('Phase 4.1 Monthly Budgets & Phase 4.2 Recurring Bills/Income', () {
+    test('RecurringRule.advanceDueDate handles month-end & leap-year clamping cleanly', () {
+      // Weekly + Biweekly
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 5, 1),
+          RecurringFrequency.weekly,
+        ),
+        DateTime(2026, 5, 8),
+      );
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 5, 1),
+          RecurringFrequency.biweekly,
+        ),
+        DateTime(2026, 5, 15),
+      );
+
+      // Monthly month-end clamping: Jan 31 -> Feb 28 (non-leap) and Feb 29 (leap 2028)
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 1, 31),
+          RecurringFrequency.monthly,
+        ),
+        DateTime(2026, 2, 28),
+      );
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2028, 1, 31),
+          RecurringFrequency.monthly,
+        ),
+        DateTime(2028, 2, 29),
+      );
+
+      // Yearly leap-day clamping: Feb 29 2028 -> Feb 28 2029
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2028, 2, 29),
+          RecurringFrequency.yearly,
+        ),
+        DateTime(2029, 2, 28),
+      );
+
+      // remainingOccurrencesInMonth counts occurrences within same month only
+      final weeklyRule = RecurringRule(
+        ruleId: 'r-w',
+        title: 'Weekly Allowance',
+        type: TransactionType.expense,
+        amount: 500,
+        currency: '₱',
+        frequency: RecurringFrequency.weekly,
+        nextDueDate: DateTime(2026, 6, 10),
+      );
+      expect(
+        weeklyRule.remainingOccurrencesInMonth(
+          month: DateTime(2026, 6, 1),
+          fromDate: DateTime(2026, 6, 5),
+        ),
+        3,
+      ); // Jun 10, 17, 24
+      // Next due date already in July -> 0 remaining occurrences in June
+      final julyRule = weeklyRule.copyWith(nextDueDate: DateTime(2026, 7, 1));
+      expect(
+        julyRule.remainingOccurrencesInMonth(
+          month: DateTime(2026, 6, 1),
+          fromDate: DateTime(2026, 6, 25),
+        ),
+        0,
+      );
+    });
+
+    test(
+      'RecurringController logs, skips, and idempotently auto-logs due rules',
+      () async {
+        final db = await databaseFactoryMemory.openDatabase(
+          'recurring_ctrl_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        addTearDown(db.close);
+        final service = await SembastService.createForTesting(db);
+
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final container = ProviderContainer(
+          overrides: [dbProvider.overrideWithValue(service)],
+        );
+        addTearDown(container.dispose);
+
+        // 1. Create an auto-log rule due 1 day ago
+        final autoRule = await container
+            .read(recurringControllerProvider.notifier)
+            .createRule(
+              title: 'iCloud+ 200GB',
+              type: TransactionType.expense,
+              amount: 149.0,
+              currency: '₱',
+              categoryId: FinanceCategory.billsUtilitiesId,
+              frequency: RecurringFrequency.monthly,
+              nextDueDate: today.subtract(const Duration(days: 1)),
+              autoLog: true,
+            );
+
+        // 2. Create a manual rule due today
+        final manualRule = await container
+            .read(recurringControllerProvider.notifier)
+            .createRule(
+              title: 'Meralco Electric Bill',
+              type: TransactionType.expense,
+              amount: 3200.0,
+              currency: '₱',
+              categoryId: FinanceCategory.billsUtilitiesId,
+              frequency: RecurringFrequency.monthly,
+              nextDueDate: today,
+              autoLog: false,
+            );
+
+        // 3. Create an auto-log rule due in 5 days (should NOT auto-log yet)
+        await container
+            .read(recurringControllerProvider.notifier)
+            .createRule(
+              title: 'Future Gym Membership',
+              type: TransactionType.expense,
+              amount: 2500.0,
+              currency: '₱',
+              frequency: RecurringFrequency.monthly,
+              nextDueDate: today.add(const Duration(days: 5)),
+              autoLog: true,
+            );
+
+        // Run processAutoLogDueRules — only autoRule should log
+        final loggedCount = await container
+            .read(recurringControllerProvider.notifier)
+            .processAutoLogDueRules(now: today);
+        expect(loggedCount, 1);
+
+        // Second run must be idempotent (0 new logs)
+        final secondRunCount = await container
+            .read(recurringControllerProvider.notifier)
+            .processAutoLogDueRules(now: today);
+        expect(secondRunCount, 0);
+
+        var txs = await service.getAllTransactions();
+        expect(txs.length, 1);
+        expect(txs.first.title, 'iCloud+ 200GB');
+        expect(txs.first.source, TransactionSource.recurring);
+        expect(txs.first.status, TransactionStatus.confirmed);
+
+        final updatedAuto = await service.getRecurringRuleById(autoRule.ruleId);
+        expect(updatedAuto!.nextDueDate.isAfter(today), isTrue);
+        expect(updatedAuto.lastLoggedAt, isNotNull);
+
+        // Manual rule is surfaced in dueManualRecurringRulesProvider
+        await container.read(recurringControllerProvider.future);
+        final dueManual = container.read(dueManualRecurringRulesProvider);
+        expect(dueManual.map((r) => r.ruleId), contains(manualRule.ruleId));
+
+        // 1-tap Log Now on manual rule
+        await container
+            .read(recurringControllerProvider.notifier)
+            .logRuleNow(manualRule, loggedAt: today);
+        txs = await service.getAllTransactions();
+        expect(txs.length, 2);
+        expect(txs.any((t) => t.title == 'Meralco Electric Bill'), isTrue);
+
+        final updatedManual = await service.getRecurringRuleById(
+          manualRule.ruleId,
+        );
+        final expectedAfterLog = RecurringRule.advanceDueDate(
+          today,
+          RecurringFrequency.monthly,
+        );
+        expect(updatedManual!.nextDueDate, expectedAfterLog);
+
+        // Skip next occurrence advances schedule without creating a transaction
+        await container
+            .read(recurringControllerProvider.notifier)
+            .skipNextOccurrence(updatedManual);
+        final afterSkip = await service.getRecurringRuleById(manualRule.ruleId);
+        expect(
+          afterSkip!.nextDueDate,
+          RecurringRule.advanceDueDate(
+            expectedAfterLog,
+            RecurringFrequency.monthly,
+          ),
+        );
+        expect((await service.getAllTransactions()).length, 2);
+      },
+    );
+
+    test('BudgetsController computes overall & category progress, warning/exceeded thresholds, upcoming bills, and deduplicates by scope', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'budgets_ctrl_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final now = DateTime.now();
+      final monthStart = DateTime(now.year, now.month, 1);
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      // Seed direct Food expense (₱4,500) + Receipt "Me" share (₱1,000) -> ₱5,500 Food total
+      // Plus a receipt item assigned to someone else (₱800) -> NOT counted in user's spending
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-food-1',
+          type: TransactionType.expense,
+          amount: 4500.0,
+          currency: '₱',
+          categoryId: FinanceCategory.foodDiningId,
+          title: 'Weekly Groceries',
+          date: monthStart,
+        ),
+      );
+      final receipt = Receipt(
+        receiptId: 'r-budget-1',
+        name: 'Lunch',
+        store: 'Ramen Nagi',
+        date: monthStart,
+        currency: '₱',
+        categoryId: FinanceCategory.foodDiningId,
+      );
+      await service.saveReceipt(receipt);
+      await service.saveItem(
+        Item(
+          itemId: 'i-me',
+          receiptId: receipt.receiptId,
+          itemName: 'Butao King',
+          itemPrice: 1000.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: const [Person.selfId],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-friend',
+          receiptId: receipt.receiptId,
+          itemName: 'Red King',
+          itemPrice: 800.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: const ['p-other'],
+        ),
+      );
+
+      // Seed an upcoming recurring bill later this month (₱1,500) — if today is last day of month, use today
+      final lastDay = DateTime(now.year, now.month + 1, 0).day;
+      final upcomingDate = DateTime(
+        now.year,
+        now.month,
+        now.day < lastDay ? now.day + 1 : now.day,
+      );
+      await service.saveRecurringRule(
+        RecurringRule(
+          ruleId: 'rec-upcoming',
+          title: 'Water Bill',
+          type: TransactionType.expense,
+          amount: 1500.0,
+          currency: '₱',
+          categoryId: FinanceCategory.billsUtilitiesId,
+          frequency: RecurringFrequency.monthly,
+          nextDueDate: upcomingDate,
+          active: true,
+        ),
+      );
+
+      // Save Overall budget (₱10,000) and then update it via saveBudget (should upsert, not duplicate!)
+      await container
+          .read(budgetsControllerProvider.notifier)
+          .saveBudget(amount: 8000.0, currency: '₱');
+      await container
+          .read(budgetsControllerProvider.notifier)
+          .saveBudget(amount: 10000.0, currency: '₱');
+      // Save Food budget (₱5,000 -> 110% exceeded)
+      await container
+          .read(budgetsControllerProvider.notifier)
+          .saveBudget(
+            categoryId: FinanceCategory.foodDiningId,
+            amount: 5000.0,
+            currency: '₱',
+          );
+
+      final allStored = await service.getAllBudgets();
+      expect(allStored.length, 2); // Deduplicated overall + 1 food
+
+      final progresses = await container.read(budgetsControllerProvider.future);
+      expect(progresses.length, 2);
+
+      // Overall is sorted first
+      final overall = progresses.first;
+      expect(overall.budget.isOverall, isTrue);
+      expect(overall.budget.amount, 10000.0);
+      expect(overall.spent, closeTo(5500.0, 0.01)); // 4500 + 1000 (not 800)
+      expect(overall.upcomingBills, closeTo(1500.0, 0.01));
+      expect(overall.isExceeded, isFalse);
+      // Daily safe-to-spend = (10000 - 5500 - 1500) / daysLeft
+      final daysLeft = BudgetsController.computeDaysRemainingInMonth(
+        month: DateTime(now.year, now.month, 1),
+        now: now,
+      );
+      expect(overall.dailySafeToSpend, closeTo(3000.0 / daysLeft, 0.01));
+
+      // Food budget is exceeded (5500 / 5000 = 1.1)
+      final food = progresses.last;
+      expect(food.budget.categoryId, FinanceCategory.foodDiningId);
+      expect(food.spent, closeTo(5500.0, 0.01));
+      expect(food.isExceeded, isTrue);
+      expect(food.isWarning, isFalse);
+      expect(food.remaining, closeTo(-500.0, 0.01));
+      expect(food.dailySafeToSpend, 0.0);
+    });
+
+    test('Semi-monthly payroll -> loan auto-debit -> wallet transfer -> payables routine updates real-time balances & cashflow accurately', () async {
+      // 1. Verify 15th & 30th semi-monthly schedule progression (incl. February clamping)
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 11, 15),
+          RecurringFrequency.semiMonthly,
+        ),
+        DateTime(2026, 11, 30),
+      );
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 11, 30),
+          RecurringFrequency.semiMonthly,
+        ),
+        DateTime(2026, 12, 15),
+      );
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2026, 2, 15),
+          RecurringFrequency.semiMonthly,
+        ),
+        DateTime(2026, 2, 28),
+      );
+      expect(
+        RecurringRule.advanceDueDate(
+          DateTime(2028, 2, 15),
+          RecurringFrequency.semiMonthly,
+        ),
+        DateTime(2028, 2, 29),
+      );
+
+      // 2. End-to-end payday routine in Sembast
+      final db = await databaseFactoryMemory.openDatabase(
+        'payday_routine_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      // Seed accounts: Payroll Bank (Bank) + Primary E-Wallet (E-Wallet)
+      final bank = Account(
+        accountId: 'acc-bank',
+        name: 'Payroll Bank',
+        type: AccountType.bank,
+        currency: '₱',
+      );
+      final wallet = Account(
+        accountId: 'acc-wallet',
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+      );
+      await service.saveAccount(bank);
+      await service.saveAccount(wallet);
+
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      const netIncome = 15000.0;
+      const loanDebit = 2500.0;
+      const transferToWallet = netIncome - loanDebit; // 12,500.00
+      const internetBill = 1500.0;
+      const electricBill = 3000.0;
+
+      final recCtrl = container.read(recurringControllerProvider.notifier);
+
+      // Create the 5 recurring rules (all due today)
+      await recCtrl.createRule(
+        title: 'Payroll (Net)',
+        type: TransactionType.income,
+        amount: netIncome,
+        currency: '₱',
+        categoryId: FinanceCategory.salaryId,
+        accountId: bank.accountId,
+        frequency: RecurringFrequency.semiMonthly,
+        nextDueDate: today,
+      );
+      await recCtrl.createRule(
+        title: 'Monthly Loan Auto-Debit',
+        type: TransactionType.expense,
+        amount: loanDebit,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: bank.accountId,
+        frequency: RecurringFrequency.semiMonthly,
+        nextDueDate: today,
+      );
+      await recCtrl.createRule(
+        title: 'Payroll to Wallet',
+        type: TransactionType.transfer,
+        amount: transferToWallet,
+        currency: '₱',
+        accountId: bank.accountId,
+        toAccountId: wallet.accountId,
+        frequency: RecurringFrequency.semiMonthly,
+        nextDueDate: today,
+      );
+      await recCtrl.createRule(
+        title: 'Fiber Internet Bill',
+        type: TransactionType.expense,
+        amount: internetBill,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: wallet.accountId,
+        frequency: RecurringFrequency.monthly,
+        nextDueDate: today,
+      );
+      await recCtrl.createRule(
+        title: 'Electric Bill',
+        type: TransactionType.expense,
+        amount: electricBill,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: wallet.accountId,
+        frequency: RecurringFrequency.monthly,
+        nextDueDate: today,
+      );
+
+      // Confirm payday ordering in dueManualRecurringRulesProvider:
+      // Income first -> Transfer next -> Expenses after
+      await container.read(recurringControllerProvider.future);
+      final dueRules = container.read(dueManualRecurringRulesProvider);
+      expect(dueRules.length, 5);
+      expect(dueRules.first.type, TransactionType.income);
+      expect(dueRules[1].type, TransactionType.transfer);
+
+      // Execute the full payday routine in one batch ("Log all 5 due entries")
+      final loggedCount = await recCtrl.logRulesBatch(
+        dueRules,
+        loggedAt: today,
+      );
+      expect(loggedCount, 5);
+
+      // Verify live wallet balances
+      final balances = await container.read(accountsControllerProvider.future);
+      final bankBal = balances.firstWhere(
+        (b) => b.account.accountId == bank.accountId,
+      );
+      final walletBal = balances.firstWhere(
+        (b) => b.account.accountId == wallet.accountId,
+      );
+
+      // Bank: +15,000 - 2,500 (Loan) - 12,500 (to Wallet) = 0.00
+      expect(bankBal.currentBalance, closeTo(0.0, 0.01));
+      // Wallet: +12,500 - 1,500 (Internet) - 3,000 (Electric) = 8,000.00
+      expect(walletBal.currentBalance, closeTo(8000.0, 0.01));
+
+      // Verify monthly cashflow does NOT double-count the Bank -> Wallet transfer!
+      final summary = await container.read(financeControllerProvider.future);
+      expect(summary.incomeTotals.amountFor('₱'), closeTo(netIncome, 0.01));
+      expect(
+        summary.spendingTotals.amountFor('₱'),
+        closeTo(loanDebit + internetBill + electricBill, 0.01),
+      );
+      expect(
+        summary.netTotals.amountFor('₱'),
+        closeTo(walletBal.currentBalance, 0.01),
+      );
+
+      // Verify all 5 rules advanced past today (no longer due)
+      await container.read(recurringControllerProvider.future);
+      expect(container.read(dueManualRecurringRulesProvider), isEmpty);
+    });
+  });
+
+  group('Bills & Debt Paid Graph, Fixed Bill Gauge Exclusion, Bank / BNPL Notifs & Partial Advance Payments', () {
+    test('Fixed recurring bills are excluded from Daily Spend Gauge but counted in Monthly Spending, Bills & Debt Paid, and Wallet Balances', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'bills_vs_daily_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+
+      final maya = Account(
+        accountId: 'acc-maya',
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+      );
+      await service.saveAccount(maya);
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-open-maya',
+          type: TransactionType.adjustment,
+          amount: 20000.0,
+          currency: '₱',
+          accountId: maya.accountId,
+          title: 'Opening Balance',
+          date: today,
+        ),
+      );
+
+      final recCtrl = container.read(recurringControllerProvider.notifier);
+      final loanRule = await recCtrl.createRule(
+        title: 'Monthly Loan Auto-Debit',
+        type: TransactionType.expense,
+        amount: 2500.0,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: maya.accountId,
+        frequency: RecurringFrequency.semiMonthly,
+        nextDueDate: today,
+      );
+      final internetRule = await recCtrl.createRule(
+        title: 'Fiber Internet Bill',
+        type: TransactionType.expense,
+        amount: 1500.0,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: maya.accountId,
+        frequency: RecurringFrequency.monthly,
+        nextDueDate: today,
+      );
+
+      // Default excludeFromDailySpend is true for recurring expense rules
+      expect(loanRule.excludeFromDailySpend, isTrue);
+      expect(internetRule.excludeFromDailySpend, isTrue);
+
+      await recCtrl.logRulesBatch([loanRule, internetRule], loggedAt: today);
+
+      // Add a normal daily spending entry (₱250 lunch)
+      await container
+          .read(financeControllerProvider.notifier)
+          .addTransaction(
+            type: TransactionType.expense,
+            amount: 250.0,
+            currency: '₱',
+            title: 'Jollibee Lunch',
+            categoryId: FinanceCategory.foodDiningId,
+            accountId: maya.accountId,
+            date: today,
+          );
+
+      // 1. Home Daily Spend Gauge & Today's Spend must ONLY show ₱250 (NOT ₱4,250!)
+      final dash = await container.read(dashboardControllerProvider.future);
+      expect(dash.todaySpending.amountFor('₱'), closeTo(250.0, 0.01));
+
+      // 2. Monthly Spending & Wallet Balance include ALL entries accurately
+      final balances = await container.read(accountsControllerProvider.future);
+      final mayaBal = balances.firstWhere(
+        (b) => b.account.accountId == maya.accountId,
+      );
+      expect(
+        mayaBal.currentBalance,
+        closeTo(20000.0 - 2500.0 - 1500.0 - 250.0, 0.01),
+      );
+
+      final summary = await container.read(financeControllerProvider.future);
+      expect(summary.spendingTotals.amountFor('₱'), closeTo(4250.0, 0.01));
+      expect(summary.todaySpending.amountFor('₱'), closeTo(250.0, 0.01));
+
+      // 3. Bills & Debt Paid graph splits ₱4,000 bills vs ₱250 daily spending
+      expect(summary.billsVsDaily.billsTotal, closeTo(4000.0, 0.01));
+      expect(summary.billsVsDaily.dailyTotal, closeTo(250.0, 0.01));
+      expect(summary.billsVsDaily.items.length, 2);
+      expect(summary.billsVsDaily.items.first.title, 'Monthly Loan Auto-Debit');
+      expect(summary.billsVsDaily.items.first.amount, closeTo(2500.0, 0.01));
+      expect(summary.billsVsDaily.items[1].title, 'Fiber Internet Bill');
+      expect(summary.billsVsDaily.items[1].amount, closeTo(1500.0, 0.01));
+    });
+
+    test('Lazada partial / advance payments on RecurringRule track remaining balance, preserve due date, group in Bills chart, and finish cycle cleanly', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'lazada_recurring_advance_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final maya = Account(
+        accountId: 'acc-maya',
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+      );
+      await service.saveAccount(maya);
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-open-maya',
+          type: TransactionType.adjustment,
+          amount: 10000.0,
+          currency: '₱',
+          accountId: maya.accountId,
+          title: 'Opening Balance',
+          date: DateTime.now(),
+        ),
+      );
+
+      final now = DateTime.now();
+      final due = DateTime(now.year, now.month, now.day);
+      final recCtrl = container.read(recurringControllerProvider.notifier);
+
+      final lazadaRule = await recCtrl.createRule(
+        title: 'Lazada PayLater',
+        type: TransactionType.expense,
+        amount: 2400.0,
+        currency: '₱',
+        categoryId: FinanceCategory.billsUtilitiesId,
+        accountId: maya.accountId,
+        frequency: RecurringFrequency.monthly,
+        nextDueDate: due,
+      );
+
+      // 1. Pay ₱1,000 in advance (not the whole month!)
+      final step1 = await recCtrl.logPartialPayment(
+        lazadaRule,
+        amountPaid: 1000.0,
+        accountId: maya.accountId,
+        paidAt: now,
+      );
+      expect(step1.cycleCompleted, isFalse);
+      expect(step1.updatedRule.paidThisCycle, closeTo(1000.0, 0.01));
+      expect(step1.updatedRule.remainingThisCycle, closeTo(1400.0, 0.01));
+      expect(step1.updatedRule.nextDueDate, due); // Same cycle preserved!
+
+      // Upcoming bills reservation drops immediately from ₱2,400 to ₱1,400!
+      expect(
+        RecurringController.computeUpcomingMonthlyBills(
+          rules: [step1.updatedRule],
+          month: DateTime(now.year, now.month, 1),
+          now: due,
+          currency: '₱',
+        ),
+        closeTo(1400.0, 0.01),
+      );
+
+      // 2. Pay another ₱600 in advance -> total paid ₱1,600, ₱800 left
+      final step2 = await recCtrl.logPartialPayment(
+        step1.updatedRule,
+        amountPaid: 600.0,
+        accountId: maya.accountId,
+        paidAt: now,
+      );
+      expect(step2.cycleCompleted, isFalse);
+      expect(step2.updatedRule.paidThisCycle, closeTo(1600.0, 0.01));
+      expect(step2.updatedRule.remainingThisCycle, closeTo(800.0, 0.01));
+
+      // Bills & Debt Paid chart groups both Lazada advances cleanly under 1 row (2x, ₱1,600)
+      var summary = await container.read(financeControllerProvider.future);
+      expect(summary.billsVsDaily.billsTotal, closeTo(1600.0, 0.01));
+      expect(summary.billsVsDaily.items.length, 1);
+      expect(summary.billsVsDaily.items.first.title, 'Lazada PayLater');
+      expect(summary.billsVsDaily.items.first.count, 2);
+      expect(summary.todaySpending.amountFor('₱'), closeTo(0.0, 0.01));
+
+      // 3. Tap "Pay Left" (logRuleNow) -> logs ONLY the remaining ₱800, resets paidThisCycle, and advances due date!
+      final finalTx = await recCtrl.logRuleNow(
+        step2.updatedRule,
+        loggedAt: now,
+      );
+      expect(finalTx.amount, closeTo(800.0, 0.01));
+
+      final afterFinal = (await service.getRecurringRuleById(
+        lazadaRule.ruleId,
+      ))!;
+      expect(afterFinal.paidThisCycle, closeTo(0.0, 0.01));
+      expect(
+        afterFinal.nextDueDate,
+        RecurringRule.advanceDueDate(due, RecurringFrequency.monthly),
+      );
+
+      // Maya balance = 10,000 - 1,000 - 600 - 800 = 7,600
+      final balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == maya.accountId)
+            .currentBalance,
+        closeTo(7600.0, 0.01),
+      );
+
+      summary = await container.read(financeControllerProvider.future);
+      expect(summary.billsVsDaily.billsTotal, closeTo(2400.0, 0.01));
+      expect(summary.billsVsDaily.items.first.count, 3);
+    });
+
+    test('Lazada partial / advance payments on InstallmentMini restore credit immediately, match remaining balance, and unmark cleanly', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'lazada_mini_advance_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final accCtrl = container.read(accountsControllerProvider.notifier);
+      final maya = await accCtrl.addAccount(
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 10000.0,
+      );
+      final lazPay = await accCtrl.addAccount(
+        name: 'LazPayLater',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 15000.0,
+        matchKeywords: ['LazPayLater', 'Lazada'],
+      );
+
+      final instCtrl = container.read(installmentsControllerProvider.notifier);
+      final now = DateTime.now();
+
+      final plan = await instCtrl.createPlan(
+        account: lazPay,
+        title: 'Lazada Monitor',
+        totalAmount: 3600.0, // 3 x ₱1,200
+        termMonths: 3,
+        firstDueDate: now,
+        categoryId: FinanceCategory.shoppingId,
+      );
+
+      // Pay ₱500 advance on Mini 1/3 (₱1,200)
+      final partialTx = await instCtrl.payMiniPartial(
+        plan: plan,
+        miniIndex: 1,
+        amountPaid: 500.0,
+        fromAccountId: maya.accountId,
+        paidDate: now,
+        excludeFromDailySpend: true,
+      );
+      expect(partialTx, isNotNull);
+      expect(partialTx!.amount, closeTo(500.0, 0.01));
+
+      var reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      expect(reloaded.minis.first.paid, isFalse);
+      expect(reloaded.minis.first.paidAmount, closeTo(500.0, 0.01));
+      expect(reloaded.minis.first.remainingAmount, closeTo(700.0, 0.01));
+      expect(reloaded.remainingAmount, closeTo(3100.0, 0.01));
+
+      // Owed drops immediately to ₱3,100 & Available Credit restores to ₱11,900
+      var balances = await container.read(accountsControllerProvider.future);
+      var lazBal = balances.firstWhere(
+        (b) => b.account.accountId == lazPay.accountId,
+      );
+      expect(lazBal.amountOwed, closeTo(3100.0, 0.01));
+      expect(lazBal.availableCredit, closeTo(11900.0, 0.01));
+
+      // InstallmentMatcher matches remaining ₱700 cleanly!
+      final match = InstallmentMatcher.matchMinisForPayment(
+        accountId: lazPay.accountId,
+        amount: 700.0,
+        paymentDate: now,
+        plans: [reloaded],
+      );
+      expect(match.kind, InstallmentMatchKind.singleExact);
+      expect(match.matches.first.mini.index, 1);
+
+      // Paying remaining balance via payMini charges only ₱700 and marks Mini 1 paid
+      final finishTx = await instCtrl.payMini(
+        plan: reloaded,
+        miniIndex: 1,
+        fromAccountId: maya.accountId,
+        paidDate: now,
+      );
+      expect(finishTx!.amount, closeTo(700.0, 0.01));
+      reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      expect(reloaded.minis.first.paid, isTrue);
+      expect(reloaded.remainingAmount, closeTo(2400.0, 0.01));
+
+      // Unmarking Mini 1 reverts both partial (₱500) + finish (₱700) cleanly!
+      await instCtrl.unmarkMiniPaid(plan: reloaded, miniIndex: 1);
+      reloaded = (await service.getInstallmentPlanById(plan.planId))!;
+      expect(reloaded.minis.first.paid, isFalse);
+      expect(reloaded.minis.first.paidAmount, closeTo(0.0, 0.01));
+      balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == maya.accountId)
+            .currentBalance,
+        closeTo(10000.0, 0.01),
+      );
+    });
+
+    test('NotificationParser & AccountMatcher handle Security Bank (com.securitybank.bbx) and Lazada (com.lazada.android) alerts', () {
+      final t0 = DateTime(2026, 11, 28, 12, 0).millisecondsSinceEpoch;
+      final accounts = [
+        Account(
+          accountId: 'acc-sb',
+          name: 'Security Bank',
+          type: AccountType.bank,
+          currency: '₱',
+          matchKeywords: ['Security Bank', 'SecBank'],
+        ),
+        Account(
+          accountId: 'acc-maya',
+          name: 'Maya Wallet',
+          type: AccountType.ewallet,
+          currency: '₱',
+          matchKeywords: ['Maya Wallet'],
+        ),
+        Account(
+          accountId: 'acc-laz',
+          name: 'LazPayLater',
+          type: AccountType.creditCard,
+          currency: '₱',
+          creditLimit: 15000,
+          matchKeywords: ['LazPayLater', 'Lazada'],
+        ),
+      ];
+
+      // 1. Security Bank Payroll Credit -> income
+      final sbPayroll = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.securityBankPackage,
+          title: 'Security Bank',
+          text: 'Your account was credited PHP 15,000.00 for Payroll.',
+          postTimeMillis: t0,
+        ),
+      );
+      expect(sbPayroll, isNotNull);
+      expect(sbPayroll!.type, TransactionType.income);
+      expect(sbPayroll.amount, 15000.0);
+      expect(sbPayroll.merchant, 'Security Bank Payroll');
+      expect(
+        AccountMatcher.match(
+          parsed: sbPayroll,
+          activeAccounts: accounts,
+        )?.accountId,
+        'acc-sb',
+      );
+
+      // 2. Security Bank loan auto-debit -> expense excluded from daily gauge
+      final loanAutoDebit = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.securityBankPackage,
+          title: 'Security Bank',
+          text: 'Auto-debit of PHP 2,500.00 for Salary Advance Loan.',
+          postTimeMillis: t0,
+        ),
+      );
+      expect(loanAutoDebit, isNotNull);
+      expect(loanAutoDebit!.type, TransactionType.expense);
+      expect(loanAutoDebit.amount, 2500.0);
+      expect(loanAutoDebit.excludeFromDailySpend, isTrue);
+      final resolvedLoan = MerchantResolver.resolveOffline(
+        rawMerchant: loanAutoDebit.merchant,
+        type: loanAutoDebit.type,
+      );
+      expect(resolvedLoan.categoryId, FinanceCategory.billsUtilitiesId);
+
+      // 3. Security Bank -> Maya Wallet InstaPay transfer
+      final sbToMaya = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.securityBankPackage,
+          title: 'Security Bank',
+          text: 'You transferred PHP 12,500.00 to Maya Wallet via InstaPay.',
+          postTimeMillis: t0,
+        ),
+      );
+      expect(sbToMaya, isNotNull);
+      expect(sbToMaya!.type, TransactionType.transfer);
+      expect(sbToMaya.amount, 12500.0);
+      final sbTransferAccounts = AccountMatcher.matchTransferAccounts(
+        parsed: sbToMaya,
+        activeAccounts: accounts,
+      );
+      expect(sbTransferAccounts.source?.accountId, 'acc-sb');
+      expect(sbTransferAccounts.destination?.accountId, 'acc-maya');
+
+      // 4. Maya -> LazPayLater advance repayment & Lazada confirmation
+      final payLaz = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Maya',
+          text: 'You paid ₱1,000.00 from Maya Wallet to LazPayLater.',
+          postTimeMillis: t0,
+        ),
+      );
+      expect(payLaz, isNotNull);
+      expect(payLaz!.type, TransactionType.transfer);
+      expect(payLaz.isCreditCardPayment, isTrue);
+      final lazAccounts = AccountMatcher.matchTransferAccounts(
+        parsed: payLaz,
+        activeAccounts: accounts,
+      );
+      expect(lazAccounts.source?.accountId, 'acc-maya');
+      expect(lazAccounts.destination?.accountId, 'acc-laz');
+
+      final lazConfirm = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.lazadaPackage,
+          title: 'Lazada',
+          text: 'LazPayLater payment of ₱1,000.00 received! Thank you.',
+          postTimeMillis: t0,
+        ),
+      );
+      expect(lazConfirm, isNotNull);
+      expect(lazConfirm!.type, TransactionType.transfer);
+      expect(lazConfirm.isCreditCardPayment, isTrue);
+      expect(lazConfirm.destinationAccountHint, 'LazPayLater');
+    });
+
+    testWidgets(
+      'BillsVsDailyChart, partially-paid RecurringSectionCard, and PartialRecurringPaySheet render without overflow at 360x780 @ 1.15x',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'bills_ui_audit_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+        });
+
+        final now = DateTime.now();
+        final partialRule = RecurringRule(
+          ruleId: 'rec-bnpl-partial',
+          title: 'BNPL Monthly Bill',
+          type: TransactionType.expense,
+          amount: 2400.0,
+          currency: '₱',
+          categoryId: FinanceCategory.billsUtilitiesId,
+          accountId: Account.defaultCashId,
+          frequency: RecurringFrequency.monthly,
+          nextDueDate: now.add(const Duration(days: 5)),
+          paidThisCycle: 1000.0,
+        );
+
+        const sampleBillsSummary = BillsVsDailySummary(
+          billsTotal: 5000.0,
+          dailyTotal: 1425.50,
+          items: [
+            BillSpendItem(
+              title: 'Monthly Loan Auto-Debit',
+              amount: 2500.0,
+              count: 1,
+              shareOfBills: 2500.0 / 5000.0,
+            ),
+            BillSpendItem(
+              title: 'Fiber Internet Bill',
+              amount: 1500.0,
+              count: 1,
+              shareOfBills: 1500.0 / 5000.0,
+            ),
+            BillSpendItem(
+              title: 'BNPL Monthly Bill',
+              amount: 1000.0,
+              count: 2,
+              shareOfBills: 1000.0 / 5000.0,
+              isInstallment: true,
+            ),
+          ],
+        );
+
+        late BuildContext hostContext;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              builder: (context, inner) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.15)),
+                child: inner!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostContext = ctx;
+                    return ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        const BillsVsDailyChart(
+                          summary: sampleBillsSummary,
+                          currency: '₱',
+                        ),
+                        const SizedBox(height: 16),
+                        RecurringSectionCard(rules: [partialRule]),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Bills & Debt'), findsOneWidget);
+        expect(find.text('Monthly Loan Auto-Debit'), findsOneWidget);
+        expect(find.text('Advance'), findsOneWidget);
+        expect(find.text('Pay Left'), findsOneWidget);
+
+        showPartialRecurringPaySheet(hostContext, rule: partialRule);
+        await tester.pumpAndSettle();
+        expect(find.text('Advance / Partial Pay'), findsOneWidget);
+        expect(find.text('Record Advance Payment'), findsOneWidget);
+        Navigator.of(hostContext).pop();
+        await tester.pumpAndSettle();
+      },
+    );
+  });
+
+  group('Phase 5 — Backup Schema v2, v1 Compatibility & Finance Ledger CSV', () {
+    test('exports and restores all 12 stores in Schema v2 while preserving gemini_api_key', () async {
+      final srcDb = await databaseFactoryMemory.openDatabase(
+        'backup_v2_src_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      final dstDb = await databaseFactoryMemory.openDatabase(
+        'backup_v2_dst_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(srcDb.close);
+      addTearDown(dstDb.close);
+
+      final src = await SembastService.createForTesting(srcDb);
+      final dst = await SembastService.createForTesting(dstDb);
+
+      await src.saveSetting('gemini_api_key', 'SOURCE_SECRET_KEY');
+      await src.saveSetting('default_currency', '₱');
+      await src.saveSetting('daily_spend_limit', '1200.00');
+
+      await src.saveCategory(
+        FinanceCategory(
+          categoryId: 'cat-custom-pets',
+          name: 'Pets',
+          iconKey: 'pets',
+          colorValue: 0xFF4C9AFF,
+          type: CategoryType.expense,
+        ),
+      );
+      await src.saveAccount(
+        Account(
+          accountId: 'acc-maya-cc',
+          name: 'Maya CC',
+          type: AccountType.creditCard,
+          currency: '₱',
+          openingBalance: 0,
+          creditLimit: 30000,
+          lastFourDigits: '4321',
+          matchKeywords: ['Maya CC'],
+        ),
+      );
+      await src.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-loan',
+          type: TransactionType.expense,
+          amount: 2500.0,
+          currency: '₱',
+          categoryId: FinanceCategory.billsUtilitiesId,
+          accountId: 'acc-maya-cc',
+          title: 'Monthly Loan Auto-Debit',
+          date: DateTime(2026, 11, 15),
+          source: TransactionSource.recurring,
+          excludeFromDailySpend: true,
+        ),
+      );
+      await src.saveInstallmentPlan(
+        InstallmentPlan(
+          planId: 'plan-bnpl',
+          accountId: 'acc-maya-cc',
+          title: 'BNPL Order',
+          currency: '₱',
+          totalAmount: 3000.0,
+          termMonths: 3,
+          createdAt: DateTime(2026, 11, 1),
+          minis: [
+            InstallmentMini(
+              index: 1,
+              dueDate: DateTime(2026, 12, 1),
+              amount: 1000.0,
+              paidAmount: 400.0,
+              partialTxIds: const ['tx-partial-1'],
+            ),
+            InstallmentMini(
+              index: 2,
+              dueDate: DateTime(2027, 1, 1),
+              amount: 1000.0,
+            ),
+            InstallmentMini(
+              index: 3,
+              dueDate: DateTime(2027, 2, 1),
+              amount: 1000.0,
+            ),
+          ],
+        ),
+      );
+      await src.saveMerchantRule(
+        MerchantRule(
+          ruleId: 'rule-loan',
+          normalizedMerchant: 'monthly loan',
+          displayName: 'Monthly Loan Auto-Debit',
+          categoryId: FinanceCategory.billsUtilitiesId,
+        ),
+      );
+      await src.saveBudget(
+        Budget(budgetId: 'bud-overall', amount: 15000.0, currency: '₱'),
+      );
+      await src.saveRecurringRule(
+        RecurringRule(
+          ruleId: 'rec-internet',
+          title: 'Fiber Internet Bill',
+          type: TransactionType.expense,
+          amount: 1500.0,
+          currency: '₱',
+          categoryId: FinanceCategory.billsUtilitiesId,
+          accountId: 'acc-maya-cc',
+          frequency: RecurringFrequency.monthly,
+          nextDueDate: DateTime(2026, 12, 28),
+          excludeFromDailySpend: true,
+          paidThisCycle: 750.0,
+        ),
+      );
+
+      final backupJson = await DataTransferService.exportBackupJson(src);
+      expect(backupJson.contains('SOURCE_SECRET_KEY'), isFalse);
+
+      final summary = DataTransferService.inspectBackupJson(backupJson);
+      expect(summary.schemaVersion, 2);
+      expect(summary.hasFinanceData, isTrue);
+      expect(summary.accountsCount, greaterThanOrEqualTo(2));
+      expect(summary.transactionsCount, 1);
+      expect(summary.installmentPlansCount, 1);
+      expect(summary.merchantRulesCount, 1);
+      expect(summary.budgetsCount, 1);
+      expect(summary.recurringRulesCount, 1);
+
+      // Destination already has its own API key that must be preserved.
+      await dst.saveSetting('gemini_api_key', 'DEST_SECRET_KEY');
+      await DataTransferService.restoreFromBackupJson(dst, backupJson);
+
+      expect(await dst.getSetting('gemini_api_key'), 'DEST_SECRET_KEY');
+      expect(await dst.getSetting('daily_spend_limit'), '1200.00');
+
+      final dstCategories = await dst.getAllCategories();
+      expect(
+        dstCategories.any((c) => c.categoryId == 'cat-custom-pets'),
+        isTrue,
+      );
+
+      final dstAccounts = await dst.getAllAccounts();
+      final restoredCc = dstAccounts.firstWhere(
+        (a) => a.accountId == 'acc-maya-cc',
+      );
+      expect(restoredCc.creditLimit, closeTo(30000.0, 0.001));
+      expect(restoredCc.lastFourDigits, '4321');
+
+      final dstTxs = await dst.getAllTransactions();
+      expect(dstTxs.single.excludeFromDailySpend, isTrue);
+
+      final dstPlans = await dst.getAllInstallmentPlans();
+      expect(dstPlans.single.minis.first.paidAmount, closeTo(400.0, 0.001));
+
+      final dstRules = await dst.getAllMerchantRules();
+      expect(dstRules.single.displayName, 'Monthly Loan Auto-Debit');
+
+      final dstBudgets = await dst.getAllBudgets();
+      expect(dstBudgets.single.amount, closeTo(15000.0, 0.001));
+
+      final dstRecurring = await dst.getAllRecurringRules();
+      expect(dstRecurring.single.paidThisCycle, closeTo(750.0, 0.001));
+      expect(dstRecurring.single.excludeFromDailySpend, isTrue);
+    });
+
+    test('restores legacy Schema v1 backups cleanly and re-seeds built-in categories & Cash account', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'backup_v1_compat_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      const legacyV1 = '''
+      {
+        "app": "butterfly",
+        "schemaVersion": 1,
+        "exportedAt": "2026-10-01T00:00:00.000",
+        "people": [{"personId": "p1", "name": "Sam"}],
+        "receipts": [{"receiptId": "r1", "name": "Lunch", "store": "Jollibee", "date": "2026-10-01T12:00:00.000"}],
+        "items": [],
+        "settlements": [],
+        "settings": {"default_currency": "\$"}
+      }
+      ''';
+
+      final summary = await DataTransferService.restoreFromBackupJson(
+        service,
+        legacyV1,
+      );
+      expect(summary.schemaVersion, 1);
+      expect(summary.hasFinanceData, isFalse);
+      expect(summary.receiptsCount, 1);
+      expect(summary.peopleCount, 1);
+
+      final accounts = await service.getAllAccounts();
+      expect(accounts, isNotEmpty);
+      expect(accounts.first.currency, '\$');
+
+      final categories = await service.getAllCategories();
+      expect(
+        categories.any((c) => c.categoryId == FinanceCategory.foodDiningId),
+        isTrue,
+      );
+    });
+
+    test('buildFinanceLedgerCsv combines transactions and Me receipt shares without double-counting', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'finance_csv_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final maya = Account(
+        accountId: 'acc-maya',
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+      );
+      final sb = Account(
+        accountId: 'acc-sb',
+        name: 'Security Bank',
+        type: AccountType.bank,
+        currency: '₱',
+      );
+      await service.saveAccount(maya);
+      await service.saveAccount(sb);
+      await service.savePerson(Person(personId: 'alex', name: 'Alex'));
+
+      // 1. Recurring fixed bill
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-1',
+          type: TransactionType.expense,
+          amount: 2500.0,
+          currency: '₱',
+          categoryId: FinanceCategory.billsUtilitiesId,
+          accountId: sb.accountId,
+          title: 'Loan, Auto-Debit',
+          date: DateTime(2026, 11, 15),
+          source: TransactionSource.recurring,
+          excludeFromDailySpend: true,
+          notes: 'Payroll "Nov 15" deduction',
+        ),
+      );
+      // 2. Transfer
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-2',
+          type: TransactionType.transfer,
+          amount: 12500.0,
+          currency: '₱',
+          accountId: sb.accountId,
+          toAccountId: maya.accountId,
+          title: 'Payroll to Maya',
+          date: DateTime(2026, 11, 15),
+        ),
+      );
+      // 3. Pending notification (must be excluded)
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-pending',
+          type: TransactionType.expense,
+          amount: 250.0,
+          currency: '₱',
+          title: 'Pending Alert',
+          date: DateTime(2026, 11, 16),
+          status: TransactionStatus.pending,
+        ),
+      );
+      // 4. Receipt + linked notification (notification must be excluded; Me share included)
+      await service.saveReceipt(
+        Receipt(
+          receiptId: 'r-dinner',
+          name: 'Dinner',
+          store: 'Manam',
+          date: DateTime(2026, 11, 20),
+          currency: '₱',
+          categoryId: FinanceCategory.foodDiningId,
+          accountId: maya.accountId,
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-sisig',
+          receiptId: 'r-dinner',
+          itemName: 'Crispy Sisig',
+          itemPrice: 500.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId, 'alex'],
+        ),
+      );
+      await service.saveTransaction(
+        FinanceTransaction(
+          txId: 'tx-linked',
+          type: TransactionType.expense,
+          amount: 500.0,
+          currency: '₱',
+          title: 'Manam Linked Dup',
+          date: DateTime(2026, 11, 20),
+          linkedReceiptId: 'r-dinner',
+        ),
+      );
+
+      final csv = await DataTransferService.buildFinanceLedgerCsv(
+        service,
+        defaultCurrency: '₱',
+      );
+      final lines = csv.trim().split('\n');
+      expect(
+        lines.first.trim(),
+        'Date,Source,Type,Title,Merchant,Category,Account,To Account,Currency,Amount,Fixed Bill,Notes',
+      );
+      // Header + 3 rows (Loan Auto-Debit, Transfer, Crispy Sisig Me share)
+      expect(lines.length, 4);
+      expect(
+        csv,
+        contains(
+          'Receipt (Me),Expense,Crispy Sisig,Manam,Food & Dining,Maya Wallet,,₱,250.00,No,Split 2 ways',
+        ),
+      );
+      expect(csv, contains('"Loan, Auto-Debit"'));
+      expect(csv, contains('"Payroll ""Nov 15"" deduction"'));
+      expect(csv, contains('Yes'));
+      expect(csv, contains('Security Bank,Maya Wallet,₱,12500.00'));
+      expect(csv, isNot(contains('Pending Alert')));
+      expect(csv, isNot(contains('Manam Linked Dup')));
+    });
+
+    test('Date Settled, Note, Multi-Person Batch Collect & CSV Date Settled work atomically', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'batch_collect_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final maya = Account(
+        accountId: 'acc-maya',
+        name: 'Maya Wallet',
+        type: AccountType.ewallet,
+        currency: '₱',
+      );
+      await service.saveAccount(maya);
+      await service.savePerson(Person(personId: 'alice', name: 'Alice'));
+      await service.savePerson(Person(personId: 'bob', name: 'Bob'));
+
+      await service.saveReceipt(
+        Receipt(
+          receiptId: 'r-group',
+          name: 'Samgyup',
+          store: 'Samgyupsalamat',
+          date: DateTime(2026, 11, 20),
+          currency: '₱',
+          accountId: maya.accountId,
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-a',
+          receiptId: 'r-group',
+          itemName: 'Set A',
+          itemPrice: 600.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['alice'],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-b',
+          receiptId: 'r-group',
+          itemName: 'Set B',
+          itemPrice: 500.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['bob'],
+        ),
+      );
+
+      final customDate = DateTime(2026, 11, 25, 12, 0);
+      final batchSettlements = await service.settlePeopleBatch(
+        personIds: const ['alice', 'bob'],
+        accountId: maya.accountId,
+        settledDate: customDate,
+        note: 'Nov 25 payday batch',
+      );
+
+      expect(batchSettlements.length, 2);
+      expect(batchSettlements[0].batchId, isNotNull);
+      expect(batchSettlements[0].batchId, batchSettlements[1].batchId);
+      expect(batchSettlements[0].date, customDate);
+      expect(batchSettlements[0].note, 'Nov 25 payday batch');
+      expect(batchSettlements[1].accountId, maya.accountId);
+
+      // CSV includes the exact backdated Date Settled
+      final csv = await DataTransferService.buildItemsCsv(
+        service,
+        defaultCurrency: '₱',
+      );
+      expect(csv, contains('Alice,Alice,Settled,2026-11-25'));
+      expect(csv, contains('Bob,Bob,Settled,2026-11-25'));
+
+      // Undoing Alice only restores Alice; Bob stays settled
+      final aliceSettlement = batchSettlements.firstWhere(
+        (s) => s.personId == 'alice',
+      );
+      await service.undoSettlement(aliceSettlement);
+      final items = await service.getAllItems();
+      final itemA = items.firstWhere((i) => i.itemId == 'i-a');
+      final itemB = items.firstWhere((i) => i.itemId == 'i-b');
+      expect(itemA.settledPersonIds, isEmpty);
+      expect(itemB.settledPersonIds, ['bob']);
+    });
+
+    test('DB version migration v1->v2 normalizes legacy records and skips corrupt entries safely', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'migration_safety_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+
+      // Seed raw v1-style records directly in Sembast
+      final txStore = stringMapStoreFactory.store('transactions');
+      await txStore.record('legacy-bill').put(db, {
+        'txId': 'legacy-bill',
+        'type': 'expense',
+        'amount': 2500.0,
+        'currency': '₱',
+        'title': 'Monthly Loan Auto-Debit',
+        'date': '2026-11-15T00:00:00.000',
+        'source': 'recurring',
+        'status': 'confirmed',
+        // excludeFromDailySpend intentionally missing (legacy v1)
+      });
+      await txStore.record('corrupt-entry').put(db, {
+        'txId': 'corrupt-entry',
+        'amount': 'not-a-number',
+      });
+
+      final itemsStore = stringMapStoreFactory.store('items');
+      await itemsStore.record('orphan-item').put(db, {
+        'itemId': 'orphan-item',
+        'receiptId': 'r1',
+        'itemName': 'Coffee',
+        'itemPrice': 150.0,
+        'itemQty': 1,
+        'splitType': 'equal',
+        'assignedPersonIds': ['alice'],
+        'settledPersonIds': ['alice', 'removed_person'],
+      });
+
+      await SembastService.runMigrationsForTesting(db, 1, 2);
+
+      // Verify migration backfilled excludeFromDailySpend on disk
+      final migratedRaw = await txStore.record('legacy-bill').get(db);
+      expect(migratedRaw?['excludeFromDailySpend'], isTrue);
+
+      // Verify orphaned settledPersonId was pruned
+      final cleanedItem = await itemsStore.record('orphan-item').get(db);
+      expect(cleanedItem?['settledPersonIds'], ['alice']);
+
+      // Verify service safely loads valid transactions and skips corrupt one
+      final service = await SembastService.createForTesting(db);
+      final txs = await service.getAllTransactions();
+      expect(txs.length, 1);
+      expect(txs.single.txId, 'legacy-bill');
+      expect(txs.single.excludeFromDailySpend, isTrue);
+    });
+
+    test('MerchantResolver.sanitizeMerchantForAi strips card digits, reference IDs, and currency amounts', () {
+      final sanitized = MerchantResolver.sanitizeMerchantForAi(
+        'PPI HOLDINGS INC PHP 1,425.60 ending in 4321 Ref No. 982341 •••• 5678',
+      );
+      expect(sanitized, 'PPI HOLDINGS INC');
+      expect(sanitized, isNot(contains('1,425')));
+      expect(sanitized, isNot(contains('4321')));
+      expect(sanitized, isNot(contains('982341')));
+      expect(sanitized, isNot(contains('5678')));
+    });
+
+    testWidgets(
+      'PeopleView Batch Collect & Batch Settle Dialog render cleanly on 360x780 @ 1.15x',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        final alice = Person(personId: 'alice', name: 'Alice Cruz');
+        final bob = Person(personId: 'bob', name: 'Bob Santos');
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'people_batch_ui_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+          await service.savePerson(alice);
+          await service.savePerson(bob);
+          await service.saveReceipt(
+            Receipt(
+              receiptId: 'r1',
+              name: 'Dinner',
+              store: 'Manam',
+              date: DateTime(2026, 11, 20),
+              currency: '₱',
+            ),
+          );
+          await service.saveItem(
+            Item(
+              itemId: 'i1',
+              receiptId: 'r1',
+              itemName: 'Sisig',
+              itemPrice: 400.0,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: ['alice', 'bob'],
+            ),
+          );
+        });
+
+        late BuildContext hostContext;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              builder: (context, inner) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.15)),
+                child: inner!,
+              ),
+              home: Builder(
+                builder: (ctx) {
+                  hostContext = ctx;
+                  return const PeopleView(showEmbeddedFab: false);
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter Batch Collect mode via checklist button
+        await tester.tap(find.byTooltip('Batch collect'));
+        await tester.pumpAndSettle();
+        expect(find.text('Collect (2)'), findsOneWidget);
+
+        // Open Batch Settle Dialog and verify Date Settled + Note render without overflow
+        showBatchSettleBalanceDialog(
+          hostContext,
+          people: [alice, bob],
+          itemCount: 2,
+          netBalance: CurrencyTotals.fromMap(const {'₱': 400.0}),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Date Settled'), findsOneWidget);
+        expect(find.text('Collect All'), findsOneWidget);
+        Navigator.of(hostContext).pop();
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }

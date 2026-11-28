@@ -36,23 +36,24 @@ class UntaggedItemsController extends AsyncNotifier<UntaggedItemsState> {
           (totalsByCurrency[cur] ?? 0.0) + (item.itemPrice * item.itemQty);
     }
 
-    final groups = grouped.entries
-        .map(
-          (e) => UntaggedReceiptGroup(
-            receiptId: e.key,
-            receipt: receiptsMap[e.key],
-            items: e.value,
-          ),
-        )
-        .toList()
-      ..sort((a, b) {
-        final da = a.receipt?.date;
-        final dbDate = b.receipt?.date;
-        if (da == null && dbDate == null) return 0;
-        if (da == null) return 1;
-        if (dbDate == null) return -1;
-        return dbDate.compareTo(da);
-      });
+    final groups =
+        grouped.entries
+            .map(
+              (e) => UntaggedReceiptGroup(
+                receiptId: e.key,
+                receipt: receiptsMap[e.key],
+                items: e.value,
+              ),
+            )
+            .toList()
+          ..sort((a, b) {
+            final da = a.receipt?.date;
+            final dbDate = b.receipt?.date;
+            if (da == null && dbDate == null) return 0;
+            if (da == null) return 1;
+            if (dbDate == null) return -1;
+            return dbDate.compareTo(da);
+          });
 
     return UntaggedItemsState(
       groups: groups,
@@ -69,12 +70,13 @@ class UntaggedItemsController extends AsyncNotifier<UntaggedItemsState> {
 
 final untaggedItemsControllerProvider =
     AsyncNotifierProvider<UntaggedItemsController, UntaggedItemsState>(
-  UntaggedItemsController.new,
-);
+      UntaggedItemsController.new,
+    );
 
 /// Active people (including "Me" first) for item-tagging sheets.
-final activePeopleForTaggingProvider =
-    FutureProvider.autoDispose<List<Person>>((ref) {
-  ref.watch(dataRevisionProvider);
-  return ref.watch(dbProvider).getActivePeople();
-});
+final activePeopleForTaggingProvider = FutureProvider.autoDispose<List<Person>>(
+  (ref) {
+    ref.watch(dataRevisionProvider);
+    return ref.watch(dbProvider).getActivePeople();
+  },
+);

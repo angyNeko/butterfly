@@ -129,8 +129,9 @@ class _AccountPickerSheet extends ConsumerWidget {
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: CircleAvatar(
-                            backgroundColor:
-                                item.account.color.withValues(alpha: 0.16),
+                            backgroundColor: item.account.color.withValues(
+                              alpha: 0.16,
+                            ),
                             foregroundColor: item.account.color,
                             child: Icon(item.account.icon, size: 20),
                           ),
@@ -138,23 +139,45 @@ class _AccountPickerSheet extends ConsumerWidget {
                             item.account.name,
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          subtitle: Text(item.account.subtitle),
+                          subtitle: Text(
+                            item.availableCredit != null
+                                ? '${item.account.subtitle} • Owed ${formatMoney(item.amountOwed, item.account.currency)}'
+                                : item.account.subtitle,
+                          ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                formatMoney(
-                                  item.currentBalance,
-                                  item.account.currency,
-                                ),
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    formatMoney(
+                                      item.availableCredit ??
+                                          item.currentBalance,
+                                      item.account.currency,
+                                    ),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  if (item.availableCredit != null)
+                                    Text(
+                                      'Avail. limit',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                ],
                               ),
-                              if (selectedAccountId == item.account.accountId) ...[
+                              if (selectedAccountId ==
+                                  item.account.accountId) ...[
                                 const SizedBox(width: 8),
                                 Icon(
                                   Icons.check_circle,

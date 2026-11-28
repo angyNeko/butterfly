@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/theme/hyper_glass.dart';
 import '../../../core/utils/money_format.dart';
 import '../../accounts/controllers/accounts_controller.dart';
 import '../../accounts/views/widgets/account_picker_sheet.dart';
@@ -14,20 +15,28 @@ import '../models/item_model.dart';
 import '../models/receipt_model.dart';
 import 'widgets/add_edit_item_dialog.dart';
 import 'widgets/currency_override_dialog.dart';
+import 'widgets/payer_picker_sheet.dart';
 import 'widgets/receipt_image_preview.dart';
 import 'widgets/receipt_item_card.dart';
+import 'widgets/receipt_split_summary_card.dart';
 import 'widgets/tag_item_sheet.dart';
 
-class ReceiptDetailView extends ConsumerWidget {
+class ReceiptDetailView extends ConsumerStatefulWidget {
   final Receipt receipt;
 
   const ReceiptDetailView({super.key, required this.receipt});
 
-  Future<void> _editStoreName(
-    BuildContext context,
-    WidgetRef ref,
-    Receipt current,
-  ) async {
+  @override
+  ConsumerState<ReceiptDetailView> createState() => _ReceiptDetailViewState();
+}
+
+class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
+  bool _showImage = true;
+  bool _splitExpanded = false;
+
+  Receipt get receipt => widget.receipt;
+
+  Future<void> _editStoreName(BuildContext context, Receipt current) async {
     final controller = TextEditingController(text: current.store);
     try {
       final newStore = await showDialog<String>(
@@ -63,11 +72,7 @@ class ReceiptDetailView extends ConsumerWidget {
     }
   }
 
-  Future<void> _editReceiptDate(
-    BuildContext context,
-    WidgetRef ref,
-    Receipt current,
-  ) async {
+  Future<void> _editReceiptDate(BuildContext context, Receipt current) async {
     final picked = await showDatePicker(
       context: context,
       initialDate: current.date,
@@ -82,7 +87,6 @@ class ReceiptDetailView extends ConsumerWidget {
 
   Future<void> _editCurrency(
     BuildContext context,
-    WidgetRef ref,
     Receipt current,
     String defaultCurrency,
   ) async {
@@ -97,11 +101,7 @@ class ReceiptDetailView extends ConsumerWidget {
         .setCurrency(current, selected.isEmpty ? null : selected);
   }
 
-  Future<void> _editCategory(
-    BuildContext context,
-    WidgetRef ref,
-    Receipt current,
-  ) async {
+  Future<void> _editCategory(BuildContext context, Receipt current) async {
     final selected = await showCategoryPickerSheet(
       context,
       filterType: CategoryType.expense,
@@ -115,11 +115,7 @@ class ReceiptDetailView extends ConsumerWidget {
         .setCategory(current, selected.isEmpty ? null : selected);
   }
 
-  Future<void> _editAccount(
-    BuildContext context,
-    WidgetRef ref,
-    Receipt current,
-  ) async {
+  Future<void> _editAccount(BuildContext context, Receipt current) async {
     final selected = await showAccountPickerSheet(
       context,
       selectedAccountId: current.accountId,
@@ -132,9 +128,19 @@ class ReceiptDetailView extends ConsumerWidget {
         .setAccount(current, selected.isEmpty ? null : selected);
   }
 
+  Future<void> _editPaidBy(BuildContext context, Receipt current) async {
+    final selected = await showPayerPickerSheet(
+      context,
+      selectedPersonId: current.paidByPersonId,
+    );
+    if (selected == null) return;
+    await ref
+        .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
+        .setPaidBy(current, selected);
+  }
+
   Future<void> _confirmDeleteReceipt(
     BuildContext context,
-    WidgetRef ref,
     Receipt current,
   ) async {
     final confirmed = await showDialog<bool>(
@@ -166,9 +172,9 @@ class ReceiptDetailView extends ConsumerWidget {
           .deleteReceipt();
       if (context.mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Deleted "${current.store}"')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Deleted "${current.store}"')));
       }
     }
   }
@@ -184,7 +190,6 @@ class ReceiptDetailView extends ConsumerWidget {
 
   void _openBulkTagSheet(
     BuildContext context,
-    WidgetRef ref,
     List<Item> items,
     String currency,
   ) {
@@ -211,11 +216,12 @@ class ReceiptDetailView extends ConsumerWidget {
 
   void _openAddOrEditItem(
     BuildContext context,
-    WidgetRef ref,
     String currency, {
     Item? existingItem,
   }) {
-    final ctrl = ref.read(receiptDetailControllerProvider(receipt.receiptId).notifier);
+    final ctrl = ref.read(
+      receiptDetailControllerProvider(receipt.receiptId).notifier,
+    );
     showDialog(
       context: context,
       builder: (context) => AddOrEditItemDialog(
@@ -232,11 +238,7 @@ class ReceiptDetailView extends ConsumerWidget {
     );
   }
 
-  Future<void> _confirmDeleteItem(
-    BuildContext context,
-    WidgetRef ref,
-    Item item,
-  ) async {
+  Future<void> _confirmDeleteItem(BuildContext context, Item item) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -266,17 +268,19 @@ class ReceiptDetailView extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final detailAsync = ref.watch(receiptDetailControllerProvider(receipt.receiptId));
+  Widget build(BuildContext context) {
+    final detailAsync = ref.watch(
+      receiptDetailControllerProvider(receipt.receiptId),
+    );
     final defaultCurrency = ref.watch(currencyProvider);
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     final currentReceipt = detailAsync.asData?.value?.receipt ?? receipt;
     final isOverridden =
         currentReceipt.currency != null && currentReceipt.currency!.isNotEmpty;
-    final activeCurrency =
-        isOverridden ? currentReceipt.currency! : defaultCurrency;
+    final activeCurrency = isOverridden
+        ? currentReceipt.currency!
+        : defaultCurrency;
 
     return Scaffold(
       appBar: AppBar(
@@ -289,15 +293,24 @@ class ReceiptDetailView extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
             ),
             InkWell(
-              onTap: () => _editReceiptDate(context, ref, currentReceipt),
+              onTap: () => _editReceiptDate(context, currentReceipt),
               borderRadius: BorderRadius.circular(6),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    DateFormat.yMMMd().add_jm().format(currentReceipt.date),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  Flexible(
+                    child: Text(
+                      (currentReceipt.date.hour == 0 &&
+                              currentReceipt.date.minute == 0)
+                          ? DateFormat.yMMMd().format(currentReceipt.date)
+                          : DateFormat.yMMMd().add_jm().format(
+                              currentReceipt.date,
+                            ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -309,7 +322,10 @@ class ReceiptDetailView extends ConsumerWidget {
                   if (isOverridden) ...[
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.primaryContainer,
                         borderRadius: BorderRadius.circular(6),
@@ -335,21 +351,23 @@ class ReceiptDetailView extends ConsumerWidget {
             tooltip:
                 'Currency: $activeCurrency ${isOverridden ? "(Custom)" : "(Default)"}',
             onPressed: () =>
-                _editCurrency(context, ref, currentReceipt, defaultCurrency),
+                _editCurrency(context, currentReceipt, defaultCurrency),
           ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Edit Store Name',
-            onPressed: () => _editStoreName(context, ref, currentReceipt),
+            onPressed: () => _editStoreName(context, currentReceipt),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
             tooltip: 'Delete Receipt',
-            onPressed: () => _confirmDeleteReceipt(context, ref, currentReceipt),
+            onPressed: () => _confirmDeleteReceipt(context, currentReceipt),
           ),
         ],
       ),
       body: detailAsync.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Error loading receipt: $err')),
         data: (detail) {
@@ -357,6 +375,9 @@ class ReceiptDetailView extends ConsumerWidget {
             return const Center(child: Text('Receipt not found.'));
           }
 
+          final orderedItems = detail.orderedItems;
+          final hasBothGroups =
+              detail.untaggedCount > 0 && detail.taggedCount > 0;
           final progress = detail.items.isEmpty
               ? 1.0
               : detail.taggedCount / detail.items.length;
@@ -370,224 +391,325 @@ class ReceiptDetailView extends ConsumerWidget {
           final currentAccount = detail.receipt.accountId != null
               ? accountsMap[detail.receipt.accountId]
               : null;
+          final hasImage =
+              detail.receipt.receiptImg != null &&
+              detail.receipt.receiptImg!.isNotEmpty;
 
           return Column(
             children: [
-              if (detail.receipt.receiptImg != null &&
-                  detail.receipt.receiptImg!.isNotEmpty)
-                ReceiptImagePreview(
-                  imagePath: detail.receipt.receiptImg!,
-                  storeName: detail.receipt.store,
-                ),
+              Expanded(
+                child: CustomScrollView(
+                  slivers: [
+                    // Collapsible Receipt Header: scrolls away cleanly as you
+                    // browse items so maximum screen space is dedicated to items.
+                    SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (hasImage)
+                            ReceiptImagePreview(
+                              imagePath: detail.receipt.receiptImg!,
+                              storeName: detail.receipt.store,
+                              isExpanded: _showImage,
+                              onExpandedChanged: (visible) =>
+                                  setState(() => _showImage = visible),
+                            ),
 
-              // Metadata Chips (Category + Paid With Wallet)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      ActionChip(
-                        avatar: Icon(
-                          currentCategory?.icon ?? Icons.label_outline,
-                          size: 16,
-                          color: currentCategory?.color ??
-                              theme.colorScheme.onSurfaceVariant,
-                        ),
-                        label: Text(currentCategory?.name ?? 'Add Category'),
-                        backgroundColor:
-                            currentCategory?.color.withValues(alpha: 0.12),
-                        side: currentCategory != null
-                            ? BorderSide(
-                                color: currentCategory.color
-                                    .withValues(alpha: 0.35),
-                              )
-                            : null,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            _editCategory(context, ref, detail.receipt),
-                      ),
-                      ActionChip(
-                        avatar: Icon(
-                          currentAccount?.icon ??
-                              Icons.account_balance_wallet_outlined,
-                          size: 16,
-                          color: currentAccount?.color ??
-                              theme.colorScheme.onSurfaceVariant,
-                        ),
-                        label: Text(currentAccount?.name ?? 'Paid With'),
-                        backgroundColor:
-                            currentAccount?.color.withValues(alpha: 0.12),
-                        side: currentAccount != null
-                            ? BorderSide(
-                                color: currentAccount.color
-                                    .withValues(alpha: 0.35),
-                              )
-                            : null,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            _editAccount(context, ref, detail.receipt),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+                          // Metadata Chips (Category + Paid By + Paid With Wallet)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                ActionChip(
+                                  avatar: Icon(
+                                    currentCategory?.icon ??
+                                        Icons.label_outline,
+                                    size: 16,
+                                    color:
+                                        currentCategory?.color ??
+                                        theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                  label: Text(
+                                    currentCategory?.name ?? 'Add Category',
+                                  ),
+                                  backgroundColor: currentCategory?.color
+                                      .withValues(alpha: 0.12),
+                                  side: currentCategory != null
+                                      ? BorderSide(
+                                          color: currentCategory.color
+                                              .withValues(alpha: 0.35),
+                                        )
+                                      : null,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _editCategory(context, detail.receipt),
+                                ),
+                                ActionChip(
+                                  avatar: Icon(
+                                    detail.receipt.isPaidBySelf
+                                        ? Icons.person_outline
+                                        : Icons.person,
+                                    size: 16,
+                                    color: detail.receipt.isPaidBySelf
+                                        ? theme.colorScheme.onSurfaceVariant
+                                        : Colors.amber.shade800,
+                                  ),
+                                  label: Text(
+                                    'Paid by ${payerDisplayName(detail.receipt.paidByPersonId, detail.peopleMap)}',
+                                  ),
+                                  backgroundColor: detail.receipt.isPaidBySelf
+                                      ? null
+                                      : Colors.amber.withValues(alpha: 0.16),
+                                  side: detail.receipt.isPaidBySelf
+                                      ? null
+                                      : BorderSide(
+                                          color: Colors.amber.shade700
+                                              .withValues(alpha: 0.45),
+                                        ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _editPaidBy(context, detail.receipt),
+                                ),
+                                if (detail.receipt.isPaidBySelf)
+                                  ActionChip(
+                                    avatar: Icon(
+                                      currentAccount?.icon ??
+                                          Icons.account_balance_wallet_outlined,
+                                      size: 16,
+                                      color:
+                                          currentAccount?.color ??
+                                          theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                    label: Text(
+                                      currentAccount?.name ?? 'Paid With',
+                                    ),
+                                    backgroundColor: currentAccount?.color
+                                        .withValues(alpha: 0.12),
+                                    side: currentAccount != null
+                                        ? BorderSide(
+                                            color: currentAccount.color
+                                                .withValues(alpha: 0.35),
+                                          )
+                                        : null,
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () =>
+                                        _editAccount(context, detail.receipt),
+                                  ),
+                              ],
+                            ),
+                          ),
 
-              // Items Header + Quick Tag All
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                child: Row(
-                  children: [
-                    Text(
-                      'Items (${detail.items.length})',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
+                          // Collapsible Per-Receipt Split Summary + Copy Split
+                          ReceiptSplitSummaryCard(
+                            detail: detail,
+                            currency: activeCurrency,
+                            isExpanded: _splitExpanded,
+                            onExpandedChanged: (expanded) =>
+                                setState(() => _splitExpanded = expanded),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
-                    if (detail.untaggedCount > 0) ...[
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        onPressed: () => _openBulkTagSheet(
+
+                    // Pinned Items Header + Progress Bar (stays sticky while
+                    // everything above minimizes/scrolls out of the way).
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _PinnedItemsHeaderDelegate(
+                        itemCount: detail.items.length,
+                        untaggedCount: detail.untaggedCount,
+                        progress: progress,
+                        hasImage: hasImage,
+                        onOpenReceiptImage: hasImage
+                            ? () => ReceiptImagePreview.openFullscreen(
+                                context,
+                                imagePath: detail.receipt.receiptImg!,
+                                storeName: detail.receipt.store,
+                              )
+                            : null,
+                        onTagAll: () => _openBulkTagSheet(
                           context,
-                          ref,
                           detail.items,
                           activeCurrency,
                         ),
-                        icon: const Icon(Icons.done_all, size: 16),
-                        label: Text('Tag All (${detail.untaggedCount})'),
                       ),
-                    ] else if (detail.items.isNotEmpty) ...[
-                      Container(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.green.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '✓ All Tagged',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? Colors.green.shade300 : Colors.green.shade700,
+                    ),
+
+                    // Items List (Untagged always pinned to top)
+                    if (orderedItems.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 64,
+                                  color: theme.colorScheme.outline,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'No items in this receipt.',
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Tap "Add Item" below to create items.',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate((
+                            context,
+                            index,
+                          ) {
+                            final item = orderedItems[index];
+                            final showTaggedHeader =
+                                hasBothGroups && index == detail.untaggedCount;
+
+                            return Column(
+                              key: ValueKey(item.itemId),
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (showTaggedHeader)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      4,
+                                      10,
+                                      4,
+                                      8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.check_circle_outline,
+                                          size: 14,
+                                          color: theme
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'TAGGED (${detail.taggedCount})',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.8,
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Divider(
+                                            height: 1,
+                                            color: theme
+                                                .colorScheme
+                                                .outlineVariant
+                                                .withValues(alpha: 0.6),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: index < orderedItems.length - 1
+                                        ? 8
+                                        : 0,
+                                  ),
+                                  child: ReceiptItemCard(
+                                    item: item,
+                                    peopleMap: detail.peopleMap,
+                                    currency: activeCurrency,
+                                    onTag: () => _openTagSheet(
+                                      context,
+                                      item,
+                                      activeCurrency,
+                                    ),
+                                    onEdit: () => _openAddOrEditItem(
+                                      context,
+                                      activeCurrency,
+                                      existingItem: item,
+                                    ),
+                                    onDelete: () =>
+                                        _confirmDeleteItem(context, item),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }, childCount: orderedItems.length),
+                        ),
                       ),
-                    ],
                   ],
                 ),
               ),
 
-              if (detail.items.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 4,
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                      color: detail.untaggedCount == 0
-                          ? Colors.green
-                          : theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-
-              // Items List
-              Expanded(
-                child: detail.items.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.receipt_long_outlined,
-                              size: 64,
-                              color: theme.colorScheme.outline,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No items in this receipt.',
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Tap "Add Item" below to create items.',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                        itemCount: detail.items.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final item = detail.items[index];
-                          return ReceiptItemCard(
-                            item: item,
-                            peopleMap: detail.peopleMap,
-                            currency: activeCurrency,
-                            onTag: () => _openTagSheet(context, item, activeCurrency),
-                            onEdit: () => _openAddOrEditItem(
-                              context,
-                              ref,
-                              activeCurrency,
-                              existingItem: item,
-                            ),
-                            onDelete: () => _confirmDeleteItem(context, ref, item),
-                          );
-                        },
-                      ),
-              ),
-
-              // Bottom Summary Bar
+              // Bottom Summary Bar (HyperOS 4 glass footer, overflow-proof)
               SafeArea(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainer,
+                    color: HyperTokens.frostedFill(theme.brightness),
                     border: Border(
                       top: BorderSide(
-                        color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+                        color: HyperTokens.glassBorder(theme.brightness),
                       ),
                     ),
                   ),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Total (${detail.items.length} ${detail.items.length == 1 ? "item" : "items"})',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Total (${detail.items.length} ${detail.items.length == 1 ? "item" : "items"})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                          Text(
-                            formatMoney(detail.total, activeCurrency),
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: theme.colorScheme.primary,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                formatMoney(detail.total, activeCurrency),
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: theme.colorScheme.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 12),
                       FilledButton.icon(
                         onPressed: () =>
-                            _openAddOrEditItem(context, ref, activeCurrency),
-                        icon: const Icon(Icons.add),
+                            _openAddOrEditItem(context, activeCurrency),
+                        icon: const Icon(Icons.add_rounded),
                         label: const Text('Add Item'),
                       ),
                     ],
@@ -599,5 +721,138 @@ class ReceiptDetailView extends ConsumerWidget {
         },
       ),
     );
+  }
+}
+
+/// Sticky items bar that stays pinned beneath the AppBar once the receipt photo,
+/// metadata chips, and split summary scroll away.
+class _PinnedItemsHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final int itemCount;
+  final int untaggedCount;
+  final double progress;
+  final bool hasImage;
+  final VoidCallback? onOpenReceiptImage;
+  final VoidCallback onTagAll;
+
+  const _PinnedItemsHeaderDelegate({
+    required this.itemCount,
+    required this.untaggedCount,
+    required this.progress,
+    required this.hasImage,
+    required this.onOpenReceiptImage,
+    required this.onTagAll,
+  });
+
+  double get _height => itemCount > 0 ? 74.0 : 58.0;
+
+  @override
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isPinned = shrinkOffset > 0 || overlapsContent;
+
+    return Material(
+      color: isPinned
+          ? theme.colorScheme.surfaceContainerLow
+          : theme.scaffoldBackgroundColor,
+      elevation: isPinned ? 1.5 : 0,
+      shadowColor: Colors.black.withValues(alpha: 0.25),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Items ($itemCount)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (hasImage && isPinned && onOpenReceiptImage != null) ...[
+                  IconButton(
+                    icon: const Icon(Icons.receipt_outlined, size: 19),
+                    tooltip: 'View Receipt Image',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onOpenReceiptImage,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (untaggedCount > 0) ...[
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: onTagAll,
+                    icon: const Icon(Icons.done_all, size: 16),
+                    label: Text('Tag All ($untaggedCount)'),
+                  ),
+                ] else if (itemCount > 0) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '✓ All Tagged',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? Colors.green.shade300
+                            : Colors.green.shade700,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (itemCount > 0) ...[
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                  color: untaggedCount == 0
+                      ? Colors.green
+                      : theme.colorScheme.primary,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _PinnedItemsHeaderDelegate oldDelegate) {
+    return oldDelegate.itemCount != itemCount ||
+        oldDelegate.untaggedCount != untaggedCount ||
+        oldDelegate.progress != progress ||
+        oldDelegate.hasImage != hasImage;
   }
 }

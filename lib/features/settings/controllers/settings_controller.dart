@@ -15,6 +15,7 @@ import '../models/settings_state.dart';
 class SettingsController extends Notifier<SettingsState> {
   static const _apiKeySetting = 'gemini_api_key';
   static const _currencySetting = 'default_currency';
+  static const _dailySpendLimitSetting = 'daily_spend_limit';
 
   @override
   SettingsState build() {
@@ -24,8 +25,22 @@ class SettingsController extends Notifier<SettingsState> {
 
   Future<void> loadSettings() async {
     final db = ref.read(dbProvider);
-    final savedKey = await db.getSetting(_apiKeySetting);
-    final savedCurrency = await db.getSetting(_currencySetting);
+    String? savedKey;
+    String? savedCurrency;
+    String? savedLimitRaw;
+    try {
+      savedKey = await db.getSetting(_apiKeySetting);
+      if (!ref.mounted) return;
+      savedCurrency = await db.getSetting(_currencySetting);
+      if (!ref.mounted) return;
+      savedLimitRaw = await db.getSetting(_dailySpendLimitSetting);
+    } catch (_) {
+      if (!ref.mounted) return;
+      rethrow;
+    }
+    final savedLimit = savedLimitRaw != null
+        ? double.tryParse(savedLimitRaw)
+        : null;
 
     String? dataLocation;
     try {
@@ -43,6 +58,9 @@ class SettingsController extends Notifier<SettingsState> {
       currency: (savedCurrency != null && savedCurrency.isNotEmpty)
           ? savedCurrency
           : state.currency,
+      dailySpendLimit: (savedLimit != null && savedLimit > 0)
+          ? savedLimit
+          : state.dailySpendLimit,
       dataLocation: dataLocation,
       appVersion: info?.version,
       buildNumber: info?.buildNumber,
@@ -60,6 +78,14 @@ class SettingsController extends Notifier<SettingsState> {
     if (clean.isEmpty) return;
     await ref.read(dbProvider).saveSetting(_currencySetting, clean);
     state = state.copyWith(currency: clean);
+  }
+
+  Future<void> saveDailySpendLimit(double limit) async {
+    if (limit <= 0) return;
+    await ref
+        .read(dbProvider)
+        .saveSetting(_dailySpendLimitSetting, limit.toStringAsFixed(2));
+    state = state.copyWith(dailySpendLimit: limit);
   }
 
   Future<UpdateCheckResult> checkForUpdates() async {
@@ -120,8 +146,10 @@ class SettingsController extends Notifier<SettingsState> {
     try {
       final db = ref.read(dbProvider);
       final jsonText = await backupFile.readAsString();
-      final summary =
-          await DataTransferService.restoreFromBackupJson(db, jsonText);
+      final summary = await DataTransferService.restoreFromBackupJson(
+        db,
+        jsonText,
+      );
       await loadSettings();
       await ref.read(themeControllerProvider.notifier).loadTheme();
       ref.read(dataRevisionProvider.notifier).bump();
@@ -131,7 +159,7 @@ class SettingsController extends Notifier<SettingsState> {
     }
   }
 
-  /// Writes a timestamped RFC-4180 CSV spreadsheet into `Documents/<app>/exports/`.
+  /// Writes a timestamped RFC-4180 receipt items CSV into `Documents/<app>/exports/`.
   Future<File> exportCsv() async {
     state = state.copyWith(busyDataTransfer: true);
     try {
@@ -142,7 +170,27 @@ class SettingsController extends Notifier<SettingsState> {
       );
       final dir = await AppStorage.getExportsDir();
       final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-      final file = File(p.join(dir.path, 'butterfly_export_$stamp.csv'));
+      final file = File(p.join(dir.path, 'butterfly_items_$stamp.csv'));
+      await file.writeAsString(csvText);
+      return file;
+    } finally {
+      state = state.copyWith(busyDataTransfer: false);
+    }
+  }
+
+  /// Writes a timestamped RFC-4180 unified finance ledger CSV (transactions +
+  /// "Me" receipt shares, zero double-counting) into `Documents/<app>/exports/`.
+  Future<File> exportFinanceLedgerCsv() async {
+    state = state.copyWith(busyDataTransfer: true);
+    try {
+      final db = ref.read(dbProvider);
+      final csvText = await DataTransferService.buildFinanceLedgerCsv(
+        db,
+        defaultCurrency: state.currency,
+      );
+      final dir = await AppStorage.getExportsDir();
+      final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final file = File(p.join(dir.path, 'butterfly_finance_$stamp.csv'));
       await file.writeAsString(csvText);
       return file;
     } finally {
@@ -157,4 +205,10 @@ final settingsControllerProvider =
 /// Convenience selector for the active default currency symbol.
 final currencyProvider = Provider<String>(
   (ref) => ref.watch(settingsControllerProvider.select((s) => s.currency)),
+);
+
+/// Convenience selector for the user's daily spending limit.
+final dailySpendLimitProvider = Provider<double>(
+  (ref) =>
+      ref.watch(settingsControllerProvider.select((s) => s.dailySpendLimit)),
 );

@@ -1,8 +1,11 @@
 import '../../../core/utils/currency_catalog.dart';
 
 class SettingsState {
+  static const double defaultDailySpendLimit = 1000.0;
+
   final String? apiKey;
   final String currency;
+  final double dailySpendLimit;
   final String dataLocation;
   final String? appVersion;
   final String? buildNumber;
@@ -12,6 +15,7 @@ class SettingsState {
   const SettingsState({
     this.apiKey,
     this.currency = CurrencyCatalog.defaultSymbol,
+    this.dailySpendLimit = defaultDailySpendLimit,
     this.dataLocation = '…',
     this.appVersion,
     this.buildNumber,
@@ -27,6 +31,7 @@ class SettingsState {
   SettingsState copyWith({
     String? apiKey,
     String? currency,
+    double? dailySpendLimit,
     String? dataLocation,
     String? appVersion,
     String? buildNumber,
@@ -36,6 +41,7 @@ class SettingsState {
     return SettingsState(
       apiKey: apiKey ?? this.apiKey,
       currency: currency ?? this.currency,
+      dailySpendLimit: dailySpendLimit ?? this.dailySpendLimit,
       dataLocation: dataLocation ?? this.dataLocation,
       appVersion: appVersion ?? this.appVersion,
       buildNumber: buildNumber ?? this.buildNumber,

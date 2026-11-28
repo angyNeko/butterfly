@@ -36,7 +36,9 @@ class ReceiptItemCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
           color: isTagged
-              ? theme.colorScheme.outlineVariant.withValues(alpha: isDark ? 0.35 : 0.6)
+              ? theme.colorScheme.outlineVariant.withValues(
+                  alpha: isDark ? 0.35 : 0.6,
+                )
               : Colors.amber.shade700.withValues(alpha: 0.55),
           width: isTagged ? 1 : 1.2,
         ),
@@ -129,9 +131,16 @@ class ReceiptItemCard extends StatelessWidget {
                         value: 'delete',
                         child: Row(
                           children: [
-                            Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                            Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: Colors.red,
+                            ),
                             SizedBox(width: 8),
-                            Text('Delete Item', style: TextStyle(color: Colors.red)),
+                            Text(
+                              'Delete Item',
+                              style: TextStyle(color: Colors.red),
+                            ),
                           ],
                         ),
                       ),
@@ -142,7 +151,10 @@ class ReceiptItemCard extends StatelessWidget {
               const SizedBox(height: 10),
               if (!isTagged)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.amber.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(8),
@@ -153,7 +165,9 @@ class ReceiptItemCard extends StatelessWidget {
                       Icon(
                         Icons.person_add_alt_1_outlined,
                         size: 14,
-                        color: isDark ? Colors.amber.shade300 : Colors.amber.shade900,
+                        color: isDark
+                            ? Colors.amber.shade300
+                            : Colors.amber.shade900,
                       ),
                       const SizedBox(width: 6),
                       Text(
@@ -161,7 +175,9 @@ class ReceiptItemCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: isDark ? Colors.amber.shade300 : Colors.amber.shade900,
+                          color: isDark
+                              ? Colors.amber.shade300
+                              : Colors.amber.shade900,
                         ),
                       ),
                     ],
@@ -234,7 +250,11 @@ class _AssigneeChip extends StatelessWidget {
             radius: 10,
             backgroundColor: badgeColor,
             child: isSelf
-                ? Icon(Icons.person, size: 12, color: theme.colorScheme.onPrimary)
+                ? Icon(
+                    Icons.person,
+                    size: 12,
+                    color: theme.colorScheme.onPrimary,
+                  )
                 : Text(
                     name.isNotEmpty ? name[0].toUpperCase() : '?',
                     style: const TextStyle(
@@ -250,7 +270,9 @@ class _AssigneeChip extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w500,
-              color: isPaid ? Colors.green.shade700 : theme.colorScheme.onSurface,
+              color: isPaid
+                  ? Colors.green.shade700
+                  : theme.colorScheme.onSurface,
             ),
           ),
         ],

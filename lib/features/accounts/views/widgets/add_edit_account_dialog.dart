@@ -31,6 +31,7 @@ class _AddEditAccountDialog extends ConsumerStatefulWidget {
 class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _balanceCtrl;
+  late final TextEditingController _creditLimitCtrl;
   late final TextEditingController _lastFourCtrl;
   late final TextEditingController _keywordsCtrl;
 
@@ -45,17 +46,25 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
     final existing = widget.existing;
     final defaultCurrency = ref.read(currencyProvider);
 
+    _type = existing?.type ?? AccountType.ewallet;
     _nameCtrl = TextEditingController(text: existing?.name ?? '');
-    _balanceCtrl = TextEditingController(
-      text: existing != null
-          ? existing.openingBalance.toStringAsFixed(2)
-          : '0.00',
+    final initialBal = existing != null
+        ? (_type == AccountType.creditCard
+              ? (existing.openingBalance <= 0
+                    ? (-existing.openingBalance).toStringAsFixed(2)
+                    : existing.openingBalance.toStringAsFixed(2))
+              : existing.openingBalance.toStringAsFixed(2))
+        : '0.00';
+    _balanceCtrl = TextEditingController(text: initialBal);
+    _creditLimitCtrl = TextEditingController(
+      text: (existing?.creditLimit != null && existing!.creditLimit! > 0)
+          ? existing.creditLimit!.toStringAsFixed(2)
+          : '',
     );
     _lastFourCtrl = TextEditingController(text: existing?.lastFourDigits ?? '');
     _keywordsCtrl = TextEditingController(
       text: existing?.matchKeywords.join(', ') ?? '',
     );
-    _type = existing?.type ?? AccountType.ewallet;
     _currency = existing?.currency ?? defaultCurrency;
     _colorValue = existing?.colorValue ?? Account.selectableColors.first;
   }
@@ -64,6 +73,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   void dispose() {
     _nameCtrl.dispose();
     _balanceCtrl.dispose();
+    _creditLimitCtrl.dispose();
     _lastFourCtrl.dispose();
     _keywordsCtrl.dispose();
     super.dispose();
@@ -73,8 +83,22 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
 
-    final balance =
+    final rawBalance =
         double.tryParse(_balanceCtrl.text.trim().replaceAll(',', '')) ?? 0.0;
+    // For Credit Cards, the user enters how much is currently owed (e.g. 3500),
+    // which maps to openingBalance = -3500 so paying the card brings it back to 0.
+    final openingBalance = _type == AccountType.creditCard
+        ? -rawBalance.abs()
+        : rawBalance;
+    final parsedLimit = double.tryParse(
+      _creditLimitCtrl.text.trim().replaceAll(',', ''),
+    );
+    final creditLimit =
+        _type == AccountType.creditCard &&
+            parsedLimit != null &&
+            parsedLimit > 0
+        ? parsedLimit
+        : null;
     final digits = _lastFourCtrl.text.trim();
     final keywords = _keywordsCtrl.text
         .split(',')
@@ -90,7 +114,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         existing.name = name;
         existing.type = _type;
         existing.currency = _currency;
-        existing.openingBalance = balance;
+        existing.creditLimit = creditLimit;
         existing.lastFourDigits = digits.isNotEmpty ? digits : null;
         existing.matchKeywords = keywords;
         existing.colorValue = _colorValue;
@@ -101,7 +125,8 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
           name: name,
           type: _type,
           currency: _currency,
-          openingBalance: balance,
+          openingBalance: openingBalance,
+          creditLimit: creditLimit,
           lastFourDigits: digits.isNotEmpty ? digits : null,
           matchKeywords: keywords,
           colorValue: _colorValue,
@@ -116,13 +141,16 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   Future<void> _archive() async {
     final existing = widget.existing;
     if (existing == null || existing.isDefault) return;
-    await ref.read(accountsControllerProvider.notifier).archiveAccount(existing);
+    await ref
+        .read(accountsControllerProvider.notifier)
+        .archiveAccount(existing);
     if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.existing != null;
+    final isCreditCard = _type == AccountType.creditCard;
     final theme = Theme.of(context);
     final currencyOptions = <String>{
       ...CurrencyCatalog.presets.keys,
@@ -130,7 +158,11 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
     }.toList();
 
     return AlertDialog(
-      title: Text(isEditing ? 'Edit Wallet' : 'New Wallet'),
+      title: Text(
+        isEditing
+            ? (isCreditCard ? 'Edit Credit Card' : 'Edit Wallet')
+            : (isCreditCard ? 'New Credit Card' : 'New Wallet'),
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -140,9 +172,11 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
               controller: _nameCtrl,
               autofocus: !isEditing,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Wallet Name',
-                hintText: 'e.g. GCash, BDO Visa, Maya',
+              decoration: InputDecoration(
+                labelText: isCreditCard ? 'Card Name' : 'Wallet / Bank Name',
+                hintText: isCreditCard
+                    ? 'e.g. BPI Visa, BDO Mastercard'
+                    : 'e.g. Maya Wallet, Maya Savings, GCash',
               ),
             ),
             const SizedBox(height: 12),
@@ -163,41 +197,64 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _currency,
-                    decoration: const InputDecoration(labelText: 'Currency'),
-                    items: [
-                      for (final symbol in currencyOptions)
-                        DropdownMenuItem(
-                          value: symbol,
-                          child: Text(CurrencyCatalog.shortLabel(symbol)),
-                        ),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _currency = val);
-                    },
-                  ),
+            if (isCreditCard) ...[
+              TextField(
+                controller: _creditLimitCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _balanceCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                      signed: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Opening Balance',
+                decoration: InputDecoration(
+                  labelText: 'Credit Limit ($_currency)',
+                  hintText: 'e.g. 50000',
+                  helperText: 'Auto-updates as you spend or pay this card',
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            DropdownButtonFormField<String>(
+              initialValue: _currency,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Currency'),
+              items: [
+                for (final symbol in currencyOptions)
+                  DropdownMenuItem(
+                    value: symbol,
+                    child: Text(
+                      CurrencyCatalog.shortLabel(symbol),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ),
               ],
+              onChanged: (val) {
+                if (val != null) setState(() => _currency = val);
+              },
             ),
+            if (!isEditing) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _balanceCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: isCreditCard
+                      ? 'Starting Balance Owed ($_currency)'
+                      : 'Opening Balance ($_currency)',
+                  hintText: '0.00',
+                  helperText: 'Posted as a ledger line item',
+                ),
+              ),
+            ],
+            if (isEditing) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Use Reconcile on the account ledger sheet to adjust your live balance.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(
               controller: _lastFourCtrl,
@@ -205,16 +262,18 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
               maxLength: 4,
               decoration: const InputDecoration(
                 labelText: 'Last 4 Digits (Optional)',
-                hintText: 'e.g. 4242',
+                hintText: 'e.g. 1234',
                 counterText: '',
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _keywordsCtrl,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Notification Keywords (Optional)',
-                hintText: 'e.g. GCash, BDO, Visa',
+                hintText: isCreditCard
+                    ? 'e.g. BPI, Visa, BPI Visa'
+                    : 'e.g. Maya Wallet, Maya Savings, GCash',
               ),
             ),
             const SizedBox(height: 14),

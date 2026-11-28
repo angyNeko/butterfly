@@ -19,7 +19,9 @@ class _AddPersonDialogState extends ConsumerState<AddPersonDialog> {
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.personToEdit?.name ?? '');
+    _nameController = TextEditingController(
+      text: widget.personToEdit?.name ?? '',
+    );
   }
 
   @override

@@ -1,7 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
-import '../../../core/config/app_storage.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/database/sembast_service.dart';
 import '../../../core/utils/currency_totals.dart';
@@ -10,7 +8,6 @@ import '../../finance/models/transaction_model.dart';
 import '../../people/models/person_model.dart';
 import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
-import '../../receipts/services/ai_receipt_parser.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../models/dashboard_summary.dart';
 
@@ -34,11 +31,12 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
     final allTransactions = results[3] as List<FinanceTransaction>;
     final receiptsMap = {for (final r in receipts) r.receiptId: r};
 
-    final rawBalancesByCurrency = SembastService.computePersonBalancesByCurrency(
-      allItems,
-      receiptsMap,
-      defaultCurrency,
-    );
+    final rawBalancesByCurrency =
+        SembastService.computePersonBalancesByCurrency(
+          allItems,
+          receiptsMap,
+          defaultCurrency,
+        );
     final balancesByPerson = {
       for (final entry in rawBalancesByCurrency.entries)
         entry.key: CurrencyTotals.fromMap(entry.value),
@@ -46,10 +44,16 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
     final grandTotal = CurrencyTotals.fromMap(
       SembastService.collectionPoolByCurrency(rawBalancesByCurrency),
     );
+    final youOweTotal = CurrencyTotals.fromMap(
+      SembastService.youOwePoolByCurrency(rawBalancesByCurrency),
+    );
     final myShare =
         balancesByPerson[Person.selfId] ?? const CurrencyTotals.empty();
 
-    final outstandingByPerson = SembastService.outstandingItemsByPerson(allItems);
+    final outstandingByPerson = SembastService.outstandingItemsByPerson(
+      allItems,
+      receiptsMap: receiptsMap,
+    );
     final unpaidItemCountsByPerson = {
       for (final entry in outstandingByPerson.entries)
         entry.key: entry.value.length,
@@ -71,7 +75,8 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
 
     for (final item in allItems) {
       receiptTotals[item.receiptId] =
-          (receiptTotals[item.receiptId] ?? 0.0) + (item.itemPrice * item.itemQty);
+          (receiptTotals[item.receiptId] ?? 0.0) +
+          (item.itemPrice * item.itemQty);
       receiptItemCounts[item.receiptId] =
           (receiptItemCounts[item.receiptId] ?? 0) + 1;
       if (item.assignedPersonIds.isEmpty) {
@@ -84,21 +89,57 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
     final recentReceipts = List<Receipt>.from(receipts)
       ..sort((a, b) => b.date.compareTo(a.date));
 
-    final thisMonthSpending = FinanceController.computeSpendingForMonth(
-      month: DateTime.now(),
+    final now = DateTime.now();
+    final todaySpending = FinanceController.computeSpendingForDay(
+      day: now,
       defaultCurrency: defaultCurrency,
       receipts: receipts,
       items: allItems,
       transactions: allTransactions,
     );
+    final thisMonthSpending = FinanceController.computeSpendingForMonth(
+      month: now,
+      defaultCurrency: defaultCurrency,
+      receipts: receipts,
+      items: allItems,
+      transactions: allTransactions,
+    );
+    final primaryCurrency =
+        thisMonthSpending.byCurrency.containsKey(defaultCurrency)
+        ? defaultCurrency
+        : (thisMonthSpending.byCurrency.keys.isNotEmpty
+              ? thisMonthSpending.byCurrency.keys.first
+              : defaultCurrency);
+    final last7Days = FinanceController.computeDailySpendingSeries(
+      endDate: now,
+      days: 7,
+      primaryCurrency: primaryCurrency,
+      defaultCurrency: defaultCurrency,
+      receipts: receipts,
+      items: allItems,
+      transactions: allTransactions,
+      now: now,
+    );
+    final sevenDayTotal = last7Days.fold<double>(
+      0.0,
+      (sum, p) => sum + p.amount,
+    );
+    final sevenDayAverage = last7Days.isEmpty
+        ? 0.0
+        : sevenDayTotal / last7Days.length;
 
     return DashboardSummary(
       people: people,
       balancesByPerson: balancesByPerson,
       unpaidItemCountsByPerson: unpaidItemCountsByPerson,
       grandTotal: grandTotal,
+      youOweTotal: youOweTotal,
       myShare: myShare,
+      todaySpending: todaySpending,
       thisMonthSpending: thisMonthSpending,
+      last7Days: last7Days,
+      sevenDayAverage: sevenDayAverage,
+      primaryCurrency: primaryCurrency,
       recentReceipts: recentReceipts,
       receiptTotals: receiptTotals,
       receiptItemCounts: receiptItemCounts,
@@ -111,75 +152,9 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
     ref.read(dataRevisionProvider.notifier).bump();
     await future;
   }
-
-  Future<String> getGeminiApiKey() async {
-    return (await ref.read(dbProvider).getSetting('gemini_api_key') ?? '').trim();
-  }
-
-  /// Copies the picked receipt photo into app storage, runs Gemini Vision
-  /// parsing, persists the receipt + items, and notifies all views.
-  Future<ReceiptScanOutcome> importAndParseReceipt(
-    String sourceImagePath,
-    String apiKey,
-  ) async {
-    final db = ref.read(dbProvider);
-    final fileName = 'receipt_${const Uuid().v4()}.jpg';
-    final savedFile = await AppStorage.saveReceiptImage(sourceImagePath, fileName);
-
-    final receiptId = const Uuid().v4();
-    final newReceipt = Receipt(
-      receiptId: receiptId,
-      name: 'New Receipt',
-      store: 'New Receipt',
-      date: DateTime.now(),
-      receiptImg: savedFile.path,
-    );
-    await db.saveReceipt(newReceipt);
-
-    ParsedReceiptData? parsedData;
-    String? parseNote;
-    try {
-      parsedData = await AiReceiptParser.parseReceipt(savedFile, apiKey);
-    } catch (e) {
-      parseNote = e.toString().replaceAll('Exception: ', '');
-    }
-
-    if (parsedData != null) {
-      var receiptChanged = false;
-      if (parsedData.storeName != null && parsedData.storeName!.trim().isNotEmpty) {
-        final cleanStore = parsedData.storeName!.trim();
-        newReceipt.store = cleanStore;
-        newReceipt.name = cleanStore;
-        receiptChanged = true;
-      }
-      if (parsedData.currency != null && parsedData.currency!.trim().isNotEmpty) {
-        newReceipt.currency = parsedData.currency!.trim();
-        receiptChanged = true;
-      }
-      if (parsedData.receiptDate != null) {
-        newReceipt.date = parsedData.receiptDate!;
-        receiptChanged = true;
-      }
-      if (parsedData.categoryId != null && parsedData.categoryId!.isNotEmpty) {
-        newReceipt.categoryId = parsedData.categoryId;
-        receiptChanged = true;
-      }
-      if (receiptChanged) {
-        await db.saveReceipt(newReceipt);
-      }
-
-      for (final item in parsedData.items) {
-        item.receiptId = receiptId;
-        await db.saveItem(item);
-      }
-    }
-
-    ref.read(dataRevisionProvider.notifier).bump();
-    return ReceiptScanOutcome(receipt: newReceipt, parseNote: parseNote);
-  }
 }
 
 final dashboardControllerProvider =
     AsyncNotifierProvider<DashboardController, DashboardSummary>(
-  DashboardController.new,
-);
+      DashboardController.new,
+    );

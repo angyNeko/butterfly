@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../controllers/update_controller.dart';
 import '../services/ota_update_service.dart';
 
@@ -38,7 +39,8 @@ class _UpdateDialogViewState extends State<_UpdateDialogView> {
     super.dispose();
   }
 
-  String _formatMb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  String _formatMb(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 
   Future<void> _onInstallPressed() async {
     final launched = await _controller.startUpdate();
@@ -84,15 +86,19 @@ class _UpdateDialogViewState extends State<_UpdateDialogView> {
                     color: theme.colorScheme.primary,
                   ),
                 ),
-                if (release.apkSizeBytes != null && phase == UpdateInstallPhase.prompt)
+                if (release.apkSizeBytes != null &&
+                    phase == UpdateInstallPhase.prompt)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       'Download size: ${_formatMb(release.apkSizeBytes!)}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
                     ),
                   ),
-                if (widget.result.isDevBuild && phase == UpdateInstallPhase.prompt) ...[
+                if (widget.result.isDevBuild &&
+                    phase == UpdateInstallPhase.prompt) ...[
                   const SizedBox(height: 12),
                   Container(
                     padding: const EdgeInsets.all(10),
@@ -108,11 +114,14 @@ class _UpdateDialogViewState extends State<_UpdateDialogView> {
                     ),
                   ),
                 ],
-                if (phase == UpdateInstallPhase.prompt && release.releaseNotes.isNotEmpty) ...[
+                if (phase == UpdateInstallPhase.prompt &&
+                    release.releaseNotes.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
                     "What's new",
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(release.releaseNotes, style: theme.textTheme.bodySmall),
@@ -124,7 +133,7 @@ class _UpdateDialogViewState extends State<_UpdateDialogView> {
                   Text(
                     state.totalBytes > 0
                         ? '${_formatMb(state.receivedBytes)} / ${_formatMb(state.totalBytes)} '
-                            '(${((state.progress ?? 0) * 100).toStringAsFixed(0)}%)'
+                              '(${((state.progress ?? 0) * 100).toStringAsFixed(0)}%)'
                         : 'Downloaded ${_formatMb(state.receivedBytes)}…',
                     style: theme.textTheme.bodySmall,
                   ),
@@ -143,11 +152,14 @@ class _UpdateDialogViewState extends State<_UpdateDialogView> {
                     ],
                   ),
                 ],
-                if (phase == UpdateInstallPhase.error && state.error != null) ...[
+                if (phase == UpdateInstallPhase.error &&
+                    state.error != null) ...[
                   const SizedBox(height: 12),
                   Text(
                     state.error!,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
                   ),
                 ],
               ],

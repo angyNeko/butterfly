@@ -43,12 +43,13 @@ class CategoriesController extends AsyncNotifier<List<FinanceCategory>> {
 
 final categoriesControllerProvider =
     AsyncNotifierProvider<CategoriesController, List<FinanceCategory>>(
-  CategoriesController.new,
-);
+      CategoriesController.new,
+    );
 
 /// Map of all categories (including archived) by `categoryId` for fast lookup.
-final categoriesMapProvider =
-    FutureProvider<Map<String, FinanceCategory>>((ref) async {
+final categoriesMapProvider = FutureProvider<Map<String, FinanceCategory>>((
+  ref,
+) async {
   ref.watch(dataRevisionProvider);
   final all = await ref.watch(dbProvider).getAllCategories();
   return {for (final c in all) c.categoryId: c};

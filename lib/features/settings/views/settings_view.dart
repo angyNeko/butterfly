@@ -2,9 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/theme/hyper_glass.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/currency_catalog.dart';
+import '../../../core/utils/money_format.dart';
 import '../../../core/views/update_dialog_view.dart';
+import '../../notifications/controllers/notification_inbox_controller.dart';
+import '../../notifications/controllers/notification_settings_controller.dart';
+import '../../notifications/views/notification_inbox_view.dart';
+import '../../notifications/views/notification_settings_view.dart';
 import '../controllers/settings_controller.dart';
 import 'widgets/backup_restore_sheet.dart';
 import 'widgets/custom_currency_dialog.dart';
@@ -41,10 +47,134 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  Future<void> _openCurrencyPickerSheet(String currentCurrency) async {
+    final theme = Theme.of(context);
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const HyperSheetHandle(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+                child: Text(
+                  'Default Currency',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final entry in CurrencyCatalog.presets.entries)
+                      ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        title: Text(
+                          entry.value,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        trailing: currentCurrency == entry.key
+                            ? Icon(
+                                Icons.check_circle_rounded,
+                                color: theme.colorScheme.primary,
+                              )
+                            : null,
+                        onTap: () => Navigator.pop(sheetCtx, entry.key),
+                      ),
+                    ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      leading: const Icon(Icons.edit_outlined),
+                      title: const Text(
+                        'Custom Symbol...',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      onTap: () => Navigator.pop(sheetCtx, 'custom'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected == null) return;
+    if (selected == 'custom') {
+      await _pickCustomCurrency(currentCurrency);
+    } else {
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .saveCurrency(selected);
+    }
+  }
+
+  Future<void> _editDailySpendLimit(
+    double currentLimit,
+    String currency,
+  ) async {
+    final ctrl = TextEditingController(text: currentLimit.toStringAsFixed(0));
+    final updated = await showDialog<double>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Daily Spend Limit'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Daily Limit ($currency)',
+            hintText: 'e.g. 1000',
+            helperText: 'Home gauge shifts green → amber → red as you approach this limit',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final val = double.tryParse(ctrl.text.trim().replaceAll(',', ''));
+              if (val != null && val > 0) Navigator.pop(context, val);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (updated == null) return;
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .saveDailySpendLimit(updated);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Daily spend limit set to ${formatMoney(updated, currency)}',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _handleExportBackup() async {
     try {
-      final file =
-          await ref.read(settingsControllerProvider.notifier).exportBackup();
+      final file = await ref
+          .read(settingsControllerProvider.notifier)
+          .exportBackup();
       if (!mounted) return;
       final folder = ref.read(settingsControllerProvider).dataLocation;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -56,9 +186,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Backup failed: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Backup failed: $e')));
     }
   }
 
@@ -78,18 +207,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (selected == null || selected.summary == null || !mounted) return;
 
       final summary = selected.summary!;
+      final financeBullets = summary.hasFinanceData
+          ? '• ${summary.accountsCount} wallets & cards\n'
+                '• ${summary.transactionsCount} transactions\n'
+                '• ${summary.recurringRulesCount} recurring rules\n'
+                '• ${summary.installmentPlansCount} split-bill plans\n'
+                '• ${summary.budgetsCount} budgets\n'
+          : '';
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Restore this backup?'),
-          content: Text(
-            'This will replace your current receipts, items, people, and '
-            'settlement history with:\n\n'
-            '• ${summary.receiptsCount} receipts\n'
-            '• ${summary.itemsCount} items\n'
-            '• ${summary.peopleCount} people\n'
-            '• ${summary.settlementsCount} settlements\n\n'
-            'Your Gemini API key on this device will be kept.',
+          title: Text('Restore v${summary.schemaVersion} backup?'),
+          content: SingleChildScrollView(
+            child: Text(
+              'This will replace your current wallets, transactions, bills, '
+              'receipts, items, people, and settlement history with:\n\n'
+              '$financeBullets'
+              '• ${summary.receiptsCount} receipts\n'
+              '• ${summary.itemsCount} items\n'
+              '• ${summary.peopleCount} people\n'
+              '• ${summary.settlementsCount} settlements\n\n'
+              'Your Gemini API key on this device will be kept.',
+            ),
           ),
           actions: [
             TextButton(
@@ -110,23 +249,47 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Restored ${restored.receiptsCount} receipts and ${restored.itemsCount} items.',
+            restored.hasFinanceData
+                ? 'Restored ${restored.accountsCount} wallets, ${restored.transactionsCount} entries & ${restored.receiptsCount} receipts.'
+                : 'Restored ${restored.receiptsCount} receipts and ${restored.itemsCount} items.',
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString().replaceFirst('FormatException: ', '');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Restore failed: $msg')));
+    }
+  }
+
+  Future<void> _handleExportFinanceCsv() async {
+    try {
+      final file = await ref
+          .read(settingsControllerProvider.notifier)
+          .exportFinanceLedgerCsv();
+      if (!mounted) return;
+      final folder = ref.read(settingsControllerProvider).dataLocation;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Restore failed: $msg')),
+        SnackBar(
+          content: Text(
+            'Finance CSV exported to $folder/exports/${p.basename(file.path)}',
+          ),
+        ),
       );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Finance CSV export failed: $e')));
     }
   }
 
   Future<void> _handleExportCsv() async {
     try {
-      final file =
-          await ref.read(settingsControllerProvider.notifier).exportCsv();
+      final file = await ref
+          .read(settingsControllerProvider.notifier)
+          .exportCsv();
       if (!mounted) return;
       final folder = ref.read(settingsControllerProvider).dataLocation;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -138,9 +301,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('CSV export failed: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('CSV export failed: $e')));
     }
   }
 
@@ -149,8 +311,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (state.checkingUpdates) return;
 
     try {
-      final result =
-          await ref.read(settingsControllerProvider.notifier).checkForUpdates();
+      final result = await ref
+          .read(settingsControllerProvider.notifier)
+          .checkForUpdates();
       if (!mounted) return;
       if (result.updateAvailable && result.latestRelease != null) {
         await showUpdateDialog(context, result);
@@ -172,9 +335,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString().replaceFirst('Exception: ', '');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Update check failed: $msg')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Update check failed: $msg')));
     }
   }
 
@@ -182,6 +344,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Widget build(BuildContext context) {
     final currentTheme = ref.watch(themeControllerProvider);
     final settings = ref.watch(settingsControllerProvider);
+    final notifSettings = ref.watch(notificationSettingsControllerProvider);
+    final pendingNotifCount = ref.watch(
+      notificationInboxControllerProvider.select(
+        (async) => async.asData?.value.length ?? 0,
+      ),
+    );
     final controller = ref.read(settingsControllerProvider.notifier);
     final theme = Theme.of(context);
 
@@ -195,329 +363,461 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final currentCurrency = settings.currency;
     final isPreset = CurrencyCatalog.isPreset(currentCurrency);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          // Section 1: Appearance & Currency
-          const _SectionTitle('APPEARANCE'),
-          Card(
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.palette_outlined,
-                            size: 20,
+    return HyperAmbientCanvas(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: CustomScrollView(
+          slivers: [
+            const HyperSliverAppBar(
+              title: 'Settings',
+              collapsedTrailingReserve: 24,
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 36),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  // Section 1: Appearance & Currency
+                  const HyperSectionLabel('APPEARANCE'),
+                  HyperGlassCard(
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.palette_outlined,
+                                    size: 20,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    'Theme',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              HyperSegmentedControl<ThemeMode>(
+                                selected: currentTheme,
+                                segments: const [
+                                  HyperSegment(
+                                    value: ThemeMode.system,
+                                    icon: Icons.brightness_auto_outlined,
+                                    label: 'System',
+                                  ),
+                                  HyperSegment(
+                                    value: ThemeMode.light,
+                                    icon: Icons.light_mode_outlined,
+                                    label: 'Light',
+                                  ),
+                                  HyperSegment(
+                                    value: ThemeMode.dark,
+                                    icon: Icons.dark_mode_outlined,
+                                    label: 'Dark',
+                                  ),
+                                ],
+                                onChanged: (mode) => ref
+                                    .read(themeControllerProvider.notifier)
+                                    .setTheme(mode),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.payments_outlined,
                             color: theme.colorScheme.primary,
                           ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Theme',
+                          title: const Text(
+                            'Default Currency',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            isPreset
+                                ? CurrencyCatalog.presets[currentCurrency]!
+                                : 'Custom ($currentCurrency)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    HyperTokens.pillRadius,
+                                  ),
+                                ),
+                                child: Text(
+                                  isPreset
+                                      ? CurrencyCatalog.shortLabel(
+                                          currentCurrency,
+                                        )
+                                      : currentCurrency,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
+                          onTap: () =>
+                              _openCurrencyPickerSheet(currentCurrency),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.speed_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Daily Spend Limit',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Controls the Home half-circle gauge warning colors',
+                          ),
+                          trailing: Text(
+                            formatMoney(
+                              settings.dailySpendLimit,
+                              currentCurrency,
+                            ),
                             style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
+                              color: theme.colorScheme.primary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<ThemeMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: ThemeMode.system,
-                              icon: Icon(Icons.brightness_auto_outlined, size: 17),
-                              label: Text('System'),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.light,
-                              icon: Icon(Icons.light_mode_outlined, size: 17),
-                              label: Text('Light'),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.dark,
-                              icon: Icon(Icons.dark_mode_outlined, size: 17),
-                              label: Text('Dark'),
-                            ),
-                          ],
-                          selected: {currentTheme},
-                          onSelectionChanged: (selected) {
-                            ref
-                                .read(themeControllerProvider.notifier)
-                                .setTheme(selected.first);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    Icons.payments_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Default Currency',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    isPreset
-                        ? CurrencyCatalog.presets[currentCurrency]!
-                        : 'Custom ($currentCurrency)',
-                  ),
-                  trailing: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: isPreset ? currentCurrency : 'custom',
-                      onChanged: (String? val) {
-                        if (val == null) return;
-                        if (val == 'custom') {
-                          _pickCustomCurrency(currentCurrency);
-                        } else {
-                          controller.saveCurrency(val);
-                        }
-                      },
-                      items: [
-                        ...CurrencyCatalog.presets.keys.map(
-                          (symbol) => DropdownMenuItem(
-                            value: symbol,
-                            child: Text(CurrencyCatalog.shortLabel(symbol)),
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'custom',
-                          child: Text(
-                            isPreset ? 'Custom...' : 'Custom ($currentCurrency)',
+                          onTap: () => _editDailySpendLimit(
+                            settings.dailySpendLimit,
+                            currentCurrency,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  onTap: () => _pickCustomCurrency(currentCurrency),
-                ),
-              ],
-            ),
-          ),
 
-          const SizedBox(height: 20),
+                  const SizedBox(height: 20),
 
-          // Section 2: AI Receipt Scanning
-          const _SectionTitle('AI RECEIPT SCANNING'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.auto_awesome_outlined,
-                        size: 20,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Gemini API Key',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                  // Section 2: AI Receipt Scanning
+                  const HyperSectionLabel('AI RECEIPT SCANNING'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 20,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Gemini API Key',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Used on-device to parse line items, discounts, and store info from receipt photos.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                        const SizedBox(height: 4),
+                        Text(
+                          'Used on-device to parse line items, discounts, and store info from receipt photos.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _apiKeyController,
+                                obscureText: _isObscured,
+                                decoration: InputDecoration(
+                                  hintText: 'Enter your Gemini API key',
+                                  isDense: true,
+                                  suffixIcon: IconButton(
+                                    icon: Icon(
+                                      _isObscured
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _isObscured = !_isObscured,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: () async {
+                                await controller.saveApiKey(
+                                  _apiKeyController.text,
+                                );
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Gemini API key saved'),
+                                    ),
+                                  );
+                                }
+                              },
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _apiKeyController,
-                          obscureText: _isObscured,
-                          decoration: InputDecoration(
-                            hintText: 'Enter your Gemini API key',
-                            isDense: true,
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _isObscured
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
+
+                  const SizedBox(height: 20),
+
+                  // Section 2b: Notification Auto-Logging & Background Keep-Alive
+                  const HyperSectionLabel('NOTIFICATION AUTO-LOGGING'),
+                  HyperGlassCard(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            notifSettings.isFullyReady
+                                ? Icons.notifications_active_rounded
+                                : Icons.notifications_active_outlined,
+                            color: notifSettings.isFullyReady
+                                ? const Color(0xFF34D399)
+                                : theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Auto-Capture & Always-On',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            !notifSettings.isAndroid
+                                ? 'Android only'
+                                : notifSettings.isFullyReady
+                                ? 'Active • No-Sleep Keep-Alive On'
+                                : notifSettings.notificationAccessGranted
+                                ? 'Listener on • Tap for No-Sleep & Apps'
+                                : 'Capture Wallet, GCash, Maya, Security Bank & Lazada alerts',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    const NotificationSettingsView(),
                               ),
-                              onPressed: () =>
-                                  setState(() => _isObscured = !_isObscured),
+                            );
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Badge(
+                            isLabelVisible: pendingNotifCount > 0,
+                            label: Text(
+                              pendingNotifCount > 99
+                                  ? '99+'
+                                  : '$pendingNotifCount',
+                            ),
+                            child: Icon(
+                              Icons.inbox_outlined,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          title: const Text(
+                            'Notification Inbox',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            pendingNotifCount > 0
+                                ? '$pendingNotifCount captured ${pendingNotifCount == 1 ? "payment" : "payments"} waiting for review'
+                                : 'Review captured payment notifications',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const NotificationInboxView(),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Section 3: Data & Backup
+                  const HyperSectionLabel('DATA & BACKUP'),
+                  HyperGlassCard(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.backup_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Create Backup (JSON)',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Save wallets, transactions, bills, budgets & receipts (API key excluded)',
+                          ),
+                          trailing: settings.busyDataTransfer
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.chevron_right_rounded),
+                          onTap: settings.busyDataTransfer
+                              ? null
+                              : _handleExportBackup,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.restore_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Restore from Backup',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Pick a saved JSON backup (supports v1 & v2)',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: settings.busyDataTransfer
+                              ? null
+                              : _handleRestoreBackup,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.account_balance_wallet_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Export Finance Ledger (CSV)',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Transactions, bills, transfers & your receipt shares',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: settings.busyDataTransfer
+                              ? null
+                              : _handleExportFinanceCsv,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.table_chart_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Export Receipt Items (CSV)',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'All itemized receipt rows & splits for Excel or Sheets',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: settings.busyDataTransfer
+                              ? null
+                              : _handleExportCsv,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Section 4: Storage & Updates
+                  const HyperSectionLabel('STORAGE & UPDATES'),
+                  HyperGlassCard(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.folder_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Data Folder',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            settings.dataLocation,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          await controller.saveApiKey(_apiKeyController.text);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Gemini API key saved'),
-                              ),
-                            );
-                          }
-                        },
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // Section 3: Data & Backup
-          const _SectionTitle('DATA & BACKUP'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(
-                    Icons.backup_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Create Backup (JSON)',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Save receipts, people & settlements (API key excluded)',
-                  ),
-                  trailing: settings.busyDataTransfer
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.chevron_right),
-                  onTap: settings.busyDataTransfer ? null : _handleExportBackup,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    Icons.restore_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Restore from Backup',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Pick a saved JSON backup from the backups folder',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap:
-                      settings.busyDataTransfer ? null : _handleRestoreBackup,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    Icons.table_chart_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Export Spreadsheet (CSV)',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Export all line items for Excel or Google Sheets',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: settings.busyDataTransfer ? null : _handleExportCsv,
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // Section 4: Storage & Updates
-          const _SectionTitle('STORAGE & UPDATES'),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(
-                    Icons.folder_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'Data Folder',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    settings.dataLocation,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.system_update_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'App Updates',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(settings.versionLabel),
+                          trailing: settings.checkingUpdates
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : FilledButton.tonal(
+                                  onPressed: _handleCheckForUpdates,
+                                  child: const Text('Check'),
+                                ),
+                          onTap: settings.checkingUpdates
+                              ? null
+                              : _handleCheckForUpdates,
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    Icons.system_update_outlined,
-                    color: theme.colorScheme.primary,
-                  ),
-                  title: const Text(
-                    'App Updates',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(settings.versionLabel),
-                  trailing: settings.checkingUpdates
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : FilledButton.tonal(
-                          onPressed: _handleCheckForUpdates,
-                          child: const Text('Check'),
-                        ),
-                  onTap: settings.checkingUpdates ? null : _handleCheckForUpdates,
-                ),
-              ],
+                ]),
+              ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String text;
-
-  const _SectionTitle(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-      child: Text(
-        text,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.primary,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.9,
+          ],
         ),
       ),
     );

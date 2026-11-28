@@ -81,7 +81,10 @@ class UntaggedItemsView extends ConsumerWidget {
               children: [
                 // Summary pill
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
                     color: Colors.amber.withValues(alpha: 0.14),
@@ -114,7 +117,9 @@ class UntaggedItemsView extends ConsumerWidget {
                             state.totalAmount.format(defaultCurrency),
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ),
@@ -148,7 +153,9 @@ class UntaggedItemsView extends ConsumerWidget {
                               ),
                               if (group.receipt != null)
                                 Text(
-                                  DateFormat.yMMMd().format(group.receipt!.date),
+                                  DateFormat.yMMMd().format(
+                                    group.receipt!.date,
+                                  ),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -162,8 +169,9 @@ class UntaggedItemsView extends ConsumerWidget {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (context) =>
-                                      ReceiptDetailView(receipt: group.receipt!),
+                                  builder: (context) => ReceiptDetailView(
+                                    receipt: group.receipt!,
+                                  ),
                                 ),
                               );
                             },

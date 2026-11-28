@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:uuid/uuid.dart';
+
 import '../../categories/models/category_model.dart';
 import '../models/item_model.dart';
 
@@ -11,19 +13,24 @@ class ParsedReceiptData {
   final DateTime? receiptDate;
   final String? currency;
   final String? categoryId;
+  final String? receiptNumber;
   final List<Item> items;
   ParsedReceiptData({
     this.storeName,
     this.receiptDate,
     this.currency,
     this.categoryId,
+    this.receiptNumber,
     required this.items,
   });
 }
 
 class AiReceiptParser {
   // Pass the image File directly along with the user's API key
-  static Future<ParsedReceiptData?> parseReceipt(File imageFile, String apiKey) async {
+  static Future<ParsedReceiptData?> parseReceipt(
+    File imageFile,
+    String apiKey,
+  ) async {
     final cleanKey = apiKey.trim();
     if (cleanKey.isEmpty) {
       throw Exception('Gemini API key is empty.');
@@ -32,9 +39,7 @@ class AiReceiptParser {
     final model = GenerativeModel(
       model: 'gemini-3.5-flash-lite', // do not change to 1.5 flash; 1.5 is not available anymore
       apiKey: cleanKey,
-      generationConfig: GenerationConfig(
-        responseMimeType: 'application/json',
-      ),
+      generationConfig: GenerationConfig(responseMimeType: 'application/json'),
     );
 
     final prompt = TextPart('''
@@ -70,12 +75,14 @@ answering (a missed fee, discount, or quantity is the usual cause).
 
 CURRENCY: the ISO code if identifiable (e.g. "PHP" for ₱/P/PHP, "USD", "EUR"), otherwise the symbol.
 DATE: the transaction date as MM/DD/YYYY.
+RECEIPT NUMBER: the printed Official Receipt (OR#), Sales Invoice (SI#), Invoice #, Check #, or Transaction # if visible (NOT TIN or MIN). Null if not printed.
 CATEGORY: best matching category slug from ["food_dining", "groceries", "coffee_snacks", "transport", "shopping", "bills_utilities", "entertainment", "health", "other"].
 
 Respond ONLY with JSON in exactly this structure:
 {
   "storeName": "Store Name",
   "receiptDate": "MM/DD/YYYY",
+  "receiptNumber": "SI-0012345",
   "currency": "PHP",
   "category": "food_dining",
   "totalDue": 1425.60,
@@ -111,7 +118,7 @@ Respond ONLY with JSON in exactly this structure:
 
     // Send image + prompt to Gemini
     final response = await model.generateContent([
-      Content.multi([prompt, imagePart])
+      Content.multi([prompt, imagePart]),
     ]);
 
     final responseText = response.text;
@@ -119,7 +126,9 @@ Respond ONLY with JSON in exactly this structure:
       throw Exception('Gemini returned an empty response.');
     }
 
-    debugPrint('Gemini receipt response: $responseText');
+    if (kDebugMode) {
+      debugPrint('Gemini receipt response: $responseText');
+    }
 
     return parseJsonResponse(responseText);
   }
@@ -138,7 +147,8 @@ Respond ONLY with JSON in exactly this structure:
 
     String? detectedCurrency = decoded['currency']?.toString().trim();
     if (detectedCurrency != null && detectedCurrency.isNotEmpty) {
-      if (detectedCurrency.toUpperCase() == 'P' || detectedCurrency.toUpperCase() == 'PHP') {
+      if (detectedCurrency.toUpperCase() == 'P' ||
+          detectedCurrency.toUpperCase() == 'PHP') {
         detectedCurrency = '₱';
       } else if (detectedCurrency.toUpperCase() == 'USD') {
         detectedCurrency = '\$';
@@ -156,20 +166,26 @@ Respond ONLY with JSON in exactly this structure:
       for (var i in (decoded['items'] as List)) {
         if (i is Map) {
           final baseName = i['itemName']?.toString().trim() ?? 'Unknown Item';
-          final rawPrice = double.tryParse(i['itemPrice']?.toString() ?? '') ?? 0.0;
+          final rawPrice =
+              double.tryParse(i['itemPrice']?.toString() ?? '') ?? 0.0;
 
           // Bundle components belong to the parent item (shown as a second line so
           // two similar set meals can be told apart); they are never separate items.
           final components = (i['components'] is List)
               ? (i['components'] as List)
-                  .map((c) => c
-                      .toString()
-                      .trim()
-                      // Receipts print "1 MC PEPSI GL"; drop "1 ", show others as "2× ...".
-                      .replaceFirst(RegExp(r'^1\s+(?=\D)'), '')
-                      .replaceFirstMapped(RegExp(r'^(\d+)\s*[xX]?\s+(?=\D)'), (m) => '${m[1]}× '))
-                  .where((c) => c.isNotEmpty)
-                  .toList()
+                    .map(
+                      (c) => c
+                          .toString()
+                          .trim()
+                          // Receipts print "1 MC PEPSI GL"; drop "1 ", show others as "2× ...".
+                          .replaceFirst(RegExp(r'^1\s+(?=\D)'), '')
+                          .replaceFirstMapped(
+                            RegExp(r'^(\d+)\s*[xX]?\s+(?=\D)'),
+                            (m) => '${m[1]}× ',
+                          ),
+                    )
+                    .where((c) => c.isNotEmpty)
+                    .toList()
               : <String>[];
           final itemName = baseName;
 
@@ -203,19 +219,33 @@ Respond ONLY with JSON in exactly this structure:
     // Sanity check against the receipt's own total; a mismatch usually means a
     // missed fee, discount or quantity.
     final totalDue = double.tryParse(decoded['totalDue']?.toString() ?? '');
-    final itemsSum = parsedItems.fold<double>(0.0, (sum, item) => sum + item.itemPrice * item.itemQty);
+    final itemsSum = parsedItems.fold<double>(
+      0.0,
+      (sum, item) => sum + item.itemPrice * item.itemQty,
+    );
     if (totalDue != null && (itemsSum - totalDue).abs() > 0.05) {
-      debugPrint('Receipt items sum to $itemsSum but totalDue is $totalDue');
+      if (kDebugMode) {
+        debugPrint('Receipt items sum to $itemsSum but totalDue is $totalDue');
+      }
     }
 
     final storeName = decoded['storeName']?.toString().trim();
-    final categoryId =
-        FinanceCategory.normalizeCategorySlug(decoded['category']?.toString());
+    final rawReceiptNumber = decoded['receiptNumber']?.toString().trim();
+    final receiptNumber =
+        (rawReceiptNumber != null &&
+            rawReceiptNumber.isNotEmpty &&
+            rawReceiptNumber.toLowerCase() != 'null')
+        ? rawReceiptNumber
+        : null;
+    final categoryId = FinanceCategory.normalizeCategorySlug(
+      decoded['category']?.toString(),
+    );
     return ParsedReceiptData(
       storeName: storeName != null && storeName.isNotEmpty ? storeName : null,
       receiptDate: parsedDate,
       currency: detectedCurrency,
       categoryId: categoryId,
+      receiptNumber: receiptNumber,
       items: parsedItems,
     );
   }
@@ -227,7 +257,8 @@ Respond ONLY with JSON in exactly this structure:
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
 
-    final slashMatch = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(trimmed);
+    final slashMatch = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$')
+        .firstMatch(trimmed);
     if (slashMatch != null) {
       final month = int.tryParse(slashMatch.group(1)!);
       final day = int.tryParse(slashMatch.group(2)!);
@@ -235,7 +266,8 @@ Respond ONLY with JSON in exactly this structure:
       return _validatedDate(year, month, day);
     }
 
-    final isoMatch = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})').firstMatch(trimmed);
+    final isoMatch = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})')
+        .firstMatch(trimmed);
     if (isoMatch != null) {
       final year = int.tryParse(isoMatch.group(1)!);
       final month = int.tryParse(isoMatch.group(2)!);
@@ -248,9 +280,13 @@ Respond ONLY with JSON in exactly this structure:
 
   static DateTime? _validatedDate(int? year, int? month, int? day) {
     if (year == null || month == null || day == null) return null;
-    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
     final date = DateTime(year, month, day);
-    if (date.year != year || date.month != month || date.day != day) return null;
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
     return date;
   }
 }

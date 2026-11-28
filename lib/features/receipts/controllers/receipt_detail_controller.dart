@@ -83,6 +83,20 @@ class ReceiptDetailController extends AsyncNotifier<ReceiptDetailState?> {
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  Future<void> setPaidBy(Receipt receipt, String paidByPersonId) async {
+    final clean = paidByPersonId.trim().isEmpty
+        ? Person.selfId
+        : paidByPersonId.trim();
+    receipt.paidByPersonId = clean;
+    // If someone else paid the receipt, clear any personal wallet link so your
+    // wallet is not erroneously deducted.
+    if (!receipt.isPaidBySelf) {
+      receipt.accountId = null;
+    }
+    await ref.read(dbProvider).saveReceipt(receipt);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
   Future<void> tagAllUntagged(
     List<Item> items, {
     required List<String> assignedPersonIds,
@@ -149,10 +163,10 @@ class ReceiptDetailController extends AsyncNotifier<ReceiptDetailState?> {
   }
 }
 
-final receiptDetailControllerProvider = AsyncNotifierProvider.autoDispose.family<
-    ReceiptDetailController, ReceiptDetailState?, String>(
-  ReceiptDetailController.new,
-);
+final receiptDetailControllerProvider = AsyncNotifierProvider.autoDispose
+    .family<ReceiptDetailController, ReceiptDetailState?, String>(
+      ReceiptDetailController.new,
+    );
 
 /// Shared controller for saving person assignments on any [Item]
 /// (used by both ReceiptDetailView and UntaggedItemsView).

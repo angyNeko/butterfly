@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import '../services/ota_update_service.dart';
 
 enum UpdateInstallPhase { prompt, downloading, installing, done, error }
@@ -40,25 +41,29 @@ class UpdateController extends ChangeNotifier {
   UpdateInstallState _state;
 
   UpdateController(this.release)
-      : _state = UpdateInstallState(totalBytes: release.apkSizeBytes ?? -1);
+    : _state = UpdateInstallState(totalBytes: release.apkSizeBytes ?? -1);
 
   UpdateInstallState get state => _state;
 
   Future<bool> startUpdate() async {
-    _emit(UpdateInstallState(
-      phase: UpdateInstallPhase.downloading,
-      receivedBytes: 0,
-      totalBytes: release.apkSizeBytes ?? -1,
-    ));
+    _emit(
+      UpdateInstallState(
+        phase: UpdateInstallPhase.downloading,
+        receivedBytes: 0,
+        totalBytes: release.apkSizeBytes ?? -1,
+      ),
+    );
 
     try {
       if (!await OtaUpdateService.canInstallPackages()) {
         final granted = await OtaUpdateService.requestInstallPermission();
         if (!granted) {
-          _emit(_state.copyWith(
-            phase: UpdateInstallPhase.error,
-            error: 'Please allow installing updates from this app in Android settings, then try again.',
-          ));
+          _emit(
+            _state.copyWith(
+              phase: UpdateInstallPhase.error,
+              error: 'Please allow installing updates from this app in Android settings, then try again.',
+            ),
+          );
           return false;
         }
       }
@@ -66,10 +71,12 @@ class UpdateController extends ChangeNotifier {
       final apkFile = await OtaUpdateService.downloadApk(
         release,
         onProgress: (received, total) {
-          _emit(_state.copyWith(
-            receivedBytes: received,
-            totalBytes: total > 0 ? total : _state.totalBytes,
-          ));
+          _emit(
+            _state.copyWith(
+              receivedBytes: received,
+              totalBytes: total > 0 ? total : _state.totalBytes,
+            ),
+          );
         },
       );
 
@@ -78,10 +85,12 @@ class UpdateController extends ChangeNotifier {
       _emit(_state.copyWith(phase: UpdateInstallPhase.done));
       return true;
     } catch (e) {
-      _emit(_state.copyWith(
-        phase: UpdateInstallPhase.error,
-        error: e.toString().replaceFirst('Exception: ', ''),
-      ));
+      _emit(
+        _state.copyWith(
+          phase: UpdateInstallPhase.error,
+          error: e.toString().replaceFirst('Exception: ', ''),
+        ),
+      );
       return false;
     }
   }

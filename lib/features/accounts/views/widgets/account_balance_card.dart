@@ -61,7 +61,7 @@ class AccountBalanceCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        acc.subtitle,
+                        acc.subtitleWithSource,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(

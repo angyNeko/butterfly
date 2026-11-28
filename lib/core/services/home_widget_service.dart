@@ -9,6 +9,10 @@ import '../../features/accounts/controllers/accounts_controller.dart';
 import '../../features/accounts/models/account_model.dart';
 import '../../features/dashboard/controllers/dashboard_controller.dart';
 import '../../features/dashboard/models/dashboard_summary.dart';
+import '../../features/installments/controllers/installments_controller.dart';
+import '../../features/installments/models/installment_plan_model.dart';
+import '../../features/recurring/controllers/recurring_controller.dart';
+import '../../features/recurring/models/recurring_rule_model.dart';
 import '../../features/settings/controllers/settings_controller.dart';
 import '../../features/settings/models/settings_state.dart';
 import '../utils/money_format.dart';
@@ -59,6 +63,8 @@ class HomeWidgetService {
     required List<AccountBalance> accounts,
     required String defaultCurrency,
     double dailyLimit = SettingsState.defaultDailySpendLimit,
+    List<InstallmentPlan> installments = const [],
+    List<RecurringRule> recurringRules = const [],
     DateTime? now,
   }) {
     final refNow = now ?? DateTime.now();
@@ -70,6 +76,7 @@ class HomeWidgetService {
         : SettingsState.defaultDailySpendLimit;
     final todayAmount = dashboard.todaySpending.amountFor(cur);
     final ratio = (todayAmount / safeLimit).clamp(0.0, 2.0);
+    final dailyPercent = (ratio * 100).round();
     final isOver = todayAmount > safeLimit + 0.005;
     final delta = (safeLimit - todayAmount).abs();
 
@@ -80,10 +87,12 @@ class HomeWidgetService {
         : '${_compactMoney(delta, cur)} left';
 
     var ccOwed = 0.0;
+    var ccUsed = 0.0;
     var ccLimit = 0.0;
     for (final bal in accounts) {
       if (!bal.isCreditCard) continue;
       ccOwed += bal.amountOwed;
+      ccUsed += bal.creditUsed;
       if (bal.creditLimit != null && bal.creditLimit! > 0) {
         ccLimit += bal.creditLimit!;
       }
@@ -92,11 +101,25 @@ class HomeWidgetService {
     final totalOwed = ccOwed + splitsYouOwe;
     final toCollect = dashboard.grandTotal.amountFor(defaultCurrency);
     final ccUtilPct = ccLimit > 0
-        ? ((ccOwed / ccLimit).clamp(0.0, 1.0) * 100).round()
+        ? ((ccUsed / ccLimit).clamp(0.0, 1.0) * 100).round()
         : 0;
 
-    final orderedAccounts = List<AccountBalance>.from(accounts)
-      ..sort((a, b) {
+    final monthlyDueSummary = MonthlyDueSummary.compute(
+      installmentPlans: installments,
+      recurringRules: recurringRules,
+      splitsYouOwe: splitsYouOwe,
+      currency: defaultCurrency,
+      now: refNow,
+    );
+    final monthlyDue = monthlyDueSummary.remainingDue;
+
+    // Respect user's Home visibility & custom drag-reorder when configured.
+    final pinned = accounts.where((b) => b.account.showOnHome).toList();
+    final sourceList = pinned.isNotEmpty ? pinned : accounts;
+    final hasCustomOrder = sourceList.any((b) => b.account.sortOrder != null);
+    final orderedAccounts = List<AccountBalance>.from(sourceList);
+    if (!hasCustomOrder) {
+      orderedAccounts.sort((a, b) {
         if (a.account.isDefault != b.account.isDefault) {
           return a.account.isDefault ? 1 : -1;
         }
@@ -107,6 +130,7 @@ class HomeWidgetService {
           b.account.name.toLowerCase(),
         );
       });
+    }
 
     final payload = <String, dynamic>{
       'todayAmount': double.parse(todayAmount.toStringAsFixed(2)),
@@ -116,11 +140,15 @@ class HomeWidgetService {
       'dailyLimitFormatted': formatMoney(safeLimit, cur),
       'dailyLimitCompact': _compactMoney(safeLimit, cur),
       'dailyRatio': double.parse(ratio.toStringAsFixed(4)),
+      'dailyPercent': dailyPercent,
       'isOverLimit': isOver,
       'dailyStatusText': dailyStatusText,
       'totalOwed': double.parse(totalOwed.toStringAsFixed(2)),
       'totalOwedFormatted': formatMoney(totalOwed, defaultCurrency),
       'totalOwedCompact': _compactMoney(totalOwed, defaultCurrency),
+      'monthlyDue': double.parse(monthlyDue.toStringAsFixed(2)),
+      'monthlyDueFormatted': formatMoney(monthlyDue, defaultCurrency),
+      'monthlyDueCompact': _compactMoney(monthlyDue, defaultCurrency),
       'toCollectFormatted': dashboard.grandTotal.format(defaultCurrency),
       'toCollectCompact': _compactMoney(toCollect, defaultCurrency),
       'ccUtilizationPercent': ccUtilPct,
@@ -207,11 +235,13 @@ class HomeWidgetService {
   }
 }
 
-/// Watches dashboard spending, daily limit, & live account balances and
-/// automatically pushes fresh snapshots to Android / HyperOS widgets.
+/// Watches dashboard spending, daily limit, monthly bills, & live account
+/// balances and automatically pushes fresh snapshots to Android / HyperOS widgets.
 final homeWidgetSyncProvider = Provider<void>((ref) {
   final dashAsync = ref.watch(dashboardControllerProvider);
   final accountsAsync = ref.watch(accountsControllerProvider);
+  final installmentsAsync = ref.watch(installmentsControllerProvider);
+  final recurringAsync = ref.watch(recurringControllerProvider);
   final defaultCurrency = ref.watch(currencyProvider);
   final dailyLimit = ref.watch(dailySpendLimitProvider);
 
@@ -224,6 +254,8 @@ final homeWidgetSyncProvider = Provider<void>((ref) {
     accounts: accounts,
     defaultCurrency: defaultCurrency,
     dailyLimit: dailyLimit,
+    installments: installmentsAsync.asData?.value ?? const [],
+    recurringRules: recurringAsync.asData?.value ?? const [],
   );
   HomeWidgetService.updateWidgetSnapshot(json);
 });

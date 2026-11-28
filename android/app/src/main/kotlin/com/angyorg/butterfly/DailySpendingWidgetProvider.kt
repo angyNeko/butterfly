@@ -44,10 +44,15 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
 
             val todayCompact = snapshot?.optString("todayCompact", "₱0") ?: "₱0"
             val limitCompact = snapshot?.optString("dailyLimitCompact", "₱1k") ?: "₱1k"
-            val ratio = snapshot?.optDouble("dailyRatio", 0.0) ?: 0.0
-            val isOver = snapshot?.optBoolean("isOverLimit", false) ?: false
+            val ratio = WidgetDataStore.resolveDailyRatio(snapshot)
+            val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio >= 1.0
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
-            val totalOwedCompact = snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
+            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
+            val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {
+                snapshot.optString("monthlyDueCompact", "₱0")
+            } else {
+                snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
+            }
 
             views.setInt(
                 R.id.widget_daily_root,
@@ -63,9 +68,13 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
                 centerAmount = todayCompact,
                 centerSub = "/ $limitCompact"
             )
-            views.setImageViewBitmap(R.id.widget_gauge_image, gaugeBitmap)
+            WidgetDataStore.setGaugeBitmap(views, R.id.widget_gauge_image, gaugeBitmap)
             views.setTextViewText(R.id.widget_status_text, statusText)
-            views.setTextViewText(R.id.widget_owed_amount, totalOwedCompact)
+            views.setTextViewText(
+                R.id.widget_owed_label,
+                if (monthLabel.isNotEmpty()) "Due · $monthLabel" else "Due"
+            )
+            views.setTextViewText(R.id.widget_owed_amount, dueCompact)
             views.setTextColor(R.id.widget_status_text, WidgetDataStore.gaugeColorForRatio(ratio))
 
             views.setOnClickPendingIntent(

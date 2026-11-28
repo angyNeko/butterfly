@@ -18,12 +18,13 @@
         android:orientation="horizontal">
 
         <TextView
+            android:id="@+id/widget_wallets_due_label"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Total Owed"
+            android:text="Due This Month"
             android:textColor="#B8FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />

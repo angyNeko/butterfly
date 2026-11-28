@@ -11,17 +11,22 @@ import '../../models/account_model.dart';
 Future<Account?> showAddEditAccountDialog(
   BuildContext context, {
   Account? existing,
+  String? initialSourceName,
 }) {
   return showDialog<Account?>(
     context: context,
-    builder: (context) => _AddEditAccountDialog(existing: existing),
+    builder: (context) => _AddEditAccountDialog(
+      existing: existing,
+      initialSourceName: initialSourceName,
+    ),
   );
 }
 
 class _AddEditAccountDialog extends ConsumerStatefulWidget {
   final Account? existing;
+  final String? initialSourceName;
 
-  const _AddEditAccountDialog({this.existing});
+  const _AddEditAccountDialog({this.existing, this.initialSourceName});
 
   @override
   ConsumerState<_AddEditAccountDialog> createState() =>
@@ -29,6 +34,7 @@ class _AddEditAccountDialog extends ConsumerStatefulWidget {
 }
 
 class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
+  late final TextEditingController _sourceCtrl;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _balanceCtrl;
   late final TextEditingController _creditLimitCtrl;
@@ -40,6 +46,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   late int _colorValue;
   late bool _showOnHome;
   bool _userPickedColor = false;
+  bool _userEditedSource = false;
   bool _saving = false;
 
   @override
@@ -47,11 +54,18 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
     super.initState();
     final existing = widget.existing;
     final defaultCurrency = ref.read(currencyProvider);
+    final initialSource =
+        existing?.sourceName ??
+        (existing != null ? Account.inferSourceName(existing.name) : null) ??
+        widget.initialSourceName ??
+        '';
 
     _type = existing?.type ?? AccountType.ewallet;
+    _sourceCtrl = TextEditingController(text: initialSource);
     _nameCtrl = TextEditingController(text: existing?.name ?? '');
     if (existing == null) {
-      _nameCtrl.addListener(_maybeSuggestBrandColor);
+      _nameCtrl.addListener(_onNameChanged);
+      _sourceCtrl.addListener(_onSourceChanged);
     }
     final initialBal = existing != null
         ? (_type == AccountType.creditCard
@@ -71,14 +85,39 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
       text: existing?.matchKeywords.join(', ') ?? '',
     );
     _currency = existing?.currency ?? defaultCurrency;
-    _colorValue = existing?.colorValue ?? Account.selectableColors.first;
+    final initialBrandColor = existing == null && initialSource.isNotEmpty
+        ? Account.suggestColorForName(initialSource)
+        : null;
+    _colorValue =
+        existing?.colorValue ??
+        initialBrandColor ??
+        Account.selectableColors.first;
     _showOnHome = existing?.showOnHome ?? true;
     _userPickedColor = existing != null;
+    _userEditedSource = existing != null || initialSource.isNotEmpty;
   }
 
-  void _maybeSuggestBrandColor() {
+  void _onSourceChanged() {
     if (_userPickedColor) return;
-    final suggested = Account.suggestColorForName(_nameCtrl.text);
+    final suggested = Account.suggestColorForName(
+      '${_sourceCtrl.text} ${_nameCtrl.text}',
+    );
+    if (suggested != null && suggested != _colorValue && mounted) {
+      setState(() => _colorValue = suggested);
+    }
+  }
+
+  void _onNameChanged() {
+    if (!_userEditedSource) {
+      final inferred = Account.inferSourceName(_nameCtrl.text);
+      if (inferred != null && _sourceCtrl.text != inferred) {
+        _sourceCtrl.text = inferred;
+      }
+    }
+    if (_userPickedColor) return;
+    final suggested = Account.suggestColorForName(
+      '${_nameCtrl.text} ${_sourceCtrl.text}',
+    );
     if (suggested != null && suggested != _colorValue && mounted) {
       setState(() => _colorValue = suggested);
     }
@@ -86,6 +125,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
 
   @override
   void dispose() {
+    _sourceCtrl.dispose();
     _nameCtrl.dispose();
     _balanceCtrl.dispose();
     _creditLimitCtrl.dispose();
@@ -121,6 +161,9 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         .where((k) => k.isNotEmpty)
         .toList();
 
+    final source = _sourceCtrl.text.trim();
+    final cleanSource = source.isNotEmpty ? source : null;
+
     setState(() => _saving = true);
     try {
       final ctrl = ref.read(accountsControllerProvider.notifier);
@@ -133,6 +176,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         existing.lastFourDigits = digits.isNotEmpty ? digits : null;
         existing.matchKeywords = keywords;
         existing.colorValue = _colorValue;
+        existing.sourceName = cleanSource;
         existing.showOnHome = _showOnHome;
         await ctrl.updateAccount(existing);
         if (mounted) Navigator.pop(context, existing);
@@ -146,6 +190,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
           lastFourDigits: digits.isNotEmpty ? digits : null,
           matchKeywords: keywords,
           colorValue: _colorValue,
+          sourceName: cleanSource,
           showOnHome: _showOnHome,
         );
         if (mounted) Navigator.pop(context, created);
@@ -186,14 +231,74 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextField(
+              controller: _sourceCtrl,
+              textCapitalization: TextCapitalization.words,
+              onChanged: (_) {
+                _userEditedSource = true;
+                setState(() {});
+              },
+              decoration: const InputDecoration(
+                labelText: 'Source / Provider (Optional)',
+                hintText: 'e.g. Maya, BPI, BDO, GCash, Atome',
+                helperText:
+                    'Groups wallets, savings & cards under one bank/app',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 34,
+              child: Builder(
+                builder: (context) {
+                  final existingAccounts =
+                      ref.watch(accountsControllerProvider).asData?.value ??
+                      const <AccountBalance>[];
+                  final chipSources = <String>{
+                    for (final b in existingAccounts)
+                      b.account.effectiveSourceName,
+                    ...Account.knownSources,
+                  }.toList();
+                  final currentLower = _sourceCtrl.text.trim().toLowerCase();
+                  return ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: chipSources.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, index) {
+                      final src = chipSources[index];
+                      final selected = src.toLowerCase() == currentLower;
+                      return ChoiceChip(
+                        label: Text(
+                          src,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        selected: selected,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) {
+                          setState(() {
+                            _userEditedSource = true;
+                            _sourceCtrl.text = src;
+                            if (!_userPickedColor) {
+                              final c = Account.suggestColorForName(src);
+                              if (c != null) _colorValue = c;
+                            }
+                          });
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
               controller: _nameCtrl,
               autofocus: !isEditing,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
                 labelText: isCreditCard ? 'Card Name' : 'Wallet / Bank Name',
                 hintText: isCreditCard
-                    ? 'e.g. BPI Visa, BDO Mastercard'
-                    : 'e.g. Maya Wallet, Maya Savings, GCash',
+                    ? 'e.g. Landers CC, Black CC, BPI Visa'
+                    : 'e.g. Maya Wallet, Savings, GCash',
               ),
             ),
             const SizedBox(height: 12),

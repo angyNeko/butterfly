@@ -63,9 +63,18 @@ class WalletsWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_wallets)
             val snapshot = WidgetDataStore.loadSnapshot(context)
 
-            val totalOwed = snapshot?.optString("totalOwedFormatted", "₱0.00") ?: "₱0.00"
+            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
+            val dueFormatted = if (snapshot?.has("monthlyDueFormatted") == true) {
+                snapshot.optString("monthlyDueFormatted", "₱0.00")
+            } else {
+                snapshot?.optString("totalOwedFormatted", "₱0.00") ?: "₱0.00"
+            }
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
-            views.setTextViewText(R.id.widget_wallets_owed_total, totalOwed)
+            views.setTextViewText(
+                R.id.widget_wallets_due_label,
+                if (monthLabel.isNotEmpty()) "Due · $monthLabel" else "Due This Month"
+            )
+            views.setTextViewText(R.id.widget_wallets_owed_total, dueFormatted)
             views.setTextViewText(R.id.widget_wallets_collect, "In $toCollectCompact")
 
             val accounts = snapshot?.optJSONArray("accounts")

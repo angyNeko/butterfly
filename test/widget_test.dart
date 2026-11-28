@@ -6298,14 +6298,167 @@ void main() {
         expect(find.text('Hidden Backup Card'), findsNothing);
         expect(find.text('Manage'), findsOneWidget);
 
-        // Open ManageAccountsView
+        // Open ManageAccountsView (defaults to By Source)
         await tester.tap(find.text('Manage'));
         await tester.pumpAndSettle();
 
         expect(find.byType(ManageAccountsView), findsOneWidget);
-        expect(find.text('GCash Main'), findsOneWidget);
+        expect(find.text('GCash'), findsOneWidget);
         expect(find.text('Hidden Backup Card'), findsOneWidget);
         expect(find.textContaining('shown on Home'), findsOneWidget);
+
+        // Switch to All Cards tab
+        await tester.tap(find.textContaining('All ('));
+        await tester.pumpAndSettle();
+        expect(find.text('GCash Main'), findsOneWidget);
+        expect(find.text('Hidden Backup Card'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Sources group Maya Wallet, Savings, Landers CC & Black CC under Maya and HomeWidgetService emits dailyPercent & monthlyDue',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // Inference & explicit sourceName checks
+        expect(Account.inferSourceName('Maya Wallet'), 'Maya');
+        expect(Account.inferSourceName('Landers CC'), 'Maya');
+        expect(Account.inferSourceName('BPI Visa'), 'BPI');
+        final blackCard = Account(
+          accountId: 'maya-black',
+          name: 'Black CC',
+          type: AccountType.creditCard,
+          sourceName: 'Maya',
+          lastFourDigits: '9988',
+        );
+        expect(blackCard.effectiveSourceName, 'Maya');
+        expect(blackCard.subtitleWithSource, 'Maya · Credit Card •••• 9988');
+        expect(Account.fromMap(blackCard.toMap()).sourceName, 'Maya');
+
+        late SembastService service;
+        await tester.runAsync(() async {
+          final memDb = await databaseFactoryMemory.openDatabase(
+            'sources_maya_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(memDb.close);
+          service = await SembastService.createForTesting(memDb);
+
+          await service.saveAccountsBatch([
+            Account(
+              accountId: 'm-wallet',
+              name: 'Maya Wallet',
+              type: AccountType.ewallet,
+              sourceName: 'Maya',
+              colorValue: 0xFF28B463,
+              sortOrder: 0,
+            ),
+            Account(
+              accountId: 'm-savings',
+              name: 'Savings',
+              type: AccountType.bank,
+              sourceName: 'Maya',
+              colorValue: 0xFF28B463,
+              sortOrder: 1,
+            ),
+            Account(
+              accountId: 'm-landers',
+              name: 'Landers CC',
+              type: AccountType.creditCard,
+              sourceName: 'Maya',
+              creditLimit: 30000,
+              colorValue: 0xFF28B463,
+              sortOrder: 2,
+            ),
+            Account(
+              accountId: 'm-black',
+              name: 'Black CC',
+              type: AccountType.creditCard,
+              sourceName: 'Maya',
+              creditLimit: 50000,
+              colorValue: 0xFF1F2937,
+              sortOrder: 3,
+            ),
+          ]);
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: ManageAccountsView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        // Maya source card shows count badge '4' and navigates into SourceAccountsView
+        expect(find.text('Maya'), findsOneWidget);
+        expect(find.text('4'), findsOneWidget);
+
+        await tester.tap(find.text('Maya'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SourceAccountsView), findsOneWidget);
+        expect(find.text('Maya Wallet'), findsOneWidget);
+        expect(find.text('Savings'), findsOneWidget);
+        expect(find.text('Landers CC'), findsOneWidget);
+        expect(find.text('Black CC'), findsOneWidget);
+
+        // Verify HomeWidgetService emits dailyPercent & monthlyDue cleanly
+        final now = DateTime(2026, 11, 29);
+        final snap = HomeWidgetService.buildSnapshotJson(
+          dashboard: DashboardSummary(
+            people: const [],
+            balancesByPerson: const {},
+            unpaidItemCountsByPerson: const {},
+            grandTotal: const CurrencyTotals.empty(),
+            myShare: const CurrencyTotals.empty(),
+            todaySpending: CurrencyTotals.fromMap({'₱': 260.0}),
+            primaryCurrency: '₱',
+            recentReceipts: const [],
+            receiptTotals: const {},
+            receiptItemCounts: const {},
+            receiptUntaggedCounts: const {},
+            untaggedCount: 0,
+          ),
+          accounts: [
+            AccountBalance(account: blackCard, currentBalance: -15000.0),
+          ],
+          defaultCurrency: '₱',
+          dailyLimit: 700.0,
+          installments: [
+            InstallmentPlan(
+              planId: 'p-nov',
+              accountId: 'maya-black',
+              title: 'Split',
+              currency: '₱',
+              termMonths: 3,
+              totalAmount: 3000,
+              minis: [
+                InstallmentMini(
+                  index: 1,
+                  amount: 1000,
+                  dueDate: DateTime(2026, 11, 30),
+                ),
+                InstallmentMini(
+                  index: 2,
+                  amount: 1000,
+                  dueDate: DateTime(2026, 12, 30),
+                ),
+              ],
+            ),
+          ],
+          now: now,
+        );
+        final decoded = jsonDecode(snap) as Map<String, dynamic>;
+        expect(decoded['dailyPercent'], 37);
+        expect(decoded['dailyRatio'], closeTo(0.3714, 0.001));
+        expect(decoded['monthlyDue'], closeTo(1000.0, 0.01));
+        expect(decoded['monthlyDueCompact'], '₱1k');
       },
     );
   });

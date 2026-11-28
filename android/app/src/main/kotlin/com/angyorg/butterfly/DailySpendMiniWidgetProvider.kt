@@ -9,8 +9,8 @@ import android.widget.RemoteViews
 
 /**
  * Adaptive 2x1 / 1x2 compact HyperOS widget showing the color-changing
- * half-circle daily spend gauge, Today's spend, and Total Owed.
- * Automatically switches between wide (2x1) and tall (1x2) layouts when resized.
+ * half-circle daily spend gauge, Today's spend, limit remaining, and
+ * current-month due bills.
  */
 class DailySpendMiniWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -62,10 +62,17 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
             val snapshot = WidgetDataStore.loadSnapshot(context)
 
             val todayCompact = snapshot?.optString("todayCompact", "₱0") ?: "₱0"
-            val ratio = snapshot?.optDouble("dailyRatio", 0.0) ?: 0.0
-            val isOver = snapshot?.optBoolean("isOverLimit", false) ?: false
+            val limitCompact = snapshot?.optString("dailyLimitCompact", "₱1k") ?: "₱1k"
+            val ratio = WidgetDataStore.resolveDailyRatio(snapshot)
+            val pct = WidgetDataStore.resolveDailyPercent(snapshot, ratio)
+            val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio >= 1.0
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
-            val owedCompact = snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
+            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
+            val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {
+                snapshot.optString("monthlyDueCompact", "₱0")
+            } else {
+                snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
+            }
 
             views.setInt(
                 R.id.widget_mini_root,
@@ -75,26 +82,19 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
 
             val gaugeBitmap = WidgetDataStore.renderHalfCircleGaugeBitmap(
                 ratio = ratio,
-                width = 160,
-                height = 100,
-                strokeWidth = 18f,
-                centerAmount = "${(ratio * 100).toInt()}%"
+                width = 240,
+                height = 148,
+                strokeWidth = 24f,
+                centerAmount = null
             )
-            views.setImageViewBitmap(R.id.widget_mini_gauge, gaugeBitmap)
+            WidgetDataStore.setGaugeBitmap(views, R.id.widget_mini_gauge, gaugeBitmap)
+            views.setTextViewText(R.id.widget_mini_pct, "$pct%")
             views.setTextViewText(R.id.widget_mini_today, todayCompact)
-            views.setTextViewText(
-                R.id.widget_mini_sub,
-                if (isTall) "Owed $owedCompact" else "$statusText · Owed $owedCompact"
-            )
-            if (isOver) {
-                views.setTextColor(R.id.widget_mini_sub, WidgetDataStore.gaugeColorForRatio(ratio))
-            }
 
-            views.setOnClickPendingIntent(
-                R.id.widget_mini_root,
-                WidgetDataStore.buildLaunchIntent(context, WidgetDataStore.ACTION_OPEN_HOME, 7301)
-            )
+            val statusColor = WidgetDataStore.gaugeColorForRatio(ratio)
             if (isTall) {
+                val duePrefix = if (monthLabel.isNotEmpty()) "Due $monthLabel" else "Due"
+                views.setTextViewText(R.id.widget_mini_sub, "$duePrefix $dueCompact")
                 views.setOnClickPendingIntent(
                     R.id.widget_mini_scan,
                     WidgetDataStore.buildLaunchIntent(
@@ -103,7 +103,22 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
                         7302
                     )
                 )
+            } else {
+                views.setTextViewText(R.id.widget_mini_limit, "/ $limitCompact")
+                views.setTextViewText(R.id.widget_mini_sub, statusText)
+                views.setTextColor(R.id.widget_mini_sub, statusColor)
+                val dueText = if (monthLabel.isNotEmpty()) {
+                    "Due $monthLabel · $dueCompact"
+                } else {
+                    "Due · $dueCompact"
+                }
+                views.setTextViewText(R.id.widget_mini_due, dueText)
             }
+
+            views.setOnClickPendingIntent(
+                R.id.widget_mini_root,
+                WidgetDataStore.buildLaunchIntent(context, WidgetDataStore.ACTION_OPEN_HOME, 7301)
+            )
 
             manager.updateAppWidget(appWidgetId, views)
         }

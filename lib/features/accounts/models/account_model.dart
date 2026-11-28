@@ -73,6 +73,11 @@ class Account {
   bool archived;
   final bool isDefault;
 
+  /// Optional provider / institution grouping (e.g. `"Maya"`, `"BPI"`, `"BDO"`,
+  /// `"GCash"`, `"Atome"`) so multiple wallets, savings, and credit cards from
+  /// the same provider can be managed together.
+  String? sourceName;
+
   /// Whether this wallet/card is shown in the Home screen's Wallets & Cards strip.
   /// Always shown in Finance and Manage Wallets & Cards.
   bool showOnHome;
@@ -93,6 +98,7 @@ class Account {
     this.colorValue = 0xFF00796B,
     this.archived = false,
     this.isDefault = false,
+    this.sourceName,
     this.showOnHome = true,
     this.sortOrder,
   }) : matchKeywords = matchKeywords ?? [];
@@ -103,12 +109,34 @@ class Account {
 
   IconData get icon => type.icon;
 
+  /// Resolved provider/source name used to group accounts under one source
+  /// (e.g. `"Maya"` for Maya Wallet, Maya Savings, Landers CC, Maya Black CC).
+  String get effectiveSourceName {
+    final explicit = sourceName?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (isDefault) return 'Cash';
+    return inferSourceName(name) ?? name.trim();
+  }
+
   String get subtitle {
     final digits = lastFourDigits?.trim();
     if (digits != null && digits.isNotEmpty) {
       return '${type.label} •••• $digits';
     }
     return type.label;
+  }
+
+  /// Includes the provider/source prefix when the account name doesn't already
+  /// mention it (e.g. `"Maya · Credit Card •••• 1234"` for `"Landers CC"`).
+  String get subtitleWithSource {
+    final src = effectiveSourceName;
+    if (src.isEmpty) return subtitle;
+    final lowerName = name.toLowerCase();
+    final lowerSrc = src.toLowerCase();
+    if (lowerName == lowerSrc || lowerName.contains(lowerSrc)) {
+      return subtitle;
+    }
+    return '$src · $subtitle';
   }
 
   Map<String, dynamic> toMap() => {
@@ -124,6 +152,8 @@ class Account {
     'colorValue': colorValue,
     'archived': archived,
     'isDefault': isDefault,
+    if (sourceName != null && sourceName!.trim().isNotEmpty)
+      'sourceName': sourceName!.trim(),
     'showOnHome': showOnHome,
     if (sortOrder != null) 'sortOrder': sortOrder,
   };
@@ -140,6 +170,7 @@ class Account {
     colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF00796B,
     archived: map['archived'] as bool? ?? false,
     isDefault: map['isDefault'] as bool? ?? false,
+    sourceName: (map['sourceName'] as String?)?.trim(),
     showOnHome: map['showOnHome'] as bool? ?? true,
     sortOrder: (map['sortOrder'] as num?)?.toInt(),
   );
@@ -155,7 +186,77 @@ class Account {
       openingBalance: 0.0,
       colorValue: 0xFF2E7D32,
       isDefault: true,
+      sourceName: 'Cash',
     );
+  }
+
+  /// Popular Philippine wallet, bank & BNPL sources shown as quick-pick chips.
+  static const List<String> knownSources = [
+    'Maya',
+    'GCash',
+    'BPI',
+    'BDO',
+    'Security Bank',
+    'UnionBank',
+    'SeaBank',
+    'GoTyme',
+    'Metrobank',
+    'RCBC',
+    'EastWest',
+    'Atome',
+    'BillEase',
+    'Luvit',
+    'Lazada',
+    'ShopeePay',
+    'GrabPay',
+    'Home Credit',
+    'Cash',
+  ];
+
+  static const Map<String, List<String>> _sourceInferHints = {
+    'Maya': ['maya', 'paymaya', 'landers'],
+    'GCash': ['gcash'],
+    'BPI': ['bpi'],
+    'BDO': ['bdo'],
+    'Security Bank': ['security bank', 'secbank'],
+    'UnionBank': ['unionbank', 'union bank', 'ubp'],
+    'SeaBank': ['seabank', 'maribank'],
+    'GoTyme': ['gotyme'],
+    'Metrobank': ['metrobank'],
+    'RCBC': ['rcbc'],
+    'EastWest': ['eastwest', 'east west'],
+    'Chinabank': ['chinabank', 'china bank'],
+    'PNB': ['pnb'],
+    'Landbank': ['landbank'],
+    'CIMB': ['cimb'],
+    'HSBC': ['hsbc'],
+    'Tonik': ['tonik'],
+    'Atome': ['atome'],
+    'BillEase': ['billease', 'bill ease'],
+    'Luvit': ['luvit', 'wefund'],
+    'Lazada': ['lazada', 'lazpay', 'lazpaylater'],
+    'ShopeePay': ['shopee', 'shopeepay', 'spaylater'],
+    'GrabPay': ['grab', 'grabpay'],
+    'Home Credit': ['home credit'],
+    'Cash': ['cash'],
+  };
+
+  /// Infers a Philippine financial source/provider from an account name
+  /// (e.g. `"Maya Landers CC"` -> `"Maya"`, `"BPI Visa"` -> `"BPI"`).
+  static String? inferSourceName(String accountName) {
+    final lower = accountName.trim().toLowerCase();
+    if (lower.isEmpty) return null;
+    String? bestSource;
+    var bestLen = 0;
+    for (final entry in _sourceInferHints.entries) {
+      for (final hint in entry.value) {
+        if (lower.contains(hint) && hint.length > bestLen) {
+          bestSource = entry.key;
+          bestLen = hint.length;
+        }
+      }
+    }
+    return bestSource;
   }
 
   /// Curated color presets featuring Philippine e-wallets, digital banks,

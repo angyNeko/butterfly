@@ -218,9 +218,11 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     String? lastFourDigits,
     List<String> matchKeywords = const [],
     int colorValue = 0xFF00796B,
+    String? sourceName,
     bool showOnHome = true,
   }) async {
     final cleanDigits = lastFourDigits?.trim();
+    final cleanSource = sourceName?.trim();
     final cleanKeywords = matchKeywords
         .map((k) => k.trim())
         .where((k) => k.isNotEmpty)
@@ -259,6 +261,9 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
           : null,
       matchKeywords: cleanKeywords,
       colorValue: colorValue,
+      sourceName: (cleanSource != null && cleanSource.isNotEmpty)
+          ? cleanSource
+          : null,
       showOnHome: showOnHome,
       sortOrder: nextOrder,
     );
@@ -334,9 +339,44 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  /// Reorders accounts belonging to a single source in-place without disturbing
+  /// the relative positions of accounts from other sources.
+  Future<void> reorderWithinSource({
+    required List<Account> allActiveAccounts,
+    required List<Account> reorderedSubset,
+  }) async {
+    final subsetIds = reorderedSubset.map((a) => a.accountId).toSet();
+    final merged = List<Account>.from(allActiveAccounts);
+    var subsetCursor = 0;
+    for (var i = 0; i < merged.length; i++) {
+      if (subsetIds.contains(merged[i].accountId) &&
+          subsetCursor < reorderedSubset.length) {
+        merged[i] = reorderedSubset[subsetCursor++];
+      }
+    }
+    await reorderAccounts(merged);
+  }
+
+  /// Reorders whole source groups by flattening each source's accounts in order.
+  Future<void> reorderSourceGroups(List<List<Account>> orderedGroups) async {
+    final flattened = <Account>[for (final group in orderedGroups) ...group];
+    await reorderAccounts(flattened);
+  }
+
   Future<void> setShowOnHome(Account account, bool showOnHome) async {
     account.showOnHome = showOnHome;
     await ref.read(dbProvider).saveAccount(account);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  Future<void> setSourceShowOnHome(
+    List<Account> sourceAccounts,
+    bool showOnHome,
+  ) async {
+    for (final a in sourceAccounts) {
+      a.showOnHome = showOnHome;
+    }
+    await ref.read(dbProvider).saveAccountsBatch(sourceAccounts);
     ref.read(dataRevisionProvider.notifier).bump();
   }
 

@@ -19,14 +19,32 @@
         android:textSize="9sp"
         android:textStyle="bold" />
 
-    <ImageView
-        android:id="@+id/widget_mini_gauge"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="2dp"
-        android:layout_weight="1"
-        android:contentDescription="Daily spend gauge"
-        android:scaleType="fitCenter" />
+        android:layout_weight="1">
+
+        <ImageView
+            android:id="@+id/widget_mini_gauge"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Daily spend gauge"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/widget_mini_pct"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingBottom="2dp"
+            android:text="0%"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/widget_mini_today"
@@ -48,7 +66,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="Owed ₱0"
+        android:text="Due ₱0"
         android:textColor="#CCFFFFFF"
         android:textSize="9sp"
         android:textStyle="bold" />

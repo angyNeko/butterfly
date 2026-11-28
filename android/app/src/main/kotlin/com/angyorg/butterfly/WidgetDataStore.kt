@@ -8,14 +8,18 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.widget.RemoteViews
 import org.json.JSONObject
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Persists the compact JSON snapshot pushed from Flutter so HyperOS / Android
- * home screen widgets (`2x2` Daily Spend Gauge, `2x2` Owed & Wallets, and
+ * home screen widgets (`2x2` Daily Spend Gauge, `2x2` Due & Wallets, and
  * `2x1`/`1x2` Mini) can render live half-circle gauges and balances without
  * waking Flutter.
  */
@@ -47,6 +51,47 @@ object WidgetDataStore {
             JSONObject(raw)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Resolves the daily spending ratio defensively from `dailyRatio`, falling
+     * back to `todayAmount / dailyLimit` so the gauge arc & percentage never
+     * stick at 0% when spending > 0.
+     */
+    fun resolveDailyRatio(snapshot: JSONObject?): Double {
+        if (snapshot == null) return 0.0
+        val today = snapshot.optDouble("todayAmount", Double.NaN)
+        val limit = snapshot.optDouble("dailyLimit", Double.NaN)
+        val raw = snapshot.optDouble("dailyRatio", Double.NaN)
+        if (!raw.isNaN() && raw > 0.0) {
+            return raw.coerceIn(0.0, 2.0)
+        }
+        if (!today.isNaN() && !limit.isNaN() && today > 0.0 && limit > 0.0) {
+            return (today / limit).coerceIn(0.0, 2.0)
+        }
+        return if (!raw.isNaN()) raw.coerceIn(0.0, 2.0) else 0.0
+    }
+
+    fun resolveDailyPercent(snapshot: JSONObject?, ratio: Double): Int {
+        val fromRatio = (ratio * 100.0).roundToInt().coerceAtLeast(0)
+        if (snapshot != null && snapshot.has("dailyPercent")) {
+            val pct = snapshot.optInt("dailyPercent", -1)
+            if (pct >= 0 && (pct > 0 || fromRatio == 0)) return pct
+        }
+        return fromRatio
+    }
+
+    /**
+     * Applies a freshly rendered gauge [Bitmap] using `Icon.createWithBitmap`
+     * on API 23+ so MIUI / HyperOS launchers never serve a stale cached bitmap
+     * when reapplying widget updates.
+     */
+    fun setGaugeBitmap(views: RemoteViews, viewId: Int, bitmap: Bitmap) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            views.setImageViewIcon(viewId, Icon.createWithBitmap(bitmap))
+        } else {
+            views.setImageViewBitmap(viewId, bitmap)
         }
     }
 

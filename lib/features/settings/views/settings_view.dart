@@ -212,7 +212,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ? '• ${summary.accountsCount} wallets & cards\n'
                 '• ${summary.transactionsCount} transactions\n'
                 '• ${summary.recurringRulesCount} recurring rules\n'
-                '• ${summary.installmentPlansCount} split-bill plans\n'
+                '• ${summary.installmentPlansCount} installment plans\n'
                 '• ${summary.budgetsCount} budgets\n'
           : '';
       final confirmed = await showDialog<bool>(

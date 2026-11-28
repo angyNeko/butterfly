@@ -87,7 +87,7 @@ class SupportedFinanceApp {
     SupportedFinanceApp(
       packageName: luvitPackage,
       name: 'Luvit',
-      description: 'Luvit BNPL card purchases & split-bill repayments',
+      description: 'Luvit BNPL card purchases & installment repayments',
       matchHints: ['luvit', 'wefund'],
     ),
     SupportedFinanceApp(

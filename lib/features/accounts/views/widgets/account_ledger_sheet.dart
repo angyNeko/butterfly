@@ -264,7 +264,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                                     size: 17,
                                   ),
                                   label: const Text(
-                                    'Split Bill',
+                                    'Installment',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -278,7 +278,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                   ),
                 ),
 
-                // Active / Completed Split Bills (Installments)
+                // Active / Completed Installments
                 if (plans.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
@@ -286,7 +286,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            'Split Bills & Installments',
+                            'Installments',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleSmall?.copyWith(
@@ -308,6 +308,20 @@ class _AccountLedgerSheet extends ConsumerWidget {
                   for (final plan in plans)
                     _InstallmentPlanCard(
                       plan: plan,
+                      onEditPlan: () async {
+                        final updated = await showAddInstallmentPlanSheet(
+                          context,
+                          account: acc,
+                          existing: plan,
+                        );
+                        if (updated != null && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Updated "${updated.title}"'),
+                            ),
+                          );
+                        }
+                      },
                       onPayMini: (mini) async {
                         final paid = await showPayInstallmentMiniDialog(
                           context,
@@ -359,7 +373,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                           builder: (ctx) => AlertDialog(
                             title: Text('Delete "${plan.title}"?'),
                             content: const Text(
-                              'Removes this split-bill schedule and its initial credit-limit hold. Any already-recorded wallet payments remain in your ledger.',
+                              'Removes this installment schedule and its initial credit-limit hold. Any already-recorded wallet payments remain in your ledger.',
                             ),
                             actions: [
                               TextButton(
@@ -561,29 +575,116 @@ class _AccountLedgerSheet extends ConsumerWidget {
   }
 }
 
-class _InstallmentPlanCard extends StatelessWidget {
+class _InstallmentPlanCard extends StatefulWidget {
   final InstallmentPlan plan;
+  final VoidCallback onEditPlan;
   final ValueChanged<InstallmentMini> onPayMini;
   final ValueChanged<InstallmentMini> onUnmarkMini;
   final VoidCallback onDeletePlan;
 
   const _InstallmentPlanCard({
     required this.plan,
+    required this.onEditPlan,
     required this.onPayMini,
     required this.onUnmarkMini,
     required this.onDeletePlan,
   });
 
   @override
+  State<_InstallmentPlanCard> createState() => _InstallmentPlanCardState();
+}
+
+class _InstallmentPlanCardState extends State<_InstallmentPlanCard> {
+  bool _showAllMinis = false;
+
+  Widget _buildMiniChip(
+    BuildContext context,
+    InstallmentMini mini, {
+    required bool isNextBadge,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final plan = widget.plan;
+    final paidColor = isDark ? Colors.green.shade300 : Colors.green.shade700;
+    const partialColor = Color(0xFFF59E0B);
+
+    final prefix = isNextBadge ? 'Next · ' : '';
+    final labelText = mini.hasPartialPayment
+        ? '$prefix${mini.index}/${plan.termMonths} · ${formatMoney(mini.remainingAmount, plan.currency)} left (${formatMoney(mini.paidAmount, plan.currency)} paid) · ${DateFormat.MMMd().format(mini.dueDate)}'
+        : '$prefix${mini.index}/${plan.termMonths} · ${formatMoney(mini.amount, plan.currency)} · ${DateFormat.MMMd().format(mini.dueDate)}';
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () =>
+          mini.paid ? widget.onUnmarkMini(mini) : widget.onPayMini(mini),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: mini.paid
+              ? paidColor.withValues(alpha: 0.14)
+              : (mini.hasPartialPayment
+                    ? partialColor.withValues(alpha: 0.14)
+                    : theme.colorScheme.surfaceContainerHighest.withValues(
+                        alpha: 0.7,
+                      )),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: mini.paid
+                ? paidColor.withValues(alpha: 0.45)
+                : (mini.hasPartialPayment
+                      ? partialColor.withValues(alpha: 0.5)
+                      : theme.colorScheme.outlineVariant),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              mini.paid
+                  ? Icons.check_circle
+                  : (mini.hasPartialPayment
+                        ? Icons.timelapse_rounded
+                        : Icons.radio_button_unchecked),
+              size: 14,
+              color: mini.paid
+                  ? paidColor
+                  : (mini.hasPartialPayment
+                        ? partialColor
+                        : theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                labelText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: mini.paid
+                      ? paidColor
+                      : (mini.hasPartialPayment
+                            ? partialColor
+                            : theme.colorScheme.onSurface),
+                  decoration: mini.paid ? TextDecoration.lineThrough : null,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final plan = widget.plan;
     final progress = plan.totalAmount > 0.005
         ? (plan.paidAmount / plan.totalAmount)
         : (plan.termMonths > 0 ? (plan.paidCount / plan.termMonths) : 1.0);
     final nextMini = plan.nextUnpaidMini;
     final paidColor = isDark ? Colors.green.shade300 : Colors.green.shade700;
-    const partialColor = Color(0xFFF59E0B);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -641,17 +742,23 @@ class _InstallmentPlanCard extends StatelessWidget {
                       ),
                       visualDensity: VisualDensity.compact,
                     ),
-                    onPressed: () => onPayMini(nextMini),
+                    onPressed: () => widget.onPayMini(nextMini),
                     child: Text(
                       'Pay ${nextMini.index}/${plan.termMonths}',
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  tooltip: 'Delete split bill',
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  tooltip: 'Edit installment',
                   visualDensity: VisualDensity.compact,
-                  onPressed: onDeletePlan,
+                  onPressed: widget.onEditPlan,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  tooltip: 'Delete installment',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.onDeletePlan,
                 ),
               ],
             ),
@@ -666,79 +773,66 @@ class _InstallmentPlanCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final mini in plan.minis)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () =>
-                        mini.paid ? onUnmarkMini(mini) : onPayMini(mini),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: mini.paid
-                            ? paidColor.withValues(alpha: 0.14)
-                            : (mini.hasPartialPayment
-                                  ? partialColor.withValues(alpha: 0.14)
-                                  : theme.colorScheme.surfaceContainerHighest
-                                        .withValues(alpha: 0.7)),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: mini.paid
-                              ? paidColor.withValues(alpha: 0.45)
-                              : (mini.hasPartialPayment
-                                    ? partialColor.withValues(alpha: 0.5)
-                                    : theme.colorScheme.outlineVariant),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            mini.paid
-                                ? Icons.check_circle
-                                : (mini.hasPartialPayment
-                                      ? Icons.timelapse_rounded
-                                      : Icons.radio_button_unchecked),
-                            size: 14,
-                            color: mini.paid
-                                ? paidColor
-                                : (mini.hasPartialPayment
-                                      ? partialColor
-                                      : theme.colorScheme.onSurfaceVariant),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              mini.hasPartialPayment
-                                  ? '${mini.index}/${plan.termMonths} · ${formatMoney(mini.remainingAmount, plan.currency)} left (${formatMoney(mini.paidAmount, plan.currency)} paid)'
-                                  : '${mini.index}/${plan.termMonths} · ${formatMoney(mini.amount, plan.currency)} · ${DateFormat.MMMd().format(mini.dueDate)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: mini.paid
-                                    ? paidColor
-                                    : (mini.hasPartialPayment
-                                          ? partialColor
-                                          : theme.colorScheme.onSurface),
-                                decoration: mini.paid
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              ),
+            if (!_showAllMinis)
+              Row(
+                children: [
+                  Expanded(
+                    child: nextMini != null
+                        ? Align(
+                            alignment: Alignment.centerLeft,
+                            child: _buildMiniChip(
+                              context,
+                              nextMini,
+                              isNextBadge: true,
+                            ),
+                          )
+                        : Text(
+                            'All ${plan.termMonths} installments paid',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: paidColor,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ],
+                  ),
+                  if (plan.minis.length > 1)
+                    TextButton(
+                      onPressed: () => setState(() => _showAllMinis = true),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: Text(
+                        'All ${plan.termMonths}',
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
+                ],
+              )
+            else ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final mini in plan.minis)
+                    _buildMiniChip(context, mini, isNextBadge: false),
+                ],
+              ),
+              if (plan.minis.length > 1)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => setState(() => _showAllMinis = false),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text(
+                      'Next only',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ],
         ),
       ),

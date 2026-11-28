@@ -11,6 +11,7 @@ import '../../accounts/views/widgets/account_ledger_sheet.dart';
 import '../../dashboard/controllers/dashboard_controller.dart';
 import '../../installments/controllers/installments_controller.dart';
 import '../../installments/models/installment_plan_model.dart';
+import '../../installments/views/widgets/add_edit_installment_dialog.dart';
 import '../../installments/views/widgets/pay_installment_dialog.dart';
 import '../../recurring/controllers/recurring_controller.dart';
 import '../../recurring/models/recurring_rule_model.dart';
@@ -140,6 +141,17 @@ class _DuesViewState extends ConsumerState<DuesView> {
     }
     if (item.kind == MonthlyDueKind.recurring && item.recurringRule != null) {
       showAddEditRecurringSheet(context, existing: item.recurringRule);
+      return;
+    }
+    if (item.kind == MonthlyDueKind.installment &&
+        item.installmentPlan != null &&
+        item.accountId != null &&
+        balancesById.containsKey(item.accountId)) {
+      showAddInstallmentPlanSheet(
+        context,
+        account: balancesById[item.accountId!]!.account,
+        existing: item.installmentPlan,
+      );
       return;
     }
     if (item.accountId != null && balancesById.containsKey(item.accountId)) {
@@ -423,7 +435,7 @@ class _DuesViewState extends ConsumerState<DuesView> {
                                     const SizedBox(height: 4),
                                     Text(
                                       snapshot.totalCount == 0
-                                          ? 'Split bills, recurring expenses, and owed splits for $monthShort will appear here grouped by source.'
+                                          ? 'Installments, recurring expenses, and owed splits for $monthShort will appear here grouped by source.'
                                           : 'Switch filter above to view all dues for $monthShort.',
                                       textAlign: TextAlign.center,
                                       style: theme.textTheme.bodySmall
@@ -624,7 +636,7 @@ class _DuesHeroCard extends StatelessWidget {
                     _BreakdownPill(
                       icon: Icons.credit_card_rounded,
                       label:
-                          'Split Bills ${formatMoney(snapshot.installmentsRemaining, snapshot.currency)}',
+                          'Installments ${formatMoney(snapshot.installmentsRemaining, snapshot.currency)}',
                     ),
                   if (snapshot.recurringRemaining > 0.005)
                     _BreakdownPill(

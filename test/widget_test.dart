@@ -3784,17 +3784,17 @@ void main() {
             account: atomeBalance.account,
           );
           await tester.pumpAndSettle();
-          expect(find.text('Split Bill / Installment'), findsOneWidget);
+          expect(find.text('Add Installment'), findsOneWidget);
           Navigator.of(hostContext).pop();
           await tester.pumpAndSettle();
 
-          // 4. AccountLedgerSheet with active split bill
+          // 4. AccountLedgerSheet with active installment
           showAccountLedgerSheet(hostContext, initialBalance: atomeBalance);
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 100)),
           );
           await tester.pumpAndSettle();
-          expect(find.text('Split Bills & Installments'), findsOneWidget);
+          expect(find.text('Installments'), findsOneWidget);
           expect(find.text('Atome Running Shoes'), findsOneWidget);
           Navigator.of(hostContext).pop();
           await tester.pumpAndSettle();
@@ -6895,6 +6895,143 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Laptop Installment'), findsOneWidget);
         expect(find.text('Sneakers 3-Pay'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'AccountLedgerSheet shows only next unpaid mini by default and Edit Installment shifts due dates +1 mo cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        late Account card;
+        late InstallmentPlan createdPlan;
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'edit_installment_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          card = Account(
+            accountId: 'acc-maya-cc',
+            name: 'Maya Black CC',
+            sourceName: 'Maya',
+            type: AccountType.creditCard,
+            currency: '₱',
+            creditLimit: 50000,
+          );
+          await service.saveAccount(card);
+
+          final container = ProviderContainer(
+            overrides: [dbProvider.overrideWithValue(service)],
+          );
+          addTearDown(container.dispose);
+
+          // Logged 1 month early (Oct 15, Nov 15, Dec 15) with mini 1 already paid
+          createdPlan = await container
+              .read(installmentsControllerProvider.notifier)
+              .createPlan(
+                account: card,
+                title: 'Monitor 3-Pay',
+                totalAmount: 3000,
+                termMonths: 3,
+                firstDueDate: DateTime(2026, 10, 15),
+                initiallyPaidIndices: {1},
+              );
+        });
+
+        late BuildContext hostContext;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostContext = ctx;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        showAccountLedgerSheet(
+          hostContext,
+          initialBalance: AccountBalance(account: card, currentBalance: -2000),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+
+        // Renamed labels: Installment button + Installments header
+        expect(find.text('Installment'), findsOneWidget);
+        expect(find.text('Installments'), findsOneWidget);
+
+        // Shows ONLY the next unpaid mini (2/3 · Nov 15), NOT 1/3 or 3/3
+        expect(find.textContaining('Next · 2/3'), findsOneWidget);
+        expect(find.textContaining('Nov 15'), findsOneWidget);
+        expect(find.textContaining('Oct 15'), findsNothing);
+        expect(find.textContaining('Dec 15'), findsNothing);
+
+        // Tap Edit Installment button
+        await tester.tap(find.byTooltip('Edit installment'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Edit Installment'), findsOneWidget);
+
+        // Shift all due dates forward +1 month (Oct/Nov/Dec -> Nov/Dec/Jan)
+        final shiftPlusOne = find.text('+1 mo');
+        final dialogVerticalScroll = find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .last;
+        await tester.scrollUntilVisible(
+          shiftPlusOne,
+          200,
+          scrollable: dialogVerticalScroll,
+        );
+        // Nudge further up so +1 mo sits well above the sticky Save Changes footer
+        await tester.drag(dialogVerticalScroll, const Offset(0, -180));
+        await tester.pumpAndSettle();
+        await tester.tap(shiftPlusOne);
+        await tester.pumpAndSettle();
+
+        // Save changes
+        await tester.tap(find.textContaining('Save Changes'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+
+        // Verify persisted plan has shifted dates & preserved balance lock
+        final persisted = await tester.runAsync(
+          () => service.getInstallmentPlansForAccount(card.accountId),
+        );
+        expect(persisted, isNotNull);
+        final updated = persisted!.firstWhere(
+          (p) => p.planId == createdPlan.planId,
+        );
+        expect(updated.minis[0].dueDate, DateTime(2026, 11, 15));
+        expect(updated.minis[1].dueDate, DateTime(2026, 12, 15));
+        expect(updated.minis[2].dueDate, DateTime(2027, 1, 15));
+        expect(updated.minis[0].paid, isTrue);
+        expect(updated.minis[1].paid, isFalse);
+        expect(updated.remainingAmount, closeTo(2000, 0.01));
+
+        // Back on ledger sheet, next unpaid chip now reflects Dec 15!
+        expect(find.textContaining('Next · 2/3'), findsOneWidget);
+        expect(find.textContaining('Dec 15'), findsOneWidget);
       },
     );
   });

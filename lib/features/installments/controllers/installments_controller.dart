@@ -91,7 +91,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
         amount: -remainingUnpaid,
         currency: account.currency,
         accountId: account.accountId,
-        title: 'Split Bill: $cleanTitle',
+        title: 'Installment: $cleanTitle',
         notes:
             '${minis.where((m) => !m.paid).length}/$effectiveTermCount unpaid minis locked on ${account.name}',
         date: DateTime.now(),
@@ -120,6 +120,126 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     await db.saveInstallmentPlan(plan);
     ref.read(dataRevisionProvider.notifier).bump();
     return plan;
+  }
+
+  /// Updates an existing installment [plan] (e.g., shifting due dates by ±1
+  /// month, adjusting mini amounts, renaming, or changing interest exclusion)
+  /// while keeping the card's initial liability adjustment and any already-paid
+  /// wallet transfers balanced.
+  Future<InstallmentPlan> updatePlan({
+    required Account account,
+    required InstallmentPlan existing,
+    required String title,
+    required List<InstallmentMini> minis,
+    required InstallmentFrequency frequency,
+    double excludedInterestRatio = 0.0,
+    bool alreadyInCardBalance = false,
+    String? categoryId,
+    String? notes,
+  }) async {
+    final db = ref.read(dbProvider);
+    final cleanTitle = title.trim().isEmpty ? 'Installment Plan' : title.trim();
+
+    final normalizedMinis = List<InstallmentMini>.generate(minis.length, (i) {
+      final src = minis[i];
+      final cleanAmt = double.parse(src.amount.toStringAsFixed(2));
+      final due = DateTime(
+        src.dueDate.year,
+        src.dueDate.month,
+        src.dueDate.day,
+      );
+      final clampedPaidAmt = src.paid
+          ? cleanAmt
+          : src.paidAmount.clamp(0.0, cleanAmt);
+      return InstallmentMini(
+        index: i + 1,
+        amount: cleanAmt,
+        dueDate: due,
+        paid: src.paid,
+        paidDate: src.paid ? (src.paidDate ?? due) : null,
+        paidTxId: src.paid ? src.paidTxId : null,
+        paidAmount: clampedPaidAmt,
+        partialTxIds: src.paid ? const [] : src.partialTxIds,
+      );
+    });
+
+    final effectiveTermCount = normalizedMinis.length;
+    final effectiveTotalAmount = double.parse(
+      normalizedMinis
+          .fold<double>(0.0, (s, m) => s + m.amount)
+          .toStringAsFixed(2),
+    );
+    final remainingUnpaid = normalizedMinis.fold<double>(
+      0.0,
+      (s, m) => s + m.remainingAmount,
+    );
+
+    final allTxs = await db.getAllTransactions();
+    final realTransfersTotal = allTxs
+        .where(
+          (t) =>
+              t.linkedInstallmentPlanId == existing.planId &&
+              t.txId != existing.initialAdjustmentTxId &&
+              t.type == TransactionType.transfer,
+        )
+        .fold<double>(0.0, (s, t) => s + t.amount);
+
+    var initialAdjTxId = existing.initialAdjustmentTxId;
+    if (alreadyInCardBalance) {
+      if (initialAdjTxId != null && initialAdjTxId.isNotEmpty) {
+        await db.deleteTransaction(initialAdjTxId);
+        initialAdjTxId = null;
+      }
+    } else {
+      final targetLockAmount = double.parse(
+        (remainingUnpaid + realTransfersTotal).toStringAsFixed(2),
+      );
+      if (targetLockAmount >= 0.005) {
+        final existingAdj = initialAdjTxId != null
+            ? allTxs.where((t) => t.txId == initialAdjTxId).firstOrNull
+            : null;
+        final txId = initialAdjTxId ?? const Uuid().v4();
+        initialAdjTxId = txId;
+        final adjTx = FinanceTransaction(
+          txId: txId,
+          type: TransactionType.adjustment,
+          amount: -targetLockAmount,
+          currency: account.currency,
+          accountId: account.accountId,
+          title: 'Installment: $cleanTitle',
+          notes:
+              '${normalizedMinis.where((m) => !m.paid).length}/$effectiveTermCount unpaid minis locked on ${account.name}',
+          date: existingAdj?.date ?? existing.createdAt,
+          linkedInstallmentPlanId: existing.planId,
+        );
+        await db.saveTransaction(adjTx);
+      } else if (initialAdjTxId != null && initialAdjTxId.isNotEmpty) {
+        await db.deleteTransaction(initialAdjTxId);
+        initialAdjTxId = null;
+      }
+    }
+
+    final updated = InstallmentPlan(
+      planId: existing.planId,
+      accountId: existing.accountId,
+      title: cleanTitle,
+      currency: existing.currency,
+      termMonths: effectiveTermCount,
+      frequency: frequency,
+      totalAmount: effectiveTotalAmount,
+      excludedInterestRatio: excludedInterestRatio.clamp(0.0, 1.0),
+      alreadyInCardBalance: alreadyInCardBalance,
+      countsMiniPaymentAsSpending: !alreadyInCardBalance,
+      initialAdjustmentTxId: initialAdjTxId,
+      categoryId: categoryId,
+      notes: notes?.trim().isNotEmpty == true ? notes!.trim() : null,
+      createdAt: existing.createdAt,
+      minis: normalizedMinis,
+    );
+
+    await db.saveInstallmentPlan(updated);
+    ref.read(dataRevisionProvider.notifier).bump();
+    return updated;
   }
 
   /// Pays a specific mini ([miniIndex], 1-based) of [plan] (paying

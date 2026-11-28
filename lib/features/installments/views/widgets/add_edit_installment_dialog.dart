@@ -18,30 +18,39 @@ import '../../services/ai_installment_parser.dart';
 
 typedef InstallmentScanLoader = Future<ParsedInstallmentData?> Function();
 
-/// Opens a modal sheet to create a Split Bill / Installment plan on [account]
+/// Opens a modal sheet to create or edit an Installment plan on [account]
 /// (e.g., Atome 3-Pay, Luvit 3–6 mo, BillEase 12× 2×/mo, LazPayLater uneven
 /// monthly statements, Maya Personal Loan).
-/// Users can scan 1+ bill screenshots with Gemini AI, enter an equal split, or
-/// edit each mini's amount & due date individually.
+/// Users can scan 1+ bill screenshots with Gemini AI, enter an equal split,
+/// shift all due dates by ±1 month, or edit each mini's amount & due date.
 Future<InstallmentPlan?> showAddInstallmentPlanSheet(
   BuildContext context, {
   required Account account,
+  InstallmentPlan? existing,
   @visibleForTesting InstallmentScanLoader? scanOverride,
 }) {
   return showModalBottomSheet<InstallmentPlan>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) =>
-        _AddInstallmentPlanSheet(account: account, scanOverride: scanOverride),
+    builder: (context) => _AddInstallmentPlanSheet(
+      account: account,
+      existing: existing,
+      scanOverride: scanOverride,
+    ),
   );
 }
 
 class _AddInstallmentPlanSheet extends ConsumerStatefulWidget {
   final Account account;
+  final InstallmentPlan? existing;
   final InstallmentScanLoader? scanOverride;
 
-  const _AddInstallmentPlanSheet({required this.account, this.scanOverride});
+  const _AddInstallmentPlanSheet({
+    required this.account,
+    this.existing,
+    this.scanOverride,
+  });
 
   @override
   ConsumerState<_AddInstallmentPlanSheet> createState() =>
@@ -83,10 +92,37 @@ class _AddInstallmentPlanSheetState
   static const List<int> _monthlyPresetTerms = [3, 6, 9, 12];
   static const List<int> _frequentPresetTerms = [6, 12, 18, 24];
 
+  bool get _isEditing => widget.existing != null;
+
   bool get _isCustomSchedule => _customMinis != null;
 
   bool get _hasCreditLimit =>
       widget.account.isCreditCard && (widget.account.creditLimit ?? 0) > 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    if (existing != null) {
+      _titleCtrl.text = existing.title;
+      _notesCtrl.text = existing.notes ?? '';
+      _frequency = existing.frequency;
+      _selectedCategoryId = existing.categoryId;
+      _alreadyInCardBalance = existing.alreadyInCardBalance;
+      _termMonths = existing.termMonths;
+      if (existing.minis.isNotEmpty) {
+        final copied = existing.minis.map((m) => m.copyWith()).toList();
+        _reindexCustomMinis(copied);
+      }
+      if (existing.hasExcludedInterest && _hasCreditLimit) {
+        _excludeInterestFromLimit = true;
+        _inputAsInterestFee = false;
+        _limitInterestCtrl.text = existing.remainingPrincipal.toStringAsFixed(
+          2,
+        );
+      }
+    }
+  }
 
   double get _excludedInterestRatio {
     if (!_excludeInterestFromLimit || !_hasCreditLimit) return 0.0;
@@ -143,9 +179,8 @@ class _AddInstallmentPlanSheetState
   int get _effectiveTermCount =>
       _customMinis != null ? _customMinis!.length : _termMonths;
 
-  double get _remainingAmount => _previewMinis
-      .where((m) => !m.paid)
-      .fold<double>(0.0, (s, m) => s + m.amount);
+  double get _remainingAmount =>
+      _previewMinis.fold<double>(0.0, (s, m) => s + m.remainingAmount);
 
   static String _ordinal(int day) {
     if (day >= 11 && day <= 13) return '${day}th';
@@ -244,6 +279,29 @@ class _AddInstallmentPlanSheetState
     if (reindexed.isNotEmpty) {
       _firstDueDate = reindexed.first.dueDate;
     }
+  }
+
+  void _shiftAllDueDatesByMonths(int monthDelta) {
+    setState(() {
+      if (_customMinis != null) {
+        final shifted = _customMinis!
+            .map(
+              (m) => m.copyWith(
+                dueDate: InstallmentPlan.addMonthsClamped(
+                  m.dueDate,
+                  monthDelta,
+                ),
+              ),
+            )
+            .toList();
+        _reindexCustomMinis(shifted);
+      } else {
+        _firstDueDate = InstallmentPlan.addMonthsClamped(
+          _firstDueDate,
+          monthDelta,
+        );
+      }
+    });
   }
 
   void _switchToEqualSplit() {
@@ -456,24 +514,42 @@ class _AddInstallmentPlanSheetState
     if (_totalAmount <= 0 || _previewMinis.isEmpty) return;
     setState(() => _saving = true);
     try {
-      final plan = await ref
-          .read(installmentsControllerProvider.notifier)
-          .createPlan(
-            account: widget.account,
-            title: _titleCtrl.text.trim().isEmpty
-                ? '${widget.account.name} Split Bill'
-                : _titleCtrl.text.trim(),
-            totalAmount: _totalAmount,
-            termMonths: _effectiveTermCount,
-            firstDueDate: _firstDueDate,
-            frequency: _frequency,
-            initiallyPaidIndices: Set<int>.from(_paidIndices),
-            customMinis: _customMinis,
-            excludedInterestRatio: _excludedInterestRatio,
-            alreadyInCardBalance: _alreadyInCardBalance,
-            categoryId: _selectedCategoryId,
-            notes: _notesCtrl.text,
-          );
+      final cleanTitle = _titleCtrl.text.trim().isEmpty
+          ? '${widget.account.name} Installment'
+          : _titleCtrl.text.trim();
+      final InstallmentPlan plan;
+      if (_isEditing) {
+        plan = await ref
+            .read(installmentsControllerProvider.notifier)
+            .updatePlan(
+              account: widget.account,
+              existing: widget.existing!,
+              title: cleanTitle,
+              minis: _previewMinis,
+              frequency: _frequency,
+              excludedInterestRatio: _excludedInterestRatio,
+              alreadyInCardBalance: _alreadyInCardBalance,
+              categoryId: _selectedCategoryId,
+              notes: _notesCtrl.text,
+            );
+      } else {
+        plan = await ref
+            .read(installmentsControllerProvider.notifier)
+            .createPlan(
+              account: widget.account,
+              title: cleanTitle,
+              totalAmount: _totalAmount,
+              termMonths: _effectiveTermCount,
+              firstDueDate: _firstDueDate,
+              frequency: _frequency,
+              initiallyPaidIndices: Set<int>.from(_paidIndices),
+              customMinis: _customMinis,
+              excludedInterestRatio: _excludedInterestRatio,
+              alreadyInCardBalance: _alreadyInCardBalance,
+              categoryId: _selectedCategoryId,
+              notes: _notesCtrl.text,
+            );
+      }
       if (mounted) Navigator.pop(context, plan);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -527,7 +603,7 @@ class _AddInstallmentPlanSheetState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Split Bill / Installment',
+                          _isEditing ? 'Edit Installment' : 'Add Installment',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -1004,6 +1080,54 @@ class _AddInstallmentPlanSheetState
                       ],
                     ),
                     const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Shift all due dates:',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _shiftAllDueDatesByMonths(-1),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.chevron_left_rounded,
+                            size: 16,
+                          ),
+                          label: const Text('-1 mo'),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          onPressed: () => _shiftAllDueDatesByMonths(1),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                          ),
+                          iconAlignment: IconAlignment.end,
+                          label: const Text('+1 mo'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
                     Card(
                       margin: EdgeInsets.zero,
                       child: Column(
@@ -1118,7 +1242,9 @@ class _AddInstallmentPlanSheetState
                     icon: const Icon(Icons.check),
                     label: Text(
                       _totalAmount > 0
-                          ? 'Save Plan (${formatMoney(_remainingAmount, cur)} left)'
+                          ? (_isEditing
+                                ? 'Save Changes (${formatMoney(_remainingAmount, cur)} left)'
+                                : 'Save Plan (${formatMoney(_remainingAmount, cur)} left)')
                           : 'Enter Amount or Scan Screenshot',
                     ),
                   ),

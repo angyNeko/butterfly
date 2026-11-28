@@ -10,6 +10,7 @@ import '../../../core/utils/money_format.dart';
 import '../../../core/views/main_view.dart';
 import '../../accounts/controllers/accounts_controller.dart';
 import '../../accounts/models/account_model.dart';
+import '../../accounts/views/manage_accounts_view.dart';
 import '../../accounts/views/widgets/account_balance_card.dart';
 import '../../accounts/views/widgets/account_ledger_sheet.dart';
 import '../../accounts/views/widgets/add_edit_account_dialog.dart';
@@ -28,6 +29,7 @@ import '../../receipts/views/untagged_items_view.dart';
 import '../../receipts/views/widgets/new_manual_receipt_dialog.dart';
 import '../../receipts/views/widgets/scan_receipt_flow.dart';
 import '../../recurring/controllers/recurring_controller.dart';
+import '../../recurring/models/recurring_rule_model.dart';
 import '../../recurring/views/widgets/recurring_section_card.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../../settings/views/settings_view.dart';
@@ -102,6 +104,7 @@ class DashboardView extends ConsumerWidget {
     final summaryAsync = ref.watch(dashboardControllerProvider);
     final accountsAsync = ref.watch(accountsControllerProvider);
     final installmentsAsync = ref.watch(installmentsControllerProvider);
+    final recurringAsync = ref.watch(recurringControllerProvider);
     final dueRecurring = ref.watch(dueManualRecurringRulesProvider);
     final overallBudget = ref
         .watch(currentMonthOverallBudgetProvider)
@@ -111,11 +114,10 @@ class DashboardView extends ConsumerWidget {
     final dailyLimit = ref.watch(dailySpendLimitProvider);
     final appName = ref.watch(appNameProvider);
     final theme = Theme.of(context);
-    final balances = accountsAsync.asData?.value ?? const <AccountBalance>[];
-    final activeInstallments =
-        (installmentsAsync.asData?.value ?? const <InstallmentPlan>[])
-            .where((p) => !p.isCompleted)
-            .toList();
+    final allInstallments =
+        installmentsAsync.asData?.value ?? const <InstallmentPlan>[];
+    final allRecurringRules =
+        recurringAsync.asData?.value ?? const <RecurringRule>[];
 
     final todayAmount =
         summaryAsync.asData?.value.todaySpending.amountFor(
@@ -221,13 +223,13 @@ class DashboardView extends ConsumerWidget {
                           child: DueRecurringBanner(dueRules: dueRecurring),
                         ),
 
-                      // 2. Total Amount Owed Visual Card (Credit Cards + Split Bills + Splits)
-                      _TotalOwedCard(
+                      // 2. Monthly Due (This Month's Split Bills & Recurring Bills) + To Collect
+                      _MonthlyDueCard(
                         summary: summary,
-                        balances: balances,
-                        activeInstallments: activeInstallments,
+                        installments: allInstallments,
+                        recurringRules: allRecurringRules,
                         currency: cur,
-                        onTapOwed: () => ref
+                        onTapDue: () => ref
                             .read(navigationTabProvider.notifier)
                             .selectTab(MainTabs.finance),
                         onTapCollect: () => ref
@@ -245,54 +247,207 @@ class DashboardView extends ConsumerWidget {
                           ),
                         ),
 
-                      // 3. Live Wallets & Credit Cards Strip (tap to Reconcile & Ledger)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 4, 10, 6),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Wallets & Cards',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
+                      // 3. Live Wallets & Credit Cards Strip (shows user-selected accounts)
+                      Builder(
+                        builder: (context) {
+                          final allBalances =
+                              accountsAsync.asData?.value ??
+                              const <AccountBalance>[];
+                          final visibleBalances = allBalances
+                              .where((b) => b.account.showOnHome)
+                              .toList();
+                          final hiddenCount =
+                              allBalances.length - visibleBalances.length;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(18, 4, 8, 6),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              'Wallets & Cards',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.titleMedium
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w800,
+                                                    letterSpacing: -0.2,
+                                                  ),
+                                            ),
+                                          ),
+                                          if (hiddenCount > 0) ...[
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 2,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: theme.colorScheme.primary
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                '${visibleBalances.length}/${allBalances.length}',
+                                                style: theme
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: theme
+                                                          .colorScheme
+                                                          .primary,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                const ManageAccountsView(),
+                                          ),
+                                        );
+                                      },
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.tune_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Manage'),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () =>
+                                          showAddEditAccountDialog(context),
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.add_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Add'),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  showAddEditAccountDialog(context),
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                              label: const Text('Add'),
-                            ),
-                          ],
-                        ),
-                      ),
-                      accountsAsync.when(
-                        loading: () => const SizedBox(
-                          height: 142,
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                        error: (_, _) => const SizedBox.shrink(),
-                        data: (acctBalances) => SizedBox(
-                          height: 142,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            itemCount: acctBalances.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 10),
-                            itemBuilder: (context, index) => AccountBalanceCard(
-                              balance: acctBalances[index],
-                              onTap: () => showAccountLedgerSheet(
-                                context,
-                                initialBalance: acctBalances[index],
+                              accountsAsync.when(
+                                loading: () => const SizedBox(
+                                  height: 142,
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                ),
+                                error: (_, _) => const SizedBox.shrink(),
+                                data: (acctBalances) {
+                                  final shown = acctBalances
+                                      .where((b) => b.account.showOnHome)
+                                      .toList();
+                                  if (shown.isEmpty) {
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                      ),
+                                      child: HyperGlassCard(
+                                        borderRadius: 20,
+                                        onTap: () {
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const ManageAccountsView(),
+                                            ),
+                                          );
+                                        },
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 14,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.visibility_off_outlined,
+                                              size: 20,
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Text(
+                                                'No wallets pinned to Home',
+                                                style: theme
+                                                    .textTheme
+                                                    .bodyMedium
+                                                    ?.copyWith(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                              ),
+                                            ),
+                                            Text(
+                                              'Choose',
+                                              style: theme.textTheme.labelLarge
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .primary,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return SizedBox(
+                                    height: 142,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                      ),
+                                      itemCount: shown.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(width: 10),
+                                      itemBuilder: (context, index) =>
+                                          AccountBalanceCard(
+                                            balance: shown[index],
+                                            onTap: () => showAccountLedgerSheet(
+                                              context,
+                                              initialBalance: shown[index],
+                                            ),
+                                          ),
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                          ),
-                        ),
+                            ],
+                          );
+                        },
                       ),
 
                       const SizedBox(height: 16),
@@ -730,22 +885,23 @@ class _DailySpendingGaugeHeroCard extends StatelessWidget {
   }
 }
 
-/// Visual at-a-glance Soft Light Glass cards for Total Amount Owed
-/// (Credit Cards + Split Bills + Splits you owe) alongside To Collect.
-class _TotalOwedCard extends StatelessWidget {
+/// Visual at-a-glance Soft Light Glass cards for This Month's Due bills
+/// (split-bill installments + recurring bills due this month + splits owed)
+/// alongside To Collect.
+class _MonthlyDueCard extends StatelessWidget {
   final DashboardSummary summary;
-  final List<AccountBalance> balances;
-  final List<InstallmentPlan> activeInstallments;
+  final List<InstallmentPlan> installments;
+  final List<RecurringRule> recurringRules;
   final String currency;
-  final VoidCallback onTapOwed;
+  final VoidCallback onTapDue;
   final VoidCallback onTapCollect;
 
-  const _TotalOwedCard({
+  const _MonthlyDueCard({
     required this.summary,
-    required this.balances,
-    this.activeInstallments = const [],
+    this.installments = const [],
+    this.recurringRules = const [],
     required this.currency,
-    required this.onTapOwed,
+    required this.onTapDue,
     required this.onTapCollect,
   });
 
@@ -753,26 +909,37 @@ class _TotalOwedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final now = DateTime.now();
+    final monthShort = DateFormat.MMM().format(now);
 
-    var ccOwed = 0.0;
-    var ccUsed = 0.0;
-    var ccLimit = 0.0;
-    for (final b in balances) {
-      if (!b.isCreditCard) continue;
-      ccOwed += b.amountOwed;
-      ccUsed += b.creditUsed;
-      if (b.creditLimit != null && b.creditLimit! > 0) {
-        ccLimit += b.creditLimit!;
-      }
+    final due = MonthlyDueSummary.compute(
+      installmentPlans: installments,
+      recurringRules: recurringRules,
+      splitsYouOwe: summary.youOweTotal.amountFor(currency),
+      currency: currency,
+      now: now,
+    );
+
+    final allClear = due.remainingDue <= 0.005;
+    final clearColor = isDark
+        ? const Color(0xFF34D399)
+        : const Color(0xFF16A34A);
+    final dueColor = allClear ? clearColor : const Color(0xFFF59E0B);
+
+    final String subtitle;
+    if (allClear) {
+      subtitle = due.totalBillsCount > 0
+          ? 'All ${due.totalBillsCount} $monthShort bills paid'
+          : 'No bills due in $monthShort';
+    } else if (due.unpaidBillsCount > 0 && due.paidBillsCount > 0) {
+      subtitle =
+          '${due.unpaidBillsCount} due · ${due.paidBillsCount}/${due.totalBillsCount} paid';
+    } else if (due.unpaidBillsCount > 0) {
+      subtitle =
+          '${due.unpaidBillsCount} ${due.unpaidBillsCount == 1 ? "bill" : "bills"} due in $monthShort';
+    } else {
+      subtitle = 'Splits you owe';
     }
-    final splitsYouOwe = summary.youOweTotal.amountFor(currency);
-    final totalYouOwe = ccOwed + splitsYouOwe;
-    final utilFraction = ccLimit > 0 ? (ccUsed / ccLimit).clamp(0.0, 1.0) : 0.0;
-    final owedColor = totalYouOwe <= 0.005
-        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF16A34A))
-        : (utilFraction >= 0.70
-              ? theme.colorScheme.error
-              : const Color(0xFFF59E0B));
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -781,7 +948,7 @@ class _TotalOwedCard extends StatelessWidget {
           Expanded(
             child: HyperGlassCard(
               borderRadius: 22,
-              onTap: onTapOwed,
+              onTap: onTapDue,
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -791,19 +958,21 @@ class _TotalOwedCard extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.all(5),
                         decoration: BoxDecoration(
-                          color: owedColor.withValues(alpha: 0.16),
+                          color: dueColor.withValues(alpha: 0.16),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
-                          Icons.credit_card_rounded,
+                          allClear
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.calendar_month_rounded,
                           size: 14,
-                          color: owedColor,
+                          color: dueColor,
                         ),
                       ),
                       const SizedBox(width: 7),
                       Expanded(
                         child: Text(
-                          'Total Owed',
+                          'Due · $monthShort',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelMedium?.copyWith(
@@ -819,12 +988,10 @@ class _TotalOwedCard extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      formatMoney(totalYouOwe, currency),
+                      formatMoney(due.remainingDue, currency),
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w800,
-                        color: totalYouOwe > 0.005
-                            ? owedColor
-                            : theme.colorScheme.onSurface,
+                        color: allClear ? clearColor : dueColor,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -833,24 +1000,18 @@ class _TotalOwedCard extends StatelessWidget {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
                     child: LinearProgressIndicator(
-                      value: ccLimit > 0
-                          ? utilFraction
-                          : (totalYouOwe > 0 ? 1.0 : 0.0),
+                      value: due.totalBillsCount > 0
+                          ? due.paidProgress
+                          : (allClear ? 0.0 : 1.0),
                       minHeight: 5,
                       backgroundColor:
                           theme.colorScheme.surfaceContainerHighest,
-                      color: owedColor,
+                      color: dueColor,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    activeInstallments.isNotEmpty
-                        ? '${activeInstallments.length} split ${activeInstallments.length == 1 ? "bill" : "bills"} · ${ccLimit > 0 ? "CC ${(utilFraction * 100).round()}%" : "active"}'
-                        : (ccLimit > 0
-                              ? 'CC ${(utilFraction * 100).round()}% of ${formatMoney(ccLimit, currency)}'
-                              : (totalYouOwe <= 0.005
-                                    ? 'No unpaid debt'
-                                    : 'Cards + splits')),
+                    subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(

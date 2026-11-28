@@ -308,10 +308,28 @@ class SembastService {
     await _accountsStore.record(account.accountId).put(_db, account.toMap());
   }
 
+  Future<void> saveAccountsBatch(List<Account> accounts) async {
+    await _db.transaction((txn) async {
+      for (final account in accounts) {
+        await _accountsStore
+            .record(account.accountId)
+            .put(txn, account.toMap());
+      }
+    });
+  }
+
   Future<List<Account>> getAllAccounts() async {
     final snapshots = await _accountsStore.find(_db);
     final accounts = _safeDecodeAll(snapshots, Account.fromMap);
     accounts.sort((a, b) {
+      final aHasOrder = a.sortOrder != null;
+      final bHasOrder = b.sortOrder != null;
+      if (aHasOrder && bHasOrder) {
+        final cmp = a.sortOrder!.compareTo(b.sortOrder!);
+        if (cmp != 0) return cmp;
+      } else if (aHasOrder != bHasOrder) {
+        return aHasOrder ? -1 : 1;
+      }
       if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
@@ -326,6 +344,11 @@ class SembastService {
   Future<void> archiveAccount(Account account) async {
     if (account.isDefault) return;
     account.archived = true;
+    await saveAccount(account);
+  }
+
+  Future<void> unarchiveAccount(Account account) async {
+    account.archived = false;
     await saveAccount(account);
   }
 

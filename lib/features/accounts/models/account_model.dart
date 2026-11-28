@@ -73,6 +73,14 @@ class Account {
   bool archived;
   final bool isDefault;
 
+  /// Whether this wallet/card is shown in the Home screen's Wallets & Cards strip.
+  /// Always shown in Finance and Manage Wallets & Cards.
+  bool showOnHome;
+
+  /// Optional custom display order set by dragging in Manage Wallets & Cards.
+  /// `null` falls back to default ordering (`Cash` first, then alphabetical).
+  int? sortOrder;
+
   Account({
     required this.accountId,
     required this.name,
@@ -85,6 +93,8 @@ class Account {
     this.colorValue = 0xFF00796B,
     this.archived = false,
     this.isDefault = false,
+    this.showOnHome = true,
+    this.sortOrder,
   }) : matchKeywords = matchKeywords ?? [];
 
   bool get isCreditCard => type == AccountType.creditCard;
@@ -114,6 +124,8 @@ class Account {
     'colorValue': colorValue,
     'archived': archived,
     'isDefault': isDefault,
+    'showOnHome': showOnHome,
+    if (sortOrder != null) 'sortOrder': sortOrder,
   };
 
   factory Account.fromMap(Map<String, dynamic> map) => Account(
@@ -128,6 +140,8 @@ class Account {
     colorValue: (map['colorValue'] as num?)?.toInt() ?? 0xFF00796B,
     archived: map['archived'] as bool? ?? false,
     isDefault: map['isDefault'] as bool? ?? false,
+    showOnHome: map['showOnHome'] as bool? ?? true,
+    sortOrder: (map['sortOrder'] as num?)?.toInt(),
   );
 
   static Account defaultCash({
@@ -144,16 +158,198 @@ class Account {
     );
   }
 
-  static const List<int> selectableColors = [
-    0xFF00796B,
-    0xFF2E7D32,
-    0xFF1565C0,
-    0xFF6A1B9A,
-    0xFFE65100,
-    0xFFC2185B,
-    0xFF37474F,
-    0xFF00838F,
+  /// Curated color presets featuring Philippine e-wallets, digital banks,
+  /// traditional banks, BNPL/credit card brands, and classic neutrals.
+  static const List<AccountColorPreset> colorPresets = [
+    // E-Wallets & Digital Banks (PH)
+    AccountColorPreset(
+      name: 'GCash Blue',
+      colorValue: 0xFF007DFE,
+      matchHints: ['gcash'],
+    ),
+    AccountColorPreset(
+      name: 'Maya Green',
+      colorValue: 0xFF28B463,
+      matchHints: ['maya', 'paymaya'],
+    ),
+    AccountColorPreset(
+      name: 'Maya Black',
+      colorValue: 0xFF1F2937,
+      matchHints: ['maya black', 'black card'],
+    ),
+    AccountColorPreset(
+      name: 'SeaBank / MariBank',
+      colorValue: 0xFFEA5F00,
+      matchHints: ['seabank', 'maribank'],
+    ),
+    AccountColorPreset(
+      name: 'GoTyme Cyan',
+      colorValue: 0xFF00B8C4,
+      matchHints: ['gotyme'],
+    ),
+    AccountColorPreset(
+      name: 'ShopeePay Orange',
+      colorValue: 0xFFEE4D2D,
+      matchHints: ['shopee', 'shopeepay', 'spaylater'],
+    ),
+    AccountColorPreset(
+      name: 'GrabPay Emerald',
+      colorValue: 0xFF00B14F,
+      matchHints: ['grab', 'grabpay'],
+    ),
+    AccountColorPreset(
+      name: 'Tonik Purple',
+      colorValue: 0xFF6C2BD9,
+      matchHints: ['tonik'],
+    ),
+
+    // Philippine Banks & Credit Cards
+    AccountColorPreset(
+      name: 'BPI Red',
+      colorValue: 0xFFB11116,
+      matchHints: ['bpi'],
+    ),
+    AccountColorPreset(
+      name: 'BDO Navy',
+      colorValue: 0xFF043673,
+      matchHints: ['bdo'],
+    ),
+    AccountColorPreset(
+      name: 'BDO Gold',
+      colorValue: 0xFFF5A623,
+      matchHints: ['bdo gold', 'gold'],
+    ),
+    AccountColorPreset(
+      name: 'UnionBank Orange',
+      colorValue: 0xFFFF8000,
+      matchHints: ['unionbank', 'union bank', 'ubp'],
+    ),
+    AccountColorPreset(
+      name: 'Security Bank Blue',
+      colorValue: 0xFF0168B3,
+      matchHints: ['security bank', 'secbank'],
+    ),
+    AccountColorPreset(
+      name: 'Metrobank Blue',
+      colorValue: 0xFF00539F,
+      matchHints: ['metrobank'],
+    ),
+    AccountColorPreset(
+      name: 'RCBC Teal',
+      colorValue: 0xFF00838F,
+      matchHints: ['rcbc'],
+    ),
+    AccountColorPreset(
+      name: 'EastWest Magenta',
+      colorValue: 0xFFB5006C,
+      matchHints: ['eastwest', 'east west'],
+    ),
+    AccountColorPreset(
+      name: 'Chinabank Crimson',
+      colorValue: 0xFFA6192E,
+      matchHints: ['chinabank', 'china bank'],
+    ),
+    AccountColorPreset(
+      name: 'PNB Indigo',
+      colorValue: 0xFF1A3A7A,
+      matchHints: ['pnb'],
+    ),
+    AccountColorPreset(
+      name: 'Landbank Green',
+      colorValue: 0xFF1B7A3E,
+      matchHints: ['landbank'],
+    ),
+    AccountColorPreset(
+      name: 'CIMB / HSBC Red',
+      colorValue: 0xFFDB0011,
+      matchHints: ['cimb', 'hsbc', 'ownbank'],
+    ),
+
+    // BNPL & PayLater (PH)
+    AccountColorPreset(
+      name: 'Atome Volt',
+      colorValue: 0xFFC4D600,
+      matchHints: ['atome'],
+    ),
+    AccountColorPreset(
+      name: 'BillEase Blue',
+      colorValue: 0xFF1565C0,
+      matchHints: ['billease', 'bill ease'],
+    ),
+    AccountColorPreset(
+      name: 'Lazada Indigo',
+      colorValue: 0xFF2E3192,
+      matchHints: ['lazada', 'lazpay', 'lazpaylater'],
+    ),
+    AccountColorPreset(
+      name: 'Lazada Pink',
+      colorValue: 0xFFF93782,
+      matchHints: ['lazada pink'],
+    ),
+    AccountColorPreset(
+      name: 'Luvit Rose',
+      colorValue: 0xFFC2185B,
+      matchHints: ['luvit', 'wefund'],
+    ),
+    AccountColorPreset(
+      name: 'Home Credit Red',
+      colorValue: 0xFFE53935,
+      matchHints: ['home credit'],
+    ),
+
+    // Classic & Cash
+    AccountColorPreset(
+      name: 'Cash Green',
+      colorValue: 0xFF2E7D32,
+      matchHints: ['cash'],
+    ),
+    AccountColorPreset(name: 'Deep Teal', colorValue: 0xFF00796B),
+    AccountColorPreset(name: 'Royal Purple', colorValue: 0xFF6A1B9A),
+    AccountColorPreset(name: 'Slate', colorValue: 0xFF37474F),
   ];
+
+  static List<int> get selectableColors =>
+      colorPresets.map((p) => p.colorValue).toList(growable: false);
+
+  static String? colorNameFor(int colorValue) {
+    for (final preset in colorPresets) {
+      if (preset.colorValue == colorValue) return preset.name;
+    }
+    return null;
+  }
+
+  /// Suggests a matching PH brand color for an account name (e.g. `"GCash"` ->
+  /// GCash Blue, `"Maya Black"` -> Maya Black, `"BPI Visa"` -> BPI Red).
+  static int? suggestColorForName(String name) {
+    final lower = name.trim().toLowerCase();
+    if (lower.isEmpty) return null;
+    AccountColorPreset? best;
+    var bestLen = 0;
+    for (final preset in colorPresets) {
+      for (final hint in preset.matchHints) {
+        if (lower.contains(hint) && hint.length > bestLen) {
+          best = preset;
+          bestLen = hint.length;
+        }
+      }
+    }
+    return best?.colorValue;
+  }
+}
+
+/// Named color swatch for wallets, banks, and credit cards.
+class AccountColorPreset {
+  final String name;
+  final int colorValue;
+  final List<String> matchHints;
+
+  const AccountColorPreset({
+    required this.name,
+    required this.colorValue,
+    this.matchHints = const [],
+  });
+
+  Color get color => Color(colorValue);
 }
 
 /// View model pairing an [Account] with its computed live balance.

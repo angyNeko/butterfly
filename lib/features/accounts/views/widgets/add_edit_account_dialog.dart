@@ -38,6 +38,8 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   late AccountType _type;
   late String _currency;
   late int _colorValue;
+  late bool _showOnHome;
+  bool _userPickedColor = false;
   bool _saving = false;
 
   @override
@@ -48,6 +50,9 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
 
     _type = existing?.type ?? AccountType.ewallet;
     _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    if (existing == null) {
+      _nameCtrl.addListener(_maybeSuggestBrandColor);
+    }
     final initialBal = existing != null
         ? (_type == AccountType.creditCard
               ? (existing.openingBalance <= 0
@@ -67,6 +72,16 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
     );
     _currency = existing?.currency ?? defaultCurrency;
     _colorValue = existing?.colorValue ?? Account.selectableColors.first;
+    _showOnHome = existing?.showOnHome ?? true;
+    _userPickedColor = existing != null;
+  }
+
+  void _maybeSuggestBrandColor() {
+    if (_userPickedColor) return;
+    final suggested = Account.suggestColorForName(_nameCtrl.text);
+    if (suggested != null && suggested != _colorValue && mounted) {
+      setState(() => _colorValue = suggested);
+    }
   }
 
   @override
@@ -118,6 +133,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         existing.lastFourDigits = digits.isNotEmpty ? digits : null;
         existing.matchKeywords = keywords;
         existing.colorValue = _colorValue;
+        existing.showOnHome = _showOnHome;
         await ctrl.updateAccount(existing);
         if (mounted) Navigator.pop(context, existing);
       } else {
@@ -130,6 +146,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
           lastFourDigits: digits.isNotEmpty ? digits : null,
           matchKeywords: keywords,
           colorValue: _colorValue,
+          showOnHome: _showOnHome,
         );
         if (mounted) Navigator.pop(context, created);
       }
@@ -276,27 +293,80 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
                     : 'e.g. Maya Wallet, Maya Savings, GCash',
               ),
             ),
-            const SizedBox(height: 14),
-            Text('Color', style: theme.textTheme.labelMedium),
+            const SizedBox(height: 12),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Show on Home',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+              ),
+              subtitle: const Text(
+                'Pin in Home Wallets & Cards strip',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              value: _showOnHome,
+              onChanged: (v) => setState(() => _showOnHome = v),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text('Color', style: theme.textTheme.labelMedium),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    Account.colorNameFor(_colorValue) ?? 'Custom',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: Color(_colorValue),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final cVal in Account.selectableColors)
-                  InkWell(
-                    onTap: () => setState(() => _colorValue = cVal),
-                    borderRadius: BorderRadius.circular(20),
-                    child: CircleAvatar(
-                      radius: 15,
-                      backgroundColor: Color(cVal),
-                      child: _colorValue == cVal
-                          ? const Icon(
-                              Icons.check,
-                              size: 16,
-                              color: Colors.white,
-                            )
-                          : null,
+                for (final preset in Account.colorPresets)
+                  Tooltip(
+                    message: preset.name,
+                    child: InkWell(
+                      onTap: () => setState(() {
+                        _colorValue = preset.colorValue;
+                        _userPickedColor = true;
+                      }),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: preset.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _colorValue == preset.colorValue
+                                ? theme.colorScheme.onSurface
+                                : Colors.white.withValues(alpha: 0.22),
+                            width: _colorValue == preset.colorValue ? 2.4 : 1,
+                          ),
+                        ),
+                        child: _colorValue == preset.colorValue
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color:
+                                    ThemeData.estimateBrightnessForColor(
+                                          preset.color,
+                                        ) ==
+                                        Brightness.light
+                                    ? Colors.black87
+                                    : Colors.white,
+                              )
+                            : null,
+                      ),
                     ),
                   ),
               ],

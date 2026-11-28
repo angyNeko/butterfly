@@ -7,6 +7,7 @@ import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/currency_catalog.dart';
 import '../../../core/utils/money_format.dart';
 import '../../../core/views/update_dialog_view.dart';
+import '../../accounts/views/manage_accounts_view.dart';
 import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../notifications/controllers/notification_settings_controller.dart';
 import '../../notifications/views/notification_inbox_view.dart';
@@ -512,6 +513,29 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             settings.dailySpendLimit,
                             currentCurrency,
                           ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.credit_card_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Wallets & Cards',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Reorder, pick Home visibility & brand colors',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const ManageAccountsView(),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),

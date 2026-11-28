@@ -6,6 +6,7 @@ import '../../../core/theme/hyper_glass.dart';
 import '../../../core/utils/currency_totals.dart';
 import '../../../core/utils/money_format.dart';
 import '../../accounts/controllers/accounts_controller.dart';
+import '../../accounts/views/manage_accounts_view.dart';
 import '../../accounts/views/widgets/account_balance_card.dart';
 import '../../accounts/views/widgets/account_ledger_sheet.dart';
 import '../../accounts/views/widgets/add_edit_account_dialog.dart';
@@ -236,7 +237,7 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
 
                         // 2. Wallets & Credit Cards Strip
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 4, 10, 6),
+                          padding: const EdgeInsets.fromLTRB(18, 4, 8, 6),
                           child: Row(
                             children: [
                               Expanded(
@@ -251,8 +252,33 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                                 ),
                               ),
                               TextButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const ManageAccountsView(),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.tune_rounded, size: 16),
+                                label: const Text('Manage'),
+                              ),
+                              TextButton.icon(
                                 onPressed: () =>
                                     showAddEditAccountDialog(context),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
                                 icon: const Icon(Icons.add_rounded, size: 18),
                                 label: const Text('Add'),
                               ),

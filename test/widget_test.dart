@@ -14,6 +14,7 @@ import 'package:butterfly/core/utils/currency_totals.dart';
 import 'package:butterfly/core/utils/money_format.dart';
 import 'package:butterfly/features/accounts/controllers/accounts_controller.dart';
 import 'package:butterfly/features/accounts/models/account_model.dart';
+import 'package:butterfly/features/accounts/views/manage_accounts_view.dart';
 import 'package:butterfly/features/accounts/views/widgets/account_ledger_sheet.dart';
 import 'package:butterfly/features/accounts/views/widgets/add_edit_account_dialog.dart';
 import 'package:butterfly/features/budgets/controllers/budgets_controller.dart';
@@ -23,6 +24,7 @@ import 'package:butterfly/features/budgets/views/widgets/budgets_section_card.da
 import 'package:butterfly/features/categories/controllers/categories_controller.dart';
 import 'package:butterfly/features/categories/models/category_model.dart';
 import 'package:butterfly/features/dashboard/controllers/dashboard_controller.dart';
+import 'package:butterfly/features/dashboard/models/dashboard_summary.dart';
 import 'package:butterfly/features/dashboard/views/dashboard_view.dart';
 import 'package:butterfly/features/finance/controllers/finance_controller.dart';
 import 'package:butterfly/features/finance/models/finance_summary.dart';
@@ -3115,7 +3117,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(DailySpendGaugeChart), findsOneWidget);
-        expect(find.text('Total Owed'), findsOneWidget);
+        expect(find.textContaining('Due · '), findsOneWidget);
         expect(find.text('To Collect'), findsOneWidget);
         expect(find.text('Scan Receipt'), findsWidgets);
         expect(find.text('BPI Visa'), findsOneWidget);
@@ -6097,5 +6099,214 @@ void main() {
       expect(gcashSms.amount, closeTo(420.0, 0.001));
       expect(gcashSms.merchant, 'JOLLIBEE');
     });
+
+    test('MonthlyDueSummary scopes Home owed strictly to current month bills & splits', () {
+      final now = DateTime(2026, 11, 20);
+      final plan = InstallmentPlan(
+        planId: 'p1',
+        accountId: 'cc1',
+        title: 'Phone Split',
+        currency: '₱',
+        termMonths: 4,
+        totalAmount: 4000,
+        minis: [
+          // Paid in Nov
+          InstallmentMini(
+            index: 1,
+            amount: 1000,
+            dueDate: DateTime(2026, 11, 2),
+            paid: true,
+          ),
+          // Partially paid in Nov (400 paid, 600 remaining)
+          InstallmentMini(
+            index: 2,
+            amount: 1000,
+            dueDate: DateTime(2026, 11, 16),
+            paidAmount: 400,
+          ),
+          // Future months (Dec & Jan) must NOT inflate Nov's due total
+          InstallmentMini(
+            index: 3,
+            amount: 1000,
+            dueDate: DateTime(2026, 12, 1),
+          ),
+          InstallmentMini(
+            index: 4,
+            amount: 1000,
+            dueDate: DateTime(2027, 1, 1),
+          ),
+        ],
+      );
+
+      final internetBill = RecurringRule(
+        ruleId: 'r1',
+        title: 'Fiber Internet',
+        type: TransactionType.expense,
+        amount: 1500,
+        currency: '₱',
+        nextDueDate: DateTime(2026, 11, 25),
+      );
+      final salaryIncome = RecurringRule(
+        ruleId: 'r2',
+        title: 'Payroll',
+        type: TransactionType.income,
+        amount: 25000,
+        currency: '₱',
+        nextDueDate: DateTime(2026, 11, 30),
+      );
+
+      final due = MonthlyDueSummary.compute(
+        installmentPlans: [plan],
+        recurringRules: [internetBill, salaryIncome],
+        splitsYouOwe: 250.0,
+        currency: '₱',
+        now: now,
+      );
+
+      // Total for Nov = 1000 (paid) + 1000 (partial) + 1500 (bill) + 250 (splits)
+      expect(due.totalForMonth, closeTo(3750.0, 0.01));
+      expect(due.paidForMonth, closeTo(1400.0, 0.01));
+      // Remaining due = 600 + 1500 + 250 = 2350 (Dec/Jan minis & income excluded!)
+      expect(due.remainingDue, closeTo(2350.0, 0.01));
+      expect(due.totalBillsCount, 3);
+      expect(due.paidBillsCount, 1);
+      expect(due.unpaidBillsCount, 2);
+    });
+
+    test('PH brand color presets, Account showOnHome filtering, and drag-reorder sortOrder persist cleanly', () async {
+      expect(Account.colorPresets.length, greaterThanOrEqualTo(25));
+      expect(Account.suggestColorForName('GCash'), 0xFF007DFE);
+      expect(Account.suggestColorForName('Maya Wallet'), 0xFF28B463);
+      expect(Account.suggestColorForName('Maya Black'), 0xFF1F2937);
+      expect(Account.suggestColorForName('BPI Visa'), 0xFFB11116);
+      expect(Account.suggestColorForName('Atome Card'), 0xFFC4D600);
+      expect(Account.suggestColorForName('GoTyme Savings'), 0xFF00B8C4);
+      expect(Account.colorNameFor(0xFF007DFE), 'GCash Blue');
+
+      final memDb = await databaseFactoryMemory.openDatabase(
+        'accounts_manage_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(memDb.close);
+      final service = await SembastService.createForTesting(memDb);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final ctrl = container.read(accountsControllerProvider.notifier);
+      final gcash = await ctrl.addAccount(
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        colorValue: 0xFF007DFE,
+      );
+      final maya = await ctrl.addAccount(
+        name: 'Maya',
+        type: AccountType.ewallet,
+        currency: '₱',
+        colorValue: 0xFF28B463,
+      );
+      final bpi = await ctrl.addAccount(
+        name: 'BPI Visa',
+        type: AccountType.creditCard,
+        currency: '₱',
+        creditLimit: 50000,
+        colorValue: 0xFFB11116,
+        showOnHome: false,
+      );
+
+      // Reorder: Maya -> GCash -> BPI -> Cash
+      final cash = (await service.getActiveAccounts()).firstWhere(
+        (a) => a.accountId == Account.defaultCashId,
+      );
+      await ctrl.reorderAccounts([maya, gcash, bpi, cash]);
+
+      final ordered = await service.getActiveAccounts();
+      expect(ordered.map((a) => a.name).toList(), [
+        'Maya',
+        'GCash',
+        'BPI Visa',
+        'Cash',
+      ]);
+      expect(ordered[2].showOnHome, isFalse);
+
+      // Toggle visibility on Home
+      await ctrl.setShowOnHome(cash, false);
+      final reloaded = await service.getActiveAccounts();
+      expect(reloaded.where((a) => a.showOnHome).map((a) => a.name).toList(), [
+        'Maya',
+        'GCash',
+      ]);
+
+      // Round-trip serialization preserves sortOrder & showOnHome
+      final restored = Account.fromMap(reloaded[2].toMap());
+      expect(restored.sortOrder, 2);
+      expect(restored.showOnHome, isFalse);
+    });
+
+    testWidgets(
+      'DashboardView hides unselected wallets while ManageAccountsView displays and toggles them',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        late SembastService service;
+        await tester.runAsync(() async {
+          final memDb = await databaseFactoryMemory.openDatabase(
+            'manage_ui_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(memDb.close);
+          service = await SembastService.createForTesting(memDb);
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-gcash',
+              name: 'GCash Main',
+              type: AccountType.ewallet,
+              colorValue: 0xFF007DFE,
+              showOnHome: true,
+              sortOrder: 0,
+            ),
+          );
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-hidden-cc',
+              name: 'Hidden Backup Card',
+              type: AccountType.creditCard,
+              creditLimit: 40000,
+              colorValue: 0xFFB11116,
+              showOnHome: false,
+              sortOrder: 1,
+            ),
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: DashboardView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('GCash Main'), findsOneWidget);
+        expect(find.text('Hidden Backup Card'), findsNothing);
+        expect(find.text('Manage'), findsOneWidget);
+
+        // Open ManageAccountsView
+        await tester.tap(find.text('Manage'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ManageAccountsView), findsOneWidget);
+        expect(find.text('GCash Main'), findsOneWidget);
+        expect(find.text('Hidden Backup Card'), findsOneWidget);
+        expect(find.textContaining('shown on Home'), findsOneWidget);
+      },
+    );
   });
 }

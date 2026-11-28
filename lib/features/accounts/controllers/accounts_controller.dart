@@ -218,6 +218,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     String? lastFourDigits,
     List<String> matchKeywords = const [],
     int colorValue = 0xFF00796B,
+    bool showOnHome = true,
   }) async {
     final cleanDigits = lastFourDigits?.trim();
     final cleanKeywords = matchKeywords
@@ -226,6 +227,20 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
         .toList();
     final resolvedCurrency = currency.trim().isEmpty ? '₱' : currency.trim();
     final accountId = const Uuid().v4();
+
+    final db = ref.read(dbProvider);
+    final existingActive = await db.getActiveAccounts();
+    final hasCustomOrder = existingActive.any((a) => a.sortOrder != null);
+    int? nextOrder;
+    if (hasCustomOrder) {
+      var maxOrder = -1;
+      for (final a in existingActive) {
+        if (a.sortOrder != null && a.sortOrder! > maxOrder) {
+          maxOrder = a.sortOrder!;
+        }
+      }
+      nextOrder = maxOrder + 1;
+    }
 
     final account = Account(
       accountId: accountId,
@@ -244,8 +259,9 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
           : null,
       matchKeywords: cleanKeywords,
       colorValue: colorValue,
+      showOnHome: showOnHome,
+      sortOrder: nextOrder,
     );
-    final db = ref.read(dbProvider);
     await db.saveAccount(account);
 
     if (openingBalance.abs() >= 0.005) {
@@ -310,8 +326,37 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  Future<void> reorderAccounts(List<Account> orderedAccounts) async {
+    for (var i = 0; i < orderedAccounts.length; i++) {
+      orderedAccounts[i].sortOrder = i;
+    }
+    await ref.read(dbProvider).saveAccountsBatch(orderedAccounts);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  Future<void> setShowOnHome(Account account, bool showOnHome) async {
+    account.showOnHome = showOnHome;
+    await ref.read(dbProvider).saveAccount(account);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  Future<void> setAllShowOnHome(bool showOnHome) async {
+    final db = ref.read(dbProvider);
+    final active = await db.getActiveAccounts();
+    for (final a in active) {
+      a.showOnHome = showOnHome;
+    }
+    await db.saveAccountsBatch(active);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
   Future<void> archiveAccount(Account account) async {
     await ref.read(dbProvider).archiveAccount(account);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  Future<void> unarchiveAccount(Account account) async {
+    await ref.read(dbProvider).unarchiveAccount(account);
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
@@ -475,6 +520,13 @@ final accountsMapProvider = FutureProvider<Map<String, Account>>((ref) async {
   ref.watch(dataRevisionProvider);
   final all = await ref.watch(dbProvider).getAllAccounts();
   return {for (final a in all) a.accountId: a};
+});
+
+/// Archived accounts (shown in Manage Wallets & Cards for 1-tap restore).
+final archivedAccountsProvider = FutureProvider<List<Account>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  final all = await ref.watch(dbProvider).getAllAccounts();
+  return all.where((a) => a.archived).toList();
 });
 
 /// Chronological accounting ledger entries for a specific `accountId`.

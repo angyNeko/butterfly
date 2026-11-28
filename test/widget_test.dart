@@ -5992,5 +5992,110 @@ void main() {
       );
       expect(parsed.usedCredit, closeTo(12000.0, 0.001));
     });
+
+    test('NotificationParser captures verified bank/wallet SMS alerts, dedupes with app push, and ignores personal texts', () {
+      final ts = DateTime(2026, 11, 29, 0, 45).millisecondsSinceEpoch;
+
+      // 1. Maya SMS via Google Messages (ellipsized `text`, full `bigText` from EXTRA_MESSAGES)
+      final mayaSms = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'Maya',
+          text: 'You paid PHP350.00 at GRAB using card e...',
+          bigText: 'You paid PHP350.00 at GRAB using card ending in 4321. Ref 998877.',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(mayaSms, isNotNull);
+      expect(mayaSms!.packageName, SupportedFinanceApp.mayaPackage);
+      expect(mayaSms.type, TransactionType.expense);
+      expect(mayaSms.amount, closeTo(350.0, 0.001));
+      expect(mayaSms.currency, '₱');
+      expect(mayaSms.merchant, 'GRAB');
+      expect(mayaSms.lastFourDigits, '4321');
+
+      // 2. Cross-channel dedupe: Maya app push within 2 minutes yields identical dedupeKey
+      final mayaPush = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.mayaPackage,
+          title: 'Payment Successful',
+          text: 'You paid ₱350.00 at GRAB using card ending in 4321.',
+          postTimeMillis: ts + 15000,
+        ),
+      );
+      expect(mayaPush, isNotNull);
+      expect(mayaPush!.dedupeKey, mayaSms.dedupeKey);
+
+      // 3. AccountMatcher matches Maya Card by lastFourDigits from SMS
+      final accounts = [
+        Account(
+          accountId: 'acc_maya_wallet',
+          name: 'Maya Wallet',
+          type: AccountType.ewallet,
+          openingBalance: 1000,
+        ),
+        Account(
+          accountId: 'acc_maya_card',
+          name: 'Maya Card',
+          type: AccountType.creditCard,
+          creditLimit: 20000,
+          lastFourDigits: '4321',
+        ),
+      ];
+      final matched = AccountMatcher.match(
+        parsed: mayaSms,
+        activeAccounts: accounts,
+      );
+      expect(matched?.accountId, 'acc_maya_card');
+
+      // 4. Privacy gate: personal SMS via Google Messages or System SMS is strictly rejected
+      final personalSms = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'Alex',
+          text: 'You paid PHP500.00 at Dinner right?',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(personalSms, isNull);
+
+      final unknownNumberSms = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.systemSmsPackage,
+          title: '+639171234567',
+          text: 'Sent you PHP 1,000.00 already!',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(unknownNumberSms, isNull);
+
+      // 5. Other verified bank/wallet SMS senders resolve cleanly
+      final bpiSms = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'BPI',
+          text: 'Your BPI card ending in 8899 was used for PHP 1,250.00 at MERCURY DRUG.',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(bpiSms, isNotNull);
+      expect(bpiSms!.packageName, SupportedFinanceApp.bpiPackage);
+      expect(bpiSms.amount, closeTo(1250.0, 0.001));
+      expect(bpiSms.lastFourDigits, '8899');
+      expect(bpiSms.merchant, 'MERCURY DRUG');
+
+      final gcashSms = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.systemSmsPackage,
+          title: 'GCash',
+          text: 'You have paid PHP 420.00 to JOLLIBEE.',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(gcashSms, isNotNull);
+      expect(gcashSms!.packageName, SupportedFinanceApp.gcashPackage);
+      expect(gcashSms.amount, closeTo(420.0, 0.001));
+      expect(gcashSms.merchant, 'JOLLIBEE');
+    });
   });
 }

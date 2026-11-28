@@ -20,6 +20,10 @@ class SupportedFinanceApp {
       'com.google.android.apps.walletnfcrel';
   static const String gcashPackage = 'com.globe.gcash.android';
   static const String mayaPackage = 'com.paymaya';
+  static const String googleMessagesPackage =
+      'com.google.android.apps.messaging';
+  static const String systemSmsPackage = 'com.android.mms';
+  static const String samsungSmsPackage = 'com.samsung.android.messaging';
   static const String securityBankPackage = 'com.securitybank.bbx';
   static const String lazadaPackage = 'com.lazada.android';
   static const String atomePackage = 'ph.atome.paylater';
@@ -49,6 +53,18 @@ class SupportedFinanceApp {
       name: 'Maya',
       description: 'Card/QR payments, Maya CC, Savings & transfers',
       matchHints: ['maya', 'paymaya'],
+    ),
+    SupportedFinanceApp(
+      packageName: googleMessagesPackage,
+      name: 'Google Messages (Bank SMS)',
+      description: 'Financial SMS alerts only (Maya, BPI, BDO, GCash, etc. — ignores personal chats)',
+      matchHints: [],
+    ),
+    SupportedFinanceApp(
+      packageName: systemSmsPackage,
+      name: 'System Messages (Bank SMS)',
+      description: 'Stock SMS alerts from verified bank/wallet senders only (ignores personal chats)',
+      matchHints: [],
     ),
     SupportedFinanceApp(
       packageName: securityBankPackage,
@@ -111,6 +127,79 @@ class SupportedFinanceApp {
       matchHints: ['gotyme'],
     ),
   ];
+
+  static bool isSmsPackage(String packageName) {
+    return packageName == googleMessagesPackage ||
+        packageName == systemSmsPackage ||
+        packageName == samsungSmsPackage;
+  }
+
+  /// Resolves a financial SMS sender title (e.g. `"Maya"`, `"BPI"`, `"BDO"`)
+  /// to its corresponding finance app package so existing bank parsers,
+  /// account matchers, and cross-channel deduplication apply cleanly.
+  ///
+  /// Returns `null` for personal / unknown senders so non-financial texts are
+  /// strictly ignored.
+  static String? resolveSmsSenderPackage(String senderTitle) {
+    final norm = senderTitle
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (norm.isEmpty) return null;
+
+    bool matchesAny(List<String> keys) => keys.any(
+      (k) =>
+          norm == k ||
+          norm.startsWith('$k ') ||
+          norm.endsWith(' $k') ||
+          norm.contains(' $k '),
+    );
+
+    if (matchesAny([
+      'maya',
+      'paymaya',
+      'maya bank',
+      'mayabank',
+      'mayacredit',
+      'maya credit',
+      'maya card',
+    ])) {
+      return mayaPackage;
+    }
+    if (matchesAny(['gcash'])) return gcashPackage;
+    if (matchesAny(['security bank', 'securitybank', 'secbank'])) {
+      return securityBankPackage;
+    }
+    if (matchesAny(['bpi'])) return bpiPackage;
+    if (matchesAny(['bdo', 'bdo alert', 'bdo unibank'])) return bdoPackage;
+    if (matchesAny(['unionbank', 'union bank', 'ubp'])) {
+      return unionBankPackage;
+    }
+    if (matchesAny(['seabank'])) return seaBankPackage;
+    if (matchesAny(['gotyme', 'gotyme bank'])) return goTymePackage;
+    if (matchesAny(['atome'])) return atomePackage;
+    if (matchesAny(['luvit', 'wefund'])) return luvitPackage;
+    if (matchesAny(['billease'])) return billEasePackage;
+    if (matchesAny(['lazada', 'lazpaylater'])) return lazadaPackage;
+    if (matchesAny([
+      'metrobank',
+      'rcbc',
+      'eastwest',
+      'eastwest bank',
+      'pnb',
+      'chinabank',
+      'hsbc',
+      'citibank',
+      'home credit',
+      'shopeepay',
+      'spaylater',
+      'grabpay',
+    ])) {
+      return googleMessagesPackage;
+    }
+    return null;
+  }
 
   static bool isBnplOrCardApp(String packageName) {
     return packageName == atomePackage ||

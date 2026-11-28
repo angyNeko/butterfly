@@ -107,7 +107,27 @@ class NotificationParser {
     CapturedNotification notif, {
     String defaultCurrency = CurrencyCatalog.defaultSymbol,
   }) {
-    final combined = notif.combinedText;
+    // For SMS apps (Google Messages, Xiaomi/Samsung SMS), enforce a strict
+    // financial-sender allowlist and route verified bank/wallet SMS alerts
+    // through their native bank parser & dedupe channel.
+    var effectiveNotif = notif;
+    if (SupportedFinanceApp.isSmsPackage(notif.packageName)) {
+      final resolvedPkg = SupportedFinanceApp.resolveSmsSenderPackage(
+        notif.title,
+      );
+      if (resolvedPkg == null) return null;
+      effectiveNotif = CapturedNotification(
+        packageName: resolvedPkg,
+        title: notif.title,
+        text: notif.text,
+        bigText: notif.bigText,
+        subText: notif.subText,
+        postTimeMillis: notif.postTimeMillis,
+        isTestTrigger: notif.isTestTrigger,
+      );
+    }
+
+    final combined = effectiveNotif.combinedText;
     if (combined.trim().isEmpty || isNoiseNotification(combined)) {
       return null;
     }
@@ -116,22 +136,22 @@ class NotificationParser {
     // credit card payments before falling back to expense/income parsers so
     // balances and credit limits can move in real time.
     final transferResult = _tryParseTransferOrCardPayment(
-      notif,
+      effectiveNotif,
       defaultCurrency,
     );
     if (transferResult != null) return transferResult;
 
-    switch (notif.packageName) {
+    switch (effectiveNotif.packageName) {
       case SupportedFinanceApp.googleWalletPackage:
-        return _parseGoogleWallet(notif, defaultCurrency);
+        return _parseGoogleWallet(effectiveNotif, defaultCurrency);
       case SupportedFinanceApp.gcashPackage:
-        return _parseGCash(notif, defaultCurrency);
+        return _parseGCash(effectiveNotif, defaultCurrency);
       case SupportedFinanceApp.mayaPackage:
-        return _parseMaya(notif, defaultCurrency);
+        return _parseMaya(effectiveNotif, defaultCurrency);
       case SupportedFinanceApp.securityBankPackage:
-        return _parseSecurityBank(notif, defaultCurrency);
+        return _parseSecurityBank(effectiveNotif, defaultCurrency);
       default:
-        return _parseGenericBank(notif, defaultCurrency);
+        return _parseGenericBank(effectiveNotif, defaultCurrency);
     }
   }
 

@@ -477,6 +477,16 @@ class _NotificationSettingsViewState
                               ),
                             ),
                             ActionChip(
+                              avatar: const Icon(Icons.sms_outlined, size: 16),
+                              label: const Text('Maya SMS'),
+                              onPressed: () => _applyPreset(
+                                packageName:
+                                    SupportedFinanceApp.googleMessagesPackage,
+                                title: 'Maya',
+                                text: 'You paid PHP260.00 at GRAB using card ending in 5678.',
+                              ),
+                            ),
+                            ActionChip(
                               avatar: const Icon(
                                 Icons.account_balance,
                                 size: 16,

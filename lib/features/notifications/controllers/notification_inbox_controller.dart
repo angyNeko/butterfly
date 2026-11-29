@@ -236,7 +236,7 @@ class NotificationInboxController
         ((isCompleteTransfer || isMatchedBnplRepayment) &&
             autoConfirmTransfers) ||
         (realTimeAllMatched && accountId != null) ||
-        (autoConfirmKnown && resolution.matchedRule && !parsed.isTestTrigger);
+        (autoConfirmKnown && resolution.matchedRule);
 
     final txId = const Uuid().v4();
     String? linkedPlanId;

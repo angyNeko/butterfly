@@ -204,15 +204,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         val channelId = notification.channelId ?: ""
         if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return
 
-        val isDebuggable =
-            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        val isOwnTestTrigger =
-            isDebuggable &&
-                sbn.packageName == packageName &&
-                channelId == NotificationCaptureBridge.TEST_TRIGGER_CHANNEL_ID
+        val isTestTrigger = isTrustedDevTestTrigger(sbn, channelId)
 
         val enabledPackages = NotificationCaptureBridge.getEnabledPackages(applicationContext)
-        if (!isOwnTestTrigger && !enabledPackages.contains(sbn.packageName)) {
+        if (!isTestTrigger && !enabledPackages.contains(sbn.packageName)) {
             return
         }
 
@@ -237,7 +232,7 @@ class TransactionNotificationListener : NotificationListenerService() {
         // Strict privacy gate for SMS apps: ONLY forward notifications whose
         // sender title matches a known bank, e-wallet, or BNPL sender ID so
         // personal conversations are never captured or written to disk.
-        val effectivePackage = if (isOwnTestTrigger) {
+        val effectivePackage = if (isTestTrigger) {
             val tag = sbn.tag.orEmpty()
             if (tag.startsWith(NotificationCaptureBridge.TEST_TAG_PREFIX)) {
                 tag.removePrefix(NotificationCaptureBridge.TEST_TAG_PREFIX)
@@ -260,7 +255,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             .joinToString(" ")
         if (combined.isBlank()) return
 
-        if (!isOwnTestTrigger && isNoiseNotification(combined)) {
+        if (!isTestTrigger && isNoiseNotification(combined)) {
             return
         }
 
@@ -271,10 +266,37 @@ class TransactionNotificationListener : NotificationListenerService() {
             put("bigText", bigText)
             put("subText", subText)
             put("postTime", sbn.postTime)
-            put("isTestTrigger", isOwnTestTrigger)
+            put("isTestTrigger", isTestTrigger)
         }.toString()
 
         NotificationCaptureBridge.appendEvent(applicationContext, payload)
+    }
+
+    /**
+     * Accepts simulated test triggers posted by either this debug app itself
+     * or a locally sideloaded debuggable companion `.dev` build
+     * (`com.angyorg.butterfly.dev`) on the dedicated test channel with a `sim:`
+     * tag, so developers can test the release build end-to-end safely.
+     */
+    private fun isTrustedDevTestTrigger(
+        sbn: StatusBarNotification,
+        channelId: String,
+    ): Boolean {
+        if (channelId != NotificationCaptureBridge.TEST_TRIGGER_CHANNEL_ID) return false
+        val tag = sbn.tag.orEmpty()
+        if (!tag.startsWith(NotificationCaptureBridge.TEST_TAG_PREFIX)) return false
+
+        val senderPkg = sbn.packageName
+        val isSelf = senderPkg == packageName
+        val isCompanionDev = senderPkg == "$packageName.dev"
+        if (!isSelf && !isCompanionDev) return false
+
+        return try {
+            val senderInfo = packageManager.getApplicationInfo(senderPkg, 0)
+            (senderInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -5,7 +5,9 @@ import '../../../core/database/database_provider.dart';
 import '../../finance/models/transaction_model.dart';
 import '../../installments/models/installment_plan_model.dart';
 import '../../installments/services/installment_matcher.dart';
+import '../../receipts/models/item_model.dart';
 import '../../receipts/models/receipt_model.dart';
+import '../../receipts/models/receipt_summary.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../models/captured_notification.dart';
 import '../models/merchant_rule_model.dart';
@@ -405,8 +407,14 @@ class NotificationInboxController
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  static int _calendarDayDiff(DateTime a, DateTime b) {
+    final da = DateTime(a.year, a.month, a.day);
+    final db = DateTime(b.year, b.month, b.day);
+    return da.difference(db).inDays.abs();
+  }
+
   /// Finds recent unlinked notification transactions that closely match a
-  /// scanned/manual receipt (within ±24 hours and ±1% of total amount).
+  /// scanned/manual receipt (within ±3 calendar days and ±1% of total amount).
   Future<List<FinanceTransaction>> findMatchingTransactionsForReceipt({
     required DateTime receiptDate,
     required double receiptTotal,
@@ -429,16 +437,17 @@ class NotificationInboxController
         return false;
       }
       if ((tx.amount - receiptTotal).abs() > tolerance) return false;
-      final hourDiff = tx.date.difference(receiptDate).inHours.abs();
-      return hourDiff <= 24;
+      return _calendarDayDiff(tx.date, receiptDate) <= 3;
     }).toList();
 
-    matches.sort(
-      (a, b) => a.date
+    matches.sort((a, b) {
+      // Pending inbox notifications first so they get resolved immediately.
+      if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
+      return a.date
           .difference(receiptDate)
           .abs()
-          .compareTo(b.date.difference(receiptDate).abs()),
-    );
+          .compareTo(b.date.difference(receiptDate).abs());
+    });
     return matches;
   }
 
@@ -464,22 +473,193 @@ class NotificationInboxController
     );
   }
 
+  /// Returns both close auto-matches and other recent unlinked payment
+  /// transactions (pending notifications & confirmed card/wallet expenses
+  /// within ±14 days) so users can manually reconcile any receipt.
+  Future<ReceiptReconcileCandidates> findReconcilableTransactionsForReceipt(
+    Receipt receipt,
+  ) async {
+    final db = ref.read(dbProvider);
+    final results = await Future.wait([
+      db.getItemsForReceipt(receipt.receiptId),
+      db.getAllTransactions(),
+    ]);
+    final items = results[0] as List<Item>;
+    final all = results[1] as List<FinanceTransaction>;
+    final total = items.fold<double>(
+      0.0,
+      (sum, item) => sum + (item.itemPrice * item.itemQty),
+    );
+    final currency = (receipt.currency?.isNotEmpty == true)
+        ? receipt.currency!
+        : ref.read(currencyProvider);
+    final tolerance = (total * 0.01).clamp(0.05, double.infinity);
+
+    FinanceTransaction? currentlyLinked;
+    final exactMatches = <FinanceTransaction>[];
+    final otherRecent = <FinanceTransaction>[];
+
+    for (final tx in all) {
+      if (tx.linkedReceiptId == receipt.receiptId) {
+        currentlyLinked = tx;
+        continue;
+      }
+      if (tx.status == TransactionStatus.ignored) continue;
+      if (tx.type != TransactionType.expense) continue;
+      if (tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty) {
+        continue;
+      }
+      if (tx.currency.trim().isNotEmpty &&
+          currency.trim().isNotEmpty &&
+          tx.currency.trim() != currency.trim()) {
+        continue;
+      }
+      final dayDiff = _calendarDayDiff(tx.date, receipt.date);
+      if (total > 0 &&
+          tx.source == TransactionSource.notification &&
+          (tx.amount - total).abs() <= tolerance &&
+          dayDiff <= 3) {
+        exactMatches.add(tx);
+      } else if (dayDiff <= 14) {
+        otherRecent.add(tx);
+      }
+    }
+
+    int compareCandidates(FinanceTransaction a, FinanceTransaction b) {
+      if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
+      final aNotif = a.source == TransactionSource.notification;
+      final bNotif = b.source == TransactionSource.notification;
+      if (aNotif != bNotif) return aNotif ? -1 : 1;
+      return a.date
+          .difference(receipt.date)
+          .abs()
+          .compareTo(b.date.difference(receipt.date).abs());
+    }
+
+    exactMatches.sort(compareCandidates);
+    otherRecent.sort(compareCandidates);
+
+    return ReceiptReconcileCandidates(
+      currentlyLinked: currentlyLinked,
+      exactMatches: exactMatches,
+      otherRecent: otherRecent,
+    );
+  }
+
+  /// Reverse lookup: finds existing unlinked receipts that match a payment
+  /// notification (within ±3 calendar days and ±1% of amount) plus other
+  /// recent unlinked receipts for manual linking from the Notification Inbox.
+  Future<TransactionReceiptCandidates> findLinkableReceiptsForTransaction(
+    FinanceTransaction tx,
+  ) async {
+    final db = ref.read(dbProvider);
+    final defaultCurrency = ref.read(currencyProvider);
+    final results = await Future.wait([
+      db.getAllReceipts(),
+      db.getAllItems(),
+      db.getAllTransactions(),
+    ]);
+    final receipts = results[0] as List<Receipt>;
+    final allItems = results[1] as List<Item>;
+    final allTxs = results[2] as List<FinanceTransaction>;
+
+    final linkedReceiptIds = <String>{
+      for (final t in allTxs)
+        if (t.linkedReceiptId != null &&
+            t.linkedReceiptId!.isNotEmpty &&
+            t.txId != tx.txId)
+          t.linkedReceiptId!,
+    };
+
+    final totals = <String, double>{};
+    final counts = <String, int>{};
+    final untaggedCounts = <String, int>{};
+    for (final item in allItems) {
+      totals[item.receiptId] =
+          (totals[item.receiptId] ?? 0.0) + (item.itemPrice * item.itemQty);
+      counts[item.receiptId] = (counts[item.receiptId] ?? 0) + 1;
+      if (item.assignedPersonIds.isEmpty) {
+        untaggedCounts[item.receiptId] =
+            (untaggedCounts[item.receiptId] ?? 0) + 1;
+      }
+    }
+
+    final txCur = tx.currency.trim().isEmpty
+        ? defaultCurrency
+        : tx.currency.trim();
+    final tolerance = (tx.amount * 0.01).clamp(0.05, double.infinity);
+
+    final exactMatches = <ReceiptSummary>[];
+    final otherRecent = <ReceiptSummary>[];
+
+    for (final receipt in receipts) {
+      if (linkedReceiptIds.contains(receipt.receiptId)) continue;
+      final rCur = (receipt.currency?.trim().isNotEmpty == true)
+          ? receipt.currency!.trim()
+          : defaultCurrency;
+      if (rCur != txCur) continue;
+
+      final total = totals[receipt.receiptId] ?? 0.0;
+      final summary = ReceiptSummary(
+        receipt: receipt,
+        total: total,
+        itemCount: counts[receipt.receiptId] ?? 0,
+        untaggedCount: untaggedCounts[receipt.receiptId] ?? 0,
+      );
+      final dayDiff = _calendarDayDiff(receipt.date, tx.date);
+      if (total > 0 && (total - tx.amount).abs() <= tolerance && dayDiff <= 3) {
+        exactMatches.add(summary);
+      } else if (dayDiff <= 30) {
+        otherRecent.add(summary);
+      }
+    }
+
+    exactMatches.sort(
+      (a, b) => a.receipt.date
+          .difference(tx.date)
+          .abs()
+          .compareTo(b.receipt.date.difference(tx.date).abs()),
+    );
+    otherRecent.sort((a, b) => b.receipt.date.compareTo(a.receipt.date));
+
+    return TransactionReceiptCandidates(
+      exactMatches: exactMatches,
+      otherRecent: otherRecent,
+    );
+  }
+
   /// Links a captured payment notification to a [Receipt] so spending and
-  /// wallet balances never double-count.
+  /// wallet/card balances never double-count:
+  /// - The card/wallet on [receipt.accountId] is deducted once for the FULL
+  ///   receipt total (including items friends will pay back later).
+  /// - Personal Daily/Monthly Spend only counts your tagged `"Me"` items.
   Future<void> linkTransactionToReceipt({
     required FinanceTransaction tx,
     required Receipt receipt,
+    bool adoptTransactionAccount = false,
   }) async {
     final db = ref.read(dbProvider);
+
+    // Ensure no other transaction remains linked to the same receipt.
+    final allTxs = await db.getAllTransactions();
+    for (final other in allTxs) {
+      if (other.txId != tx.txId && other.linkedReceiptId == receipt.receiptId) {
+        other.linkedReceiptId = null;
+        await db.saveTransaction(other);
+      }
+    }
+
     tx.linkedReceiptId = receipt.receiptId;
     tx.status = TransactionStatus.confirmed;
     await db.saveTransaction(tx);
 
     var receiptChanged = false;
     if (receipt.isPaidBySelf &&
-        (receipt.accountId == null || receipt.accountId!.isEmpty) &&
         tx.accountId != null &&
-        tx.accountId!.isNotEmpty) {
+        tx.accountId!.isNotEmpty &&
+        (adoptTransactionAccount ||
+            receipt.accountId == null ||
+            receipt.accountId!.isEmpty)) {
       receipt.accountId = tx.accountId;
       receiptChanged = true;
     }
@@ -496,10 +676,39 @@ class NotificationInboxController
     ref.read(dataRevisionProvider.notifier).bump();
   }
 
+  /// Removes the reconciliation link between [tx] and its receipt.
+  Future<void> unlinkTransactionFromReceipt(FinanceTransaction tx) async {
+    tx.linkedReceiptId = null;
+    await ref.read(dbProvider).saveTransaction(tx);
+    ref.read(dataRevisionProvider.notifier).bump();
+  }
+
   Future<void> refresh() async {
     ref.read(dataRevisionProvider.notifier).bump();
     await future;
   }
+}
+
+class ReceiptReconcileCandidates {
+  final FinanceTransaction? currentlyLinked;
+  final List<FinanceTransaction> exactMatches;
+  final List<FinanceTransaction> otherRecent;
+
+  const ReceiptReconcileCandidates({
+    this.currentlyLinked,
+    this.exactMatches = const [],
+    this.otherRecent = const [],
+  });
+}
+
+class TransactionReceiptCandidates {
+  final List<ReceiptSummary> exactMatches;
+  final List<ReceiptSummary> otherRecent;
+
+  const TransactionReceiptCandidates({
+    this.exactMatches = const [],
+    this.otherRecent = const [],
+  });
 }
 
 final notificationInboxControllerProvider =
@@ -507,3 +716,110 @@ final notificationInboxControllerProvider =
       NotificationInboxController,
       List<FinanceTransaction>
     >(NotificationInboxController.new);
+
+/// The payment transaction currently reconciled/linked to `receiptId`, if any.
+final linkedTransactionForReceiptProvider =
+    FutureProvider.family<FinanceTransaction?, String>((ref, receiptId) async {
+      ref.watch(dataRevisionProvider);
+      final all = await ref.watch(dbProvider).getAllTransactions();
+      for (final tx in all) {
+        if (tx.linkedReceiptId == receiptId &&
+            tx.status != TransactionStatus.ignored) {
+          return tx;
+        }
+      }
+      return null;
+    });
+
+/// Unlinked notification transactions closely matching `receiptId` (±1%, ±3d).
+final matchingTransactionsForReceiptProvider =
+    FutureProvider.family<List<FinanceTransaction>, String>((
+      ref,
+      receiptId,
+    ) async {
+      ref.watch(dataRevisionProvider);
+      final db = ref.watch(dbProvider);
+      final receipt = await db.getReceiptById(receiptId);
+      if (receipt == null) return const [];
+      return ref
+          .read(notificationInboxControllerProvider.notifier)
+          .findMatchingTransactionsForReceiptModel(receipt);
+    });
+
+/// Maps pending expense notification `txId` -> best matching unlinked receipt
+/// so the Notification Inbox can surface 1-tap "Link to Receipt" actions.
+final pendingNotificationReceiptMatchesProvider =
+    FutureProvider<Map<String, ReceiptSummary>>((ref) async {
+      ref.watch(dataRevisionProvider);
+      final db = ref.watch(dbProvider);
+      final defaultCurrency = ref.watch(currencyProvider);
+      final results = await Future.wait([
+        db.getPendingTransactions(),
+        db.getAllReceipts(),
+        db.getAllItems(),
+        db.getAllTransactions(),
+      ]);
+      final pending = results[0] as List<FinanceTransaction>;
+      final receipts = results[1] as List<Receipt>;
+      final allItems = results[2] as List<Item>;
+      final allTxs = results[3] as List<FinanceTransaction>;
+
+      final linkedReceiptIds = <String>{
+        for (final t in allTxs)
+          if (t.linkedReceiptId != null && t.linkedReceiptId!.isNotEmpty)
+            t.linkedReceiptId!,
+      };
+      final totals = <String, double>{};
+      final counts = <String, int>{};
+      final untagged = <String, int>{};
+      for (final item in allItems) {
+        totals[item.receiptId] =
+            (totals[item.receiptId] ?? 0.0) + (item.itemPrice * item.itemQty);
+        counts[item.receiptId] = (counts[item.receiptId] ?? 0) + 1;
+        if (item.assignedPersonIds.isEmpty) {
+          untagged[item.receiptId] = (untagged[item.receiptId] ?? 0) + 1;
+        }
+      }
+
+      final matches = <String, ReceiptSummary>{};
+      for (final tx in pending) {
+        if (tx.type != TransactionType.expense) continue;
+        if (tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty) {
+          continue;
+        }
+        final txCur = tx.currency.trim().isEmpty
+            ? defaultCurrency
+            : tx.currency.trim();
+        final tolerance = (tx.amount * 0.01).clamp(0.05, double.infinity);
+
+        ReceiptSummary? best;
+        int bestDayDiff = 999;
+        for (final receipt in receipts) {
+          if (linkedReceiptIds.contains(receipt.receiptId)) continue;
+          final rCur = (receipt.currency?.trim().isNotEmpty == true)
+              ? receipt.currency!.trim()
+              : defaultCurrency;
+          if (rCur != txCur) continue;
+          final total = totals[receipt.receiptId] ?? 0.0;
+          if (total <= 0) continue;
+          if ((total - tx.amount).abs() > tolerance) continue;
+          final dayDiff = NotificationInboxController._calendarDayDiff(
+            receipt.date,
+            tx.date,
+          );
+          if (dayDiff <= 3 && dayDiff < bestDayDiff) {
+            bestDayDiff = dayDiff;
+            best = ReceiptSummary(
+              receipt: receipt,
+              total: total,
+              itemCount: counts[receipt.receiptId] ?? 0,
+              untaggedCount: untagged[receipt.receiptId] ?? 0,
+            );
+          }
+        }
+        if (best != null) {
+          matches[tx.txId] = best;
+        }
+      }
+      return matches;
+    });

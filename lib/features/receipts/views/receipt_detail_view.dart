@@ -9,6 +9,8 @@ import '../../accounts/views/widgets/account_picker_sheet.dart';
 import '../../categories/controllers/categories_controller.dart';
 import '../../categories/models/category_model.dart';
 import '../../categories/views/widgets/category_picker_sheet.dart';
+import '../../notifications/controllers/notification_inbox_controller.dart';
+import '../../notifications/models/captured_notification.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../controllers/receipt_detail_controller.dart';
 import '../models/item_model.dart';
@@ -19,6 +21,7 @@ import 'widgets/payer_picker_sheet.dart';
 import 'widgets/receipt_image_preview.dart';
 import 'widgets/receipt_item_card.dart';
 import 'widgets/receipt_split_summary_card.dart';
+import 'widgets/reconcile_payment_sheet.dart';
 import 'widgets/scan_receipt_flow.dart';
 import 'widgets/tag_item_sheet.dart';
 
@@ -164,17 +167,75 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
         .setCategory(current, selected.isEmpty ? null : selected);
   }
 
-  Future<void> _editAccount(BuildContext context, Receipt current) async {
+  Future<void> _editAccount(
+    BuildContext context,
+    Receipt current, {
+    required bool isAlreadyLinked,
+  }) async {
     final selected = await showAccountPickerSheet(
       context,
       selectedAccountId: current.accountId,
       allowClear: true,
-      title: 'Paid With Wallet',
+      title: 'Paid With Card / Wallet',
     );
     if (selected == null) return;
+    final nextAccountId = selected.isEmpty ? null : selected;
     await ref
         .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
-        .setAccount(current, selected.isEmpty ? null : selected);
+        .setAccount(current, nextAccountId);
+
+    // If the user just assigned a card/wallet on an unlinked receipt and a
+    // matching Google Wallet / card notification exists, offer to reconcile
+    // immediately so the card is never double-charged.
+    if (!isAlreadyLinked && nextAccountId != null && context.mounted) {
+      final matches = await ref
+          .read(notificationInboxControllerProvider.notifier)
+          .findMatchingTransactionsForReceiptModel(current);
+      if (matches.isEmpty || !context.mounted) return;
+      final best = matches.firstWhere(
+        (tx) => tx.accountId == nextAccountId,
+        orElse: () => matches.first,
+      );
+      final sourceLabel = SupportedFinanceApp.displayNameForPackage(
+        best.notificationPackage,
+      );
+      final shouldLink = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          icon: Icon(
+            Icons.link_rounded,
+            color: Theme.of(dialogCtx).colorScheme.primary,
+          ),
+          title: const Text('Reconcile Matching Payment?'),
+          content: Text(
+            'Found a $sourceLabel payment for "${best.title}" '
+            '(${formatMoney(best.amount, best.currency)}). Link it to this '
+            'receipt so your card is only deducted once for the full receipt total?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Not Now'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: const Text('Link Payment'),
+            ),
+          ],
+        ),
+      );
+      if (shouldLink == true && context.mounted) {
+        await ref
+            .read(notificationInboxControllerProvider.notifier)
+            .linkTransactionToReceipt(tx: best, receipt: current);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Reconciled with "${best.title}" payment')),
+          );
+        }
+      }
+    }
   }
 
   Future<void> _editPaidBy(BuildContext context, Receipt current) async {
@@ -440,6 +501,18 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
           final currentAccount = detail.receipt.accountId != null
               ? accountsMap[detail.receipt.accountId]
               : null;
+          final linkedTx = ref
+              .watch(linkedTransactionForReceiptProvider(receipt.receiptId))
+              .asData
+              ?.value;
+          final matchingTxs =
+              ref
+                  .watch(
+                    matchingTransactionsForReceiptProvider(receipt.receiptId),
+                  )
+                  .asData
+                  ?.value ??
+              const [];
           final hasImage =
               detail.receipt.receiptImg != null &&
               detail.receipt.receiptImg!.isNotEmpty;
@@ -623,31 +696,100 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                                   onPressed: () =>
                                       _editPaidBy(context, detail.receipt),
                                 ),
-                                if (detail.receipt.isPaidBySelf)
+                                if (detail.receipt.isPaidBySelf) ...[
                                   ActionChip(
                                     avatar: Icon(
                                       currentAccount?.icon ??
-                                          Icons.account_balance_wallet_outlined,
+                                          Icons.credit_card_outlined,
                                       size: 16,
                                       color:
                                           currentAccount?.color ??
-                                          theme.colorScheme.onSurfaceVariant,
+                                          (detail.items.isNotEmpty
+                                              ? Colors.amber.shade700
+                                              : theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant),
                                     ),
                                     label: Text(
                                       currentAccount?.name ?? 'Paid With',
                                     ),
-                                    backgroundColor: currentAccount?.color
-                                        .withValues(alpha: 0.12),
+                                    backgroundColor: currentAccount != null
+                                        ? currentAccount.color.withValues(
+                                            alpha: 0.12,
+                                          )
+                                        : (detail.items.isNotEmpty
+                                              ? Colors.amber.withValues(
+                                                  alpha: 0.12,
+                                                )
+                                              : null),
                                     side: currentAccount != null
                                         ? BorderSide(
                                             color: currentAccount.color
                                                 .withValues(alpha: 0.35),
                                           )
-                                        : null,
+                                        : (detail.items.isNotEmpty
+                                              ? BorderSide(
+                                                  color: Colors.amber.shade700
+                                                      .withValues(alpha: 0.45),
+                                                )
+                                              : null),
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: () =>
-                                        _editAccount(context, detail.receipt),
+                                    onPressed: () => _editAccount(
+                                      context,
+                                      detail.receipt,
+                                      isAlreadyLinked: linkedTx != null,
+                                    ),
                                   ),
+                                  ActionChip(
+                                    avatar: Icon(
+                                      linkedTx != null
+                                          ? Icons.verified_outlined
+                                          : Icons.link_rounded,
+                                      size: 16,
+                                      color: linkedTx != null
+                                          ? Colors.green.shade600
+                                          : (matchingTxs.isNotEmpty
+                                                ? theme.colorScheme.primary
+                                                : theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant),
+                                    ),
+                                    label: Text(
+                                      linkedTx != null
+                                          ? 'Linked · ${SupportedFinanceApp.displayNameForPackage(linkedTx.notificationPackage)}'
+                                          : (matchingTxs.isNotEmpty
+                                                ? 'Link Payment (${matchingTxs.length})'
+                                                : 'Link Payment'),
+                                    ),
+                                    backgroundColor: linkedTx != null
+                                        ? Colors.green.withValues(alpha: 0.12)
+                                        : (matchingTxs.isNotEmpty
+                                              ? theme.colorScheme.primary
+                                                    .withValues(alpha: 0.12)
+                                              : null),
+                                    side: linkedTx != null
+                                        ? BorderSide(
+                                            color: Colors.green.withValues(
+                                              alpha: 0.4,
+                                            ),
+                                          )
+                                        : (matchingTxs.isNotEmpty
+                                              ? BorderSide(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .primary
+                                                      .withValues(alpha: 0.4),
+                                                )
+                                              : null),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => showReconcilePaymentSheet(
+                                      context,
+                                      receipt: detail.receipt,
+                                      receiptTotal: detail.total,
+                                      currency: activeCurrency,
+                                    ),
+                                  ),
+                                ],
                                 if (hasImage)
                                   ActionChip(
                                     avatar: Icon(
@@ -672,6 +814,84 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                               ],
                             ),
                           ),
+
+                          if (detail.receipt.isPaidBySelf &&
+                              linkedTx == null &&
+                              matchingTxs.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primaryContainer
+                                      .withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: theme.colorScheme.primary.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.link_rounded,
+                                      size: 20,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Matches ${SupportedFinanceApp.displayNameForPackage(matchingTxs.first.notificationPackage)} payment (${formatMoney(matchingTxs.first.amount, matchingTxs.first.currency)})',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelLarge
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          Text(
+                                            'Link so your card is only deducted once',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilledButton.tonal(
+                                      style: FilledButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                      ),
+                                      onPressed: () =>
+                                          showReconcilePaymentSheet(
+                                            context,
+                                            receipt: detail.receipt,
+                                            receiptTotal: detail.total,
+                                            currency: activeCurrency,
+                                          ),
+                                      child: const Text('Reconcile'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
 
                           // Collapsible Per-Receipt Split Summary + Copy Split
                           ReceiptSplitSummaryCard(
@@ -871,7 +1091,10 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Total (${detail.items.length} ${detail.items.length == 1 ? "item" : "items"})',
+                              detail.receipt.isPaidBySelf &&
+                                      currentAccount != null
+                                  ? 'Total (${detail.items.length} ${detail.items.length == 1 ? "item" : "items"}) · ${currentAccount.name}'
+                                  : 'Total (${detail.items.length} ${detail.items.length == 1 ? "item" : "items"})',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall?.copyWith(

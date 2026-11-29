@@ -557,8 +557,19 @@ class SembastService {
       final existing = await _receiptsStore.record(receiptId).get(txn);
       imagePath = existing?['receiptImg'] as String?;
       await _receiptsStore.record(receiptId).delete(txn);
-      final finder = Finder(filter: Filter.equals('receiptId', receiptId));
-      await _itemsStore.delete(txn, finder: finder);
+      final itemFinder = Finder(filter: Filter.equals('receiptId', receiptId));
+      await _itemsStore.delete(txn, finder: itemFinder);
+      // Unlink any transactions previously reconciled to this receipt so they
+      // are never left orphaned/hidden from balances.
+      final txFinder = Finder(
+        filter: Filter.equals('linkedReceiptId', receiptId),
+      );
+      final linkedTxs = await _transactionsStore.find(txn, finder: txFinder);
+      for (final snap in linkedTxs) {
+        final updated = Map<String, Object?>.from(snap.value);
+        updated['linkedReceiptId'] = null;
+        await _transactionsStore.record(snap.key).put(txn, updated);
+      }
     });
     await AppStorage.deleteManagedReceiptImage(imagePath);
   }

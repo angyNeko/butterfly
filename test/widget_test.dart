@@ -49,6 +49,7 @@ import 'package:butterfly/features/notifications/services/account_matcher.dart';
 import 'package:butterfly/features/notifications/services/merchant_resolver.dart';
 import 'package:butterfly/features/notifications/services/notification_parser.dart';
 import 'package:butterfly/features/notifications/services/notification_platform_service.dart';
+import 'package:butterfly/features/notifications/views/notification_inbox_view.dart';
 import 'package:butterfly/features/people/controllers/people_controller.dart';
 import 'package:butterfly/features/people/models/person_model.dart';
 import 'package:butterfly/features/people/views/people_view.dart';
@@ -2690,6 +2691,13 @@ void main() {
             await service.saveItem(itemTagged);
             await service.saveItem(itemUntaggedA);
             await service.saveItem(itemUntaggedB);
+          });
+
+          tester.view.physicalSize = const Size(800, 1000);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
           });
 
           final container = ProviderContainer(
@@ -7378,6 +7386,256 @@ void main() {
         expect(find.text('Maya Wallet'), findsOneWidget);
         expect(find.text('Maya Savings'), findsOneWidget);
         expect(find.text('Maya Landers'), findsNothing);
+      },
+    );
+
+    test('Split receipt reduces full total (1499) on card while counting only personal share (399) in spend, and reconciles Google Wallet notifications across midnight', () async {
+      final db = await databaseFactoryMemory.openDatabase(
+        'receipt_card_reconcile_${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      addTearDown(db.close);
+      final service = await SembastService.createForTesting(db);
+
+      final container = ProviderContainer(
+        overrides: [dbProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      final card = Account(
+        accountId: 'acc-landers',
+        name: 'Maya Landers',
+        type: AccountType.creditCard,
+        currency: '₱',
+        openingBalance: 0.0,
+        creditLimit: 12000.0,
+        lastFourDigits: '5018',
+      );
+      final gcash = Account(
+        accountId: 'acc-gcash',
+        name: 'GCash',
+        type: AccountType.ewallet,
+        currency: '₱',
+        openingBalance: 1000.0,
+      );
+      await service.saveAccount(card);
+      await service.saveAccount(gcash);
+      await service.savePerson(Person(personId: 'p-friend', name: 'Friend'));
+
+      // Receipt date parsed from MM/DD/YYYY -> midnight Nov 28
+      final receiptDate = DateTime(2026, 11, 28);
+      final receipt = Receipt(
+        receiptId: 'r-dinner',
+        name: 'Samgyupsal',
+        store: 'Samgyupsal',
+        date: receiptDate,
+        currency: '₱',
+      );
+      await service.saveReceipt(receipt);
+      await service.saveItem(
+        Item(
+          itemId: 'i-me',
+          receiptId: receipt.receiptId,
+          itemName: 'My Set',
+          itemPrice: 399.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: [Person.selfId],
+        ),
+      );
+      await service.saveItem(
+        Item(
+          itemId: 'i-friend',
+          receiptId: receipt.receiptId,
+          itemName: 'Friends Set',
+          itemPrice: 1100.0,
+          itemQty: 1,
+          splitType: 'equal',
+          assignedPersonIds: ['p-friend'],
+        ),
+      );
+
+      // Google Wallet notification arrives Nov 29 01:15 AM (25h15m after midnight receipt date)
+      final inboxCtrl = container.read(
+        notificationInboxControllerProvider.notifier,
+      );
+      final gwTx = await inboxCtrl.ingestCapturedNotification(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleWalletPackage,
+          title: 'SAMGYUPSAL',
+          text: '₱1,499.00 with Visa •••• 5018',
+          postTimeMillis: DateTime(2026, 11, 29, 1, 15).millisecondsSinceEpoch,
+        ),
+      );
+      expect(gwTx, isNotNull);
+      expect(gwTx!.status, TransactionStatus.pending);
+      expect(gwTx.accountId, card.accountId);
+
+      // 1. Both forward (Receipt -> Notification) & reverse (Notification -> Receipt) match!
+      final forwardMatches = await inboxCtrl
+          .findMatchingTransactionsForReceiptModel(receipt);
+      expect(forwardMatches.length, 1);
+      expect(forwardMatches.single.txId, gwTx.txId);
+
+      final reverseCandidates = await inboxCtrl
+          .findLinkableReceiptsForTransaction(gwTx);
+      expect(reverseCandidates.exactMatches.length, 1);
+      expect(
+        reverseCandidates.exactMatches.single.receipt.receiptId,
+        receipt.receiptId,
+      );
+
+      // 2. Link & reconcile Google Wallet notification to receipt
+      await inboxCtrl.linkTransactionToReceipt(
+        tx: gwTx,
+        receipt: receipt,
+        adoptTransactionAccount: true,
+      );
+
+      // Card available credit is reduced by FULL ₱1,499 (once — never double-deducted!)
+      var balances = await container.read(accountsControllerProvider.future);
+      var cardBal = balances.firstWhere(
+        (b) => b.account.accountId == card.accountId,
+      );
+      expect(cardBal.amountOwed, closeTo(1499.0, 0.01));
+      expect(cardBal.availableCredit, closeTo(10501.0, 0.01));
+
+      // Monthly personal spending counts ONLY your tagged ₱399 share!
+      container.read(selectedMonthProvider.notifier).setMonth(receiptDate);
+      final finance = await container.read(financeControllerProvider.future);
+      expect(finance.spendingTotals.amountFor('₱'), closeTo(399.0, 0.01));
+
+      // Pending inbox is now empty because the notification was reconciled
+      final pending = await service.getPendingTransactions();
+      expect(pending, isEmpty);
+
+      // 3. Friend pays back ₱1,100 into GCash -> GCash increases to ₱2,100 while card stays ₱1,499 owed
+      await service.settlePerson(
+        'p-friend',
+        defaultCurrency: '₱',
+        accountId: gcash.accountId,
+        onlyItemIds: {'i-friend'},
+        settledDate: DateTime(2026, 11, 29),
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+      balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == gcash.accountId)
+            .currentBalance,
+        closeTo(2100.0, 0.01),
+      );
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == card.accountId)
+            .amountOwed,
+        closeTo(1499.0, 0.01),
+      );
+
+      // 4. Deleting the receipt cleanly unlinks the transaction instead of stranding it
+      await service.deleteReceipt(receipt.receiptId);
+      final txsAfterDelete = await service.getAllTransactions();
+      final unlinkedTx = txsAfterDelete.firstWhere((t) => t.txId == gwTx.txId);
+      expect(unlinkedTx.linkedReceiptId, isNull);
+    });
+
+    testWidgets(
+      'NotificationInboxView surfaces 1-tap Link banner for matching receipt and ReceiptDetailView shows Linked status',
+      (tester) async {
+        late SembastService service;
+        late Receipt receipt;
+        late Account card;
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'inbox_receipt_link_ui_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          card = Account(
+            accountId: 'acc-bpi',
+            name: 'BPI Visa',
+            type: AccountType.creditCard,
+            currency: '₱',
+            openingBalance: 0.0,
+            creditLimit: 50000.0,
+            lastFourDigits: '4242',
+          );
+          await service.saveAccount(card);
+
+          receipt = Receipt(
+            receiptId: 'r-ui-1',
+            name: 'Chili\'s',
+            store: 'Chili\'s',
+            date: DateTime(2026, 11, 29),
+            currency: '₱',
+          );
+          await service.saveReceipt(receipt);
+          await service.saveItem(
+            Item(
+              itemId: 'i-u1',
+              receiptId: receipt.receiptId,
+              itemName: 'Ribs Platter',
+              itemPrice: 1499.0,
+              itemQty: 1,
+              splitType: 'equal',
+              assignedPersonIds: [Person.selfId],
+            ),
+          );
+
+          await service.saveTransaction(
+            FinanceTransaction(
+              txId: 'tx-gw-ui',
+              type: TransactionType.expense,
+              amount: 1499.0,
+              currency: '₱',
+              accountId: card.accountId,
+              title: 'CHILIS',
+              date: DateTime(2026, 11, 29, 13, 30),
+              source: TransactionSource.notification,
+              status: TransactionStatus.pending,
+              notificationPackage: SupportedFinanceApp.googleWalletPackage,
+              rawNotificationText: '₱1,499.00 with Visa •••• 4242',
+            ),
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: const MaterialApp(home: NotificationInboxView()),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+
+        // Match banner appears right on the pending Google Wallet notification card
+        expect(
+          find.textContaining('Matches receipt: Chili\'s'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Link'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+
+        // Now ReceiptDetailView shows Linked · Google Wallet and BPI Visa
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(home: ReceiptDetailView(receipt: receipt)),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('BPI Visa'), findsOneWidget);
+        expect(find.text('Linked · Google Wallet'), findsOneWidget);
       },
     );
   });

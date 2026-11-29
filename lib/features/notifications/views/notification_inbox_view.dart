@@ -12,10 +12,14 @@ import '../../categories/controllers/categories_controller.dart';
 import '../../categories/models/category_model.dart';
 import '../../categories/views/widgets/category_picker_sheet.dart';
 import '../../finance/models/transaction_model.dart';
+import '../../receipts/models/receipt_summary.dart';
+import '../../receipts/views/widgets/reconcile_payment_sheet.dart';
 import '../../receipts/views/widgets/scan_receipt_flow.dart';
 import '../controllers/notification_inbox_controller.dart';
 import '../models/captured_notification.dart';
 import 'notification_settings_view.dart';
+
+enum _ReceiptLinkChoice { existing, gallery, camera }
 
 class NotificationInboxView extends ConsumerWidget {
   const NotificationInboxView({super.key});
@@ -37,31 +41,124 @@ class NotificationInboxView extends ConsumerWidget {
     WidgetRef ref,
     FinanceTransaction tx,
   ) async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final choice = await showModalBottomSheet<_ReceiptLinkChoice>(
       context: context,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.link_rounded),
+              title: const Text('Link to Existing Receipt'),
+              subtitle: const Text(
+                'Reconcile with a saved receipt so your card is only charged once',
+              ),
+              onTap: () => Navigator.pop(sheetCtx, _ReceiptLinkChoice.existing),
+            ),
+            ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('Pick Receipt from Gallery'),
               subtitle: const Text(
-                'Links this payment automatically to prevent double-counting',
+                'Add a new receipt and link this payment automatically',
               ),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.gallery),
+              onTap: () => Navigator.pop(sheetCtx, _ReceiptLinkChoice.gallery),
             ),
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
               title: const Text('Take Receipt Photo with Camera'),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.camera),
+              onTap: () => Navigator.pop(sheetCtx, _ReceiptLinkChoice.camera),
             ),
           ],
         ),
       ),
     );
-    if (source == null || !context.mounted) return;
-    await scanReceiptAndOpenDetail(context, ref, source, linkTransaction: tx);
+    if (choice == null || !context.mounted) return;
+    switch (choice) {
+      case _ReceiptLinkChoice.existing:
+        await showLinkReceiptToNotificationSheet(context, tx: tx);
+        break;
+      case _ReceiptLinkChoice.gallery:
+        await scanReceiptAndOpenDetail(
+          context,
+          ref,
+          ImageSource.gallery,
+          linkTransaction: tx,
+        );
+        break;
+      case _ReceiptLinkChoice.camera:
+        await scanReceiptAndOpenDetail(
+          context,
+          ref,
+          ImageSource.camera,
+          linkTransaction: tx,
+        );
+        break;
+    }
+  }
+
+  Future<void> _confirmOrLinkPending(
+    BuildContext context,
+    WidgetRef ref,
+    FinanceTransaction tx,
+    ReceiptSummary? matchedReceipt,
+  ) async {
+    if (matchedReceipt != null) {
+      final linkInstead = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          icon: Icon(
+            Icons.link_rounded,
+            color: Theme.of(dialogCtx).colorScheme.primary,
+          ),
+          title: const Text('Matches Saved Receipt'),
+          content: Text(
+            'This ${formatMoney(tx.amount, tx.currency)} payment matches '
+            '"${matchedReceipt.receipt.store}" '
+            '(${formatMoney(matchedReceipt.total, tx.currency)}). '
+            'Link them so your card is only deducted once?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Log Separately'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: const Text('Link to Receipt'),
+            ),
+          ],
+        ),
+      );
+      if (linkInstead == null || !context.mounted) return;
+      if (linkInstead) {
+        await ref
+            .read(notificationInboxControllerProvider.notifier)
+            .linkTransactionToReceipt(
+              tx: tx,
+              receipt: matchedReceipt.receipt,
+              adoptTransactionAccount: true,
+            );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Linked "${tx.title}" to "${matchedReceipt.receipt.store}" receipt',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    await ref
+        .read(notificationInboxControllerProvider.notifier)
+        .confirmTransaction(tx);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Logged "${tx.title}"')));
+    }
   }
 
   @override
@@ -71,6 +168,9 @@ class NotificationInboxView extends ConsumerWidget {
         ref.watch(categoriesMapProvider).asData?.value ?? const {};
     final accountsMap =
         ref.watch(accountsMapProvider).asData?.value ?? const {};
+    final receiptMatches =
+        ref.watch(pendingNotificationReceiptMatchesProvider).asData?.value ??
+        const {};
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -164,21 +264,38 @@ class NotificationInboxView extends ConsumerWidget {
                     ? accountsMap[tx.toAccountId!]
                     : null;
 
+                final matchedReceipt = receiptMatches[tx.txId];
+
                 return _PendingNotificationCard(
                   tx: tx,
                   category: cat,
                   account: account,
                   toAccount: toAccount,
-                  onConfirm: () async {
-                    await ref
-                        .read(notificationInboxControllerProvider.notifier)
-                        .confirmTransaction(tx);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Logged "${tx.title}"')),
-                      );
-                    }
-                  },
+                  matchedReceipt: matchedReceipt,
+                  onLinkMatchedReceipt: matchedReceipt == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(
+                                notificationInboxControllerProvider.notifier,
+                              )
+                              .linkTransactionToReceipt(
+                                tx: tx,
+                                receipt: matchedReceipt.receipt,
+                                adoptTransactionAccount: true,
+                              );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Linked "${tx.title}" to "${matchedReceipt.receipt.store}" receipt',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  onConfirm: () =>
+                      _confirmOrLinkPending(context, ref, tx, matchedReceipt),
                   onEdit: () => _openEditAndConfirmSheet(context, tx),
                   onSplitReceipt: () => _splitOrScanReceipt(context, ref, tx),
                   onIgnore: () async {
@@ -201,6 +318,8 @@ class _PendingNotificationCard extends StatelessWidget {
   final FinanceCategory? category;
   final Account? account;
   final Account? toAccount;
+  final ReceiptSummary? matchedReceipt;
+  final VoidCallback? onLinkMatchedReceipt;
   final VoidCallback onConfirm;
   final VoidCallback onEdit;
   final VoidCallback onSplitReceipt;
@@ -211,6 +330,8 @@ class _PendingNotificationCard extends StatelessWidget {
     required this.category,
     required this.account,
     this.toAccount,
+    this.matchedReceipt,
+    this.onLinkMatchedReceipt,
     required this.onConfirm,
     required this.onEdit,
     required this.onSplitReceipt,
@@ -344,6 +465,54 @@ class _PendingNotificationCard extends StatelessWidget {
                 ],
               ],
             ),
+            if (matchedReceipt != null && onLinkMatchedReceipt != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.receipt_long_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Matches receipt: ${matchedReceipt!.receipt.store} · '
+                        '${formatMoney(matchedReceipt!.total, tx.currency)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: onLinkMatchedReceipt,
+                      child: const Text('Link'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
@@ -359,7 +528,7 @@ class _PendingNotificationCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 IconButton(
                   icon: const Icon(Icons.receipt_long_outlined),
-                  tooltip: 'Split / Add Receipt',
+                  tooltip: 'Link / Add Receipt',
                   onPressed: onSplitReceipt,
                 ),
                 IconButton(

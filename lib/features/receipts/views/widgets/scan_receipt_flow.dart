@@ -127,6 +127,15 @@ Future<String?> resendReceiptToGemini(
         ),
       ),
     );
+
+    if (parsed.items.isNotEmpty && context.mounted) {
+      final alreadyLinked = await ref.read(
+        linkedTransactionForReceiptProvider(receipt.receiptId).future,
+      );
+      if (alreadyLinked == null && context.mounted) {
+        await _reconcileReceiptWithNotification(context, ref, receipt);
+      }
+    }
     return null;
   } catch (e) {
     if (!context.mounted) return e.toString().replaceAll('Exception: ', '');

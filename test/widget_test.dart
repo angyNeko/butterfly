@@ -2472,13 +2472,14 @@ void main() {
       expect(learned!.displayName, 'Pizza Hut');
       expect(learned.categoryId, FinanceCategory.foodDiningId);
 
-      // Enable auto-confirm for known merchants
+      // Even if legacy auto-confirm setting is enabled, captured notifications
+      // always land in the Notification Inbox as pending for explicit confirmation
+      // while still auto-prefilling the learned merchant name & category.
       await service.saveSetting(
         NotificationSettingsController.keyAutoConfirm,
         'true',
       );
 
-      // Next notification from PPI HOLDINGS INC (10 minutes later) auto-renames & auto-confirms!
       final tx2 = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.googleWalletPackage,
@@ -2492,7 +2493,13 @@ void main() {
       expect(tx2, isNotNull);
       expect(tx2!.title, 'Pizza Hut');
       expect(tx2.categoryId, FinanceCategory.foodDiningId);
-      expect(tx2.status, TransactionStatus.confirmed);
+      expect(tx2.status, TransactionStatus.pending);
+
+      await inboxCtrl.confirmTransaction(tx2);
+      final confirmedTx2 = (await service.getAllTransactions()).firstWhere(
+        (t) => t.txId == tx2.txId,
+      );
+      expect(confirmedTx2.status, TransactionStatus.confirmed);
 
       // 3. Smart Receipt Reconciliation: scan/save a ₱600 receipt from Pizza Hut
       final receipt = Receipt(
@@ -2806,7 +2813,8 @@ void main() {
       expect(cardBal.availableCredit, closeTo(48000.0, 0.001));
       expect(cardBal.utilizationFraction, closeTo(2000.0 / 50000.0, 0.001));
 
-      // 2. Notification: Maya Wallet -> Maya Savings ₱1,500 moves balances in real time!
+      // 2. Notification: Maya Wallet -> Maya Savings ₱1,500 lands in Notification Inbox first,
+      // then moves balances once the user confirms it!
       final transferTx = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.mayaPackage,
@@ -2819,9 +2827,20 @@ void main() {
       );
       expect(transferTx, isNotNull);
       expect(transferTx!.type, TransactionType.transfer);
-      expect(transferTx.status, TransactionStatus.confirmed);
+      expect(transferTx.status, TransactionStatus.pending);
       expect(transferTx.accountId, mayaWallet.accountId);
       expect(transferTx.toAccountId, mayaSavings.accountId);
+
+      // Balances remain untouched until confirmed
+      balances = await container.read(accountsControllerProvider.future);
+      expect(
+        balances
+            .firstWhere((b) => b.account.accountId == mayaWallet.accountId)
+            .currentBalance,
+        closeTo(10000.0, 0.001),
+      );
+
+      await inboxCtrl.confirmTransaction(transferTx);
 
       balances = await container.read(accountsControllerProvider.future);
       expect(
@@ -2837,7 +2856,8 @@ void main() {
         closeTo(26500.0, 0.001),
       );
 
-      // 3. Notification: Pay BPI Visa Credit Card ₱2,000 from Maya Wallet -> restores full ₱50,000 limit!
+      // 3. Notification: Pay BPI Visa Credit Card ₱2,000 from Maya Wallet -> pending until confirmed,
+      // then restores full ₱50,000 limit!
       final payCcTx = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.mayaPackage,
@@ -2850,9 +2870,11 @@ void main() {
       );
       expect(payCcTx, isNotNull);
       expect(payCcTx!.type, TransactionType.transfer);
-      expect(payCcTx.status, TransactionStatus.confirmed);
+      expect(payCcTx.status, TransactionStatus.pending);
       expect(payCcTx.accountId, mayaWallet.accountId);
       expect(payCcTx.toAccountId, bpiCard.accountId);
+
+      await inboxCtrl.confirmTransaction(payCcTx);
 
       balances = await container.read(accountsControllerProvider.future);
       cardBal = balances.firstWhere(
@@ -3322,6 +3344,7 @@ void main() {
       );
 
       // 1. GCash notification arrives first: "You have paid PHP 1,000.00 to ATOME"
+      // Stays pending in Notification Inbox until confirmed (does not tick Mini 2/3 early).
       final gcashTx = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.gcashPackage,
@@ -3331,22 +3354,19 @@ void main() {
         ),
       );
       expect(gcashTx, isNotNull);
-      expect(gcashTx!.status, TransactionStatus.confirmed);
+      expect(gcashTx!.status, TransactionStatus.pending);
       expect(gcashTx.accountId, gcash.accountId);
       expect(gcashTx.toAccountId, atome.accountId);
-      expect(gcashTx.linkedInstallmentPlanId, atomePlan.planId);
-      expect(gcashTx.linkedInstallmentIndices, [2]);
-      expect(gcashTx.countsAsInstallmentSpending, isTrue);
+      expect(gcashTx.linkedInstallmentPlanId, isNull);
+      expect(gcashTx.linkedInstallmentIndices, isEmpty);
 
       var savedAtome = (await service.getInstallmentPlanById(
         atomePlan.planId,
       ))!;
-      expect(savedAtome.paidCount, 2); // Mini 2/3 auto-ticked!
-      expect(savedAtome.minis[1].paid, isTrue);
-      expect(savedAtome.minis[2].paid, isFalse);
+      expect(savedAtome.paidCount, 1); // Mini 2/3 waits for confirmation
 
       // 2. Atome's own confirmation arrives 10s later -> cross-app duplicate guard
-      // MUST NOT create a 2nd transfer or double-tick Mini 3/3!
+      // MUST merge onto the pending notification instead of creating a duplicate!
       final atomeDup = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.atomePackage,
@@ -3360,12 +3380,24 @@ void main() {
       );
       expect(atomeDup?.txId, gcashTx.txId);
 
+      // Confirming the notification ticks Mini 2/3 exactly once
+      await inboxCtrl.confirmTransaction(gcashTx);
+      final confirmedGcashTx = (await service.getAllTransactions()).firstWhere(
+        (t) => t.txId == gcashTx.txId,
+      );
+      expect(confirmedGcashTx.status, TransactionStatus.confirmed);
+      expect(confirmedGcashTx.linkedInstallmentPlanId, atomePlan.planId);
+      expect(confirmedGcashTx.linkedInstallmentIndices, [2]);
+      expect(confirmedGcashTx.countsAsInstallmentSpending, isTrue);
+
       savedAtome = (await service.getInstallmentPlanById(atomePlan.planId))!;
-      expect(savedAtome.paidCount, 2); // Still 2/3 — Mini 3/3 untouched!
+      expect(savedAtome.paidCount, 2); // Mini 2/3 ticked!
+      expect(savedAtome.minis[1].paid, isTrue);
+      expect(savedAtome.minis[2].paid, isFalse);
 
       // 3. Reverse order on Luvit: Luvit's own notification arrives FIRST
-      // (without source wallet) -> ticks Mini 1/3 immediately; then Maya arrives
-      // 8s later -> backfills accountId = Maya Wallet without double-ticking!
+      // (pending, without source wallet); then Maya arrives 8s later -> backfills
+      // accountId = Maya Wallet on the pending notification; confirming ticks Mini 1/3 once!
       final luvitPlan1 = await instCtrl.createPlan(
         account: luvit,
         title: 'Luvit Nov Bill',
@@ -3385,10 +3417,9 @@ void main() {
         ),
       );
       expect(luvitFirst, isNotNull);
-      expect(luvitFirst!.status, TransactionStatus.confirmed);
+      expect(luvitFirst!.status, TransactionStatus.pending);
       expect(luvitFirst.accountId, isNull); // Source wallet unknown yet
       expect(luvitFirst.toAccountId, luvit.accountId);
-      expect(luvitFirst.linkedInstallmentIndices, [1]);
 
       final mayaBackfill = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
@@ -3401,12 +3432,15 @@ void main() {
         ),
       );
       expect(mayaBackfill?.txId, luvitFirst.txId);
+      expect(mayaBackfill?.status, TransactionStatus.pending);
       expect(mayaBackfill?.accountId, maya.accountId); // Backfilled!
+
+      await inboxCtrl.confirmTransaction(mayaBackfill!);
 
       final savedLuvit1 = (await service.getInstallmentPlanById(
         luvitPlan1.planId,
       ))!;
-      expect(savedLuvit1.paidCount, 1); // Did NOT double-tick Mini 2/3!
+      expect(savedLuvit1.paidCount, 1); // Ticked Mini 1/3 once on confirmation!
 
       final balances = await container.read(accountsControllerProvider.future);
       expect(

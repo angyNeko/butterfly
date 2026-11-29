@@ -53,7 +53,7 @@ class InstallmentMatcher {
     Duration window = defaultCrossAppDedupeWindow,
   }) {
     final candidates = existingTransactions.where((tx) {
-      if (!tx.isConfirmed) return false;
+      if (tx.status == TransactionStatus.ignored) return false;
       if (tx.type != TransactionType.transfer) return false;
       if (tx.toAccountId != destinationAccountId) return false;
       if ((tx.amount - amount).abs() > tolerance) return false;

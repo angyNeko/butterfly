@@ -207,59 +207,22 @@ class NotificationInboxController
       );
     }
 
-    final autoConfirmTransfers =
-        (await db.getSetting(
-          NotificationSettingsController.keyAutoConfirmTransfers,
-        )) !=
-        'false';
-    final realTimeAllMatched =
-        (await db.getSetting(
-          NotificationSettingsController.keyRealTimeAllMatched,
-        )) ==
-        'true';
-    final autoConfirmKnown =
-        (await db.getSetting(NotificationSettingsController.keyAutoConfirm)) ==
-        'true';
-
-    final isCompleteTransfer =
-        parsed.type == TransactionType.transfer &&
-        accountId != null &&
-        toAccountId != null &&
-        accountId != toAccountId;
-    final isMatchedBnplRepayment =
-        parsed.type == TransactionType.transfer &&
-        parsed.isCreditCardPayment &&
-        toAccountId != null &&
-        installmentMatch.hasMatch;
-
-    final shouldAutoConfirm =
-        ((isCompleteTransfer || isMatchedBnplRepayment) &&
-            autoConfirmTransfers) ||
-        (realTimeAllMatched && accountId != null) ||
-        (autoConfirmKnown && resolution.matchedRule);
-
+    // Always require explicit user confirmation in the Notification Inbox
+    // before any captured notification alters balances, spending, or
+    // installment schedules. Smart wallet/category/merchant matching still
+    // pre-fills the pending card for one-tap confirmation.
     final txId = const Uuid().v4();
-    String? linkedPlanId;
-    List<int> linkedIndices = const [];
-    var countsAsInstallmentSpend = false;
-    String? txCategoryId = parsed.type == TransactionType.transfer
+    final txCategoryId = parsed.type == TransactionType.transfer
         ? null
         : resolution.categoryId;
     String? txNotes = parsed.isTestTrigger ? 'Test notification capture' : null;
 
-    if (shouldAutoConfirm && installmentMatch.hasMatch) {
-      linkedPlanId = installmentMatch.primaryPlanId;
-      linkedIndices = installmentMatch.matches
-          .map((m) => m.mini.index)
-          .toList();
-      countsAsInstallmentSpend = installmentMatch.countsAsSpending;
-      if (countsAsInstallmentSpend) {
-        txCategoryId = installmentMatch.primaryCategoryId;
-      }
+    if (installmentMatch.hasMatch) {
       if (installmentMatch.matches.length == 1) {
         final m = installmentMatch.matches.first;
         title = '${m.plan.title} (${m.mini.index}/${m.plan.termMonths})';
-        txNotes = 'Auto-ticked mini ${m.mini.index}/${m.plan.termMonths}';
+        txNotes =
+            'Matches installment ${m.mini.index}/${m.plan.termMonths} (confirm to tick paid)';
       } else {
         final firstPlan = installmentMatch.matches.first.plan;
         final distinctPlans = installmentMatch.matches
@@ -269,7 +232,7 @@ class NotificationInboxController
             ? '${firstPlan.title} (${installmentMatch.matches.length} minis paid)'
             : '$title (${installmentMatch.matches.length} minis paid)';
         txNotes =
-            'Auto-ticked ${installmentMatch.matches.length} installment minis';
+            'Matches ${installmentMatch.matches.length} installment minis (confirm to tick paid)';
       }
     }
 
@@ -286,12 +249,7 @@ class NotificationInboxController
       notes: txNotes,
       date: parsed.timestamp,
       source: TransactionSource.notification,
-      status: shouldAutoConfirm
-          ? TransactionStatus.confirmed
-          : TransactionStatus.pending,
-      linkedInstallmentPlanId: linkedPlanId,
-      linkedInstallmentIndices: linkedIndices,
-      countsAsInstallmentSpending: countsAsInstallmentSpend,
+      status: TransactionStatus.pending,
       excludeFromDailySpend: parsed.excludeFromDailySpend,
       notificationPackage: parsed.packageName,
       rawNotificationText: parsed.rawText,
@@ -299,15 +257,6 @@ class NotificationInboxController
     );
 
     await db.saveTransaction(tx);
-
-    // Tick matched installment minis as Paid in Sembast.
-    if (shouldAutoConfirm && installmentMatch.hasMatch) {
-      await _applyInstallmentMatch(
-        match: installmentMatch,
-        paidTxId: tx.txId,
-        paidDate: tx.date,
-      );
-    }
 
     ref.read(dataRevisionProvider.notifier).bump();
     ref.read(lastCapturedNotificationProvider.notifier).record(tx);

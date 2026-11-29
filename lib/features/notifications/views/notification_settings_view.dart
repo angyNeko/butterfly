@@ -308,45 +308,23 @@ class _NotificationSettingsViewState
 
             const SizedBox(height: 20),
 
-            // 3. Smart Behavior
-            const _SectionHeader('REAL-TIME BALANCES & AUTOMATION'),
+            // 3. Confirmation & Smart Matching
+            const _SectionHeader('CONFIRMATION & SMART MATCHING'),
             Card(
               child: Column(
                 children: [
-                  SwitchListTile(
+                  ListTile(
+                    leading: Icon(
+                      Icons.verified_user_outlined,
+                      color: theme.colorScheme.primary,
+                    ),
                     title: const Text(
-                      'Real-Time Transfers & CC Payments',
+                      'Always Confirm in Notification Inbox',
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: const Text(
-                      'Immediately move balances (e.g. Maya Wallet ↔ Maya Savings) and restore Credit Card limits on payment',
+                      'Every captured notification waits in your Notification Inbox for review. Matched wallets, categories, and merchant names are pre-filled automatically.',
                     ),
-                    value: settings.autoConfirmTransfers,
-                    onChanged: ctrl.setAutoConfirmTransfers,
-                  ),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    title: const Text(
-                      'Real-Time Balance Updates (All Matched)',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Immediately update wallet & card balances for matched expenses/income (still reconciles cleanly with scanned receipts)',
-                    ),
-                    value: settings.realTimeAllMatched,
-                    onChanged: ctrl.setRealTimeAllMatched,
-                  ),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    title: const Text(
-                      'Auto-Confirm Known Merchants',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Skip Pending Inbox when a merchant already has a learned rule',
-                    ),
-                    value: settings.autoConfirmKnownMerchants,
-                    onChanged: ctrl.setAutoConfirmKnownMerchants,
                   ),
                   const Divider(height: 1),
                   SwitchListTile(

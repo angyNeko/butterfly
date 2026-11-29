@@ -14,6 +14,7 @@ class ParsedReceiptData {
   final String? currency;
   final String? categoryId;
   final String? receiptNumber;
+  final String? modelUsed;
   final List<Item> items;
   ParsedReceiptData({
     this.storeName,
@@ -21,26 +22,58 @@ class ParsedReceiptData {
     this.currency,
     this.categoryId,
     this.receiptNumber,
+    this.modelUsed,
     required this.items,
   });
 }
 
 class AiReceiptParser {
-  // Pass the image File directly along with the user's API key
+  /// Progressive 3-attempt model escalation for receipt parsing:
+  /// 1. Initial prompt: fast/high-quota Flash-Lite
+  /// 2. Retry 1: higher-tier Flash model
+  /// 3. Retry 2: Gemini 4 Hydrogen
+  static const List<String> receiptModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen',
+  ];
+
+  static String displayNameForModel(String modelId) {
+    switch (modelId) {
+      case 'gemini-3.5-flash-lite':
+        return 'Gemini 3.5 Flash-Lite';
+      case 'gemini-3.8-flash':
+        return 'Gemini 3.8 Flash';
+      case 'gemini-4-hydrogen':
+        return 'Gemini 4 Hydrogen';
+      default:
+        return modelId;
+    }
+  }
+
+  static bool _isNonRetryableApiKeyError(Object error) {
+    final msg = error.toString().toLowerCase();
+    return msg.contains('api_key_invalid') ||
+        msg.contains('api key not valid') ||
+        msg.contains('invalid api key') ||
+        msg.contains('gemini api key is empty');
+  }
+
+  // Pass the image File directly along with the user's API key.
+  // Tries up to 3 attempts escalating through [receiptModels].
   static Future<ParsedReceiptData?> parseReceipt(
     File imageFile,
-    String apiKey,
-  ) async {
+    String apiKey, {
+    void Function(int attempt, int totalAttempts, String modelId)? onAttempt,
+    Duration retryDelay = const Duration(milliseconds: 800),
+    @visibleForTesting
+    Future<String?> Function(String modelId, List<Content> contents)?
+    generateContentOverride,
+  }) async {
     final cleanKey = apiKey.trim();
     if (cleanKey.isEmpty) {
       throw Exception('Gemini API key is empty.');
     }
-
-    final model = GenerativeModel(
-      model: 'gemini-3.5-flash-lite', // do not change to 1.5 flash; 1.5 is not available anymore
-      apiKey: cleanKey,
-      generationConfig: GenerationConfig(responseMimeType: 'application/json'),
-    );
 
     final prompt = TextPart('''
 You read restaurant and store receipts for a bill-splitting app. Every line you return becomes
@@ -93,7 +126,7 @@ Respond ONLY with JSON in exactly this structure:
 }
 ''');
 
-    // Convert image to bytes
+    // Convert image to bytes once across retries
     final imageBytes = await imageFile.readAsBytes();
     String mimeType = 'image/jpeg';
     if (imageBytes.length >= 8 &&
@@ -114,28 +147,71 @@ Respond ONLY with JSON in exactly this structure:
       mimeType = 'image/webp';
     }
 
-    final imagePart = DataPart(mimeType, imageBytes);
+    final contents = [
+      Content.multi([prompt, DataPart(mimeType, imageBytes)]),
+    ];
 
-    // Send image + prompt to Gemini
-    final response = await model.generateContent([
-      Content.multi([prompt, imagePart]),
-    ]);
+    Object? lastError;
+    for (var i = 0; i < receiptModels.length; i++) {
+      final modelId = receiptModels[i];
+      onAttempt?.call(i + 1, receiptModels.length, modelId);
 
-    final responseText = response.text;
-    if (responseText == null || responseText.trim().isEmpty) {
-      throw Exception('Gemini returned an empty response.');
+      try {
+        final String? responseText;
+        if (generateContentOverride != null) {
+          responseText = await generateContentOverride(modelId, contents);
+        } else {
+          final model = GenerativeModel(
+            model: modelId,
+            apiKey: cleanKey,
+            generationConfig: GenerationConfig(
+              responseMimeType: 'application/json',
+            ),
+          );
+          final response = await model.generateContent(contents);
+          responseText = response.text;
+        }
+
+        if (responseText == null || responseText.trim().isEmpty) {
+          throw Exception('Gemini ($modelId) returned an empty response.');
+        }
+
+        if (kDebugMode) {
+          debugPrint('Gemini receipt response ($modelId): $responseText');
+        }
+
+        return parseJsonResponse(responseText, modelUsed: modelId);
+      } catch (e) {
+        lastError = e;
+        if (kDebugMode) {
+          debugPrint(
+            'Gemini receipt attempt ${i + 1}/${receiptModels.length} '
+            '($modelId) failed: $e',
+          );
+        }
+        if (_isNonRetryableApiKeyError(e)) {
+          rethrow;
+        }
+        if (i < receiptModels.length - 1 && retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay);
+        }
+      }
     }
 
-    if (kDebugMode) {
-      debugPrint('Gemini receipt response: $responseText');
-    }
-
-    return parseJsonResponse(responseText);
+    final cleanError =
+        lastError?.toString().replaceFirst('Exception: ', '') ??
+        'Unknown Gemini error';
+    throw Exception(
+      'Failed after ${receiptModels.length} attempts: $cleanError',
+    );
   }
 
   /// Parses the JSON payload returned by Gemini into [ParsedReceiptData].
   @visibleForTesting
-  static ParsedReceiptData parseJsonResponse(String responseText) {
+  static ParsedReceiptData parseJsonResponse(
+    String responseText, {
+    String? modelUsed,
+  }) {
     final firstBrace = responseText.indexOf('{');
     final lastBrace = responseText.lastIndexOf('}');
     if (firstBrace == -1 || lastBrace == -1) {
@@ -246,6 +322,7 @@ Respond ONLY with JSON in exactly this structure:
       currency: detectedCurrency,
       categoryId: categoryId,
       receiptNumber: receiptNumber,
+      modelUsed: modelUsed,
       items: parsedItems,
     );
   }

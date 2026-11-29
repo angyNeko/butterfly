@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -6,6 +8,7 @@ import '../../people/models/person_model.dart';
 import '../models/item_model.dart';
 import '../models/receipt_detail_state.dart';
 import '../models/receipt_model.dart';
+import '../services/ai_receipt_parser.dart';
 
 class ReceiptDetailController extends AsyncNotifier<ReceiptDetailState?> {
   final String receiptId;
@@ -160,6 +163,67 @@ class ReceiptDetailController extends AsyncNotifier<ReceiptDetailState?> {
   Future<void> deleteItem(String itemId) async {
     await ref.read(dbProvider).deleteItem(itemId);
     ref.read(dataRevisionProvider.notifier).bump();
+  }
+
+  /// Resends this receipt's saved photo to Gemini (using the 3-model retry chain),
+  /// updates parsed receipt metadata, and replaces items with the newly extracted ones.
+  Future<ParsedReceiptData> resendToGemini(
+    Receipt receipt,
+    String apiKey, {
+    void Function(int attempt, int totalAttempts, String modelId)? onAttempt,
+    Future<ParsedReceiptData?> Function(File, String)? parser,
+  }) async {
+    final imgPath = receipt.receiptImg;
+    if (imgPath == null || imgPath.trim().isEmpty) {
+      throw Exception('This receipt does not have an attached photo.');
+    }
+    final imageFile = File(imgPath);
+    if (!await imageFile.exists()) {
+      throw Exception('Receipt photo file could not be found on disk.');
+    }
+
+    final parsed = parser != null
+        ? await parser(imageFile, apiKey)
+        : await AiReceiptParser.parseReceipt(
+            imageFile,
+            apiKey,
+            onAttempt: onAttempt,
+          );
+    if (parsed == null) {
+      throw Exception('Gemini did not return receipt data.');
+    }
+
+    final db = ref.read(dbProvider);
+    if (parsed.storeName != null && parsed.storeName!.trim().isNotEmpty) {
+      final cleanStore = parsed.storeName!.trim();
+      receipt.store = cleanStore;
+      receipt.name = cleanStore;
+    }
+    if (parsed.receiptDate != null) {
+      receipt.date = parsed.receiptDate!;
+    }
+    if (parsed.currency != null && parsed.currency!.trim().isNotEmpty) {
+      receipt.currency = parsed.currency!.trim();
+    }
+    if (parsed.categoryId != null && parsed.categoryId!.isNotEmpty) {
+      receipt.categoryId = parsed.categoryId;
+    }
+    if (parsed.receiptNumber != null && parsed.receiptNumber!.isNotEmpty) {
+      receipt.receiptNumber = parsed.receiptNumber;
+    }
+    await db.saveReceipt(receipt);
+
+    final existingItems = await db.getItemsForReceipt(receiptId);
+    for (final old in existingItems) {
+      await db.deleteItem(old.itemId);
+    }
+    for (final item in parsed.items) {
+      item.receiptId = receiptId;
+      await db.saveItem(item);
+    }
+
+    ref.read(dataRevisionProvider.notifier).bump();
+    return parsed;
   }
 }
 

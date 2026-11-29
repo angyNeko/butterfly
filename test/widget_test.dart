@@ -7068,5 +7068,230 @@ void main() {
         expect(find.textContaining('Dec 15'), findsOneWidget);
       },
     );
+
+    test('AiReceiptParser escalates across 3 models (3.5 Flash-Lite -> 3.8 Flash -> 4 Hydrogen) and fails fast on invalid key', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'butterfly_ai_retry_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+      final fakePhoto = File('${tempDir.path}/receipt.jpg');
+      await fakePhoto.writeAsBytes([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+
+      const validJson = '''
+{
+  "storeName": "Jollibee",
+  "receiptDate": "11/29/2026",
+  "receiptNumber": "SI-9921",
+  "currency": "PHP",
+  "category": "food_dining",
+  "totalDue": 199.00,
+  "items": [
+    {"itemName": "Chickenjoy 2pc", "itemPrice": 199.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+
+      // 1. Fails on attempt 1 (high traffic) & attempt 2 -> succeeds on attempt 3 (Hydrogen)
+      final calledModels = <String>[];
+      final attemptLog = <String>[];
+      final result = await AiReceiptParser.parseReceipt(
+        fakePhoto,
+        'test-key',
+        retryDelay: Duration.zero,
+        onAttempt: (attempt, total, modelId) {
+          attemptLog.add('$attempt/$total:$modelId');
+        },
+        generateContentOverride: (modelId, _) async {
+          calledModels.add(modelId);
+          if (calledModels.length < 3) {
+            throw Exception('The model is experiencing high traffic (503).');
+          }
+          return validJson;
+        },
+      );
+
+      expect(calledModels, [
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
+        'gemini-4-hydrogen',
+      ]);
+      expect(attemptLog, [
+        '1/3:gemini-3.5-flash-lite',
+        '2/3:gemini-3.8-flash',
+        '3/3:gemini-4-hydrogen',
+      ]);
+      expect(result, isNotNull);
+      expect(result!.storeName, 'Jollibee');
+      expect(result.modelUsed, 'gemini-4-hydrogen');
+      expect(result.items.length, 1);
+
+      // 2. Fails on attempt 1 -> succeeds on attempt 2 (3.8 Flash), does not call attempt 3
+      final called2 = <String>[];
+      final result2 = await AiReceiptParser.parseReceipt(
+        fakePhoto,
+        'test-key',
+        retryDelay: Duration.zero,
+        generateContentOverride: (modelId, _) async {
+          called2.add(modelId);
+          if (called2.length == 1) {
+            throw Exception('503 Service Unavailable');
+          }
+          return validJson;
+        },
+      );
+      expect(called2, ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+      expect(result2!.modelUsed, 'gemini-3.8-flash');
+
+      // 3. Invalid API key fails fast on attempt 1 without burning retries
+      final called3 = <String>[];
+      await expectLater(
+        AiReceiptParser.parseReceipt(
+          fakePhoto,
+          'bad-key',
+          retryDelay: Duration.zero,
+          generateContentOverride: (modelId, _) async {
+            called3.add(modelId);
+            throw Exception('API_KEY_INVALID: API key not valid.');
+          },
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect(called3, ['gemini-3.5-flash-lite']);
+
+      // 4. All 3 attempts fail -> throws clear error
+      final called4 = <String>[];
+      await expectLater(
+        AiReceiptParser.parseReceipt(
+          fakePhoto,
+          'test-key',
+          retryDelay: Duration.zero,
+          generateContentOverride: (modelId, _) async {
+            called4.add(modelId);
+            throw Exception('Model overloaded');
+          },
+        ),
+        throwsA(
+          predicate(
+            (e) =>
+                e.toString().contains('Failed after 3 attempts') &&
+                e.toString().contains('Model overloaded'),
+          ),
+        ),
+      );
+      expect(called4.length, 3);
+    });
+
+    testWidgets(
+      'ReceiptDetailView surfaces Resend to Gemini on parse error and resendToGemini repopulates receipt',
+      (tester) async {
+        late SembastService service;
+        late Directory tempDir;
+        late File savedPhoto;
+        late Receipt failedReceipt;
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'resend_gemini_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          tempDir = await Directory.systemTemp.createTemp(
+            'butterfly_resend_ui_',
+          );
+          addTearDown(() async {
+            PaintingBinding.instance.imageCache.clear();
+            try {
+              await tempDir.delete(recursive: true);
+            } catch (_) {
+              // Windows may hold Image.file handle briefly during teardown.
+            }
+          });
+          savedPhoto = File('${tempDir.path}/receipt.jpg');
+          await savedPhoto.writeAsBytes([0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7, 6]);
+
+          failedReceipt = Receipt(
+            receiptId: 'r-failed-1',
+            name: 'New Receipt',
+            store: 'New Receipt',
+            date: DateTime(2026, 11, 29),
+            receiptImg: savedPhoto.path,
+          );
+          await service.saveReceipt(failedReceipt);
+        });
+
+        final container = ProviderContainer(
+          overrides: [dbProvider.overrideWithValue(service)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: ReceiptDetailView(
+                receipt: failedReceipt,
+                initialParseError: 'Failed after 3 attempts: The model is experiencing high traffic',
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+
+        // Error banner + Resend to Gemini action buttons are visible
+        expect(find.text("Gemini couldn't read this receipt"), findsOneWidget);
+        expect(find.text('Resend to Gemini'), findsWidgets);
+
+        // Execute resendToGemini through controller and verify receipt & items update
+        await tester.runAsync(() async {
+          final parsed = await container
+              .read(
+                receiptDetailControllerProvider(failedReceipt.receiptId)
+                    .notifier,
+              )
+              .resendToGemini(
+                failedReceipt,
+                'test-key',
+                parser: (_, _) async => ParsedReceiptData(
+                  storeName: 'McDonald\'s',
+                  receiptDate: DateTime(2026, 11, 29),
+                  currency: '₱',
+                  categoryId: FinanceCategory.foodDiningId,
+                  receiptNumber: 'OR-7788',
+                  modelUsed: 'gemini-3.8-flash',
+                  items: [
+                    Item(
+                      itemId: 'item-1',
+                      receiptId: '',
+                      itemName: 'Big Mac Meal',
+                      itemPrice: 260.0,
+                      itemQty: 1,
+                      splitType: 'equal',
+                      assignedPersonIds: [],
+                    ),
+                  ],
+                ),
+              );
+          expect(parsed.modelUsed, 'gemini-3.8-flash');
+        });
+        await tester.pumpAndSettle();
+
+        final updatedReceipt = await tester.runAsync(
+          () => service.getReceiptById(failedReceipt.receiptId),
+        );
+        final updatedItems = await tester.runAsync(
+          () => service.getItemsForReceipt(failedReceipt.receiptId),
+        );
+        expect(updatedReceipt?.store, "McDonald's");
+        expect(updatedReceipt?.receiptNumber, 'OR-7788');
+        expect(updatedReceipt?.categoryId, FinanceCategory.foodDiningId);
+        expect(updatedItems?.length, 1);
+        expect(updatedItems?.single.itemName, 'Big Mac Meal');
+        expect(updatedItems?.single.itemPrice, closeTo(260.0, 0.01));
+      },
+    );
   });
 }

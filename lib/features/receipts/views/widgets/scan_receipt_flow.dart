@@ -11,9 +11,11 @@ import '../../../notifications/controllers/notification_inbox_controller.dart';
 import '../../../notifications/models/captured_notification.dart';
 import '../../../settings/controllers/settings_controller.dart';
 import '../../../settings/views/settings_view.dart';
+import '../../controllers/receipt_detail_controller.dart';
 import '../../controllers/receipts_controller.dart';
 import '../../models/receipt_model.dart';
 import '../../models/receipt_summary.dart';
+import '../../services/ai_receipt_parser.dart';
 import '../receipt_detail_view.dart';
 
 bool _isScanningReceipt = false;
@@ -74,6 +76,71 @@ Future<void> scanReceiptFileAndOpenDetail(
   }
 }
 
+/// Resends an existing saved receipt's photo to Gemini with progressive 3-model retry.
+/// Returns `null` on success, or the failure message if all attempts fail.
+Future<String?> resendReceiptToGemini(
+  BuildContext context,
+  WidgetRef ref, {
+  required Receipt receipt,
+}) async {
+  if (_isScanningReceipt) return null;
+  final apiKey = await _ensureGeminiApiKey(context, ref);
+  if (apiKey == null || !context.mounted) return null;
+
+  _isScanningReceipt = true;
+  final statusNotifier = ValueNotifier<String>(
+    'Attempt 1/${AiReceiptParser.receiptModels.length} • '
+    '${AiReceiptParser.displayNameForModel(AiReceiptParser.receiptModels.first)}',
+  );
+
+  _showGeminiProgressDialog(
+    context,
+    title: 'Resending to Gemini...',
+    statusNotifier: statusNotifier,
+  );
+
+  try {
+    final parsed = await ref
+        .read(receiptDetailControllerProvider(receipt.receiptId).notifier)
+        .resendToGemini(
+          receipt,
+          apiKey,
+          onAttempt: (attempt, total, modelId) {
+            final label = AiReceiptParser.displayNameForModel(modelId);
+            statusNotifier.value = attempt == 1
+                ? 'Attempt $attempt/$total • $label'
+                : 'Retrying ($attempt/$total) • $label';
+          },
+        );
+
+    if (!context.mounted) return null;
+    Navigator.pop(context); // Dismiss loading dialog
+
+    final modelLabel = parsed.modelUsed != null
+        ? ' with ${AiReceiptParser.displayNameForModel(parsed.modelUsed!)}'
+        : '';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Parsed ${parsed.items.length} '
+          '${parsed.items.length == 1 ? 'item' : 'items'}$modelLabel',
+        ),
+      ),
+    );
+    return null;
+  } catch (e) {
+    if (!context.mounted) return e.toString().replaceAll('Exception: ', '');
+    Navigator.pop(context);
+    final errorMsg = e.toString().replaceAll('Exception: ', '');
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Resend failed: $errorMsg')));
+    return errorMsg;
+  } finally {
+    statusNotifier.dispose();
+    _isScanningReceipt = false;
+  }
+}
+
 Future<String?> _ensureGeminiApiKey(BuildContext context, WidgetRef ref) async {
   final controller = ref.read(receiptsControllerProvider.notifier);
   final apiKey = await controller.getGeminiApiKey();
@@ -102,22 +169,15 @@ Future<String?> _ensureGeminiApiKey(BuildContext context, WidgetRef ref) async {
   return apiKey;
 }
 
-Future<void> _runScanForImagePath(
-  BuildContext context,
-  WidgetRef ref, {
-  required String imagePath,
-  required String apiKey,
-  FinanceTransaction? linkTransaction,
-}) async {
-  if (_isScanningReceipt) return;
-  _isScanningReceipt = true;
-
-  final controller = ref.read(receiptsControllerProvider.notifier);
-
-  showDialog(
+void _showGeminiProgressDialog(
+  BuildContext context, {
+  required String title,
+  required ValueNotifier<String> statusNotifier,
+}) {
+  showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (context) => Dialog(
+    builder: (dialogCtx) => Dialog(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
         child: Row(
@@ -131,15 +191,18 @@ Future<void> _runScanForImagePath(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Scanning receipt...',
-                    style: Theme.of(context).textTheme.titleMedium
+                    title,
+                    style: Theme.of(dialogCtx).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    'Gemini Vision is reading line items',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ValueListenableBuilder<String>(
+                    valueListenable: statusNotifier,
+                    builder: (_, status, _) => Text(
+                      status,
+                      style: Theme.of(dialogCtx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -150,9 +213,41 @@ Future<void> _runScanForImagePath(
       ),
     ),
   );
+}
+
+Future<void> _runScanForImagePath(
+  BuildContext context,
+  WidgetRef ref, {
+  required String imagePath,
+  required String apiKey,
+  FinanceTransaction? linkTransaction,
+}) async {
+  if (_isScanningReceipt) return;
+  _isScanningReceipt = true;
+
+  final controller = ref.read(receiptsControllerProvider.notifier);
+  final statusNotifier = ValueNotifier<String>(
+    'Attempt 1/${AiReceiptParser.receiptModels.length} • '
+    '${AiReceiptParser.displayNameForModel(AiReceiptParser.receiptModels.first)}',
+  );
+
+  _showGeminiProgressDialog(
+    context,
+    title: 'Reading receipt...',
+    statusNotifier: statusNotifier,
+  );
 
   try {
-    final outcome = await controller.importAndParseReceipt(imagePath, apiKey);
+    final outcome = await controller.importAndParseReceipt(
+      imagePath,
+      apiKey,
+      onAttempt: (attempt, total, modelId) {
+        final label = AiReceiptParser.displayNameForModel(modelId);
+        statusNotifier.value = attempt == 1
+            ? 'Attempt $attempt/$total • $label'
+            : 'Retrying ($attempt/$total) • $label';
+      },
+    );
 
     if (!context.mounted) return;
     Navigator.pop(context); // Dismiss loading dialog
@@ -177,22 +272,45 @@ Future<void> _runScanForImagePath(
 
     if (outcome.parseNote != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Receipt saved! (Note: ${outcome.parseNote})')),
+        SnackBar(
+          content: Text(
+            'Receipt saved without items — tap Resend to Gemini to try again.',
+          ),
+        ),
       );
     }
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => ReceiptDetailView(receipt: outcome.receipt),
+        builder: (context) => ReceiptDetailView(
+          receipt: outcome.receipt,
+          initialParseError: outcome.parseNote,
+        ),
       ),
     );
   } catch (e) {
     if (!context.mounted) return;
     Navigator.pop(context);
     final errorMsg = e.toString().replaceAll('Exception: ', '');
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Scan failed: $errorMsg')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Scan failed: $errorMsg'),
+        action: SnackBarAction(
+          label: 'Retry',
+          onPressed: () {
+            _runScanForImagePath(
+              context,
+              ref,
+              imagePath: imagePath,
+              apiKey: apiKey,
+              linkTransaction: linkTransaction,
+            );
+          },
+        ),
+      ),
+    );
   } finally {
+    statusNotifier.dispose();
     _isScanningReceipt = false;
   }
 }

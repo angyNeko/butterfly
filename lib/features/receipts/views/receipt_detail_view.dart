@@ -19,12 +19,18 @@ import 'widgets/payer_picker_sheet.dart';
 import 'widgets/receipt_image_preview.dart';
 import 'widgets/receipt_item_card.dart';
 import 'widgets/receipt_split_summary_card.dart';
+import 'widgets/scan_receipt_flow.dart';
 import 'widgets/tag_item_sheet.dart';
 
 class ReceiptDetailView extends ConsumerStatefulWidget {
   final Receipt receipt;
+  final String? initialParseError;
 
-  const ReceiptDetailView({super.key, required this.receipt});
+  const ReceiptDetailView({
+    super.key,
+    required this.receipt,
+    this.initialParseError,
+  });
 
   @override
   ConsumerState<ReceiptDetailView> createState() => _ReceiptDetailViewState();
@@ -33,8 +39,51 @@ class ReceiptDetailView extends ConsumerStatefulWidget {
 class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
   bool _showImage = true;
   bool _splitExpanded = false;
+  String? _parseError;
+
+  @override
+  void initState() {
+    super.initState();
+    _parseError = widget.initialParseError;
+  }
 
   Receipt get receipt => widget.receipt;
+
+  Future<void> _resendToGemini(
+    BuildContext context,
+    Receipt current, {
+    required int existingItemCount,
+  }) async {
+    if (existingItemCount > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Resend to Gemini?'),
+          content: Text(
+            'This will re-read the receipt photo with Gemini (up to 3 models) '
+            'and replace the existing $existingItemCount '
+            '${existingItemCount == 1 ? 'item' : 'items'}.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: const Text('Resend'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return;
+    }
+
+    final error = await resendReceiptToGemini(context, ref, receipt: current);
+    if (!mounted) return;
+    setState(() => _parseError = error);
+  }
 
   Future<void> _editStoreName(BuildContext context, Receipt current) async {
     final controller = TextEditingController(text: current.store);
@@ -415,6 +464,108 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                                   setState(() => _showImage = visible),
                             ),
 
+                          if (hasImage && _parseError != null)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.errorContainer
+                                      .withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: theme.colorScheme.error.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(
+                                          Icons.warning_amber_rounded,
+                                          size: 20,
+                                          color: theme
+                                              .colorScheme
+                                              .onErrorContainer,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Gemini couldn\'t read this receipt',
+                                                style: theme
+                                                    .textTheme
+                                                    .titleSmall
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: theme
+                                                          .colorScheme
+                                                          .onErrorContainer,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                _parseError!,
+                                                style: theme.textTheme.bodySmall
+                                                    ?.copyWith(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .onErrorContainer,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          icon: Icon(
+                                            Icons.close,
+                                            size: 18,
+                                            color: theme
+                                                .colorScheme
+                                                .onErrorContainer,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip: 'Dismiss',
+                                          onPressed: () => setState(
+                                            () => _parseError = null,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: FilledButton.icon(
+                                        style: FilledButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        onPressed: () => _resendToGemini(
+                                          context,
+                                          detail.receipt,
+                                          existingItemCount:
+                                              detail.items.length,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.auto_awesome_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Resend to Gemini'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
                           // Metadata Chips (Category + Paid By + Paid With Wallet)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
@@ -497,6 +648,27 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                                     onPressed: () =>
                                         _editAccount(context, detail.receipt),
                                   ),
+                                if (hasImage)
+                                  ActionChip(
+                                    avatar: Icon(
+                                      Icons.auto_awesome_outlined,
+                                      size: 16,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    label: const Text('Resend to Gemini'),
+                                    backgroundColor: theme.colorScheme.primary
+                                        .withValues(alpha: 0.10),
+                                    side: BorderSide(
+                                      color: theme.colorScheme.primary
+                                          .withValues(alpha: 0.32),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => _resendToGemini(
+                                      context,
+                                      detail.receipt,
+                                      existingItemCount: detail.items.length,
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
@@ -559,9 +731,27 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  'Tap "Add Item" below to create items.',
+                                  hasImage
+                                      ? 'Resend this photo to Gemini or tap "Add Item" below.'
+                                      : 'Tap "Add Item" below to create items.',
+                                  textAlign: TextAlign.center,
                                   style: theme.textTheme.bodySmall,
                                 ),
+                                if (hasImage) ...[
+                                  const SizedBox(height: 16),
+                                  FilledButton.tonalIcon(
+                                    onPressed: () => _resendToGemini(
+                                      context,
+                                      detail.receipt,
+                                      existingItemCount: detail.items.length,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.auto_awesome_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Resend to Gemini'),
+                                  ),
+                                ],
                               ],
                             ),
                           ),

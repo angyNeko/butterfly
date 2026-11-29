@@ -103,6 +103,7 @@ class ReceiptsController extends AsyncNotifier<List<ReceiptSummary>> {
   Future<ReceiptScanOutcome> importAndParseReceipt(
     String sourceImagePath,
     String apiKey, {
+    void Function(int attempt, int totalAttempts, String modelId)? onAttempt,
     Future<ParsedReceiptData?> Function(File, String)? parser,
     Future<File> Function(String, String)? saveImage,
   }) async {
@@ -142,8 +143,13 @@ class ReceiptsController extends AsyncNotifier<List<ReceiptSummary>> {
     ParsedReceiptData? parsedData;
     String? parseNote;
     try {
-      final runParser = parser ?? AiReceiptParser.parseReceipt;
-      parsedData = await runParser(sourceFile, apiKey);
+      parsedData = parser != null
+          ? await parser(sourceFile, apiKey)
+          : await AiReceiptParser.parseReceipt(
+              sourceFile,
+              apiKey,
+              onAttempt: onAttempt,
+            );
     } catch (e) {
       parseNote = e.toString().replaceAll('Exception: ', '');
     }

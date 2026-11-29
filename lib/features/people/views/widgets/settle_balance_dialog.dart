@@ -101,6 +101,11 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
     final selected = await showAccountPickerSheet(
       context,
       selectedAccountId: _selectedAccountId,
+      allowedTypes: const {
+        AccountType.cash,
+        AccountType.ewallet,
+        AccountType.bank,
+      },
       allowClear: true,
       title: isYouOwe ? 'Pay From Wallet' : 'Received Into Wallet',
     );
@@ -238,7 +243,7 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
                   ),
                 ),
                 title: Text(
-                  isYouOwe ? 'Pay From Wallet' : 'Received Into Wallet',
+                  isYouOwe ? 'Pay From Wallet' : 'Receive Into Wallet',
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

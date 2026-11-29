@@ -7293,5 +7293,92 @@ void main() {
         expect(updatedItems?.single.itemPrice, closeTo(260.0, 0.01));
       },
     );
+
+    testWidgets(
+      'Settle balance wallet picker shows Cash, E-Wallet, and Bank accounts while hiding Credit Cards',
+      (tester) async {
+        late SembastService service;
+        final person = Person(personId: 'p-jen', name: 'Ms Jen');
+
+        await tester.runAsync(() async {
+          final db = await databaseFactoryMemory.openDatabase(
+            'settle_wallet_filter_${DateTime.now().microsecondsSinceEpoch}.db',
+          );
+          addTearDown(db.close);
+          service = await SembastService.createForTesting(db);
+
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-maya-w',
+              name: 'Maya Wallet',
+              type: AccountType.ewallet,
+              currency: '₱',
+              openingBalance: 3500.0,
+            ),
+          );
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-maya-s',
+              name: 'Maya Savings',
+              type: AccountType.bank,
+              currency: '₱',
+              openingBalance: 5800.0,
+            ),
+          );
+          await service.saveAccount(
+            Account(
+              accountId: 'acc-maya-cc',
+              name: 'Maya Landers',
+              type: AccountType.creditCard,
+              currency: '₱',
+              openingBalance: 0.0,
+              creditLimit: 12000.0,
+            ),
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [dbProvider.overrideWithValue(service)],
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () => showSettleBalanceDialog(
+                        ctx,
+                        person: person,
+                        itemCount: 2,
+                        netBalance: CurrencyTotals.fromMap({'₱': 331.40}),
+                      ),
+                      child: const Text('Open Settle'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Settle'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Receive Into Wallet'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+
+        // Cash, E-Wallet, and Bank are visible; Credit Card is hidden
+        expect(find.text('Cash'), findsWidgets);
+        expect(find.text('Maya Wallet'), findsOneWidget);
+        expect(find.text('Maya Savings'), findsOneWidget);
+        expect(find.text('Maya Landers'), findsNothing);
+      },
+    );
   });
 }

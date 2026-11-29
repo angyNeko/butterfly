@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/utils/money_format.dart';
 import '../../controllers/accounts_controller.dart';
+import '../../models/account_model.dart';
 import 'add_edit_account_dialog.dart';
 
 /// Opens a bottom sheet to select an active wallet/account.
@@ -14,6 +15,7 @@ Future<String?> showAccountPickerSheet(
   BuildContext context, {
   String? selectedAccountId,
   String? excludeAccountId,
+  Set<AccountType>? allowedTypes,
   bool allowClear = false,
   String title = 'Select Wallet',
 }) {
@@ -24,6 +26,7 @@ Future<String?> showAccountPickerSheet(
     builder: (context) => _AccountPickerSheet(
       selectedAccountId: selectedAccountId,
       excludeAccountId: excludeAccountId,
+      allowedTypes: allowedTypes,
       allowClear: allowClear,
       title: title,
     ),
@@ -33,19 +36,23 @@ Future<String?> showAccountPickerSheet(
 class _AccountPickerSheet extends ConsumerWidget {
   final String? selectedAccountId;
   final String? excludeAccountId;
+  final Set<AccountType>? allowedTypes;
   final bool allowClear;
   final String title;
 
   const _AccountPickerSheet({
     required this.selectedAccountId,
     required this.excludeAccountId,
+    required this.allowedTypes,
     required this.allowClear,
     required this.title,
   });
 
   Future<void> _createNew(BuildContext context) async {
     final created = await showAddEditAccountDialog(context);
-    if (created != null && context.mounted) {
+    if (created != null &&
+        context.mounted &&
+        (allowedTypes == null || allowedTypes!.contains(created.type))) {
       Navigator.pop(context, created.accountId);
     }
   }
@@ -108,7 +115,12 @@ class _AccountPickerSheet extends ConsumerWidget {
                 ),
                 data: (balances) {
                   final visible = balances
-                      .where((b) => b.account.accountId != excludeAccountId)
+                      .where(
+                        (b) =>
+                            b.account.accountId != excludeAccountId &&
+                            (allowedTypes == null ||
+                                allowedTypes!.contains(b.account.type)),
+                      )
                       .toList();
 
                   return ListView(

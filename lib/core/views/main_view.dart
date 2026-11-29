@@ -139,7 +139,7 @@ class _MainViewState extends ConsumerState<MainView>
     switch (action) {
       case HomeWidgetActions.scanReceipt:
         ref.read(navigationTabProvider.notifier).selectTab(MainTabs.receipts);
-        await scanReceiptAndOpenDetail(context, ref, ImageSource.camera);
+        await scanReceiptAndOpenDetail(context, ref, ImageSource.gallery);
         break;
       case HomeWidgetActions.addTransaction:
         ref.read(navigationTabProvider.notifier).selectTab(MainTabs.finance);
@@ -240,15 +240,15 @@ class _MainViewState extends ConsumerState<MainView>
                 children: [
                   Expanded(
                     child: _QuickActionTile(
-                      icon: Icons.camera_alt_rounded,
-                      label: 'Scan Receipt',
+                      icon: Icons.photo_library_rounded,
+                      label: 'Add Receipt',
                       color: theme.colorScheme.primary,
                       onTap: () {
                         Navigator.pop(sheetCtx);
                         scanReceiptAndOpenDetail(
                           context,
                           ref,
-                          ImageSource.camera,
+                          ImageSource.gallery,
                         );
                       },
                     ),
@@ -256,15 +256,15 @@ class _MainViewState extends ConsumerState<MainView>
                   const SizedBox(width: 10),
                   Expanded(
                     child: _QuickActionTile(
-                      icon: Icons.photo_library_rounded,
-                      label: 'Gallery',
+                      icon: Icons.camera_alt_rounded,
+                      label: 'Camera',
                       color: theme.colorScheme.secondary,
                       onTap: () {
                         Navigator.pop(sheetCtx);
                         scanReceiptAndOpenDetail(
                           context,
                           ref,
-                          ImageSource.gallery,
+                          ImageSource.camera,
                         );
                       },
                     ),

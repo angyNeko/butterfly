@@ -199,7 +199,7 @@ class DashboardView extends ConsumerWidget {
                   ),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
-                      // 1. Daily Spending Half-Circle Gauge Hero + Quick Scan Receipt
+                      // 1. Daily Spending Half-Circle Gauge Hero + Quick Add Receipt
                       _DailySpendingGaugeHeroCard(
                         summary: summary,
                         currency: cur,
@@ -209,7 +209,7 @@ class DashboardView extends ConsumerWidget {
                         onScanReceipt: () => scanReceiptAndOpenDetail(
                           context,
                           ref,
-                          ImageSource.camera,
+                          ImageSource.gallery,
                         ),
                         onAddExpense: () =>
                             showAddEditTransactionSheet(context),
@@ -479,18 +479,18 @@ class DashboardView extends ConsumerWidget {
                         _EmptyCard(
                           icon: Icons.receipt_long_outlined,
                           title: 'No receipts yet',
-                          subtitle: 'Scan a receipt to track your daily spending and split with friends',
+                          subtitle: 'Add a receipt from your gallery to track your daily spending and split with friends',
                           action: FilledButton.tonalIcon(
                             onPressed: () => scanReceiptAndOpenDetail(
                               context,
                               ref,
-                              ImageSource.camera,
+                              ImageSource.gallery,
                             ),
                             icon: const Icon(
-                              Icons.camera_alt_outlined,
+                              Icons.photo_library_outlined,
                               size: 18,
                             ),
-                            label: const Text('Scan Receipt'),
+                            label: const Text('Add Receipt'),
                           ),
                         )
                       else
@@ -609,25 +609,25 @@ class DashboardView extends ConsumerWidget {
                 overlayOpacity: 0.45,
                 children: [
                   SpeedDialChild(
-                    child: const Icon(Icons.camera_alt_outlined),
+                    child: const Icon(Icons.photo_library_outlined),
                     backgroundColor: theme.colorScheme.primaryContainer,
                     foregroundColor: theme.colorScheme.onPrimaryContainer,
-                    label: 'Scan Receipt',
-                    onTap: () => scanReceiptAndOpenDetail(
-                      context,
-                      ref,
-                      ImageSource.camera,
-                    ),
-                  ),
-                  SpeedDialChild(
-                    child: const Icon(Icons.photo_library_outlined),
-                    backgroundColor: theme.colorScheme.secondaryContainer,
-                    foregroundColor: theme.colorScheme.onSecondaryContainer,
-                    label: 'Upload from Gallery',
+                    label: 'Add Receipt',
                     onTap: () => scanReceiptAndOpenDetail(
                       context,
                       ref,
                       ImageSource.gallery,
+                    ),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.camera_alt_outlined),
+                    backgroundColor: theme.colorScheme.secondaryContainer,
+                    foregroundColor: theme.colorScheme.onSecondaryContainer,
+                    label: 'Take Photo',
+                    onTap: () => scanReceiptAndOpenDetail(
+                      context,
+                      ref,
+                      ImageSource.camera,
                     ),
                   ),
                   SpeedDialChild(
@@ -868,9 +868,9 @@ class _DailySpendingGaugeHeroCard extends StatelessWidget {
                       shape: const StadiumBorder(),
                     ),
                     onPressed: onScanReceipt,
-                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
                     label: const Text(
-                      'Scan Receipt',
+                      'Add Receipt',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontWeight: FontWeight.w700),

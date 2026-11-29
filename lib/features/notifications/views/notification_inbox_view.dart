@@ -44,17 +44,17 @@ class NotificationInboxView extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.camera_alt_outlined),
-              title: const Text('Scan Receipt with Camera'),
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pick Receipt from Gallery'),
               subtitle: const Text(
                 'Links this payment automatically to prevent double-counting',
               ),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.camera),
+              onTap: () => Navigator.pop(sheetCtx, ImageSource.gallery),
             ),
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Pick Receipt from Gallery'),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.gallery),
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take Receipt Photo with Camera'),
+              onTap: () => Navigator.pop(sheetCtx, ImageSource.camera),
             ),
           ],
         ),
@@ -359,7 +359,7 @@ class _PendingNotificationCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 IconButton(
                   icon: const Icon(Icons.receipt_long_outlined),
-                  tooltip: 'Split / Scan Receipt',
+                  tooltip: 'Split / Add Receipt',
                   onPressed: onSplitReceipt,
                 ),
                 IconButton(

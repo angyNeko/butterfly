@@ -1909,7 +1909,7 @@ void main() {
     });
 
     testWidgets(
-      'ReceiptsView exposes Scan Receipt, Gallery, and Manual Receipt actions',
+      'ReceiptsView exposes Add Receipt, Camera, and Manual Receipt actions',
       (tester) async {
         late SembastService service;
         await tester.runAsync(() async {
@@ -1932,12 +1932,12 @@ void main() {
         await tester.pumpAndSettle();
 
         // Empty state quick actions
-        expect(find.text('Scan Receipt'), findsOneWidget);
-        expect(find.text('Gallery'), findsOneWidget);
+        expect(find.text('Add Receipt'), findsOneWidget);
+        expect(find.text('Camera'), findsOneWidget);
         expect(find.text('Manual'), findsOneWidget);
 
-        // Tapping Scan Receipt without an API key prompts to configure Settings
-        await tester.tap(find.text('Scan Receipt'));
+        // Tapping Add Receipt without an API key prompts to configure Settings
+        await tester.tap(find.text('Add Receipt'));
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
@@ -1950,9 +1950,9 @@ void main() {
         // Opening the Receipts SpeedDial exposes all three receipt creation options
         await tester.tap(find.byIcon(Icons.add));
         await tester.pumpAndSettle();
-        expect(find.text('Upload from Gallery'), findsOneWidget);
+        expect(find.text('Take Photo'), findsOneWidget);
         expect(find.text('Manual Receipt'), findsOneWidget);
-        expect(find.text('Scan Receipt'), findsNWidgets(2));
+        expect(find.text('Add Receipt'), findsNWidgets(2));
       },
     );
 
@@ -3145,7 +3145,7 @@ void main() {
         expect(find.byType(DailySpendGaugeChart), findsOneWidget);
         expect(find.textContaining('Due · '), findsOneWidget);
         expect(find.text('To Collect'), findsOneWidget);
-        expect(find.text('Scan Receipt'), findsWidgets);
+        expect(find.text('Add Receipt'), findsWidgets);
         expect(find.text('BPI Visa'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -3704,7 +3704,7 @@ void main() {
           await tester.tap(find.byTooltip('Quick Actions'));
           await tester.pumpAndSettle();
           expect(find.text('Quick Actions'), findsOneWidget);
-          expect(find.text('Scan Receipt'), findsWidgets);
+          expect(find.text('Add Receipt'), findsWidgets);
           Navigator.of(tester.element(find.text('Quick Actions'))).pop();
           await tester.pumpAndSettle();
 

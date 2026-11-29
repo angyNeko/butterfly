@@ -199,21 +199,21 @@ class _ReceiptsViewState extends ConsumerState<ReceiptsView> {
                                   onPressed: () => scanReceiptAndOpenDetail(
                                     context,
                                     ref,
-                                    ImageSource.camera,
-                                  ),
-                                  icon: const Icon(Icons.camera_alt_outlined),
-                                  label: const Text('Scan Receipt'),
-                                ),
-                                FilledButton.tonalIcon(
-                                  onPressed: () => scanReceiptAndOpenDetail(
-                                    context,
-                                    ref,
                                     ImageSource.gallery,
                                   ),
                                   icon: const Icon(
                                     Icons.photo_library_outlined,
                                   ),
-                                  label: const Text('Gallery'),
+                                  label: const Text('Add Receipt'),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed: () => scanReceiptAndOpenDetail(
+                                    context,
+                                    ref,
+                                    ImageSource.camera,
+                                  ),
+                                  icon: const Icon(Icons.camera_alt_outlined),
+                                  label: const Text('Camera'),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: _createManualReceipt,
@@ -534,25 +534,25 @@ class _ReceiptsViewState extends ConsumerState<ReceiptsView> {
                 overlayOpacity: 0.45,
                 children: [
                   SpeedDialChild(
-                    child: const Icon(Icons.camera_alt_outlined),
+                    child: const Icon(Icons.photo_library_outlined),
                     backgroundColor: theme.colorScheme.primaryContainer,
                     foregroundColor: theme.colorScheme.onPrimaryContainer,
-                    label: 'Scan Receipt',
-                    onTap: () => scanReceiptAndOpenDetail(
-                      context,
-                      ref,
-                      ImageSource.camera,
-                    ),
-                  ),
-                  SpeedDialChild(
-                    child: const Icon(Icons.photo_library_outlined),
-                    backgroundColor: theme.colorScheme.secondaryContainer,
-                    foregroundColor: theme.colorScheme.onSecondaryContainer,
-                    label: 'Upload from Gallery',
+                    label: 'Add Receipt',
                     onTap: () => scanReceiptAndOpenDetail(
                       context,
                       ref,
                       ImageSource.gallery,
+                    ),
+                  ),
+                  SpeedDialChild(
+                    child: const Icon(Icons.camera_alt_outlined),
+                    backgroundColor: theme.colorScheme.secondaryContainer,
+                    foregroundColor: theme.colorScheme.onSecondaryContainer,
+                    label: 'Take Photo',
+                    onTap: () => scanReceiptAndOpenDetail(
+                      context,
+                      ref,
+                      ImageSource.camera,
                     ),
                   ),
                   SpeedDialChild(

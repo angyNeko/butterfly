@@ -6,11 +6,11 @@ import '../models/captured_notification.dart';
 /// generic bank/card alerts) into structured [ParsedNotification] entries.
 class NotificationParser {
   static final RegExp _amountRegex = RegExp(
-    r'(₱|PHP|Php|P(?=\s?\d)|USD|US\$|\$|EUR|€|GBP|£|JPY|¥|SGD|S\$|AUD|A\$|CAD|C\$|KRW|₩)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)',
+    r'(₱|\$|€|£|¥|₩|\b(?:PHP|Php|P(?=\s?\d)|USD|US\$|EUR|GBP|JPY|SGD|S\$|AUD|A\$|CAD|C\$|KRW))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b',
   );
 
   static final RegExp _trailingCurrencyAmountRegex = RegExp(
-    r'\b([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b',
+    r'\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b',
     caseSensitive: false,
   );
 
@@ -24,20 +24,12 @@ class NotificationParser {
     caseSensitive: false,
   );
 
-  static const List<String> _noiseKeywords = [
-    'one-time password',
-    'one time password',
-    'one-time pin',
-    'one time pin',
-    'verification code',
-    'security code',
-    'auth code',
-    'your otp',
-    'otp is',
-    'mpin',
-    'do not share this code',
-    'never share your otp',
-    'never share this otp',
+  static final RegExp _transactionalOtpActionRegex = RegExp(
+    r'\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in|cashing\s*in)\b',
+    caseSensitive: false,
+  );
+
+  static const List<String> _hardNoiseKeywords = [
     'login alert',
     'new sign-in',
     'new device login',
@@ -54,6 +46,22 @@ class NotificationParser {
     'insufficient funds',
     'payment failed',
     'transaction failed',
+  ];
+
+  static const List<String> _otpNoiseKeywords = [
+    'one-time password',
+    'one time password',
+    'one-time pin',
+    'one time pin',
+    'verification code',
+    'security code',
+    'auth code',
+    'your otp',
+    'otp is',
+    'mpin',
+    'do not share this code',
+    'never share your otp',
+    'never share this otp',
   ];
 
   static const List<String> _incomeKeywords = [
@@ -73,9 +81,24 @@ class NotificationParser {
   ];
 
   /// Returns `true` if the notification is clearly non-transactional noise.
+  ///
+  /// Transactional OTP safety checks (e.g. MayaSavings `"You're sending PHP
+  /// 2000.00 to Maya Wallet ... use OTP 123456"`) are allowed through because
+  /// they carry an explicit monetary amount and transaction verb, whereas
+  /// login/generic OTPs without transaction details are still dropped.
   static bool isNoiseNotification(String text) {
     final lower = text.toLowerCase();
-    return _noiseKeywords.any(lower.contains);
+    if (_hardNoiseKeywords.any(lower.contains)) return true;
+    if (_otpNoiseKeywords.any(lower.contains)) {
+      final hasAmount =
+          _amountRegex.hasMatch(text) ||
+          _trailingCurrencyAmountRegex.hasMatch(text);
+      if (hasAmount && _transactionalOtpActionRegex.hasMatch(text)) {
+        return false;
+      }
+      return true;
+    }
+    return false;
   }
 
   /// Normalizes a merchant name for deduplication & `MerchantRule` lookup.
@@ -169,23 +192,40 @@ class NotificationParser {
     final appName = SupportedFinanceApp.displayNameForPackage(
       notif.packageName,
     );
+    final inferredSourceHint = _inferSourceAccountHint(notif);
 
     // 1. Maya Wallet <-> Maya Savings real-time transfers
+    final normTitle = normalizeMerchant(notif.title);
+    final senderIsMayaSavings =
+        normTitle == 'mayasavings' || normTitle == 'maya savings';
     final mentionsMayaSavings =
+        senderIsMayaSavings ||
         lower.contains('maya savings') ||
+        lower.contains('mayasavings') ||
         (notif.packageName == SupportedFinanceApp.mayaPackage &&
             lower.contains('savings'));
     if (mentionsMayaSavings) {
       final isToSavings = RegExp(
-        r'\b(?:to|into)\s+(?:your\s+)?(?:maya\s+)?savings\b',
+        r'\b(?:to|into)\s+(?:your\s+)?(?:maya\s*)?savings\b',
         caseSensitive: false,
       ).hasMatch(lower);
       final isFromSavings = RegExp(
-        r'\bfrom\s+(?:your\s+)?(?:maya\s+)?savings\b',
+        r'\bfrom\s+(?:your\s+)?(?:maya\s*)?savings\b',
+        caseSensitive: false,
+      ).hasMatch(lower);
+      final isToMayaWallet = RegExp(
+        r'\b(?:to|into)\s+(?:your\s+)?maya\s*wallet\b',
+        caseSensitive: false,
+      ).hasMatch(lower);
+      final isFromMayaWallet = RegExp(
+        r'\bfrom\s+(?:your\s+)?maya\s*wallet\b',
         caseSensitive: false,
       ).hasMatch(lower);
 
-      if (isToSavings && !isFromSavings) {
+      if ((isToSavings && !isFromSavings) ||
+          (senderIsMayaSavings &&
+              isFromMayaWallet &&
+              _incomeKeywords.any(lower.contains))) {
         return _buildResult(
           notif: notif,
           type: TransactionType.transfer,
@@ -198,7 +238,7 @@ class NotificationParser {
           destinationAccountHint: 'maya savings',
         );
       }
-      if (isFromSavings) {
+      if (isFromSavings || (senderIsMayaSavings && isToMayaWallet)) {
         return _buildResult(
           notif: notif,
           type: TransactionType.transfer,
@@ -336,15 +376,17 @@ class NotificationParser {
       );
     }
 
-    // 6. Bank / E-wallet InstaPay / PESONet transfer to another known wallet
-    // (e.g. Security Bank: "You transferred PHP 5,000.00 to Maya Wallet via InstaPay")
+    // 6. Bank / E-wallet InstaPay / PESONet transfer to another known wallet/bank
+    // (e.g. Security Bank: "You transferred PHP 5,000.00 to Maya Wallet via InstaPay"
+    //  or MayaSavings: "You're transferring PHP PHP 5000.00 to BDO Unibank, Inc. account ending in 1245.")
     final bankToWalletMatch = RegExp(
-      r'\b(?:transferred|sent|instapay|pesonet|fund\s+transfer)\b.*?\bto\s+(?:your\s+)?(maya\s*wallet|maya\s*savings|maya|gcash|seabank|gotyme|bpi|bdo|unionbank|security\s*bank)\b',
+      r'\b(?:transferring|transferred|sending|sent|instapay|pesonet|fund\s+transfer)\b.*?\bto\s+(?:your\s+)?(maya\s*wallet|maya\s*savings|maya|gcash|seabank|maribank|gotyme(?:\s+bank)?|bpi|bdo(?:\s+unibank)?|union\s*bank|security\s*bank|metrobank|rcbc|eastwest(?:\s+bank)?|pnb|chinabank|landbank)\b',
       caseSensitive: false,
+      dotAll: true,
     ).firstMatch(fullText);
     if (bankToWalletMatch != null && !_incomeKeywords.any(lower.contains)) {
       final dstHint = bankToWalletMatch.group(1)!.trim();
-      final srcHint = appName;
+      final srcHint = inferredSourceHint;
       if (srcHint.toLowerCase() != dstHint.toLowerCase()) {
         return _buildResult(
           notif: notif,
@@ -361,6 +403,23 @@ class NotificationParser {
     }
 
     return null;
+  }
+
+  static String _inferSourceAccountHint(CapturedNotification notif) {
+    final normTitle = normalizeMerchant(notif.title);
+    if (normTitle == 'mayasavings' || normTitle == 'maya savings') {
+      return 'Maya Savings';
+    }
+    if (normTitle == 'mayawallet' || normTitle == 'maya wallet') {
+      return 'Maya Wallet';
+    }
+    if (normTitle == 'mayacredit' || normTitle == 'maya credit') {
+      return 'Maya Credit';
+    }
+    if (normTitle == 'mayablack' || normTitle == 'maya black') {
+      return 'Maya Black';
+    }
+    return SupportedFinanceApp.displayNameForPackage(notif.packageName);
   }
 
   static ParsedNotification? _parseGoogleWallet(
@@ -500,12 +559,25 @@ class NotificationParser {
       ignored: [
         'maya',
         'paymaya',
+        'mayasavings',
+        'maya savings',
+        'mayawallet',
+        'maya wallet',
+        'maya bank',
+        'mayabank',
         'payment successful',
         'you paid',
         'you received',
       ],
     );
     merchant ??= isIncome ? 'Maya Received' : 'Maya Payment';
+
+    final inferredSource = _inferSourceAccountHint(notif);
+    final specificSourceHint =
+        inferredSource !=
+            SupportedFinanceApp.displayNameForPackage(notif.packageName)
+        ? inferredSource
+        : null;
 
     return _buildResult(
       notif: notif,
@@ -515,6 +587,7 @@ class NotificationParser {
       merchant: merchant,
       cardNetwork: _extractCardNetwork(body),
       lastFourDigits: _extractLast4(body),
+      sourceAccountHint: specificSourceHint,
     );
   }
 

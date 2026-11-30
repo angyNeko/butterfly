@@ -161,9 +161,18 @@ class SupportedFinanceApp {
       'paymaya',
       'maya bank',
       'mayabank',
+      'maya savings',
+      'mayasavings',
+      'maya wallet',
+      'mayawallet',
       'mayacredit',
       'maya credit',
       'maya card',
+      'mayacard',
+      'maya black',
+      'mayablack',
+      'maya loan',
+      'mayaloan',
     ])) {
       return mayaPackage;
     }
@@ -171,13 +180,29 @@ class SupportedFinanceApp {
     if (matchesAny(['security bank', 'securitybank', 'secbank'])) {
       return securityBankPackage;
     }
-    if (matchesAny(['bpi'])) return bpiPackage;
-    if (matchesAny(['bdo', 'bdo alert', 'bdo unibank'])) return bdoPackage;
+    if (matchesAny(['bpi', 'bpi alert', 'bpialert', 'bpi cards', 'bpicards'])) {
+      return bpiPackage;
+    }
+    if (matchesAny([
+      'bdo',
+      'bdo alert',
+      'bdoalert',
+      'bdo unibank',
+      'bdounibank',
+      'bdo online',
+      'bdoonline',
+    ])) {
+      return bdoPackage;
+    }
     if (matchesAny(['unionbank', 'union bank', 'ubp'])) {
       return unionBankPackage;
     }
-    if (matchesAny(['seabank'])) return seaBankPackage;
-    if (matchesAny(['gotyme', 'gotyme bank'])) return goTymePackage;
+    if (matchesAny(['seabank', 'seabank ph', 'seabankph', 'maribank'])) {
+      return seaBankPackage;
+    }
+    if (matchesAny(['gotyme', 'gotyme bank', 'gotymebank'])) {
+      return goTymePackage;
+    }
     if (matchesAny(['atome'])) return atomePackage;
     if (matchesAny(['luvit', 'wefund'])) return luvitPackage;
     if (matchesAny(['billease'])) return billEasePackage;
@@ -187,11 +212,13 @@ class SupportedFinanceApp {
       'rcbc',
       'eastwest',
       'eastwest bank',
+      'eastwestbank',
       'pnb',
       'chinabank',
       'hsbc',
       'citibank',
       'home credit',
+      'homecredit',
       'shopeepay',
       'spaylater',
       'grabpay',

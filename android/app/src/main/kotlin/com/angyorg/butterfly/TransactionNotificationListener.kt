@@ -213,10 +213,10 @@ class TransactionNotificationListener : NotificationListenerService() {
 
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-            ?.ifEmpty {
-                extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-            }
-            .orEmpty()
+            .takeUnless { it.isNullOrEmpty() }
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+                .takeUnless { it.isNullOrEmpty() }
+            ?: extractLatestMessagingStyleSender(extras)
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         var bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
@@ -311,6 +311,27 @@ class TransactionNotificationListener : NotificationListenerService() {
         return last.getCharSequence("text")?.toString()?.trim().orEmpty()
     }
 
+    @Suppress("DEPRECATION")
+    private fun extractLatestMessagingStyleSender(extras: Bundle): String {
+        val rawMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
+        } else {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        } ?: return ""
+        if (rawMessages.isEmpty()) return ""
+        val last = rawMessages.lastOrNull() as? Bundle ?: return ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                last.getParcelable("sender_person", android.app.Person::class.java)
+            } else {
+                last.getParcelable("sender_person") as? android.app.Person
+            }
+            val personName = person?.name?.toString()?.trim().orEmpty()
+            if (personName.isNotEmpty()) return personName
+        }
+        return last.getCharSequence("sender")?.toString()?.trim().orEmpty()
+    }
+
     private fun isFinancialSmsSender(senderTitle: String): Boolean {
         val normalized = senderTitle
             .lowercase()
@@ -328,24 +349,63 @@ class TransactionNotificationListener : NotificationListenerService() {
 
     private fun isNoiseNotification(combinedText: String): Boolean {
         val lower = combinedText.lowercase()
-        return NOISE_KEYWORDS.any { lower.contains(it) }
+        if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
+        if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
+            return !hasTransactionalDetails(combinedText)
+        }
+        return false
+    }
+
+    private fun hasTransactionalDetails(text: String): Boolean {
+        val hasAmount = AMOUNT_REGEX.containsMatchIn(text) ||
+            TRAILING_CURRENCY_AMOUNT_REGEX.containsMatchIn(text)
+        if (!hasAmount) return false
+        return TRANSACTIONAL_OTP_ACTION_REGEX.containsMatchIn(text)
     }
 
     companion object {
         private const val TAG = "ButterflyNotif"
+        private val AMOUNT_REGEX = Regex(
+            """(₱|\$|€|£|¥|₩|\b(?:PHP|Php|P(?=\s?\d)|USD|US\$|EUR|GBP|JPY|SGD|S\$|AUD|A\$|CAD|C\$|KRW))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
+        )
+        private val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
+            """\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TRANSACTIONAL_OTP_ACTION_REGEX = Regex(
+            """\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in|cashing\s*in)\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private val FINANCIAL_SMS_SENDERS = setOf(
             "maya",
             "paymaya",
             "maya bank",
             "mayabank",
+            "maya savings",
+            "mayasavings",
+            "maya wallet",
+            "mayawallet",
             "mayacredit",
             "maya credit",
             "maya card",
+            "mayacard",
+            "maya black",
+            "mayablack",
+            "maya loan",
+            "mayaloan",
             "gcash",
             "bpi",
+            "bpi alert",
+            "bpialert",
+            "bpi cards",
+            "bpicards",
             "bdo",
             "bdo alert",
+            "bdoalert",
             "bdo unibank",
+            "bdounibank",
+            "bdo online",
+            "bdoonline",
             "security bank",
             "securitybank",
             "secbank",
@@ -353,8 +413,12 @@ class TransactionNotificationListener : NotificationListenerService() {
             "union bank",
             "ubp",
             "seabank",
+            "seabank ph",
+            "seabankph",
+            "maribank",
             "gotyme",
             "gotyme bank",
+            "gotymebank",
             "atome",
             "luvit",
             "wefund",
@@ -365,18 +429,40 @@ class TransactionNotificationListener : NotificationListenerService() {
             "rcbc",
             "eastwest",
             "eastwest bank",
+            "eastwestbank",
             "pnb",
             "chinabank",
             "hsbc",
             "citibank",
             "home credit",
+            "homecredit",
             "shopeepay",
             "spaylater",
             "grabpay",
         )
-        private val NOISE_KEYWORDS = listOf(
+        private val HARD_NOISE_KEYWORDS = listOf(
+            "login alert",
+            "new sign-in",
+            "new device login",
+            "logged in on",
+            "exclusive promo",
+            "promo cashback",
+            "get up to",
+            "earn up to",
+            "win up to",
+            "claim your voucher",
+            "rate your experience",
+            "declined",
+            "insufficient balance",
+            "insufficient funds",
+            "payment failed",
+            "transaction failed",
+        )
+        private val OTP_NOISE_KEYWORDS = listOf(
             "one-time password",
             "one time password",
+            "one-time pin",
+            "one time pin",
             "verification code",
             "security code",
             "auth code",
@@ -385,14 +471,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             "mpin",
             "do not share this code",
             "never share your otp",
-            "login alert",
-            "new sign-in",
-            "new device login",
-            "logged in on",
-            "exclusive promo",
-            "win up to",
-            "claim your voucher",
-            "rate your experience",
+            "never share this otp",
         )
     }
 }

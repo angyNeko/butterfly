@@ -26,6 +26,7 @@ class AccountMatcher {
     final app = SupportedFinanceApp.byPackage(parsed.packageName);
     final haystack = [
       parsed.rawText,
+      parsed.sourceAccountHint ?? '',
       parsed.cardNetwork ?? '',
       app?.name ?? '',
       ...?app?.matchHints,
@@ -131,6 +132,7 @@ class AccountMatcher {
       destination = _matchByHint(
         parsed.destinationAccountHint!,
         remainingForDest,
+        preferredLast4: parsed.lastFourDigits,
       );
     }
 
@@ -152,9 +154,14 @@ class AccountMatcher {
     return (source: source, destination: destination);
   }
 
-  static Account? _matchByHint(String hint, List<Account> candidates) {
+  static Account? _matchByHint(
+    String hint,
+    List<Account> candidates, {
+    String? preferredLast4,
+  }) {
     final cleanHint = hint.trim().toLowerCase();
     if (cleanHint.isEmpty || candidates.isEmpty) return null;
+    final cleanLast4 = preferredLast4?.trim();
 
     Account? best;
     var bestScore = 0;
@@ -196,6 +203,13 @@ class AccountMatcher {
         if (overlap.isNotEmpty) {
           score = 100 + overlap.fold<int>(0, (s, t) => s + t.length);
         }
+      }
+
+      if (score > 0 &&
+          cleanLast4 != null &&
+          cleanLast4.isNotEmpty &&
+          acc.lastFourDigits?.trim() == cleanLast4) {
+        score += 200;
       }
 
       if (score > bestScore) {

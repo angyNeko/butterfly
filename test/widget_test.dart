@@ -6146,6 +6146,119 @@ void main() {
       expect(gcashSms.merchant, 'JOLLIBEE');
     });
 
+    test('NotificationParser captures MayaSavings transactional OTP SMS transfers while dropping plain OTPs', () {
+      final ts = DateTime(2026, 11, 30, 11, 35).millisecondsSinceEpoch;
+
+      // 1. MayaSavings -> Maya Wallet OTP safety check SMS
+      final toMayaWallet = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'MayaSavings',
+          text:
+              "OTP SAFETY CHECK: You're sending PHP 2000.00 to Maya Wallet ending in 3055. If you're sure it's safe, use OTP 745173. NEVER SHARE YOUR OTP. Not you? Call 8845-7788.",
+          postTimeMillis: ts,
+        ),
+      );
+      expect(toMayaWallet, isNotNull);
+      expect(toMayaWallet!.packageName, SupportedFinanceApp.mayaPackage);
+      expect(toMayaWallet.type, TransactionType.transfer);
+      expect(toMayaWallet.amount, closeTo(2000.0, 0.001));
+      expect(toMayaWallet.currency, '₱');
+      expect(toMayaWallet.merchant, 'Maya Savings → Maya Wallet');
+      expect(toMayaWallet.sourceAccountHint, 'maya savings');
+      expect(toMayaWallet.destinationAccountHint, 'maya wallet');
+      expect(toMayaWallet.lastFourDigits, '3055');
+
+      // 2. MayaSavings -> BDO Unibank multiline OTP SMS (with duplicated "PHP PHP")
+      final toBdo = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'MayaSavings',
+          text:
+              "You're transferring PHP PHP 5000.00 to BDO Unibank, Inc. account ending in 1245.\n\nIf you're sure it's safe, use OTP 391825.\n\nNEVER SHARE YOUR OTP. Not you? Call +632 8845-7788 now.",
+          postTimeMillis: ts + 60000,
+        ),
+      );
+      expect(toBdo, isNotNull);
+      expect(toBdo!.packageName, SupportedFinanceApp.mayaPackage);
+      expect(toBdo.type, TransactionType.transfer);
+      expect(toBdo.amount, closeTo(5000.0, 0.001));
+      expect(toBdo.currency, '₱');
+      expect(toBdo.merchant, 'Maya Savings → BDO Unibank');
+      expect(toBdo.sourceAccountHint, 'Maya Savings');
+      expect(toBdo.destinationAccountHint, 'BDO Unibank');
+      expect(toBdo.lastFourDigits, '1245');
+
+      // 3. AccountMatcher maps MayaSavings source and exact destination accounts
+      final accounts = [
+        Account(
+          accountId: 'acc_maya_savings',
+          name: 'Maya Savings',
+          type: AccountType.bank,
+          openingBalance: 10000,
+        ),
+        Account(
+          accountId: 'acc_maya_wallet',
+          name: 'Maya Wallet',
+          type: AccountType.ewallet,
+          openingBalance: 1000,
+          lastFourDigits: '3055',
+        ),
+        Account(
+          accountId: 'acc_bdo_other',
+          name: 'BDO Payroll',
+          type: AccountType.bank,
+          openingBalance: 2000,
+          lastFourDigits: '9999',
+        ),
+        Account(
+          accountId: 'acc_bdo_1245',
+          name: 'BDO Savings',
+          type: AccountType.bank,
+          openingBalance: 5000,
+          lastFourDigits: '1245',
+        ),
+      ];
+
+      final walletTransferMatch = AccountMatcher.matchTransferAccounts(
+        parsed: toMayaWallet,
+        activeAccounts: accounts,
+      );
+      expect(walletTransferMatch.source?.accountId, 'acc_maya_savings');
+      expect(walletTransferMatch.destination?.accountId, 'acc_maya_wallet');
+
+      final bdoTransferMatch = AccountMatcher.matchTransferAccounts(
+        parsed: toBdo,
+        activeAccounts: accounts,
+      );
+      expect(bdoTransferMatch.source?.accountId, 'acc_maya_savings');
+      expect(bdoTransferMatch.destination?.accountId, 'acc_bdo_1245');
+
+      // 4. Plain non-transactional OTPs (including "OTP 654321" which ends in P)
+      //    are still dropped
+      final plainOtp = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'MayaSavings',
+          text:
+              'Your OTP is 654321. NEVER SHARE YOUR OTP. Not you? Call 8845-7788.',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(plainOtp, isNull);
+
+      final otpWithoutAmount = NotificationParser.parse(
+        CapturedNotification(
+          packageName: SupportedFinanceApp.googleMessagesPackage,
+          title: 'MayaSavings',
+          text:
+              'Use OTP 654321 to confirm your transfer. NEVER SHARE YOUR OTP.',
+          postTimeMillis: ts,
+        ),
+      );
+      expect(otpWithoutAmount, isNull);
+    });
+
     test('MonthlyDueSummary scopes Home owed strictly to current month bills & splits', () {
       final now = DateTime(2026, 11, 20);
       final plan = InstallmentPlan(

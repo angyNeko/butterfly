@@ -21,3 +21,6 @@ flutter build apk --release
 
 ## Release Signing
 Release builds read signing credentials from `android/key.properties` (ignored by git) or CI secrets. Without `key.properties`, local release dry-runs fall back to the debug signing config.
+
+## License
+This project is licensed under the GNU Affero General Public License v3.0 - see the [LICENSE.md](LICENSE.md) file for details.

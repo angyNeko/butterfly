@@ -341,6 +341,30 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  void _showLicenseDialog(String versionLabel) {
+    showAboutDialog(
+      context: context,
+      applicationName: 'Butterfly',
+      applicationVersion: versionLabel,
+      applicationIcon: Padding(
+        padding: const EdgeInsets.all(4.0),
+        child: Icon(
+          Icons.all_inclusive_rounded,
+          size: 40,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+      children: [
+        const SizedBox(height: 12),
+        const Text(
+          'Butterfly is free open-source software released under the GNU Affero General Public License v3.0 (AGPL-3.0).\n\n'
+          'Per Section 13 of the AGPL-3.0, all users interacting with this software have the right to receive the complete corresponding source code.\n\n'
+          'Copyright (C) 2025 Butterfly Contributors.',
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentTheme = ref.watch(themeControllerProvider);
@@ -834,6 +858,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           onTap: settings.checkingUpdates
                               ? null
                               : _handleCheckForUpdates,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.gavel_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Open Source License',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'GNU Affero General Public License v3.0',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _showLicenseDialog(settings.versionLabel),
                         ),
                       ],
                     ),

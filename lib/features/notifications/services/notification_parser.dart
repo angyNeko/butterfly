@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_catalog.dart';
 import '../../finance/models/transaction_model.dart';
 import '../models/captured_notification.dart';
@@ -6,7 +9,7 @@ import '../models/captured_notification.dart';
 /// generic bank/card alerts) into structured [ParsedNotification] entries.
 class NotificationParser {
   static final RegExp _amountRegex = RegExp(
-    r'(₱|\$|€|£|¥|₩|\b(?:PHP|Php|P(?=\s?\d)|USD|US\$|EUR|GBP|JPY|SGD|S\$|AUD|A\$|CAD|C\$|KRW))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b',
+    r'(₱|\$|€|£|¥|₩|\b(?:PHP|Php|php|USD|Usd|usd|EUR|Eur|eur|GBP|Gbp|gbp|JPY|Jpy|jpy|SGD|Sgd|sgd|AUD|Aud|aud|CAD|Cad|cad|KRW|Krw|krw|US\$|S\$|A\$|C\$|P(?=\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b',
   );
 
   static final RegExp _trailingCurrencyAmountRegex = RegExp(
@@ -15,7 +18,7 @@ class NotificationParser {
   );
 
   static final RegExp _cardLast4Regex = RegExp(
-    r'(?:••••|••|\*{2,4}|x{2,4}|(?:card|acct\.?|account)?\s*ending(?:\s+in)?)\s*[-#]?\s*(\d{4})\b|(?:visa|mastercard|master\s*card|amex|jcb|debit|credit)\s+(?:card\s+)?(?:••••|••|\*{2,4}|x{2,4})?\s*(\d{4})\b',
+    r'(?:••••|••|\*{2,4}|x{2,4}|(?:card|acct\.?|account)?\s*ending(?:\s+in)?|\bcard\s*#?)\s*[-#]?\s*(\d{4})\b|(?:visa|mastercard|master\s*card|amex|jcb|debit|credit)\s+(?:card\s+)?(?:••••|••|\*{2,4}|x{2,4})?\s*(\d{4})\b',
     caseSensitive: false,
   );
 
@@ -29,6 +32,11 @@ class NotificationParser {
     caseSensitive: false,
   );
 
+  static final RegExp _promoWinWordRegex = RegExp(
+    r'\bwin\b',
+    caseSensitive: false,
+  );
+
   static const List<String> _hardNoiseKeywords = [
     'login alert',
     'new sign-in',
@@ -36,6 +44,16 @@ class NotificationParser {
     'logged in on',
     'exclusive promo',
     'promo cashback',
+    'cashback',
+    'sure-win',
+    'sure win',
+    'scratch',
+    'raffle',
+    'limit up',
+    '0% interest',
+    'being processed',
+    'congrats',
+    'congratulations',
     'get up to',
     'earn up to',
     'win up to',
@@ -73,12 +91,16 @@ class NotificationParser {
     'credited',
     'refund',
     'refunded',
-    'cashback credited',
     'sent you',
     'incoming transfer',
     'money received',
     'deposit of',
   ];
+
+  static final RegExp _trailingBoilerplateRegex = RegExp(
+    r'(?:\s+(?:is\s+complete|complete|completed|successful|successfully|yours|confirmed|approved|processed))+$',
+    caseSensitive: false,
+  );
 
   /// Returns `true` if the notification is clearly non-transactional noise.
   ///
@@ -89,6 +111,7 @@ class NotificationParser {
   static bool isNoiseNotification(String text) {
     final lower = text.toLowerCase();
     if (_hardNoiseKeywords.any(lower.contains)) return true;
+    if (_promoWinWordRegex.hasMatch(lower)) return true;
     if (_otpNoiseKeywords.any(lower.contains)) {
       final hasAmount =
           _amountRegex.hasMatch(text) ||
@@ -101,13 +124,40 @@ class NotificationParser {
     return false;
   }
 
-  /// Normalizes a merchant name for deduplication & `MerchantRule` lookup.
+  /// Normalizes a merchant name for deduplication & `MerchantRule` lookup,
+  /// stripping trailing status boilerplate like `"is complete"`, `"successful"`,
+  /// or `"yours"`.
   static String normalizeMerchant(String raw) {
-    return raw
+    var normalized = raw
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+    normalized = normalized.replaceFirst(_trailingBoilerplateRegex, '').trim();
+    return normalized;
+  }
+
+  /// Returns `true` when two merchant labels (raw or display) likely refer to
+  /// the same counterparty (e.g. `"7-Eleven-ST0870"` and `"7-Eleven"`).
+  static bool areMerchantsSimilar(String a, String b) {
+    final na = normalizeMerchant(a);
+    final nb = normalizeMerchant(b);
+    if (na.isEmpty || nb.isEmpty) return false;
+    if (na == nb) return true;
+    final shorter = na.length <= nb.length ? na : nb;
+    final longer = na.length <= nb.length ? nb : na;
+    if (shorter.length >= 4 && longer.contains(shorter)) return true;
+
+    final tokensA = na.split(' ').where((t) => t.length >= 2).toSet();
+    final tokensB = nb.split(' ').where((t) => t.length >= 2).toSet();
+    if (tokensA.isEmpty || tokensB.isEmpty) return false;
+    final overlap = tokensA.intersection(tokensB);
+    if (overlap.isEmpty) return false;
+    final minLen = tokensA.length < tokensB.length
+        ? tokensA.length
+        : tokensB.length;
+    return overlap.length / minLen >= 0.5 &&
+        overlap.any((t) => t.length >= 4 || overlap.length >= 2);
   }
 
   /// Computes a deterministic deduplication key bucketed into 2-minute windows
@@ -291,7 +341,7 @@ class NotificationParser {
     //  or Maya: "You paid ₱1,000.00 from Maya Wallet to LazPayLater"
     //  or Maya: "You paid ₱1,500.00 to Maya Credit / Maya CC / BillEase")
     final bnplDestMatch = RegExp(
-      r'\b(?:to|for)\s+(?:your\s+)?([A-Za-z0-9\s]{0,20}?(?:atome|luvit|wefund|billease|bill\s*ease|lazpaylater|lazpay|lazada\s+paylater|lazada\s+credit|maya\s+credit|maya\s+easy\s+credit|maya\s+cc|maya\s+landers|spaylater|spay\s*later|home\s+credit)[A-Za-z0-9\s]{0,16}?)(?:\s+using\b|\s+with\b|\s+from\b|\s+on\b|\s+ref\b|\.|,|!|\(|$)',
+      r'\b(?:to|for|at)\s+(?:your\s+)?([A-Za-z0-9\s]{0,20}?(?:atome|luvit|wefund|billease|bill\s*ease|lazpaylater|lazpay|lazada\s+paylater|lazada\s+credit|maya\s+credit|maya\s+easy\s+credit|maya\s+cc|maya\s+landers|spaylater|spay\s*later|home\s+credit)[A-Za-z0-9\s]{0,16}?)(?:\s+using\b|\s+with\b|\s+from\b|\s+on\b|\s+ref\b|\.|,|!|\(|$)',
       caseSensitive: false,
     ).firstMatch(fullText);
     if (bnplDestMatch != null && !_incomeKeywords.any(lower.contains)) {

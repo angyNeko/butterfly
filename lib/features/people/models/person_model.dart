@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 class Person {
   /// Fixed id of the built-in "Me" person (the app's user).
   /// See docs/self-tagging-and-finance-tracker.md.

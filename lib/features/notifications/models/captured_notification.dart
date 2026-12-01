@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:convert';
 
 import '../../finance/models/transaction_model.dart';
@@ -233,6 +236,17 @@ class SupportedFinanceApp {
         packageName == luvitPackage ||
         packageName == billEasePackage ||
         packageName == lazadaPackage;
+  }
+
+  /// Source priority for cross-package deduplication when multiple apps fire
+  /// for the exact same payment (e.g., native Maya vs. Google Wallet pass-through).
+  /// Higher value wins.
+  static int sourcePriority(String? packageName) {
+    if (packageName == null || packageName.isEmpty) return 0;
+    if (packageName == googleWalletPackage) return 10;
+    if (isSmsPackage(packageName)) return 20;
+    if (byPackage(packageName) != null) return 100;
+    return 50;
   }
 
   static Set<String> get defaultPackages =>

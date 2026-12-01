@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../categories/models/category_model.dart';
 
 /// Monthly spending ceiling — either an overall monthly budget

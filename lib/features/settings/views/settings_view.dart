@@ -1,4 +1,8 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -307,6 +311,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  Future<void> _handleExportAllDataCsv() async {
+    try {
+      final file = await ref
+          .read(settingsControllerProvider.notifier)
+          .exportAllDataCsv();
+      if (!mounted) return;
+      final folder = ref.read(settingsControllerProvider).dataLocation;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'All-data CSV exported to $folder/exports/${p.basename(file.path)}',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('All-data CSV export failed: $e')),
+      );
+    }
+  }
+
   Future<void> _handleCheckForUpdates() async {
     final state = ref.read(settingsControllerProvider);
     if (state.checkingUpdates) return;
@@ -341,27 +367,112 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
-  void _showLicenseDialog(String versionLabel) {
-    showAboutDialog(
-      context: context,
-      applicationName: 'Butterfly',
-      applicationVersion: versionLabel,
-      applicationIcon: Padding(
-        padding: const EdgeInsets.all(4.0),
-        child: Icon(
-          Icons.all_inclusive_rounded,
-          size: 40,
-          color: Theme.of(context).colorScheme.primary,
+  Future<void> _showFullLicenseViewer() async {
+    final theme = Theme.of(context);
+    try {
+      final licenseText =
+          await DefaultAssetBundle.of(context).loadString('LICENSE');
+      if (!mounted) return;
+      final paragraphs = licenseText
+          .replaceAll('\r\n', '\n')
+          .split('\n\n')
+          .where((p) => p.trim().isNotEmpty)
+          .toList();
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('GNU AGPL-3.0 License'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 400,
+            child: ListView.builder(
+              itemCount: paragraphs.length,
+              itemBuilder: (context, index) => Padding(
+                padding: const EdgeInsets.only(bottom: 12.0),
+                child: SelectableText(
+                  paragraphs[index],
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load LICENSE file: $e')),
+      );
+    }
+  }
+
+  void _copyRepoUrl() {
+    const url = 'https://github.com/angyNeko/butterfly';
+    Clipboard.setData(const ClipboardData(text: url));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Repository URL copied: https://github.com/angyNeko/butterfly',
         ),
       ),
-      children: [
-        const SizedBox(height: 12),
-        const Text(
-          'Butterfly is free open-source software released under the GNU Affero General Public License v3.0 (AGPL-3.0).\n\n'
-          'Per Section 13 of the AGPL-3.0, all users interacting with this software have the right to receive the complete corresponding source code.\n\n'
-          'Copyright (C) 2025 Butterfly Contributors.',
+    );
+  }
+
+  void _showAboutAppDialog(String versionLabel) {
+    final theme = Theme.of(context);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              Icons.all_inclusive_rounded,
+              size: 32,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 12),
+            const Text('Butterfly'),
+          ],
         ),
-      ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                versionLabel,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.secondary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Copyright (C) 2026 angyNeko\n\n'
+                'Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).\n\n'
+                'This program comes with ABSOLUTELY NO WARRANTY; without even the implied warranty of '
+                'MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for details.\n\n'
+                'Source code: https://github.com/angyNeko/butterfly',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -560,6 +671,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               ),
                             );
                           },
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          secondary: Icon(
+                            Icons.pie_chart_outline_rounded,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Monthly Budgets',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Show monthly spending limits section on Finance',
+                          ),
+                          value: settings.enableMonthlyBudgets,
+                          onChanged: (enabled) =>
+                              controller.setEnableMonthlyBudgets(enabled),
                         ),
                       ],
                     ),
@@ -805,6 +933,24 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               ? null
                               : _handleExportCsv,
                         ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.dataset_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Export All Data (CSV)',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Complete dataset: paid, unpaid, pending, installments, bills, splits & wallets',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: settings.busyDataTransfer
+                              ? null
+                              : _handleExportAllDataCsv,
+                        ),
                       ],
                     ),
                   ),
@@ -859,6 +1005,34 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               ? null
                               : _handleCheckForUpdates,
                         ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Section 5: About & License
+                  const HyperSectionLabel('ABOUT & LICENSE'),
+                  HyperGlassCard(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.info_outline,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'About Butterfly',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            '${settings.versionLabel} • Copyright (C) 2026 angyNeko\n'
+                            'GNU AGPL-3.0-or-later • NO WARRANTY',
+                          ),
+                          isThreeLine: true,
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _showAboutAppDialog(settings.versionLabel),
+                        ),
                         const Divider(height: 1),
                         ListTile(
                           leading: Icon(
@@ -866,14 +1040,58 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             color: theme.colorScheme.primary,
                           ),
                           title: const Text(
-                            'Open Source License',
+                            'View AGPL-3.0 License',
                             style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: const Text(
-                            'GNU Affero General Public License v3.0',
+                            'Full text of the GNU Affero General Public License v3.0',
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showLicenseDialog(settings.versionLabel),
+                          onTap: _showFullLicenseViewer,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.code_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Source Repository',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'https://github.com/angyNeko/butterfly',
+                          ),
+                          trailing: const Icon(Icons.copy_rounded),
+                          onTap: _copyRepoUrl,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.article_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: const Text(
+                            'Open-Source Licenses',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Third-party package attributions & license notices',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => showLicensePage(
+                            context: context,
+                            applicationName: 'Butterfly',
+                            applicationVersion: settings.versionLabel,
+                            applicationIcon: Padding(
+                              padding: const EdgeInsets.all(4.0),
+                              child: Icon(
+                                Icons.all_inclusive_rounded,
+                                size: 40,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),

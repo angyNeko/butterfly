@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -44,7 +47,7 @@ class SembastService {
   /// idempotent `if (oldVersion < N)` block in [_runMigrations]. Before any
   /// schema or app-version upgrade runs, an automatic `.db` safety snapshot is
   /// saved in `backups/auto_pre_*.db` so user data can never be lost.
-  static const int currentDbVersion = 2;
+  static const int currentDbVersion = 3;
 
   static const _keyLastAppVersion = '_meta_last_app_version';
   static const _keyDbVersion = '_meta_db_schema_version';
@@ -161,8 +164,82 @@ class SembastService {
       }
     }
 
-    // Future migrations plug in right here:
-    // if (oldVersion < 3) { ... }
+    // v2 -> v3: Backfill explicit `openingBalanceAt` timestamp anchors on
+    // accounts that have a confirmed "Opening Balance" adjustment transaction
+    // (excluding unanchored legacy `opening_*` static-field migrations) so
+    // pre-opening settlements and receipts are never double-counted into live
+    // balances.
+    if (oldVersion < 3) {
+      final accountsStore = stringMapStoreFactory.store('accounts');
+      final txStore = stringMapStoreFactory.store('transactions');
+      final accSnaps = await accountsStore.find(db);
+      final txSnaps = await txStore.find(db);
+
+      final latestOpeningByAccount = <String, DateTime>{};
+      for (final snap in txSnaps) {
+        final raw = snap.value;
+        if ((raw['status'] as String?) != null &&
+            raw['status'] != TransactionStatus.confirmed.name) {
+          continue;
+        }
+        if (raw['type'] != TransactionType.adjustment.name) continue;
+        final txId = (raw['txId'] as String?) ?? snap.key;
+        if (txId.startsWith('opening_')) continue;
+        final title = ((raw['title'] as String?) ?? '').trim().toLowerCase();
+        if (title != 'opening balance') continue;
+        final accId = raw['accountId'] as String?;
+        if (accId == null || accId.isEmpty) continue;
+        final date = DateTime.tryParse((raw['date'] ?? '').toString());
+        if (date == null) continue;
+        final prev = latestOpeningByAccount[accId];
+        if (prev == null || date.isAfter(prev)) {
+          latestOpeningByAccount[accId] = date;
+        }
+      }
+
+      for (final snap in accSnaps) {
+        final raw = Map<String, dynamic>.from(snap.value);
+        if (raw['openingBalanceAt'] != null) continue;
+        final accId = (raw['accountId'] as String?) ?? snap.key;
+        final anchor = latestOpeningByAccount[accId];
+        if (anchor != null) {
+          raw['openingBalanceAt'] = anchor.toIso8601String();
+          await accountsStore.record(snap.key).put(db, raw);
+        }
+      }
+
+      // Normalize any installment minis stuck in Partial state where
+      // paidAmount >= amount - 0.01 so they cleanly transition to Paid.
+      final plansStore = stringMapStoreFactory.store('installment_plans');
+      final planSnaps = await plansStore.find(db);
+      for (final snap in planSnaps) {
+        final raw = Map<String, dynamic>.from(snap.value);
+        final rawMinis = raw['minis'] as List?;
+        if (rawMinis == null) continue;
+        var modified = false;
+        final normalized = <Map<String, dynamic>>[];
+        for (final entry in rawMinis) {
+          if (entry is! Map) continue;
+          final m = Map<String, dynamic>.from(entry);
+          final isPaid = m['paid'] as bool? ?? false;
+          final amount = (m['amount'] as num?)?.toDouble() ?? 0.0;
+          final paidAmt = (m['paidAmount'] as num?)?.toDouble() ?? 0.0;
+          if (!isPaid && amount > 0.005 && paidAmt >= amount - 0.01) {
+            m['paid'] = true;
+            m.remove('paidAmount');
+            if (m['paidDate'] == null && m['dueDate'] != null) {
+              m['paidDate'] = m['dueDate'];
+            }
+            modified = true;
+          }
+          normalized.add(m);
+        }
+        if (modified) {
+          raw['minis'] = normalized;
+          await plansStore.record(snap.key).put(db, raw);
+        }
+      }
+    }
   }
 
   /// Safely decodes a list of Sembast records so a single malformed or
@@ -961,8 +1038,17 @@ class SembastService {
     return createdSettlements;
   }
 
+  /// Updates or inserts a single [settlement] record (e.g. when adopting a
+  /// linked payment notification's wallet).
+  Future<void> saveSettlement(Settlement settlement) async {
+    await _settlementsStore
+        .record(settlement.settlementId)
+        .put(_db, settlement.toMap());
+  }
+
   /// Atomically undoes a recorded [settlement], restoring the unsettled status
-  /// of all its items and deleting the settlement record.
+  /// of all its items, unlinking any reconciled payment transactions, and
+  /// deleting the settlement record.
   Future<void> undoSettlement(Settlement settlement) async {
     await _db.transaction((txn) async {
       final selfSet = settlement.selfSettledItemIds.toSet();
@@ -978,6 +1064,21 @@ class SembastService {
             .where((id) => id != debtorId)
             .toList();
         await _itemsStore.record(item.itemId).put(txn, item.toMap());
+      }
+      // Unlink any transactions previously reconciled to this settlement, and
+      // remove any auto-created rounding/truth adjustment tied to it.
+      final txFinder = Finder(
+        filter: Filter.equals('linkedSettlementId', settlement.settlementId),
+      );
+      final linkedTxs = await _transactionsStore.find(txn, finder: txFinder);
+      for (final snap in linkedTxs) {
+        if (snap.value['type'] == TransactionType.adjustment.name) {
+          await _transactionsStore.record(snap.key).delete(txn);
+        } else {
+          final updated = Map<String, Object?>.from(snap.value);
+          updated['linkedSettlementId'] = null;
+          await _transactionsStore.record(snap.key).put(txn, updated);
+        }
       }
       await _settlementsStore.record(settlement.settlementId).delete(txn);
     });

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -183,6 +186,7 @@ class HomeWidgetService {
             'isCreditCard': bal.isCreditCard,
             'hasLimit': bal.availableCredit != null,
             'utilizationPercent': (bal.utilizationFraction * 100).round(),
+            'colorValue': bal.account.colorValue,
           },
       ],
     };

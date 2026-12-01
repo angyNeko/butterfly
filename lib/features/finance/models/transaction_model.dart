@@ -1,8 +1,12 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_catalog.dart';
 
 enum TransactionType {
   expense,
   income,
+  collection,
   transfer,
   adjustment;
 
@@ -14,6 +18,8 @@ enum TransactionType {
         return 'Income';
       case TransactionType.transfer:
         return 'Transfer';
+      case TransactionType.collection:
+        return 'Collection';
       case TransactionType.adjustment:
         return 'Adjustment';
     }
@@ -23,6 +29,8 @@ enum TransactionType {
     switch (raw) {
       case 'income':
         return TransactionType.income;
+      case 'collection':
+        return TransactionType.collection;
       case 'transfer':
         return TransactionType.transfer;
       case 'adjustment':

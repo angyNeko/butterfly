@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -170,30 +173,6 @@ class _NewManualReceiptDialogState
                 }
               },
             ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                isSelfPayer ? Icons.person_outline : Icons.person,
-                size: 20,
-                color: isSelfPayer ? null : Colors.amber.shade800,
-              ),
-              title: Text(
-                'Paid by ${payerDisplayName(_paidByPersonId, peopleMap)}',
-              ),
-              trailing: const Icon(Icons.chevron_right, size: 18),
-              onTap: () async {
-                final selected = await showPayerPickerSheet(
-                  context,
-                  selectedPersonId: _paidByPersonId,
-                );
-                if (selected != null) {
-                  setState(() {
-                    _paidByPersonId = selected;
-                    if (selected != Person.selfId) _accountId = null;
-                  });
-                }
-              },
-            ),
             if (isSelfPayer)
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -217,6 +196,55 @@ class _NewManualReceiptDialogState
                     );
                   }
                 },
+              ),
+            if (!isSelfPayer)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.person,
+                  size: 20,
+                  color: Colors.amber.shade800,
+                ),
+                title: Text(
+                  'Paid by ${payerDisplayName(_paidByPersonId, peopleMap)}',
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 18),
+                onTap: () async {
+                  final selected = await showPayerPickerSheet(
+                    context,
+                    selectedPersonId: _paidByPersonId,
+                  );
+                  if (selected != null) {
+                    setState(() {
+                      _paidByPersonId = selected;
+                      if (selected != Person.selfId) _accountId = null;
+                    });
+                  }
+                },
+              )
+            else
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: const Icon(Icons.person_outline, size: 16),
+                  label: const Text('Someone else paid?'),
+                  onPressed: () async {
+                    final selected = await showPayerPickerSheet(
+                      context,
+                      selectedPersonId: _paidByPersonId,
+                    );
+                    if (selected != null) {
+                      setState(() {
+                        _paidByPersonId = selected;
+                        if (selected != Person.selfId) _accountId = null;
+                      });
+                    }
+                  },
+                ),
               ),
           ],
         ),

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -257,6 +260,58 @@ class MerchantResolver {
     'branch',
     'pos',
   };
+
+  static const Set<String> _invalidRuleStopwords = {
+    'pay',
+    'paid',
+    'php',
+    'maya',
+    'gcash',
+    'gotyme',
+    'atome',
+    'luvit',
+    'billease',
+    'bpi',
+    'bdo',
+    'seabank',
+    'lazada',
+    'payment',
+    'transfer',
+    'purchase',
+    'transaction',
+    'credit',
+    'debit',
+    'wallet',
+    'bank',
+    'card',
+    'send',
+    'sent',
+    'received',
+    'refund',
+    'complete',
+    'successful',
+    'success',
+    'yours',
+    'bill',
+    'promo',
+  };
+
+  /// Returns `true` if [normalizedKey] is clean and specific enough to store
+  /// as a learned `MerchantRule` (rejects empty/short strings, pure numbers,
+  /// promo/noise phrases, and generic single-word stopwords like `"pay"`,
+  /// `"php"`, `"maya"`).
+  static bool isValidMerchantRuleKey(String normalizedKey) {
+    final key = NotificationParser.normalizeMerchant(normalizedKey);
+    if (key.length < 3) return false;
+    if (RegExp(r'^\d+$').hasMatch(key)) return false;
+    if (_invalidRuleStopwords.contains(key)) return false;
+    if (NotificationParser.isNoiseNotification(key)) return false;
+    final tokens = key.split(' ').where((t) => t.isNotEmpty).toList();
+    if (tokens.length == 1 && _invalidRuleStopwords.contains(tokens.first)) {
+      return false;
+    }
+    return true;
+  }
 
   /// Cleans noisy POS merchant strings (e.g. `"COFFEE PROJECT BGC BRANCH #042"`
   /// → `"Coffee Project BGC"`, `"GRAB*A-849123"` → `"Grab"`).

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -342,12 +345,22 @@ class _AddEditTransactionSheetState
               const SizedBox(height: 12),
 
               // Transaction type toggle (HyperOS 4 overflow-proof sliding pill)
-              if (_type == TransactionType.adjustment)
+              if (_type == TransactionType.adjustment ||
+                  _type == TransactionType.collection)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Chip(
-                    avatar: const Icon(Icons.tune, size: 16),
-                    label: const Text('Ledger Adjustment'),
+                    avatar: Icon(
+                      _type == TransactionType.collection
+                          ? Icons.handshake_outlined
+                          : Icons.tune,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _type == TransactionType.collection
+                          ? 'Split Collection'
+                          : 'Ledger Adjustment',
+                    ),
                     visualDensity: VisualDensity.compact,
                   ),
                 )

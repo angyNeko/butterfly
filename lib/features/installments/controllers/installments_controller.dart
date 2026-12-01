@@ -1,8 +1,13 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/database_provider.dart';
+import '../../../core/utils/currency_catalog.dart';
 import '../../accounts/models/account_model.dart';
+import '../../categories/models/category_model.dart';
 import '../../finance/models/transaction_model.dart';
 import '../models/installment_plan_model.dart';
 
@@ -13,17 +18,21 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     return ref.watch(dbProvider).getAllInstallmentPlans();
   }
 
-  /// Creates a new split-bill / installment plan on [account].
+  /// Creates a new split-bill, installment, or standalone loan plan.
   ///
+  /// - When [account] is `null`, creates a **standalone loan** (e.g. Home
+  ///   Credit, GLoan, SB Salad, Maya Personal Loan) without requiring a
+  ///   synthetic Credit Card account shell.
   /// - Already-ticked minis in [initiallyPaidIndices] are stored as paid
   ///   historically (no wallet debit, no daily spend spike).
-  /// - When [alreadyInCardBalance] is `false` (default for Atome / Luvit /
-  ///   direct BNPL purchases), posts an accounting `TransactionType.adjustment`
-  ///   for `-remainingUnpaidAmount` on [account] so `Total Owed` & `Available
-  ///   Credit` immediately lock the unpaid balance while today's Daily Spend
-  ///   stays clean (Option 1).
+  /// - When [account] is provided and [alreadyInCardBalance] is `false`, posts
+  ///   an accounting `TransactionType.adjustment` for `-remainingUnpaidAmount`
+  ///   on [account] so `Total Owed` & `Available Credit` immediately lock the
+  ///   unpaid balance while today's Daily Spend stays clean.
   Future<InstallmentPlan> createPlan({
-    required Account account,
+    Account? account,
+    String? providerName,
+    String? currency,
     required String title,
     required double totalAmount,
     required int termMonths,
@@ -38,6 +47,17 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
   }) async {
     final db = ref.read(dbProvider);
     final planId = const Uuid().v4();
+    final isStandalone = account == null;
+    final resolvedCurrency =
+        account?.currency ??
+        ((currency != null && currency.trim().isNotEmpty)
+            ? currency.trim()
+            : CurrencyCatalog.defaultSymbol);
+    final effectiveAlreadyInCard = isStandalone ? false : alreadyInCardBalance;
+    final resolvedCategoryId =
+        (categoryId != null && categoryId.trim().isNotEmpty)
+        ? categoryId.trim()
+        : FinanceCategory.billsUtilitiesId;
     final List<InstallmentMini> minis;
     final int effectiveTermCount;
     final double effectiveTotalAmount;
@@ -57,6 +77,8 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
           dueDate: due,
           paid: src.paid,
           paidDate: src.paid ? (src.paidDate ?? due) : null,
+          paidAmount: src.paid ? cleanAmt : src.paidAmount,
+          partialTxIds: src.paid ? const [] : src.partialTxIds,
         );
       });
       effectiveTermCount = minis.length;
@@ -77,10 +99,10 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
 
     final remainingUnpaid = minis
         .where((m) => !m.paid)
-        .fold<double>(0.0, (s, m) => s + m.amount);
+        .fold<double>(0.0, (s, m) => s + m.remainingAmount);
 
     String? initialAdjTxId;
-    if (!alreadyInCardBalance && remainingUnpaid >= 0.005) {
+    if (!isStandalone && !effectiveAlreadyInCard && remainingUnpaid >= 0.005) {
       initialAdjTxId = const Uuid().v4();
       final cleanTitle = title.trim().isEmpty
           ? 'Installment Plan'
@@ -89,7 +111,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
         txId: initialAdjTxId,
         type: TransactionType.adjustment,
         amount: -remainingUnpaid,
-        currency: account.currency,
+        currency: resolvedCurrency,
         accountId: account.accountId,
         title: 'Installment: $cleanTitle',
         notes:
@@ -102,17 +124,20 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
 
     final plan = InstallmentPlan(
       planId: planId,
-      accountId: account.accountId,
+      accountId: account?.accountId,
+      providerName: providerName,
       title: title.trim().isEmpty ? 'Installment Plan' : title.trim(),
-      currency: account.currency,
+      currency: resolvedCurrency,
       termMonths: effectiveTermCount,
       frequency: frequency,
       totalAmount: effectiveTotalAmount,
-      excludedInterestRatio: excludedInterestRatio.clamp(0.0, 1.0),
-      alreadyInCardBalance: alreadyInCardBalance,
-      countsMiniPaymentAsSpending: !alreadyInCardBalance,
+      excludedInterestRatio: isStandalone
+          ? 0.0
+          : excludedInterestRatio.clamp(0.0, 1.0),
+      alreadyInCardBalance: effectiveAlreadyInCard,
+      countsMiniPaymentAsSpending: isStandalone || !effectiveAlreadyInCard,
       initialAdjustmentTxId: initialAdjTxId,
-      categoryId: categoryId,
+      categoryId: resolvedCategoryId,
       notes: notes?.trim().isNotEmpty == true ? notes!.trim() : null,
       minis: minis,
     );
@@ -122,12 +147,12 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     return plan;
   }
 
-  /// Updates an existing installment [plan] (e.g., shifting due dates by ±1
-  /// month, adjusting mini amounts, renaming, or changing interest exclusion)
-  /// while keeping the card's initial liability adjustment and any already-paid
-  /// wallet transfers balanced.
+  /// Updates an existing installment or standalone loan [plan] while keeping
+  /// any card-backed initial liability adjustment and already-paid wallet
+  /// payments balanced.
   Future<InstallmentPlan> updatePlan({
-    required Account account,
+    Account? account,
+    String? providerName,
     required InstallmentPlan existing,
     required String title,
     required List<InstallmentMini> minis,
@@ -139,6 +164,8 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
   }) async {
     final db = ref.read(dbProvider);
     final cleanTitle = title.trim().isEmpty ? 'Installment Plan' : title.trim();
+    final isStandalone = account == null || existing.isStandaloneLoan;
+    final effectiveAlreadyInCard = isStandalone ? false : alreadyInCardBalance;
 
     final normalizedMinis = List<InstallmentMini>.generate(minis.length, (i) {
       final src = minis[i];
@@ -151,15 +178,17 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       final clampedPaidAmt = src.paid
           ? cleanAmt
           : src.paidAmount.clamp(0.0, cleanAmt);
+      final isNowPaid =
+          src.paid || (cleanAmt > 0.005 && clampedPaidAmt >= cleanAmt - 0.01);
       return InstallmentMini(
         index: i + 1,
         amount: cleanAmt,
         dueDate: due,
-        paid: src.paid,
-        paidDate: src.paid ? (src.paidDate ?? due) : null,
-        paidTxId: src.paid ? src.paidTxId : null,
-        paidAmount: clampedPaidAmt,
-        partialTxIds: src.paid ? const [] : src.partialTxIds,
+        paid: isNowPaid,
+        paidDate: isNowPaid ? (src.paidDate ?? due) : null,
+        paidTxId: isNowPaid ? src.paidTxId : null,
+        paidAmount: isNowPaid ? cleanAmt : clampedPaidAmt,
+        partialTxIds: isNowPaid ? const [] : src.partialTxIds,
       );
     });
 
@@ -174,23 +203,22 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       (s, m) => s + m.remainingAmount,
     );
 
-    final allTxs = await db.getAllTransactions();
-    final realTransfersTotal = allTxs
-        .where(
-          (t) =>
-              t.linkedInstallmentPlanId == existing.planId &&
-              t.txId != existing.initialAdjustmentTxId &&
-              t.type == TransactionType.transfer,
-        )
-        .fold<double>(0.0, (s, t) => s + t.amount);
-
     var initialAdjTxId = existing.initialAdjustmentTxId;
-    if (alreadyInCardBalance) {
+    if (isStandalone || effectiveAlreadyInCard) {
       if (initialAdjTxId != null && initialAdjTxId.isNotEmpty) {
         await db.deleteTransaction(initialAdjTxId);
         initialAdjTxId = null;
       }
     } else {
+      final allTxs = await db.getAllTransactions();
+      final realTransfersTotal = allTxs
+          .where(
+            (t) =>
+                t.linkedInstallmentPlanId == existing.planId &&
+                t.txId != existing.initialAdjustmentTxId &&
+                t.type == TransactionType.transfer,
+          )
+          .fold<double>(0.0, (s, t) => s + t.amount);
       final targetLockAmount = double.parse(
         (remainingUnpaid + realTransfersTotal).toStringAsFixed(2),
       );
@@ -222,16 +250,21 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     final updated = InstallmentPlan(
       planId: existing.planId,
       accountId: existing.accountId,
+      providerName: providerName ?? existing.providerName,
       title: cleanTitle,
       currency: existing.currency,
       termMonths: effectiveTermCount,
       frequency: frequency,
       totalAmount: effectiveTotalAmount,
-      excludedInterestRatio: excludedInterestRatio.clamp(0.0, 1.0),
-      alreadyInCardBalance: alreadyInCardBalance,
-      countsMiniPaymentAsSpending: !alreadyInCardBalance,
+      excludedInterestRatio: isStandalone
+          ? 0.0
+          : excludedInterestRatio.clamp(0.0, 1.0),
+      alreadyInCardBalance: effectiveAlreadyInCard,
+      countsMiniPaymentAsSpending: isStandalone || !effectiveAlreadyInCard,
       initialAdjustmentTxId: initialAdjTxId,
-      categoryId: categoryId,
+      categoryId: (categoryId != null && categoryId.trim().isNotEmpty)
+          ? categoryId.trim()
+          : (existing.categoryId ?? FinanceCategory.billsUtilitiesId),
       notes: notes?.trim().isNotEmpty == true ? notes!.trim() : null,
       createdAt: existing.createdAt,
       minis: normalizedMinis,
@@ -245,18 +278,22 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
   /// Pays a specific mini ([miniIndex], 1-based) of [plan] (paying
   /// `mini.remainingAmount` if partial advance payments were made earlier).
   ///
-  /// - Always posts a `TransactionType.transfer` to `plan.accountId` (with
-  ///   optional [fromAccountId] if paid from a tracked wallet like GCash/Maya)
-  ///   so `Total Owed` drops and `Available Credit` restores in real time!
-  /// - Sets `countsAsInstallmentSpending = plan.countsMiniPaymentAsSpending` so
-  ///   Option 1 plans count this mini toward Monthly/Bills Spending (and
-  ///   optionally Daily Spend unless [excludeFromDailySpend] is `true`).
+  /// - For card-backed plans, posts a `TransactionType.transfer` to
+  ///   `plan.accountId` (with optional [fromAccountId]) so `Total Owed` drops
+  ///   and `Available Credit` restores in real time.
+  /// - For standalone loans (`plan.isStandaloneLoan`), posts a
+  ///   `TransactionType.expense` from [fromAccountId] directly without requiring
+  ///   a synthetic Credit Card account shell.
+  /// - Defaults to `excludeFromDailySpend = true` (`fixed_bill`) and
+  ///   `categoryId = plan.categoryId ?? FinanceCategory.billsUtilitiesId`
+  ///   (both user-overridable).
   Future<FinanceTransaction?> payMini({
     required InstallmentPlan plan,
     required int miniIndex,
     String? fromAccountId,
     DateTime? paidDate,
-    bool excludeFromDailySpend = false,
+    bool excludeFromDailySpend = true,
+    String? categoryId,
   }) async {
     final idx = plan.minis.indexWhere((m) => m.index == miniIndex);
     if (idx == -1) return null;
@@ -264,22 +301,39 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     if (mini.paid) return null;
 
     final remaining = double.parse(mini.remainingAmount.toStringAsFixed(2));
-    if (remaining <= 0.005) return null;
+    if (remaining <= 0.005) {
+      // Auto-heal stale partial state if remaining is already zero.
+      final effectiveDate = paidDate ?? DateTime.now();
+      plan.minis[idx] = mini.copyWith(
+        paid: true,
+        paidAmount: mini.amount,
+        paidDate: effectiveDate,
+      );
+      await ref.read(dbProvider).saveInstallmentPlan(plan);
+      ref.read(dataRevisionProvider.notifier).bump();
+      return null;
+    }
 
     final db = ref.read(dbProvider);
     final effectiveDate = paidDate ?? DateTime.now();
     final txId = const Uuid().v4();
+    final effectiveCategoryId =
+        (categoryId != null && categoryId.trim().isNotEmpty)
+        ? categoryId.trim()
+        : (plan.categoryId ?? FinanceCategory.billsUtilitiesId);
 
     final tx = FinanceTransaction(
       txId: txId,
-      type: TransactionType.transfer,
+      type: plan.isStandaloneLoan
+          ? TransactionType.expense
+          : TransactionType.transfer,
       amount: remaining,
       currency: plan.currency,
-      categoryId: plan.countsMiniPaymentAsSpending ? plan.categoryId : null,
+      categoryId: effectiveCategoryId,
       accountId: (fromAccountId != null && fromAccountId.isNotEmpty)
           ? fromAccountId
           : null,
-      toAccountId: plan.accountId,
+      toAccountId: plan.isStandaloneLoan ? null : plan.accountId,
       title: '${plan.title} (${mini.index}/${plan.termMonths})',
       notes: mini.hasPartialPayment
           ? 'Final balance for installment ${mini.index} of ${plan.termMonths}'
@@ -287,7 +341,8 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
       date: effectiveDate,
       linkedInstallmentPlanId: plan.planId,
       linkedInstallmentIndices: [mini.index],
-      countsAsInstallmentSpending: plan.countsMiniPaymentAsSpending,
+      countsAsInstallmentSpending:
+          plan.isStandaloneLoan || plan.countsMiniPaymentAsSpending,
       excludeFromDailySpend: excludeFromDailySpend,
     );
 
@@ -308,9 +363,11 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
   /// (e.g. paying part of a Lazada LazPayLater month early without paying the
   /// entire month).
   ///
-  /// - Immediately deducts [fromAccountId], lowers `Total Owed`, and restores
-  ///   `Available Credit` by [amountPaid].
-  /// - If [amountPaid] covers `mini.remainingAmount`, marks the mini fully paid.
+  /// - Immediately deducts [fromAccountId] (and for card-backed plans, lowers
+  ///   `Total Owed` and restores `Available Credit` by [amountPaid]).
+  /// - Whenever `paidAmount + amountPaid >= mini.amount - 0.01`, strictly
+  ///   transitions the mini to `paid = true`, `remainingAmount = 0.0`, and sets
+  ///   `paidDate`.
   /// - Otherwise keeps the mini open with updated `paidAmount` & `partialTxIds`.
   Future<FinanceTransaction?> payMiniPartial({
     required InstallmentPlan plan,
@@ -319,6 +376,7 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     String? fromAccountId,
     DateTime? paidDate,
     bool excludeFromDailySpend = true,
+    String? categoryId,
   }) async {
     if (amountPaid <= 0.005) return null;
     final idx = plan.minis.indexWhere((m) => m.index == miniIndex);
@@ -326,41 +384,50 @@ class InstallmentsController extends AsyncNotifier<List<InstallmentPlan>> {
     final mini = plan.minis[idx];
     if (mini.paid) return null;
 
-    if (amountPaid >= mini.remainingAmount - 0.005) {
+    final cleanAmount = double.parse(amountPaid.toStringAsFixed(2));
+    final newPaid = double.parse(
+      (mini.paidAmount + cleanAmount).toStringAsFixed(2),
+    );
+    if (cleanAmount >= mini.remainingAmount - 0.01 ||
+        newPaid >= mini.amount - 0.01) {
       return payMini(
         plan: plan,
         miniIndex: miniIndex,
         fromAccountId: fromAccountId,
         paidDate: paidDate,
         excludeFromDailySpend: excludeFromDailySpend,
+        categoryId: categoryId,
       );
     }
 
     final db = ref.read(dbProvider);
     final effectiveDate = paidDate ?? DateTime.now();
     final txId = const Uuid().v4();
-    final cleanAmount = double.parse(amountPaid.toStringAsFixed(2));
-    final newPaid = double.parse(
-      (mini.paidAmount + cleanAmount).toStringAsFixed(2),
-    );
+    final effectiveCategoryId =
+        (categoryId != null && categoryId.trim().isNotEmpty)
+        ? categoryId.trim()
+        : (plan.categoryId ?? FinanceCategory.billsUtilitiesId);
 
     final tx = FinanceTransaction(
       txId: txId,
-      type: TransactionType.transfer,
+      type: plan.isStandaloneLoan
+          ? TransactionType.expense
+          : TransactionType.transfer,
       amount: cleanAmount,
       currency: plan.currency,
-      categoryId: plan.countsMiniPaymentAsSpending ? plan.categoryId : null,
+      categoryId: effectiveCategoryId,
       accountId: (fromAccountId != null && fromAccountId.isNotEmpty)
           ? fromAccountId
           : null,
-      toAccountId: plan.accountId,
+      toAccountId: plan.isStandaloneLoan ? null : plan.accountId,
       title: '${plan.title} (${mini.index}/${plan.termMonths} · Advance)',
       notes:
           'Advance payment toward installment ${mini.index} of ${plan.termMonths}',
       date: effectiveDate,
       linkedInstallmentPlanId: plan.planId,
       linkedInstallmentIndices: [mini.index],
-      countsAsInstallmentSpending: plan.countsMiniPaymentAsSpending,
+      countsAsInstallmentSpending:
+          plan.isStandaloneLoan || plan.countsMiniPaymentAsSpending,
       excludeFromDailySpend: excludeFromDailySpend,
     );
 
@@ -471,3 +538,18 @@ final accountInstallmentsProvider =
       });
       return plans;
     });
+
+/// Standalone loan plans (`accountId == null`) sorted active-first by next due
+/// date, surfaced in the unified Bills & Plans section.
+final standaloneLoansProvider = Provider<List<InstallmentPlan>>((ref) {
+  final all =
+      ref.watch(installmentsControllerProvider).asData?.value ?? const [];
+  final loans = all.where((p) => p.isStandaloneLoan).toList()
+    ..sort((a, b) {
+      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
+      final da = a.nextUnpaidMini?.dueDate ?? a.createdAt;
+      final db = b.nextUnpaidMini?.dueDate ?? b.createdAt;
+      return da.compareTo(db);
+    });
+  return loans;
+});

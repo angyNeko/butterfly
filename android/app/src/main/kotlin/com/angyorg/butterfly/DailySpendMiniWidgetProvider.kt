@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package com.angyorg.butterfly
 
 import android.appwidget.AppWidgetManager
@@ -74,21 +77,22 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
                 snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
             }
 
-            views.setInt(
-                R.id.widget_mini_root,
-                "setBackgroundResource",
-                if (isOver) R.drawable.widget_bg_daily_over else R.drawable.widget_bg_daily
-            )
+            val bgRes = if (isTall) {
+                if (isOver) R.drawable.widget_bg_hyperos_frame_over
+                else R.drawable.widget_bg_hyperos_frame
+            } else {
+                if (isOver) R.drawable.widget_bg_hyperos_pill_over
+                else R.drawable.widget_bg_hyperos_pill
+            }
+            views.setInt(R.id.widget_mini_root, "setBackgroundResource", bgRes)
 
-            val gaugeBitmap = WidgetDataStore.renderHalfCircleGaugeBitmap(
+            val gaugeBitmap = WidgetDataStore.renderRingGaugeBitmap(
                 ratio = ratio,
-                width = 240,
-                height = 148,
-                strokeWidth = 24f,
-                centerAmount = null
+                pct = pct,
+                size = 180,
+                strokeWidth = 20f
             )
             WidgetDataStore.setGaugeBitmap(views, R.id.widget_mini_gauge, gaugeBitmap)
-            views.setTextViewText(R.id.widget_mini_pct, "$pct%")
             views.setTextViewText(R.id.widget_mini_today, todayCompact)
 
             val statusColor = WidgetDataStore.gaugeColorForRatio(ratio)

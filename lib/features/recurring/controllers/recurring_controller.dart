@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -25,6 +28,7 @@ class RecurringController extends AsyncNotifier<List<RecurringRule>> {
   static int _paydayOrder(TransactionType type) {
     switch (type) {
       case TransactionType.income:
+      case TransactionType.collection:
         return 0;
       case TransactionType.transfer:
         return 1;
@@ -89,44 +93,55 @@ class RecurringController extends AsyncNotifier<List<RecurringRule>> {
 
   /// Logs one confirmed transaction for [rule] (paying only
   /// [RecurringRule.remainingThisCycle] when partially paid in advance),
-  /// resets `paidThisCycle = 0`, and advances `nextDueDate` to the next cycle.
+  /// resets `paidThisCycle = 0`, and advances `nextDueDate` by **exactly one**
+  /// cycle from the persisted rule's current `nextDueDate`.
+  ///
+  /// Re-reads the latest persisted rule from Sembast so stale UI snapshots or
+  /// rapid double-taps can never double-advance `nextDueDate` (e.g., logging a
+  /// Dec 17 cycle early on Dec 1 always advances strictly to Jan 17, never
+  /// Feb 17).
   Future<FinanceTransaction> logRuleNow(
     RecurringRule rule, {
     DateTime? loggedAt,
   }) async {
     final db = ref.read(dbProvider);
     final now = loggedAt ?? DateTime.now();
-    final effectiveAmount = rule.hasPartialPayment
-        ? rule.remainingThisCycle
-        : rule.amount;
+    final persisted = (await db.getAllRecurringRules())
+        .where((r) => r.ruleId == rule.ruleId)
+        .firstOrNull;
+    final current = persisted ?? rule;
+
+    final effectiveAmount = current.hasPartialPayment
+        ? current.remainingThisCycle
+        : current.amount;
 
     final tx = FinanceTransaction(
       txId: const Uuid().v4(),
-      type: rule.type,
+      type: current.type,
       amount: double.parse(effectiveAmount.toStringAsFixed(2)),
-      currency: rule.currency,
-      categoryId: rule.type == TransactionType.transfer
+      currency: current.currency,
+      categoryId: current.type == TransactionType.transfer
           ? null
-          : rule.categoryId,
-      accountId: rule.accountId,
-      toAccountId: rule.type == TransactionType.transfer
-          ? rule.toAccountId
+          : current.categoryId,
+      accountId: current.accountId,
+      toAccountId: current.type == TransactionType.transfer
+          ? current.toAccountId
           : null,
-      title: rule.title,
-      notes: rule.hasPartialPayment
-          ? 'Final balance (${rule.frequency.label})'
-          : (rule.notes ?? 'Recurring (${rule.frequency.label})'),
+      title: current.title,
+      notes: current.hasPartialPayment
+          ? 'Final balance (${current.frequency.label})'
+          : (current.notes ?? 'Recurring (${current.frequency.label})'),
       date: now,
       source: TransactionSource.recurring,
       status: TransactionStatus.confirmed,
-      excludeFromDailySpend: rule.excludeFromDailySpend,
+      excludeFromDailySpend: current.excludeFromDailySpend,
     );
     await db.saveTransaction(tx);
 
-    final advanced = rule.copyWith(
+    final advanced = current.copyWith(
       nextDueDate: RecurringRule.advanceDueDate(
-        rule.nextDueDate,
-        rule.frequency,
+        current.nextDueDate,
+        current.frequency,
       ),
       paidThisCycle: 0.0,
       lastLoggedAt: now,
@@ -143,8 +158,9 @@ class RecurringController extends AsyncNotifier<List<RecurringRule>> {
   /// - Deducts the wallet and counts toward **Bills & Debt Paid** immediately.
   /// - While `paidThisCycle + amountPaid < rule.amount`, keeps `nextDueDate`
   ///   in the current cycle and updates `paidThisCycle`.
-  /// - Once `paidThisCycle + amountPaid >= rule.amount`, completes the cycle,
-  ///   resets `paidThisCycle = 0`, and advances `nextDueDate`.
+  /// - Once `paidThisCycle + amountPaid >= rule.amount - 0.01`, completes the
+  ///   cycle, resets `paidThisCycle = 0`, and advances `nextDueDate` by exactly
+  ///   one period.
   Future<
     ({
       FinanceTransaction transaction,
@@ -161,49 +177,54 @@ class RecurringController extends AsyncNotifier<List<RecurringRule>> {
   }) async {
     final db = ref.read(dbProvider);
     final now = paidAt ?? DateTime.now();
+    final persisted = (await db.getAllRecurringRules())
+        .where((r) => r.ruleId == rule.ruleId)
+        .firstOrNull;
+    final current = persisted ?? rule;
+
     final cleanAmount = double.parse(amountPaid.toStringAsFixed(2));
     final newPaidTotal = double.parse(
-      (rule.paidThisCycle + cleanAmount).toStringAsFixed(2),
+      (current.paidThisCycle + cleanAmount).toStringAsFixed(2),
     );
-    final completesCycle = newPaidTotal >= rule.amount - 0.005;
+    final completesCycle = newPaidTotal >= current.amount - 0.01;
 
     final tx = FinanceTransaction(
       txId: const Uuid().v4(),
-      type: rule.type,
+      type: current.type,
       amount: cleanAmount,
-      currency: rule.currency,
-      categoryId: rule.type == TransactionType.transfer
+      currency: current.currency,
+      categoryId: current.type == TransactionType.transfer
           ? null
-          : rule.categoryId,
+          : current.categoryId,
       accountId: (accountId != null && accountId.isNotEmpty)
           ? accountId
-          : rule.accountId,
-      toAccountId: rule.type == TransactionType.transfer
-          ? rule.toAccountId
+          : current.accountId,
+      toAccountId: current.type == TransactionType.transfer
+          ? current.toAccountId
           : null,
-      title: completesCycle ? rule.title : '${rule.title} (Advance)',
+      title: completesCycle ? current.title : '${current.title} (Advance)',
       notes: (notes != null && notes.trim().isNotEmpty)
           ? notes.trim()
           : (completesCycle
-                ? 'Cycle completed (${rule.frequency.label})'
-                : 'Advance payment toward ${rule.title}'),
+                ? 'Cycle completed (${current.frequency.label})'
+                : 'Advance payment toward ${current.title}'),
       date: now,
       source: TransactionSource.recurring,
       status: TransactionStatus.confirmed,
-      excludeFromDailySpend: rule.excludeFromDailySpend,
+      excludeFromDailySpend: current.excludeFromDailySpend,
     );
     await db.saveTransaction(tx);
 
     final updated = completesCycle
-        ? rule.copyWith(
+        ? current.copyWith(
             nextDueDate: RecurringRule.advanceDueDate(
-              rule.nextDueDate,
-              rule.frequency,
+              current.nextDueDate,
+              current.frequency,
             ),
             paidThisCycle: 0.0,
             lastLoggedAt: now,
           )
-        : rule.copyWith(paidThisCycle: newPaidTotal, lastLoggedAt: now);
+        : current.copyWith(paidThisCycle: newPaidTotal, lastLoggedAt: now);
     await db.saveRecurringRule(updated);
     ref.read(dataRevisionProvider.notifier).bump();
     return (

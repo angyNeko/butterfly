@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 /// A record that a person paid back their share of some items.
 ///
 /// Settling never removes the person's tag from an item; it adds them to

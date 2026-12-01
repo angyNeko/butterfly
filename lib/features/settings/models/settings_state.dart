@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_catalog.dart';
 
 class SettingsState {
@@ -11,6 +14,7 @@ class SettingsState {
   final String? buildNumber;
   final bool checkingUpdates;
   final bool busyDataTransfer;
+  final bool enableMonthlyBudgets;
 
   const SettingsState({
     this.apiKey,
@@ -21,6 +25,7 @@ class SettingsState {
     this.buildNumber,
     this.checkingUpdates = false,
     this.busyDataTransfer = false,
+    this.enableMonthlyBudgets = false,
   });
 
   String get versionLabel {
@@ -37,6 +42,7 @@ class SettingsState {
     String? buildNumber,
     bool? checkingUpdates,
     bool? busyDataTransfer,
+    bool? enableMonthlyBudgets,
   }) {
     return SettingsState(
       apiKey: apiKey ?? this.apiKey,
@@ -47,6 +53,8 @@ class SettingsState {
       buildNumber: buildNumber ?? this.buildNumber,
       checkingUpdates: checkingUpdates ?? this.checkingUpdates,
       busyDataTransfer: busyDataTransfer ?? this.busyDataTransfer,
+      enableMonthlyBudgets:
+          enableMonthlyBudgets ?? this.enableMonthlyBudgets,
     );
   }
 }

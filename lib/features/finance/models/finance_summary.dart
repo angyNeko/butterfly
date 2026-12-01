@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_totals.dart';
 import '../../accounts/models/account_model.dart';
 import '../../categories/models/category_model.dart';
@@ -103,7 +106,14 @@ class BillsVsDailySummary {
   bool get hasAny => combinedTotal > 0.005;
 }
 
-enum FinanceFeedKind { expense, income, transfer, receipt, adjustment }
+enum FinanceFeedKind {
+  expense,
+  income,
+  collection,
+  transfer,
+  receipt,
+  adjustment,
+}
 
 /// Unified activity row shown in the Finance tab's monthly feed.
 class FinanceFeedItem {
@@ -149,6 +159,7 @@ class FinanceFeedItem {
   /// True when this movement is an inflow / positive balance change.
   bool get isPositive =>
       kind == FinanceFeedKind.income ||
+      kind == FinanceFeedKind.collection ||
       (kind == FinanceFeedKind.adjustment && amount >= 0);
 }
 

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Background 270° ring track -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,76 A37,37 0 1,1 76,76"
+        android:strokeColor="#2EFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="11" />
+    <!-- Active 65% glowing emerald-amber arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,76 A37,37 0 1,1 79,27"
+        android:strokeColor="#40FACC15"
+        android:strokeLineCap="round"
+        android:strokeWidth="16" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,76 A37,37 0 1,1 79,27"
+        android:strokeColor="#FACC15"
+        android:strokeLineCap="round"
+        android:strokeWidth="11" />
+</vector>

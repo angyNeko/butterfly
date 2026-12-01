@@ -1,8 +1,12 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:intl/intl.dart';
 
+import '../../features/accounts/controllers/accounts_controller.dart';
 import '../../features/accounts/models/account_model.dart';
 import '../../features/budgets/models/budget_model.dart';
 import '../../features/categories/models/category_model.dart';
@@ -480,8 +484,13 @@ class DataTransferService {
     for (final tx in transactions) {
       if (!tx.isConfirmed) continue;
       // Avoid double-counting notification transactions already linked to a
-      // scanned receipt (whose "Me" shares appear below).
+      // scanned receipt or split-bill settlement.
       if (tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty) {
+        continue;
+      }
+      if (tx.linkedSettlementId != null &&
+          tx.linkedSettlementId!.isNotEmpty &&
+          tx.type != TransactionType.adjustment) {
         continue;
       }
 
@@ -500,6 +509,7 @@ class DataTransferService {
       final typeLabel = switch (tx.type) {
         TransactionType.expense => 'Expense',
         TransactionType.income => 'Income',
+        TransactionType.collection => 'Collection',
         TransactionType.transfer => 'Transfer',
         TransactionType.adjustment => 'Adjustment',
       };
@@ -590,6 +600,969 @@ class DataTransferService {
         e.notes,
       ].map(escapeCsvCell).join(',');
       buf.writeln(row);
+    }
+
+    return buf.toString();
+  }
+
+  /// Builds a comprehensive RFC-4180 CSV containing ALL non-secret records in
+  /// Butterfly — paid, unpaid, partial, pending, ignored, settled, unsettled,
+  /// untagged, overdue, upcoming, active, completed, and archived — with
+  /// resolved names, computed live balances, and linkage metadata so every
+  /// feature can be analyzed in Excel, Google Sheets, or scripts.
+  static Future<String> buildAllDataCsv(
+    SembastService db, {
+    required String defaultCurrency,
+    DateTime? now,
+  }) async {
+    final refNow = now ?? DateTime.now();
+    final today = DateTime(refNow.year, refNow.month, refNow.day);
+
+    final results = await Future.wait([
+      db.getAllAccounts(),
+      db.getAllTransactions(),
+      db.getAllReceipts(),
+      db.getAllItems(),
+      db.getAllPeople(),
+      db.getAllSettlements(),
+      db.getAllInstallmentPlans(),
+      db.getAllRecurringRules(),
+      db.getAllBudgets(),
+      db.getAllCategories(),
+      db.getAllMerchantRules(),
+      db.getAllSettings(),
+    ]);
+
+    final accounts = List<Account>.from(results[0] as List<Account>);
+    final transactions = List<FinanceTransaction>.from(
+      results[1] as List<FinanceTransaction>,
+    );
+    final receipts = List<Receipt>.from(results[2] as List<Receipt>);
+    final items = List<Item>.from(results[3] as List<Item>);
+    final people = List<Person>.from(results[4] as List<Person>);
+    final settlements = List<Settlement>.from(results[5] as List<Settlement>);
+    final installmentPlans = List<InstallmentPlan>.from(
+      results[6] as List<InstallmentPlan>,
+    );
+    final recurringRules = List<RecurringRule>.from(
+      results[7] as List<RecurringRule>,
+    );
+    final budgets = List<Budget>.from(results[8] as List<Budget>);
+    final categories = List<FinanceCategory>.from(
+      results[9] as List<FinanceCategory>,
+    );
+    final merchantRules = List<MerchantRule>.from(
+      results[10] as List<MerchantRule>,
+    );
+    final rawSettings = results[11] as Map<String, String>;
+
+    final accountNames = {for (final a in accounts) a.accountId: a.name};
+    final categoryNames = {for (final c in categories) c.categoryId: c.name};
+    final personNames = {for (final p in people) p.personId: p.name};
+    final receiptsById = {for (final r in receipts) r.receiptId: r};
+
+    final itemsByReceiptId = <String, List<Item>>{};
+    for (final item in items) {
+      itemsByReceiptId.putIfAbsent(item.receiptId, () => []).add(item);
+    }
+
+    // Track per-(itemId, personId) latest settlement date accurately for both
+    // self-paid receipts (person settled) and other-paid receipts (Me settled).
+    final settledDateByItemPerson = <String, DateTime>{};
+    for (final s in settlements) {
+      final selfSet = s.selfSettledItemIds.toSet();
+      for (final itemId in s.itemIds) {
+        final targetPersonId = selfSet.contains(itemId)
+            ? Person.selfId
+            : s.personId;
+        final key = '$itemId::$targetPersonId';
+        final prev = settledDateByItemPerson[key];
+        if (prev == null || s.date.isAfter(prev)) {
+          settledDateByItemPerson[key] = s.date;
+        }
+      }
+    }
+
+    // Map settlementId -> linked non-adjustment transaction (if reconciled).
+    final linkedTxBySettlementId = <String, FinanceTransaction>{};
+    for (final tx in transactions) {
+      if (tx.type == TransactionType.adjustment) continue;
+      final sid = tx.linkedSettlementId;
+      if (sid != null && sid.isNotEmpty) {
+        linkedTxBySettlementId[sid] = tx;
+      }
+    }
+
+    final dateFmt = DateFormat('yyyy-MM-dd');
+    String fmtDate(DateTime? d) => d == null ? '' : dateFmt.format(d);
+    String fmtMoney(double? v) => v == null ? '' : v.toStringAsFixed(2);
+    String resolveCurrency(String? cur) =>
+        (cur == null || cur.trim().isEmpty) ? defaultCurrency : cur;
+
+    final buf = StringBuffer()
+      ..writeln(
+        [
+          'Record Type',
+          'Subtype',
+          'Status',
+          'Payment State',
+          'Date',
+          'Due Date',
+          'Settled / Paid Date',
+          'Title',
+          'Merchant / Store',
+          'Category',
+          'Account',
+          'To Account',
+          'Person',
+          'Paid By',
+          'Currency',
+          'Amount',
+          'Paid Amount',
+          'Unpaid / Remaining',
+          'Source',
+          'Flags',
+          'Linked IDs',
+          'Notes',
+          'Record ID',
+        ].map(escapeCsvCell).join(','),
+      );
+
+    void writeRow({
+      required String recordType,
+      required String subtype,
+      required String status,
+      required String paymentState,
+      DateTime? date,
+      DateTime? dueDate,
+      DateTime? settledDate,
+      String title = '',
+      String merchant = '',
+      String category = '',
+      String account = '',
+      String toAccount = '',
+      String person = '',
+      String paidBy = '',
+      String currency = '',
+      double? amount,
+      double? paidAmount,
+      double? unpaidAmount,
+      String source = '',
+      List<String> flags = const [],
+      List<String> linkedIds = const [],
+      String notes = '',
+      required String recordId,
+    }) {
+      final row = [
+        recordType,
+        subtype,
+        status,
+        paymentState,
+        fmtDate(date),
+        fmtDate(dueDate),
+        fmtDate(settledDate),
+        title,
+        merchant,
+        category,
+        account,
+        toAccount,
+        person,
+        paidBy,
+        currency,
+        fmtMoney(amount),
+        fmtMoney(paidAmount),
+        fmtMoney(unpaidAmount),
+        source,
+        flags.where((f) => f.isNotEmpty).join('; '),
+        linkedIds.where((l) => l.isNotEmpty).join('; '),
+        notes,
+        recordId,
+      ].map(escapeCsvCell).join(',');
+      buf.writeln(row);
+    }
+
+    // 1. Accounts (Wallets & Cards — active & archived, with live computed balances)
+    final accountBalances = AccountsController.computeBalances(
+      accounts: accounts,
+      receipts: receipts,
+      items: items,
+      settlements: settlements,
+      transactions: transactions,
+      installmentPlans: installmentPlans,
+    )..sort((a, b) {
+        if (a.account.archived != b.account.archived) {
+          return a.account.archived ? 1 : -1;
+        }
+        return a.account.name.toLowerCase().compareTo(
+          b.account.name.toLowerCase(),
+        );
+      });
+
+    for (final bal in accountBalances) {
+      final acc = bal.account;
+      final anchor = AccountsController.effectiveOpeningAnchor(
+        acc,
+        transactions,
+      );
+      final flags = <String>[
+        if (acc.isDefault) 'default',
+        if (acc.archived) 'archived',
+        if (acc.showOnHome) 'show_on_home',
+        if (acc.openingBalance.abs() > 0.005)
+          'opening_balance=${acc.openingBalance.toStringAsFixed(2)}',
+        if (anchor != null) 'opening_anchor=${fmtDate(anchor)}',
+        if (bal.creditLimit != null)
+          'credit_limit=${bal.creditLimit!.toStringAsFixed(2)}',
+        if (bal.isCreditCard) 'credit_used=${bal.creditUsed.toStringAsFixed(2)}',
+        if (bal.availableCredit != null)
+          'available_credit=${bal.availableCredit!.toStringAsFixed(2)}',
+        if (bal.interestExcludedFromLimit > 0.005)
+          'excluded_interest=${bal.interestExcludedFromLimit.toStringAsFixed(2)}',
+        if (acc.lastFourDigits != null && acc.lastFourDigits!.trim().isNotEmpty)
+          'last4=${acc.lastFourDigits!.trim()}',
+      ];
+      writeRow(
+        recordType: 'Account',
+        subtype: acc.type.label,
+        status: acc.archived ? 'Archived' : 'Active',
+        paymentState: 'N/A',
+        title: acc.name,
+        merchant: acc.effectiveSourceName,
+        account: acc.name,
+        currency: resolveCurrency(acc.currency),
+        amount: bal.currentBalance,
+        unpaidAmount: bal.isCreditCard ? bal.amountOwed : null,
+        source: acc.isDefault ? 'Built-in' : 'User',
+        flags: flags,
+        notes: acc.matchKeywords.isNotEmpty
+            ? 'Keywords: ${acc.matchKeywords.join(', ')}'
+            : '',
+        recordId: acc.accountId,
+      );
+    }
+
+    // 2. All Transactions (confirmed, pending, ignored; linked & unlinked)
+    transactions.sort((a, b) {
+      final cmp = b.date.compareTo(a.date);
+      return cmp != 0 ? cmp : a.txId.compareTo(b.txId);
+    });
+    for (final tx in transactions) {
+      final statusLabel = switch (tx.status) {
+        TransactionStatus.confirmed => 'Confirmed',
+        TransactionStatus.pending => 'Pending',
+        TransactionStatus.ignored => 'Ignored',
+      };
+      final paymentState = switch (tx.status) {
+        TransactionStatus.confirmed => 'Paid',
+        TransactionStatus.pending => 'Pending',
+        TransactionStatus.ignored => 'Ignored',
+      };
+      final sourceLabel =
+          (tx.linkedInstallmentPlanId != null &&
+              tx.linkedInstallmentPlanId!.isNotEmpty)
+          ? 'Installment'
+          : switch (tx.source) {
+              TransactionSource.manual => 'Manual',
+              TransactionSource.notification => 'Notification',
+              TransactionSource.recurring => 'Recurring',
+            };
+      final hasReceipt =
+          tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty;
+      final hasSettlement =
+          tx.linkedSettlementId != null && tx.linkedSettlementId!.isNotEmpty;
+      final hasInstallment =
+          tx.linkedInstallmentPlanId != null &&
+          tx.linkedInstallmentPlanId!.isNotEmpty;
+      final excludedFromLedgerDedupe =
+          hasReceipt || (hasSettlement && tx.type != TransactionType.adjustment);
+
+      final flags = <String>[
+        if (tx.excludeFromDailySpend) 'fixed_bill',
+        if (tx.countsAsInstallmentSpending) 'counts_as_installment_spending',
+        if (hasReceipt) 'linked_to_receipt',
+        if (hasSettlement) 'linked_to_settlement',
+        if (hasInstallment) 'linked_to_installment',
+        if (excludedFromLedgerDedupe) 'excluded_from_ledger_dedupe',
+      ];
+      final linkedIds = <String>[
+        if (hasReceipt) 'receipt:${tx.linkedReceiptId}',
+        if (hasSettlement) 'settlement:${tx.linkedSettlementId}',
+        if (hasInstallment) 'plan:${tx.linkedInstallmentPlanId}',
+        if (tx.linkedInstallmentIndices.isNotEmpty)
+          'minis:${tx.linkedInstallmentIndices.join(',')}',
+        if (tx.dedupeKey != null && tx.dedupeKey!.isNotEmpty)
+          'dedupe:${tx.dedupeKey}',
+        if (tx.notificationPackage != null &&
+            tx.notificationPackage!.isNotEmpty)
+          'pkg:${tx.notificationPackage}',
+      ];
+
+      final noteParts = <String>[
+        if (tx.notes != null && tx.notes!.trim().isNotEmpty) tx.notes!.trim(),
+        if (tx.rawNotificationText != null &&
+            tx.rawNotificationText!.trim().isNotEmpty)
+          'Raw: ${tx.rawNotificationText!.trim().replaceAll(RegExp(r'\s+'), ' ')}',
+      ];
+
+      writeRow(
+        recordType: 'Transaction',
+        subtype: tx.type.label,
+        status: statusLabel,
+        paymentState: paymentState,
+        date: tx.date,
+        settledDate: tx.isConfirmed ? tx.date : null,
+        title: tx.title,
+        merchant: tx.merchant ?? '',
+        category: tx.categoryId != null
+            ? (categoryNames[tx.categoryId] ?? tx.categoryId!)
+            : '',
+        account: tx.accountId != null
+            ? (accountNames[tx.accountId] ?? tx.accountId!)
+            : '',
+        toAccount: tx.toAccountId != null
+            ? (accountNames[tx.toAccountId] ?? tx.toAccountId!)
+            : '',
+        currency: resolveCurrency(tx.currency),
+        amount: tx.amount,
+        paidAmount: tx.isConfirmed ? tx.amount : 0.0,
+        unpaidAmount: tx.isPending ? tx.amount : 0.0,
+        source: sourceLabel,
+        flags: flags,
+        linkedIds: linkedIds,
+        notes: noteParts.join(' | '),
+        recordId: tx.txId,
+      );
+    }
+
+    // 3. All Receipts (summary rows)
+    receipts.sort((a, b) {
+      final cmp = b.date.compareTo(a.date);
+      return cmp != 0 ? cmp : a.receiptId.compareTo(b.receiptId);
+    });
+    for (final receipt in receipts) {
+      final receiptItems = itemsByReceiptId[receipt.receiptId] ?? const [];
+      final cur = resolveReceiptCurrency(receipt, defaultCurrency);
+      final payerName =
+          personNames[receipt.paidByPersonId] ?? receipt.paidByPersonId;
+
+      var totalAmount = 0.0;
+      var paidShareTotal = 0.0;
+      var unpaidShareTotal = 0.0;
+      var untaggedCount = 0;
+      var hasNonSelfAssignee = false;
+
+      for (final item in receiptItems) {
+        final lineTotal = item.itemPrice * item.itemQty;
+        totalAmount += lineTotal;
+        if (item.assignedPersonIds.isEmpty) {
+          untaggedCount++;
+          unpaidShareTotal += lineTotal;
+          continue;
+        }
+        final share = item.sharePerPerson;
+        if (receipt.isPaidBySelf) {
+          for (final pid in item.assignedPersonIds) {
+            if (pid == Person.selfId) {
+              paidShareTotal += share;
+            } else {
+              hasNonSelfAssignee = true;
+              if (item.settledPersonIds.contains(pid)) {
+                paidShareTotal += share;
+              } else {
+                unpaidShareTotal += share;
+              }
+            }
+          }
+        } else {
+          if (item.assignedPersonIds.contains(Person.selfId)) {
+            if (item.settledPersonIds.contains(Person.selfId)) {
+              paidShareTotal += share;
+            } else {
+              unpaidShareTotal += share;
+            }
+          }
+        }
+      }
+
+      final String status;
+      final String paymentState;
+      if (receiptItems.isEmpty) {
+        status = 'Empty';
+        paymentState = 'N/A';
+      } else if (untaggedCount > 0) {
+        status = untaggedCount == receiptItems.length
+            ? 'Untagged'
+            : 'Partially Tagged';
+        paymentState = 'Pending';
+      } else if (unpaidShareTotal > 0.005) {
+        if (paidShareTotal > 0.005) {
+          status = 'Partial';
+          paymentState = 'Partial';
+        } else {
+          status = 'Unsettled';
+          paymentState = 'Unpaid';
+        }
+      } else if (receipt.isPaidBySelf && !hasNonSelfAssignee) {
+        status = 'Mine Only';
+        paymentState = 'Paid';
+      } else {
+        status = 'Settled';
+        paymentState = 'Paid';
+      }
+
+      final flags = <String>[
+        'items=${receiptItems.length}',
+        if (untaggedCount > 0) 'untagged=$untaggedCount',
+        if (receipt.receiptImg != null && receipt.receiptImg!.isNotEmpty)
+          'has_photo',
+        if (receipt.receiptNumber != null &&
+            receipt.receiptNumber!.trim().isNotEmpty)
+          'receipt_no=${receipt.receiptNumber!.trim()}',
+      ];
+
+      writeRow(
+        recordType: 'Receipt',
+        subtype: receipt.isPaidBySelf ? 'Paid by Me' : 'Paid by Other',
+        status: status,
+        paymentState: paymentState,
+        date: receipt.date,
+        title: receipt.name,
+        merchant: receipt.store,
+        category: receipt.categoryId != null
+            ? (categoryNames[receipt.categoryId] ?? receipt.categoryId!)
+            : '',
+        account: receipt.accountId != null
+            ? (accountNames[receipt.accountId] ?? receipt.accountId!)
+            : '',
+        paidBy: payerName,
+        currency: cur,
+        amount: totalAmount,
+        paidAmount: paidShareTotal,
+        unpaidAmount: unpaidShareTotal,
+        source: 'Receipt',
+        flags: flags,
+        recordId: receipt.receiptId,
+      );
+    }
+
+    // 4. All Receipt Item Splits (every assignee share + untagged items)
+    final sortedItems = List<Item>.from(items)
+      ..sort((a, b) {
+        final ra = receiptsById[a.receiptId];
+        final rb = receiptsById[b.receiptId];
+        if (ra != null && rb != null) {
+          final cmp = rb.date.compareTo(ra.date);
+          if (cmp != 0) return cmp;
+        }
+        return a.itemName.compareTo(b.itemName);
+      });
+
+    for (final item in sortedItems) {
+      final receipt = receiptsById[item.receiptId];
+      final cur = resolveReceiptCurrency(receipt, defaultCurrency);
+      final payerId = receipt?.paidByPersonId ?? Person.selfId;
+      final payerName = personNames[payerId] ?? payerId;
+      final resolvedCatId = item.categoryId ?? receipt?.categoryId;
+      final catName = resolvedCatId != null
+          ? (categoryNames[resolvedCatId] ?? resolvedCatId)
+          : '';
+      final accName = receipt?.accountId != null
+          ? (accountNames[receipt!.accountId] ?? receipt.accountId!)
+          : '';
+      final lineTotal = item.itemPrice * item.itemQty;
+
+      if (item.assignedPersonIds.isEmpty) {
+        writeRow(
+          recordType: 'Receipt Item Split',
+          subtype: 'Untagged',
+          status: 'Untagged',
+          paymentState: 'Pending',
+          date: receipt?.date,
+          title: item.itemName,
+          merchant: receipt?.store ?? '',
+          category: catName,
+          account: accName,
+          paidBy: payerName,
+          currency: cur,
+          amount: lineTotal,
+          paidAmount: 0.0,
+          unpaidAmount: lineTotal,
+          source: 'Receipt',
+          flags: [
+            'qty=${item.itemQty}',
+            'unit_price=${item.itemPrice.toStringAsFixed(2)}',
+            'split_type=${item.splitType}',
+          ],
+          linkedIds: ['receipt:${item.receiptId}', 'item:${item.itemId}'],
+          notes: item.componentsLabel ?? '',
+          recordId: '${item.itemId}:untagged',
+        );
+        continue;
+      }
+
+      final share = item.sharePerPerson;
+      final splitCount = item.assignedPersonIds.length;
+      for (final pid in item.assignedPersonIds) {
+        final personName = personNames[pid] ?? pid;
+        final String subtype;
+        final String status;
+        final String paymentState;
+        double paidAmt;
+        double unpaidAmt;
+        DateTime? settledDate;
+
+        if (payerId == Person.selfId && pid == Person.selfId) {
+          subtype = 'Self Share';
+          status = 'Mine';
+          paymentState = 'Paid';
+          paidAmt = share;
+          unpaidAmt = 0.0;
+          settledDate = receipt?.date;
+        } else if (payerId == Person.selfId && pid != Person.selfId) {
+          final settled = item.settledPersonIds.contains(pid);
+          subtype = 'Owed to You';
+          status = settled ? 'Settled' : 'Unsettled';
+          paymentState = settled ? 'Paid' : 'Unpaid';
+          paidAmt = settled ? share : 0.0;
+          unpaidAmt = settled ? 0.0 : share;
+          settledDate = settled
+              ? settledDateByItemPerson['${item.itemId}::$pid']
+              : null;
+        } else if (payerId != Person.selfId && pid == Person.selfId) {
+          final settled = item.settledPersonIds.contains(Person.selfId);
+          subtype = 'You Owe';
+          status = settled ? 'Settled' : 'Unsettled';
+          paymentState = settled ? 'Paid' : 'Unpaid';
+          paidAmt = settled ? share : 0.0;
+          unpaidAmt = settled ? 0.0 : share;
+          settledDate = settled
+              ? settledDateByItemPerson['${item.itemId}::${Person.selfId}']
+              : null;
+        } else {
+          subtype = 'Other Share';
+          status = 'Other';
+          paymentState = 'N/A';
+          paidAmt = 0.0;
+          unpaidAmt = 0.0;
+          settledDate = null;
+        }
+
+        writeRow(
+          recordType: 'Receipt Item Split',
+          subtype: subtype,
+          status: status,
+          paymentState: paymentState,
+          date: receipt?.date,
+          settledDate: settledDate,
+          title: item.itemName,
+          merchant: receipt?.store ?? '',
+          category: catName,
+          account: accName,
+          person: personName,
+          paidBy: payerName,
+          currency: cur,
+          amount: share,
+          paidAmount: paidAmt,
+          unpaidAmount: unpaidAmt,
+          source: 'Receipt',
+          flags: [
+            'qty=${item.itemQty}',
+            'line_total=${lineTotal.toStringAsFixed(2)}',
+            'split_${splitCount}_ways',
+            'split_type=${item.splitType}',
+          ],
+          linkedIds: ['receipt:${item.receiptId}', 'item:${item.itemId}'],
+          notes: item.componentsLabel ?? '',
+          recordId: '${item.itemId}:$pid',
+        );
+      }
+    }
+
+    // 5. All Settlements (payback history)
+    settlements.sort((a, b) {
+      final cmp = b.date.compareTo(a.date);
+      return cmp != 0 ? cmp : a.settlementId.compareTo(b.settlementId);
+    });
+    for (final s in settlements) {
+      final linkedTx = linkedTxBySettlementId[s.settlementId];
+      final personName = personNames[s.personId] ?? s.personId;
+      final accName = s.accountId != null
+          ? (accountNames[s.accountId] ?? s.accountId!)
+          : '';
+      final subtype = s.isMutualOffset
+          ? 'Mutual Offset'
+          : (s.isYouPaidThem ? 'You Paid' : 'Received');
+      final flags = <String>[
+        'items=${s.itemIds.length}',
+        if (s.selfSettledItemIds.isNotEmpty)
+          'self_settled_items=${s.selfSettledItemIds.length}',
+        if (s.batchId != null && s.batchId!.isNotEmpty) 'batch',
+        if (linkedTx != null) 'reconciled',
+      ];
+      final linkedIds = <String>[
+        if (s.batchId != null && s.batchId!.isNotEmpty) 'batch:${s.batchId}',
+        if (linkedTx != null) 'tx:${linkedTx.txId}',
+      ];
+      writeRow(
+        recordType: 'Settlement',
+        subtype: subtype,
+        status: linkedTx != null ? 'Settled (Reconciled)' : 'Settled',
+        paymentState: 'Paid',
+        date: s.date,
+        settledDate: s.date,
+        title: s.isMutualOffset
+            ? 'Mutual Offset · $personName'
+            : (s.isYouPaidThem
+                  ? 'Paid $personName'
+                  : 'Collected from $personName'),
+        account: accName,
+        person: personName,
+        currency: resolveCurrency(s.currency),
+        amount: s.amount,
+        paidAmount: s.amount.abs(),
+        unpaidAmount: 0.0,
+        source: 'Split',
+        flags: flags,
+        linkedIds: linkedIds,
+        notes: s.note ?? '',
+        recordId: s.settlementId,
+      );
+    }
+
+    // 6. All Installment Plans & every Installment Mini (paid, partial, overdue, unpaid)
+    installmentPlans.sort((a, b) {
+      if (a.isCompleted != b.isCompleted) return a.isCompleted ? 1 : -1;
+      final da = a.nextUnpaidMini?.dueDate ?? a.createdAt;
+      final dbDate = b.nextUnpaidMini?.dueDate ?? b.createdAt;
+      return da.compareTo(dbDate);
+    });
+    for (final plan in installmentPlans) {
+      final accName = plan.isStandaloneLoan
+          ? 'Standalone Loan'
+          : (accountNames[plan.accountId!] ?? plan.accountId!);
+      final catName = plan.categoryId != null
+          ? (categoryNames[plan.categoryId] ?? plan.categoryId!)
+          : '';
+      final cur = resolveCurrency(plan.currency);
+      final planPaymentState = plan.isCompleted
+          ? 'Paid'
+          : (plan.paidAmount > 0.005 ? 'Partial' : 'Unpaid');
+      final planFlags = <String>[
+        'progress=${plan.paidCount}/${plan.minis.length}',
+        if (plan.isStandaloneLoan) 'standalone_loan',
+        if (plan.alreadyInCardBalance) 'already_in_card_balance',
+        if (plan.countsMiniPaymentAsSpending) 'counts_mini_as_spending',
+        if (plan.hasExcludedInterest)
+          'excluded_interest=${(plan.excludedInterestRatio * 100).toStringAsFixed(1)}%',
+      ];
+      writeRow(
+        recordType: 'Installment Plan',
+        subtype: '${plan.termMonths}× ${plan.frequency.label}',
+        status: plan.isCompleted ? 'Completed' : 'Active',
+        paymentState: planPaymentState,
+        date: plan.createdAt,
+        dueDate: plan.nextUnpaidMini?.dueDate,
+        title: plan.title,
+        merchant: plan.isStandaloneLoan ? plan.effectiveProviderName : '',
+        category: catName,
+        account: accName,
+        currency: cur,
+        amount: plan.totalAmount,
+        paidAmount: plan.paidAmount,
+        unpaidAmount: plan.remainingAmount,
+        source: plan.isStandaloneLoan ? 'Standalone Loan' : 'Installment',
+        flags: planFlags,
+        linkedIds: [
+          if (plan.initialAdjustmentTxId != null &&
+              plan.initialAdjustmentTxId!.isNotEmpty)
+            'init_tx:${plan.initialAdjustmentTxId}',
+        ],
+        notes: plan.notes ?? '',
+        recordId: plan.planId,
+      );
+
+      final sortedMinis = List<InstallmentMini>.from(plan.minis)
+        ..sort((a, b) => a.index.compareTo(b.index));
+      for (final mini in sortedMinis) {
+        final dueOnly = DateTime(
+          mini.dueDate.year,
+          mini.dueDate.month,
+          mini.dueDate.day,
+        );
+        final isOverdue = !mini.paid && dueOnly.isBefore(today);
+        final String miniStatus;
+        final String miniPaymentState;
+        if (mini.paid) {
+          miniStatus = 'Paid';
+          miniPaymentState = 'Paid';
+        } else if (mini.hasPartialPayment) {
+          miniStatus = isOverdue ? 'Partial (Overdue)' : 'Partial';
+          miniPaymentState = 'Partial';
+        } else if (isOverdue) {
+          miniStatus = 'Overdue';
+          miniPaymentState = 'Unpaid';
+        } else {
+          miniStatus = 'Unpaid';
+          miniPaymentState = 'Unpaid';
+        }
+
+        writeRow(
+          recordType: 'Installment Mini',
+          subtype: 'Mini ${mini.index}/${plan.minis.length}',
+          status: miniStatus,
+          paymentState: miniPaymentState,
+          dueDate: mini.dueDate,
+          settledDate: mini.paidDate,
+          title: '${plan.title} (${mini.index}/${plan.minis.length})',
+          category: catName,
+          account: accName,
+          currency: cur,
+          amount: mini.amount,
+          paidAmount: mini.effectivePaidAmount,
+          unpaidAmount: mini.remainingAmount,
+          source: 'Installment',
+          flags: [
+            if (isOverdue) 'overdue',
+            if (mini.hasPartialPayment) 'partial_payment',
+            if (plan.countsMiniPaymentAsSpending) 'counts_mini_as_spending',
+          ],
+          linkedIds: [
+            'plan:${plan.planId}',
+            if (mini.paidTxId != null && mini.paidTxId!.isNotEmpty)
+              'tx:${mini.paidTxId}',
+            if (mini.partialTxIds.isNotEmpty)
+              'partial_txs:${mini.partialTxIds.join(',')}',
+          ],
+          recordId: '${plan.planId}#${mini.index}',
+        );
+      }
+    }
+
+    // 7. All Recurring Rules (active & paused; overdue, due today, partial, upcoming)
+    recurringRules.sort((a, b) {
+      if (a.active != b.active) return a.active ? -1 : 1;
+      return a.nextDueDate.compareTo(b.nextDueDate);
+    });
+    for (final rule in recurringRules) {
+      final daysUntil = rule.daysUntilDue(today);
+      final String status;
+      final String paymentState;
+      if (!rule.active) {
+        status = 'Paused';
+        paymentState = 'N/A';
+      } else if (rule.hasPartialPayment) {
+        status = daysUntil < 0 ? 'Partial (Overdue)' : 'Partial';
+        paymentState = 'Partial';
+      } else if (daysUntil < 0) {
+        status = 'Overdue';
+        paymentState = 'Unpaid';
+      } else if (daysUntil == 0) {
+        status = 'Due Today';
+        paymentState = 'Unpaid';
+      } else {
+        status = 'Upcoming';
+        paymentState = 'Unpaid';
+      }
+
+      writeRow(
+        recordType: 'Recurring Rule',
+        subtype: '${rule.type.label} (${rule.frequency.label})',
+        status: status,
+        paymentState: paymentState,
+        dueDate: rule.nextDueDate,
+        settledDate: rule.lastLoggedAt,
+        title: rule.title,
+        category: rule.categoryId != null
+            ? (categoryNames[rule.categoryId] ?? rule.categoryId!)
+            : '',
+        account: rule.accountId != null
+            ? (accountNames[rule.accountId] ?? rule.accountId!)
+            : '',
+        toAccount: rule.toAccountId != null
+            ? (accountNames[rule.toAccountId] ?? rule.toAccountId!)
+            : '',
+        currency: resolveCurrency(rule.currency),
+        amount: rule.amount,
+        paidAmount: rule.paidThisCycle,
+        unpaidAmount: rule.active ? rule.remainingThisCycle : 0.0,
+        source: 'Recurring',
+        flags: [
+          if (rule.autoLog) 'auto_log',
+          if (rule.excludeFromDailySpend) 'fixed_bill',
+          if (!rule.active) 'paused',
+          if (rule.active && daysUntil < 0) 'overdue',
+        ],
+        notes: rule.notes ?? '',
+        recordId: rule.ruleId,
+      );
+    }
+
+    // 8. All Budgets
+    budgets.sort((a, b) {
+      if (a.isOverall != b.isOverall) return a.isOverall ? -1 : 1;
+      return (categoryNames[a.categoryId] ?? '').compareTo(
+        categoryNames[b.categoryId] ?? '',
+      );
+    });
+    for (final budget in budgets) {
+      final catName = budget.isOverall
+          ? 'Overall Monthly Budget'
+          : (categoryNames[budget.categoryId] ?? budget.categoryId!);
+      writeRow(
+        recordType: 'Budget',
+        subtype: budget.isOverall
+            ? 'Overall (${budget.period})'
+            : 'Category (${budget.period})',
+        status: 'Active',
+        paymentState: 'N/A',
+        date: budget.updatedAt,
+        title: catName,
+        category: budget.isOverall ? '' : catName,
+        currency: resolveCurrency(budget.currency),
+        amount: budget.amount,
+        source: 'User',
+        recordId: budget.budgetId,
+      );
+    }
+
+    // 9. People Balances (net unsettled owed/owing + historical settled totals)
+    final personBalancesByCurrency =
+        SembastService.computePersonBalancesByCurrency(
+          items,
+          receiptsById,
+          defaultCurrency,
+        );
+    final settledHistoryByPersonCurrency = <String, Map<String, double>>{};
+    for (final s in settlements) {
+      final cur = resolveCurrency(s.currency);
+      final bucket = settledHistoryByPersonCurrency.putIfAbsent(
+        s.personId,
+        () => <String, double>{},
+      );
+      bucket[cur] = (bucket[cur] ?? 0.0) + s.amount.abs();
+    }
+
+    people.sort((a, b) {
+      if (a.isSelf != b.isSelf) return a.isSelf ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    for (final person in people) {
+      final balMap = personBalancesByCurrency[person.personId] ?? const {};
+      final histMap =
+          settledHistoryByPersonCurrency[person.personId] ?? const {};
+      final currencies = <String>{...balMap.keys, ...histMap.keys};
+      if (currencies.isEmpty) currencies.add(defaultCurrency);
+
+      final sortedCurrencies = currencies.toList()..sort();
+      for (final cur in sortedCurrencies) {
+        final net = balMap[cur] ?? 0.0;
+        final histPaid = histMap[cur] ?? 0.0;
+        if (person.isSelf) {
+          writeRow(
+            recordType: 'Person Balance',
+            subtype: 'Self',
+            status: 'Self',
+            paymentState: 'Paid',
+            title: '${person.name} (Personal Receipt Share)',
+            person: person.name,
+            currency: cur,
+            amount: net,
+            paidAmount: net,
+            unpaidAmount: 0.0,
+            source: 'Split',
+            flags: const ['is_self'],
+            recordId: '${person.personId}:$cur',
+          );
+          continue;
+        }
+
+        final String baseStatus;
+        final String paymentState;
+        if (net > 0.005) {
+          baseStatus = 'Owed to You';
+          paymentState = 'Unpaid';
+        } else if (net < -0.005) {
+          baseStatus = 'You Owe';
+          paymentState = 'Unpaid';
+        } else {
+          baseStatus = 'Settled';
+          paymentState = 'Paid';
+        }
+        final status = person.active ? baseStatus : '$baseStatus (Archived)';
+        writeRow(
+          recordType: 'Person Balance',
+          subtype: 'Person',
+          status: status,
+          paymentState: paymentState,
+          title: person.name,
+          person: person.name,
+          currency: cur,
+          amount: net,
+          paidAmount: histPaid,
+          unpaidAmount: net.abs() > 0.005 ? net.abs() : 0.0,
+          source: 'Split',
+          flags: [if (!person.active) 'archived'],
+          recordId: '${person.personId}:$cur',
+        );
+      }
+    }
+
+    // 10. Categories (built-in & custom, active & archived)
+    categories.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    for (final cat in categories) {
+      writeRow(
+        recordType: 'Category',
+        subtype: cat.type.name,
+        status: cat.archived ? 'Archived' : 'Active',
+        paymentState: 'N/A',
+        title: cat.name,
+        category: cat.name,
+        source: cat.isBuiltIn ? 'Built-in' : 'Custom',
+        flags: [if (cat.isBuiltIn) 'built_in', if (cat.archived) 'archived'],
+        recordId: cat.categoryId,
+      );
+    }
+
+    // 11. Merchant Rules (auto-categorization memory)
+    merchantRules.sort(
+      (a, b) => a.normalizedMerchant.compareTo(b.normalizedMerchant),
+    );
+    for (final rule in merchantRules) {
+      writeRow(
+        recordType: 'Merchant Rule',
+        subtype: 'Rule',
+        status: 'Active',
+        paymentState: 'N/A',
+        date: rule.updatedAt,
+        title: rule.displayName ?? rule.normalizedMerchant,
+        merchant: rule.normalizedMerchant,
+        category: rule.categoryId != null
+            ? (categoryNames[rule.categoryId] ?? rule.categoryId!)
+            : '',
+        account: rule.accountId != null
+            ? (accountNames[rule.accountId] ?? rule.accountId!)
+            : '',
+        source: 'Notification',
+        recordId: rule.ruleId,
+      );
+    }
+
+    // 12. Non-secret App Settings
+    final settingKeys = rawSettings.keys
+        .where((k) => !excludedSettingKeys.contains(k))
+        .toList()
+      ..sort();
+    for (final key in settingKeys) {
+      writeRow(
+        recordType: 'Setting',
+        subtype: 'Preference',
+        status: 'Active',
+        paymentState: 'N/A',
+        title: key,
+        source: 'System',
+        notes: rawSettings[key] ?? '',
+        recordId: key,
+      );
     }
 
     return buf.toString();

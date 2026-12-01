@@ -1,14 +1,25 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../../core/database/database_provider.dart';
 import '../../../../core/theme/hyper_glass.dart';
 import '../../../../core/utils/money_format.dart';
+import '../../../finance/models/transaction_model.dart';
 import '../../../finance/views/widgets/add_edit_transaction_sheet.dart';
 import '../../../installments/controllers/installments_controller.dart';
 import '../../../installments/models/installment_plan_model.dart';
 import '../../../installments/views/widgets/add_edit_installment_dialog.dart';
 import '../../../installments/views/widgets/pay_installment_dialog.dart';
+import '../../../notifications/controllers/notification_inbox_controller.dart';
+import '../../../notifications/views/notification_inbox_view.dart';
+import '../../../people/models/person_model.dart';
+import '../../../people/models/settlement_model.dart';
+import '../../../receipts/models/item_model.dart';
+import '../../../receipts/models/receipt_model.dart';
 import '../../../receipts/views/receipt_detail_view.dart';
 import '../../controllers/accounts_controller.dart';
 import '../../models/account_model.dart';
@@ -56,6 +67,10 @@ class _AccountLedgerSheet extends ConsumerWidget {
         .where((b) => b.account.accountId == accountId)
         .firstOrNull;
     final ledgerAsync = ref.watch(accountLedgerProvider(accountId));
+    final openingAnchor = ref
+        .watch(accountOpeningAnchorProvider(accountId))
+        .asData
+        ?.value;
     final plansAsync = ref.watch(accountInstallmentsProvider(accountId));
     final plans = plansAsync.asData?.value ?? const <InstallmentPlan>[];
     final theme = Theme.of(context);
@@ -208,34 +223,91 @@ class _AccountLedgerSheet extends ConsumerWidget {
                             ],
                           ),
                         ],
+                        if (openingAnchor != null) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.anchor_rounded,
+                                size: 13,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Opening anchor: ${DateFormat.yMMMd().format(openingAnchor)} · prior items excluded from balance',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         Row(
                           children: [
                             Expanded(
-                              child: FilledButton.tonalIcon(
-                                onPressed: () async {
-                                  final reconciled =
-                                      await showReconcileBalanceDialog(
-                                        context,
-                                        balance: balance,
-                                      );
-                                  if (reconciled == true && context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Balance adjustment posted to ledger',
-                                        ),
+                              child: acc.type == AccountType.cash
+                                  ? FilledButton.icon(
+                                      onPressed: () async {
+                                        final reconciled =
+                                            await showReconcileBalanceDialog(
+                                              context,
+                                              balance: balance,
+                                            );
+                                        if (reconciled == true &&
+                                            context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Cash balance updated',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.payments_outlined,
+                                        size: 17,
                                       ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.balance, size: 17),
-                                label: const Text(
-                                  'Reconcile',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
+                                      label: const Text(
+                                        'Set Current Balance',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    )
+                                  : FilledButton.tonalIcon(
+                                      onPressed: () async {
+                                        final reconciled =
+                                            await showReconcileBalanceDialog(
+                                              context,
+                                              balance: balance,
+                                            );
+                                        if (reconciled == true &&
+                                            context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Balance adjustment posted to ledger',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(Icons.balance, size: 17),
+                                      label: const Text(
+                                        'Reconcile',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
                             ),
                             if (acc.isCreditCard) ...[
                               const SizedBox(width: 8),
@@ -280,6 +352,75 @@ class _AccountLedgerSheet extends ConsumerWidget {
 
                 // Active / Completed Installments
                 if (plans.isNotEmpty) ...[
+                  Builder(
+                    builder: (context) {
+                      final activePlansRemaining = plans
+                          .where((p) => !p.isCompleted)
+                          .fold<double>(0.0, (s, p) => s + p.remainingAmount);
+                      final gap = activePlansRemaining - balance.amountOwed;
+                      if (!acc.isCreditCard || gap <= 1.0) {
+                        return const SizedBox.shrink();
+                      }
+                      const warnAmber = Color(0xFFF59E0B);
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: warnAmber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: warnAmber.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              size: 20,
+                              color: warnAmber,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Installment balance mismatch (${formatMoney(gap, acc.currency)} gap)',
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: warnAmber,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Active installments total ${formatMoney(activePlansRemaining, acc.currency)}, but card balance owed is ${formatMoney(balance.amountOwed, acc.currency)}.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton.tonal(
+                              onPressed: () => showReconcileBalanceDialog(
+                                context,
+                                balance: balance,
+                              ),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              child: const Text('Reconcile'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Row(
@@ -494,70 +635,93 @@ class _AccountLedgerSheet extends ConsumerWidget {
                                               ? positiveColor
                                               : negativeColor));
 
-                              return ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 2,
-                                ),
-                                leading: CircleAvatar(
-                                  radius: 18,
-                                  backgroundColor: badgeColor.withValues(
-                                    alpha: 0.14,
+                              return Opacity(
+                                opacity: entry.isBeforeOpeningAnchor
+                                    ? 0.55
+                                    : 1.0,
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 2,
                                   ),
-                                  foregroundColor: badgeColor,
-                                  child: Icon(
-                                    entry.isOpeningBalance
-                                        ? Icons.flag_outlined
-                                        : (entry.isAdjustment
-                                              ? Icons.tune
-                                              : (isPositive
-                                                    ? Icons.arrow_downward
-                                                    : Icons.arrow_upward)),
-                                    size: 18,
+                                  leading: CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: badgeColor.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    foregroundColor: badgeColor,
+                                    child: Icon(
+                                      entry.isOpeningBalance
+                                          ? Icons.flag_outlined
+                                          : (entry.isAdjustment
+                                                ? Icons.tune
+                                                : (isPositive
+                                                      ? Icons.arrow_downward
+                                                      : Icons.arrow_upward)),
+                                      size: 18,
+                                    ),
                                   ),
-                                ),
-                                title: Text(
-                                  entry.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
+                                  title: Text(
+                                    entry.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                                subtitle: Text(
-                                  '${entry.subtitle} · ${DateFormat.MMMd().format(entry.date)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: Text(
-                                  amountText,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: isPositive
-                                        ? positiveColor
-                                        : negativeColor,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                                  subtitle: Text(
+                                    entry.isBeforeOpeningAnchor
+                                        ? '${entry.subtitle} · ${DateFormat.MMMd().format(entry.date)} · Pre-anchor'
+                                        : '${entry.subtitle} · ${DateFormat.MMMd().format(entry.date)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ),
-                                onTap: () {
-                                  if (entry.transaction != null) {
-                                    showAddEditTransactionSheet(
-                                      context,
-                                      existing: entry.transaction,
-                                    );
-                                  } else if (entry.receipt != null) {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => ReceiptDetailView(
-                                          receipt: entry.receipt!,
+                                  trailing: Text(
+                                    amountText,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: entry.isBeforeOpeningAnchor
+                                          ? theme.colorScheme.onSurfaceVariant
+                                          : (isPositive
+                                                ? positiveColor
+                                                : negativeColor),
+                                      decoration: entry.isBeforeOpeningAnchor
+                                          ? TextDecoration.lineThrough
+                                          : null,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  onTap: () {
+                                    if (entry.transaction != null) {
+                                      showAddEditTransactionSheet(
+                                        context,
+                                        existing: entry.transaction,
+                                      );
+                                    } else if (entry.receipt != null) {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => ReceiptDetailView(
+                                            receipt: entry.receipt!,
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  }
-                                },
+                                      );
+                                    } else if (entry.settlement != null) {
+                                      showModalBottomSheet<void>(
+                                        context: context,
+                                        isScrollControlled: true,
+                                        useSafeArea: true,
+                                        builder: (_) =>
+                                            _ReconcileSettlementSheet(
+                                              settlement: entry.settlement!,
+                                              currency: entry.currency,
+                                            ),
+                                      );
+                                    }
+                                  },
+                                ),
                               );
                             },
                           ),
@@ -922,21 +1086,105 @@ class _ReconcileBalanceDialogState
         ? (isDark ? Colors.green.shade300 : Colors.green.shade700)
         : theme.colorScheme.error;
 
+    final isCash = acc.type == AccountType.cash;
+    final pendingForAccount = isCash
+        ? const <FinanceTransaction>[]
+        : (ref
+                  .watch(pendingTransactionsForAccountProvider(acc.accountId))
+                  .asData
+                  ?.value ??
+              const <FinanceTransaction>[]);
+
     return AlertDialog(
-      title: Text('Reconcile ${acc.name}'),
+      title: Text(
+        isCash ? 'Set ${acc.name} Balance' : 'Reconcile ${acc.name}',
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              isCard
-                  ? 'Enter your actual balance owed on this card. We will compare it with your recorded balance and add a Balance Adjustment line item.'
-                  : 'Enter your actual current balance. We will compare it with your recorded balance and add a Balance Adjustment line item.',
+              isCash
+                  ? 'Enter your current cash on hand to update your balance.'
+                  : (isCard
+                        ? 'Enter your actual balance owed on this card. Review any pending notifications below before posting a manual adjustment.'
+                        : 'Enter your actual current balance. Review any pending notifications below before posting a manual adjustment.'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            if (!isCash && pendingForAccount.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: Colors.amber.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_active_outlined,
+                          size: 16,
+                          color: Colors.amber.shade800,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${pendingForAccount.length} pending notification${pendingForAccount.length == 1 ? '' : 's'} not yet confirmed',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    for (final p in pendingForAccount.take(3))
+                      Text(
+                        '• ${p.title} (${formatMoney(p.amount, p.currency.isEmpty ? cur : p.currency)})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    if (pendingForAccount.length > 3)
+                      Text(
+                        '+${pendingForAccount.length - 3} more in Inbox',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context, false);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const NotificationInboxView(),
+                            ),
+                          );
+                        },
+                        child: const Text('Review Inbox'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: _actualCtrl,
@@ -1057,6 +1305,509 @@ class _PreviewRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ReconcileSettlementSheet extends ConsumerStatefulWidget {
+  final Settlement settlement;
+  final String currency;
+
+  const _ReconcileSettlementSheet({
+    required this.settlement,
+    required this.currency,
+  });
+
+  @override
+  ConsumerState<_ReconcileSettlementSheet> createState() =>
+      _ReconcileSettlementSheetState();
+}
+
+class _ReconcileSettlementSheetState
+    extends ConsumerState<_ReconcileSettlementSheet> {
+  SettlementReconcileCandidates? _candidates;
+  String? _personName;
+  List<Item> _settledItems = const [];
+  Map<String, Receipt> _receiptsById = const {};
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final db = ref.read(dbProvider);
+    final results = await Future.wait([
+      ref
+          .read(notificationInboxControllerProvider.notifier)
+          .findReconcilableTransactionsForSettlement(widget.settlement),
+      db.getAllItems(),
+      db.getAllReceipts(),
+      db.getAllPeople(),
+    ]);
+    if (!mounted) return;
+
+    final c = results[0] as SettlementReconcileCandidates;
+    final allItems = results[1] as List<Item>;
+    final allReceipts = results[2] as List<Receipt>;
+    final allPeople = results[3] as List<Person>;
+
+    final itemIdSet = widget.settlement.itemIds.toSet();
+    final matchedItems = allItems
+        .where((i) => itemIdSet.contains(i.itemId))
+        .toList();
+    final receiptsMap = {for (final r in allReceipts) r.receiptId: r};
+    final person = allPeople
+        .where((p) => p.personId == widget.settlement.personId)
+        .firstOrNull;
+
+    setState(() {
+      _candidates = c;
+      _settledItems = matchedItems;
+      _receiptsById = receiptsMap;
+      _personName = person?.name;
+      _loading = false;
+    });
+  }
+
+  Future<void> _link(FinanceTransaction tx) async {
+    await ref
+        .read(notificationInboxControllerProvider.notifier)
+        .linkTransactionToSettlement(tx: tx, settlement: widget.settlement);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Linked "${tx.title}" to Split Payback — merged and adjusted to match notification',
+        ),
+      ),
+    );
+    Navigator.pop(context);
+  }
+
+  Future<void> _unlink(FinanceTransaction tx) async {
+    await ref
+        .read(notificationInboxControllerProvider.notifier)
+        .unlinkTransactionFromSettlement(tx);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Unlinked "${tx.title}" from Split Payback')),
+    );
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = widget.settlement;
+    final candidates = _candidates;
+    final selfSet = s.selfSettledItemIds.toSet();
+
+    // Group settled items by receipt (newest receipt first)
+    final groupedItems = <String, List<Item>>{};
+    for (final item in _settledItems) {
+      groupedItems.putIfAbsent(item.receiptId, () => []).add(item);
+    }
+    final receiptIds = groupedItems.keys.toList()
+      ..sort((a, b) {
+        final ra = _receiptsById[a];
+        final rb = _receiptsById[b];
+        if (ra == null && rb == null) return 0;
+        if (ra == null) return 1;
+        if (rb == null) return -1;
+        return rb.date.compareTo(ra.date);
+      });
+
+    Widget buildTxTile(FinanceTransaction tx, {required bool isLinked}) {
+      final cur = tx.currency.isEmpty ? widget.currency : tx.currency;
+      final statusTag = tx.isPending ? 'Pending' : 'Logged';
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+        leading: CircleAvatar(
+          radius: 18,
+          backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.14),
+          foregroundColor: theme.colorScheme.primary,
+          child: Icon(
+            isLinked ? Icons.link_rounded : Icons.notifications_active_outlined,
+            size: 18,
+          ),
+        ),
+        title: Text(
+          tx.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          '$statusTag · ${DateFormat.MMMd().format(tx.date)} · ${formatMoney(tx.amount, cur)}',
+        ),
+        trailing: isLinked
+            ? OutlinedButton(
+                onPressed: () => _unlink(tx),
+                child: const Text('Unlink'),
+              )
+            : FilledButton.tonal(
+                onPressed: () => _link(tx),
+                child: const Text('Link'),
+              ),
+      );
+    }
+
+    final headerTitle = (_personName != null && _personName!.isNotEmpty)
+        ? '${_personName!} · Split Payback'
+        : 'Split Payback';
+
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.85,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                headerTitle,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${formatMoney(s.amount.abs(), widget.currency)} · ${DateFormat.yMMMd().format(s.date)}'
+                '${s.note != null && s.note!.trim().isNotEmpty ? " · ${s.note!.trim()}" : ""}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Settled Items Breakdown
+                        Row(
+                          children: [
+                            Text(
+                              'Settled Items',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '${_settledItems.length} ${_settledItems.length == 1 ? "item" : "items"}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (_settledItems.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'Original receipt items are no longer available.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          )
+                        else
+                          for (final rid in receiptIds) ...[
+                            Builder(
+                              builder: (context) {
+                                final receipt = _receiptsById[rid];
+                                final items = groupedItems[rid]!;
+                                final storeLabel =
+                                    receipt?.store.trim().isNotEmpty == true
+                                    ? receipt!.store
+                                    : 'Receipt';
+                                final dateLabel = receipt != null
+                                    ? DateFormat.MMMd().format(receipt.date)
+                                    : '';
+                                final rCur =
+                                    (receipt?.currency?.trim().isNotEmpty ==
+                                        true)
+                                    ? receipt!.currency!
+                                    : widget.currency;
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  decoration: BoxDecoration(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest
+                                        .withValues(alpha: 0.42),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: theme.colorScheme.outlineVariant
+                                          .withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      InkWell(
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                              top: Radius.circular(12),
+                                            ),
+                                        onTap: receipt == null
+                                            ? null
+                                            : () {
+                                                Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        ReceiptDetailView(
+                                                          receipt: receipt,
+                                                        ),
+                                                  ),
+                                                );
+                                              },
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            12,
+                                            9,
+                                            10,
+                                            6,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.receipt_long_outlined,
+                                                size: 16,
+                                                color:
+                                                    theme.colorScheme.primary,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: Text(
+                                                  dateLabel.isNotEmpty
+                                                      ? '$storeLabel · $dateLabel'
+                                                      : storeLabel,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme
+                                                      .labelLarge
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                ),
+                                              ),
+                                              if (receipt != null)
+                                                Icon(
+                                                  Icons.chevron_right,
+                                                  size: 16,
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const Divider(height: 1),
+                                      for (
+                                        var i = 0;
+                                        i < items.length;
+                                        i++
+                                      ) ...[
+                                        if (i > 0)
+                                          Divider(
+                                            height: 1,
+                                            color: theme
+                                                .colorScheme
+                                                .outlineVariant
+                                                .withValues(alpha: 0.35),
+                                          ),
+                                        Builder(
+                                          builder: (context) {
+                                            final item = items[i];
+                                            final isSelfOwed = selfSet.contains(
+                                              item.itemId,
+                                            );
+                                            final splitCount =
+                                                item.assignedPersonIds.length;
+                                            final metaParts = <String>[
+                                              if (item.itemQty > 1)
+                                                '${item.itemQty}x ${formatMoney(item.itemPrice, rCur)}',
+                                              if (splitCount > 1)
+                                                'Split $splitCount ways',
+                                              if (isSelfOwed) 'You owed',
+                                            ];
+                                            return Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 8,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Text(
+                                                          item.itemName,
+                                                          maxLines: 2,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: theme
+                                                              .textTheme
+                                                              .bodyMedium
+                                                              ?.copyWith(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                        ),
+                                                        if (metaParts
+                                                            .isNotEmpty)
+                                                          Text(
+                                                            metaParts.join(
+                                                              ' · ',
+                                                            ),
+                                                            style: theme
+                                                                .textTheme
+                                                                .bodySmall
+                                                                ?.copyWith(
+                                                                  color: theme
+                                                                      .colorScheme
+                                                                      .onSurfaceVariant,
+                                                                  fontSize:
+                                                                      11.5,
+                                                                ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    '${isSelfOwed ? "-" : ""}${formatMoney(item.sharePerPerson, rCur)}',
+                                                    style: theme
+                                                        .textTheme
+                                                        .bodyMedium
+                                                        ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontFeatures: const [
+                                                            FontFeature.tabularFigures(),
+                                                          ],
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+
+                        const Divider(height: 20),
+
+                        // Linked Payment Reconciliation Section
+                        if (candidates != null) ...[
+                          if (candidates.currentlyLinked != null) ...[
+                            Text(
+                              'Currently Linked Payment',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            buildTxTile(
+                              candidates.currentlyLinked!,
+                              isLinked: true,
+                            ),
+                            if (candidates.exactMatches.isNotEmpty ||
+                                candidates.otherRecent.isNotEmpty)
+                              const Divider(height: 16),
+                          ],
+                          if (candidates.exactMatches.isNotEmpty) ...[
+                            Text(
+                              'Suggested Matches',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            for (final tx in candidates.exactMatches)
+                              buildTxTile(tx, isLinked: false),
+                          ],
+                          if (candidates.otherRecent.isNotEmpty) ...[
+                            if (candidates.exactMatches.isNotEmpty)
+                              const Divider(height: 16),
+                            Text(
+                              'Other Recent Payments',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            for (final tx in candidates.otherRecent.take(5))
+                              buildTxTile(tx, isLinked: false),
+                          ],
+                          if (candidates.currentlyLinked == null &&
+                              candidates.exactMatches.isEmpty &&
+                              candidates.otherRecent.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'No unlinked recent payments found around this date.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

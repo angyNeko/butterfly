@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -70,6 +73,11 @@ class ActivityFeedTile extends StatelessWidget {
       case FinanceFeedKind.income:
         iconColor = positiveColor;
         iconData = item.category?.icon ?? Icons.arrow_downward_rounded;
+        amountText = '+${formatMoney(item.amount, item.currency)}';
+        break;
+      case FinanceFeedKind.collection:
+        iconColor = positiveColor;
+        iconData = Icons.handshake_outlined;
         amountText = '+${formatMoney(item.amount, item.currency)}';
         break;
       case FinanceFeedKind.transfer:

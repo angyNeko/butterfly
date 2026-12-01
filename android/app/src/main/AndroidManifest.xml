@@ -115,6 +115,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_daily_mini_info" />
         </receiver>
+        <receiver
+            android:name=".BentoDashboardWidgetProvider"
+            android:label="@string/widget_bento_dashboard_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bento_dashboard_info" />
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -38,7 +41,8 @@ class _PayInstallmentMiniDialogState
   String? _selectedWalletId;
   bool _initializedWallet = false;
   bool _isPartial = false;
-  bool _excludeFromDailySpend = false;
+  bool _excludeFromDailySpend = true;
+  DateTime _paymentDate = DateTime.now();
   late final TextEditingController _partialAmountCtrl;
   String? _errorText;
   bool _saving = false;
@@ -61,6 +65,63 @@ class _PayInstallmentMiniDialogState
   double? get _parsedPartial =>
       double.tryParse(_partialAmountCtrl.text.trim().replaceAll(',', ''));
 
+  bool get _isFuturePaymentDate {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final chosen = DateTime(
+      _paymentDate.year,
+      _paymentDate.month,
+      _paymentDate.day,
+    );
+    return chosen.isAfter(today);
+  }
+
+  Future<void> _pickPaymentDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _paymentDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 5, 12, 31),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _paymentDate = DateTime(
+          picked.year,
+          picked.month,
+          picked.day,
+          now.hour,
+          now.minute,
+        );
+      });
+    }
+  }
+
+  Future<bool> _confirmFutureDateIfNeeded() async {
+    if (!_isFuturePaymentDate) return true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Log Future-Dated Payment?'),
+        content: Text(
+          'Payment date ${DateFormat.yMMMd().format(_paymentDate)} is in the future. '
+          'Confirmed payments are normally logged on today\'s date. Proceed anyway?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Change Date'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Log Anyway'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   Future<void> _submit() async {
     if (_isPartial) {
       final partial = _parsedPartial;
@@ -68,6 +129,7 @@ class _PayInstallmentMiniDialogState
         setState(() => _errorText = 'Enter an advance amount > 0');
         return;
       }
+      if (!await _confirmFutureDateIfNeeded()) return;
       setState(() {
         _saving = true;
         _errorText = null;
@@ -80,6 +142,7 @@ class _PayInstallmentMiniDialogState
               miniIndex: widget.mini.index,
               amountPaid: partial,
               fromAccountId: _selectedWalletId,
+              paidDate: _paymentDate,
               excludeFromDailySpend: _excludeFromDailySpend,
             );
         if (mounted) Navigator.pop(context, true);
@@ -89,6 +152,7 @@ class _PayInstallmentMiniDialogState
       return;
     }
 
+    if (!await _confirmFutureDateIfNeeded()) return;
     setState(() => _saving = true);
     try {
       await ref
@@ -97,6 +161,7 @@ class _PayInstallmentMiniDialogState
             plan: widget.plan,
             miniIndex: widget.mini.index,
             fromAccountId: _selectedWalletId,
+            paidDate: _paymentDate,
             excludeFromDailySpend: _excludeFromDailySpend,
           );
       if (mounted) Navigator.pop(context, true);
@@ -226,6 +291,48 @@ class _PayInstallmentMiniDialogState
             ],
 
             const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _pickPaymentDate,
+              icon: const Icon(Icons.event_outlined, size: 17),
+              label: Text(
+                'Payment Date: ${DateFormat.yMMMd().format(_paymentDate)}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (_isFuturePaymentDate) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      size: 17,
+                      color: Color(0xFFF59E0B),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Future date selected. Confirmed payments normally use today\'s date.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: const Color(0xFFF59E0B),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
               initialValue: _selectedWalletId,
               isExpanded: true,
@@ -268,11 +375,15 @@ class _PayInstallmentMiniDialogState
             ],
             const SizedBox(height: 6),
             Text(
-              _isPartial
-                  ? 'Restores available credit and lowers Total Owed right away, keeping this mini open for the remaining balance.'
-                  : (plan.countsMiniPaymentAsSpending
-                        ? 'Restores available credit, lowers Total Owed, and counts ${formatMoney(remaining, cur)} in Bills Paid.'
-                        : 'Restores available credit and lowers Total Owed without double-counting spending.'),
+              plan.isStandaloneLoan
+                  ? (_isPartial
+                        ? 'Logs a Bills & Utilities repayment from the selected wallet and keeps this mini open for the remaining balance.'
+                        : 'Logs a Bills & Utilities repayment of ${formatMoney(remaining, cur)} in Bills Paid without needing a separate loan wallet.')
+                  : (_isPartial
+                        ? 'Restores available credit and lowers Total Owed right away, keeping this mini open for the remaining balance.'
+                        : (plan.countsMiniPaymentAsSpending
+                              ? 'Restores available credit, lowers Total Owed, and counts ${formatMoney(remaining, cur)} in Bills Paid.'
+                              : 'Restores available credit and lowers Total Owed without double-counting spending.')),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../accounts/models/account_model.dart';
 import '../models/captured_notification.dart';
 
@@ -24,22 +27,21 @@ class AccountMatcher {
     }
 
     final app = SupportedFinanceApp.byPackage(parsed.packageName);
-    final haystack = [
+    final specificText = [
       parsed.rawText,
       parsed.sourceAccountHint ?? '',
       parsed.cardNetwork ?? '',
-      app?.name ?? '',
-      ...?app?.matchHints,
     ].join(' ').toLowerCase();
 
-    // 2. Account explicit matchKeywords (longest keyword wins for specificity).
+    // 2. Account explicit matchKeywords against notification-specific text
+    // (longest keyword wins so specific cards like "Maya Landers" beat generic "Maya").
     Account? bestKeywordMatch;
     var bestKeywordLen = 0;
     for (final account in activeAccounts) {
       for (final kw in account.matchKeywords) {
         final cleanKw = kw.trim().toLowerCase();
         if (cleanKw.length < 2) continue;
-        if (haystack.contains(cleanKw) && cleanKw.length > bestKeywordLen) {
+        if (specificText.contains(cleanKw) && cleanKw.length > bestKeywordLen) {
           bestKeywordMatch = account;
           bestKeywordLen = cleanKw.length;
         }
@@ -47,16 +49,62 @@ class AccountMatcher {
     }
     if (bestKeywordMatch != null) return bestKeywordMatch;
 
-    // 3. Fallback: match source app name / hints against account name
-    // (skip generic "Google Wallet" name matching unless user explicitly named
-    // a wallet "Google Wallet").
+    // 3. Explicit account name match in notification text (e.g. "Maya Landers"
+    // or "Maya Black" in rawText resolves before falling back to Maya Wallet).
+    Account? bestNameMatch;
+    var bestNameLen = 0;
+    for (final account in activeAccounts) {
+      final cleanName = account.name.trim().toLowerCase();
+      if (cleanName.length < 3) continue;
+      if (specificText.contains(cleanName) && cleanName.length > bestNameLen) {
+        bestNameMatch = account;
+        bestNameLen = cleanName.length;
+      }
+    }
+    if (bestNameMatch != null) return bestNameMatch;
+
+    // 4. Explicit matchKeywords against app/package hints.
     if (app != null) {
-      final hints = [app.name.toLowerCase(), ...app.matchHints];
+      final appHaystack = [
+        app.name,
+        ...app.matchHints,
+      ].join(' ').toLowerCase();
+      Account? bestAppKwMatch;
+      var bestAppKwLen = 0;
       for (final account in activeAccounts) {
-        final lowerName = account.name.toLowerCase();
-        if (hints.any((h) => lowerName.contains(h))) {
-          return account;
+        for (final kw in account.matchKeywords) {
+          final cleanKw = kw.trim().toLowerCase();
+          if (cleanKw.length < 2) continue;
+          if (appHaystack.contains(cleanKw) && cleanKw.length > bestAppKwLen) {
+            bestAppKwMatch = account;
+            bestAppKwLen = cleanKw.length;
+          }
         }
+      }
+      if (bestAppKwMatch != null) return bestAppKwMatch;
+
+      // 5. Fallback: match source app name / hints against account name.
+      // When multiple accounts match the provider (e.g. Maya Wallet & Maya
+      // Landers CC), prefer credit card if the alert mentions card/Visa/MC.
+      final hints = [app.name.toLowerCase(), ...app.matchHints];
+      final mentionsCard =
+          parsed.cardNetwork != null ||
+          RegExp(
+            r'\b(?:credit\s*card|card|visa|mastercard)\b',
+            caseSensitive: false,
+          ).hasMatch(specificText);
+      final nameCandidates = activeAccounts
+          .where((a) => hints.any((h) => a.name.toLowerCase().contains(h)))
+          .toList();
+      if (nameCandidates.isNotEmpty) {
+        if (mentionsCard) {
+          final cc = nameCandidates.where((a) => a.isCreditCard).toList();
+          if (cc.isNotEmpty) return cc.first;
+        } else {
+          final nonCc = nameCandidates.where((a) => !a.isCreditCard).toList();
+          if (nonCc.isNotEmpty) return nonCc.first;
+        }
+        return nameCandidates.first;
       }
     }
 

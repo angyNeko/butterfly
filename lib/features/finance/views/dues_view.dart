@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -144,12 +147,12 @@ class _DuesViewState extends ConsumerState<DuesView> {
       return;
     }
     if (item.kind == MonthlyDueKind.installment &&
-        item.installmentPlan != null &&
-        item.accountId != null &&
-        balancesById.containsKey(item.accountId)) {
+        item.installmentPlan != null) {
+      final account =
+          item.accountId != null ? balancesById[item.accountId!]?.account : null;
       showAddInstallmentPlanSheet(
         context,
-        account: balancesById[item.accountId!]!.account,
+        account: account,
         existing: item.installmentPlan,
       );
       return;
@@ -226,10 +229,36 @@ class _DuesViewState extends ConsumerState<DuesView> {
       actions: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
-          child: HyperGlassIconButton(
-            tooltip: 'Add Recurring Bill',
+          child: PopupMenuButton<String>(
+            tooltip: 'Add Bill or Loan',
             icon: const Icon(Icons.add_rounded, size: 22),
-            onPressed: () => showAddEditRecurringSheet(context),
+            onSelected: (choice) {
+              if (choice == 'recurring') {
+                showAddEditRecurringSheet(context);
+              } else if (choice == 'loan') {
+                showAddInstallmentPlanSheet(context, account: null);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'recurring',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.event_repeat_rounded, size: 20),
+                  title: Text('Recurring Bill / Income'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'loan',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.account_balance_outlined, size: 20),
+                  title: Text('Standalone Loan / Plan'),
+                ),
+              ),
+            ],
           ),
         ),
       ],

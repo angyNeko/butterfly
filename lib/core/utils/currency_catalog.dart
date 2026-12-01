@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 /// Shared currency metadata used by Settings and Receipt currency overrides.
 class CurrencyCatalog {
   static const String defaultSymbol = '₱';

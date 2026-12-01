@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="92dp"
+    android:viewportWidth="160"
+    android:viewportHeight="120">
+    <!-- 220° Speedometer track -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,88 A60,60 0 1,1 136,88"
+        android:strokeColor="#2BFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="12" />
+    <!-- Glowing green-to-amber active arc (~68%) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,88 A60,60 0 0,1 128,36"
+        android:strokeColor="#404ADE80"
+        android:strokeLineCap="round"
+        android:strokeWidth="18" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,88 A60,60 0 0,1 128,36"
+        android:strokeColor="#4ADE80"
+        android:strokeLineCap="round"
+        android:strokeWidth="12" />
+    <!-- Bright tip dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M128,36 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+    <!-- Sleek HyperOS needle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M80,74 L112,48"
+        android:strokeColor="#E6FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+    <path
+        android:fillColor="#4ADE80"
+        android:pathData="M80,74 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M80,74 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>

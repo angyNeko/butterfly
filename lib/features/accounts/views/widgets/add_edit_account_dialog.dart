@@ -1,5 +1,9 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/utils/currency_catalog.dart';
 import '../../../settings/controllers/settings_controller.dart';
@@ -45,6 +49,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
   late String _currency;
   late int _colorValue;
   late bool _showOnHome;
+  DateTime? _openingBalanceAt;
   bool _userPickedColor = false;
   bool _userEditedSource = false;
   bool _saving = false;
@@ -93,6 +98,7 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         initialBrandColor ??
         Account.selectableColors.first;
     _showOnHome = existing?.showOnHome ?? true;
+    _openingBalanceAt = existing?.openingBalanceAt;
     _userPickedColor = existing != null;
     _userEditedSource = existing != null || initialSource.isNotEmpty;
   }
@@ -178,14 +184,25 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
         existing.colorValue = _colorValue;
         existing.sourceName = cleanSource;
         existing.showOnHome = _showOnHome;
+        existing.openingBalanceAt = _openingBalanceAt;
         await ctrl.updateAccount(existing);
+        if (_openingBalanceAt != null) {
+          await ctrl.setOpeningBalanceAnchor(existing, _openingBalanceAt);
+        }
         if (mounted) Navigator.pop(context, existing);
       } else {
+        final now = DateTime.now();
+        final effectiveAnchor =
+            _openingBalanceAt ??
+            (openingBalance.abs() >= 0.005
+                ? DateTime(now.year, now.month, now.day)
+                : null);
         final created = await ctrl.addAccount(
           name: name,
           type: _type,
           currency: _currency,
           openingBalance: openingBalance,
+          openingBalanceAt: effectiveAnchor,
           creditLimit: creditLimit,
           lastFourDigits: digits.isNotEmpty ? digits : null,
           matchKeywords: keywords,
@@ -364,12 +381,62 @@ class _AddEditAccountDialogState extends ConsumerState<_AddEditAccountDialog> {
                       ? 'Starting Balance Owed ($_currency)'
                       : 'Opening Balance ($_currency)',
                   hintText: '0.00',
-                  helperText: 'Posted as a ledger line item',
+                  helperText:
+                      'Anchored to opening date so older entries do not double-count',
                 ),
               ),
             ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _openingBalanceAt != null
+                        ? 'Balance Anchor: ${DateFormat.yMMMd().format(_openingBalanceAt!)}'
+                        : (isEditing
+                              ? 'Balance Anchor: Auto (Opening tx)'
+                              : 'Balance Anchor: Today (if opening ≠ 0)'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _openingBalanceAt ?? now,
+                      firstDate: DateTime(2020),
+                      lastDate: now.add(const Duration(days: 365)),
+                    );
+                    if (picked != null && mounted) {
+                      setState(
+                        () => _openingBalanceAt = DateTime(
+                          picked.year,
+                          picked.month,
+                          picked.day,
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(_openingBalanceAt == null ? 'Set Date' : 'Change'),
+                ),
+                if (_openingBalanceAt != null)
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 16),
+                    tooltip: 'Clear anchor date',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _openingBalanceAt = null),
+                  ),
+              ],
+            ),
             if (isEditing) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
               Text(
                 'Use Reconcile on the account ledger sheet to adjust your live balance.',
                 style: theme.textTheme.bodySmall?.copyWith(

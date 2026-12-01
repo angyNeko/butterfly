@@ -3,68 +3,95 @@
     android:id="@+id/widget_wallets_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_wallets"
+    android:background="@drawable/widget_bg_hyperos_frame"
     android:orientation="vertical"
-    android:paddingLeft="10dp"
-    android:paddingTop="8dp"
-    android:paddingRight="10dp"
-    android:paddingBottom="8dp">
+    android:padding="8dp">
 
-    <!-- Compact 2x2 Header: Total Owed + To Collect -->
+    <!-- HyperOS Hero Bento Header Tile: Monthly Due + In Badge -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/widget_wallets_due_label"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Due This Month"
-            android:textColor="#B8FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/widget_wallets_collect"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="In ₱0"
-            android:textColor="#34D399"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/widget_wallets_owed_total"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="₱0.00"
-        android:textColor="#FFFFFF"
-        android:textSize="17sp"
-        android:textStyle="bold" />
-
-    <!-- Top 3 Wallets / Cards -->
-    <LinearLayout
-        android:id="@+id/wallet_row_0"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="vertical">
+        android:background="@drawable/widget_bento_tile"
+        android:orientation="vertical"
+        android:paddingLeft="10dp"
+        android:paddingTop="7dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="7dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_wallets_due_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:letterSpacing="0.06"
+                android:maxLines="1"
+                android:text="DUE THIS MONTH"
+                android:textColor="#99FFFFFF"
+                android:textSize="8.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_wallets_collect"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_badge_emerald"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingLeft="6dp"
+                android:paddingTop="1.5dp"
+                android:paddingRight="6dp"
+                android:paddingBottom="1.5dp"
+                android:text="In ₱0"
+                android:textColor="#34D399"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_wallets_owed_total"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="₱0.00"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Nested Mini Bento Wallet Pills (up to 3) -->
+    <LinearLayout
+        android:id="@+id/wallet_row_0"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/widget_bento_tile_sm"
+        android:orientation="vertical"
+        android:paddingLeft="8dp"
+        android:paddingTop="5dp"
+        android:paddingRight="8dp"
+        android:paddingBottom="5dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/wallet_dot_0"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginRight="6dp"
+                android:contentDescription="Wallet color" />
 
             <TextView
                 android:id="@+id/wallet_name_0"
@@ -83,7 +110,7 @@
                 android:layout_height="wrap_content"
                 android:text="₱0"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -91,8 +118,8 @@
             android:id="@+id/wallet_progress_0"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="2dp"
+            android:layout_height="4dp"
+            android:layout_marginTop="3dp"
             android:max="100"
             android:progress="0"
             android:progressDrawable="@drawable/widget_cc_progress"
@@ -103,8 +130,13 @@
         android:id="@+id/wallet_row_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/widget_bento_tile_sm"
         android:orientation="vertical"
+        android:paddingLeft="8dp"
+        android:paddingTop="5dp"
+        android:paddingRight="8dp"
+        android:paddingBottom="5dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -112,6 +144,13 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/wallet_dot_1"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginRight="6dp"
+                android:contentDescription="Wallet color" />
 
             <TextView
                 android:id="@+id/wallet_name_1"
@@ -128,7 +167,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -136,8 +175,8 @@
             android:id="@+id/wallet_progress_1"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="2dp"
+            android:layout_height="4dp"
+            android:layout_marginTop="3dp"
             android:max="100"
             android:progress="0"
             android:progressDrawable="@drawable/widget_cc_progress"
@@ -148,8 +187,13 @@
         android:id="@+id/wallet_row_2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/widget_bento_tile_sm"
         android:orientation="vertical"
+        android:paddingLeft="8dp"
+        android:paddingTop="5dp"
+        android:paddingRight="8dp"
+        android:paddingBottom="5dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -157,6 +201,13 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/wallet_dot_2"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginRight="6dp"
+                android:contentDescription="Wallet color" />
 
             <TextView
                 android:id="@+id/wallet_name_2"
@@ -173,7 +224,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -181,8 +232,8 @@
             android:id="@+id/wallet_progress_2"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="2dp"
+            android:layout_height="4dp"
+            android:layout_marginTop="3dp"
             android:max="100"
             android:progress="0"
             android:progressDrawable="@drawable/widget_cc_progress"

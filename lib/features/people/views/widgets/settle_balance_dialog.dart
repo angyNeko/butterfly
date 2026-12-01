@@ -1,11 +1,17 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/utils/currency_totals.dart';
+import '../../../../core/utils/money_format.dart';
 import '../../../accounts/controllers/accounts_controller.dart';
 import '../../../accounts/models/account_model.dart';
 import '../../../accounts/views/widgets/account_picker_sheet.dart';
+import '../../../finance/models/transaction_model.dart';
+import '../../../notifications/controllers/notification_inbox_controller.dart';
 import '../../../settings/controllers/settings_controller.dart';
 import '../../models/person_model.dart';
 
@@ -14,10 +20,16 @@ class SettleDialogResult {
   final DateTime settledDate;
   final String? note;
 
+  /// Optional existing income/expense transaction (pending notification or
+  /// already confirmed wallet entry) to link to the newly created settlement
+  /// so the wallet balance is not double-counted.
+  final FinanceTransaction? linkedTransaction;
+
   const SettleDialogResult({
     this.accountId,
     required this.settledDate,
     this.note,
+    this.linkedTransaction,
   });
 }
 
@@ -84,17 +96,58 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
   String? _selectedAccountId = Account.defaultCashId;
   DateTime _settledDate = DateTime.now();
   late final TextEditingController _noteCtrl;
+  FinanceTransaction? _matchedTx;
+  bool _linkMatchedTx = true;
+  bool _walletManuallyChanged = false;
 
   @override
   void initState() {
     super.initState();
     _noteCtrl = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshMatchingTransaction();
+    });
   }
 
   @override
   void dispose() {
     _noteCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshMatchingTransaction() async {
+    if (!mounted) return;
+    // Match single-currency non-offset settlements (single person or batch
+    // where one incoming payment covers the total).
+    final nonZero = widget.netBalance.byCurrency.entries
+        .where((e) => e.value.abs() >= 0.005)
+        .toList();
+    if (nonZero.length != 1) {
+      if (_matchedTx != null) setState(() => _matchedTx = null);
+      return;
+    }
+
+    final entry = nonZero.first;
+    final matches = await ref
+        .read(notificationInboxControllerProvider.notifier)
+        .findMatchingTransactionsForSettlement(
+          signedAmount: entry.value,
+          settlementDate: _settledDate,
+          currency: entry.key,
+          accountId: _walletManuallyChanged ? _selectedAccountId : null,
+        );
+    if (!mounted) return;
+
+    final best = matches.firstOrNull;
+    setState(() {
+      _matchedTx = best;
+      if (best != null &&
+          !_walletManuallyChanged &&
+          best.accountId != null &&
+          best.accountId!.isNotEmpty) {
+        _selectedAccountId = best.accountId;
+      }
+    });
   }
 
   Future<void> _pickWallet(bool isYouOwe) async {
@@ -110,7 +163,11 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
       title: isYouOwe ? 'Pay From Wallet' : 'Received Into Wallet',
     );
     if (selected == null) return;
-    setState(() => _selectedAccountId = selected.isEmpty ? null : selected);
+    setState(() {
+      _walletManuallyChanged = true;
+      _selectedAccountId = selected.isEmpty ? null : selected;
+    });
+    await _refreshMatchingTransaction();
   }
 
   Future<void> _pickDate() async {
@@ -132,6 +189,7 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
           ? now
           : DateTime(picked.year, picked.month, picked.day, 12, 0);
     });
+    await _refreshMatchingTransaction();
   }
 
   @override
@@ -256,6 +314,81 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
                 onTap: () => _pickWallet(isYouOwe),
               ),
             ],
+            if (!isOffset && _matchedTx != null) ...[
+              const SizedBox(height: 10),
+              Builder(
+                builder: (context) {
+                  final tx = _matchedTx!;
+                  final txAccName = tx.accountId != null
+                      ? accountsMap[tx.accountId!]?.name
+                      : null;
+                  final statusLabel = tx.isPending
+                      ? 'Pending notification'
+                      : 'Already logged';
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () =>
+                        setState(() => _linkMatchedTx = !_linkMatchedTx),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer.withValues(
+                          alpha: _linkMatchedTx ? 0.45 : 0.18,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: _linkMatchedTx ? 0.45 : 0.2,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Checkbox(
+                              value: _linkMatchedTx,
+                              onChanged: (v) => setState(
+                                () => _linkMatchedTx = v ?? false,
+                              ),
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Link to "${tx.title}" (${formatMoney(tx.amount, tx.currency.isEmpty ? cur : tx.currency)})',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '$statusLabel${txAccName != null ? " · $txAccName" : ""} · Prevents double-counting',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 8),
             TextField(
               controller: _noteCtrl,
@@ -283,6 +416,8 @@ class _SettleBalanceDialogState extends ConsumerState<_SettleBalanceDialog> {
                 accountId: isOffset ? null : _selectedAccountId,
                 settledDate: _settledDate,
                 note: cleanNote.isEmpty ? null : cleanNote,
+                linkedTransaction:
+                    (!isOffset && _linkMatchedTx) ? _matchedTx : null,
               ),
             );
           },

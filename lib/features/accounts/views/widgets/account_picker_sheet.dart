@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -123,6 +126,77 @@ class _AccountPickerSheet extends ConsumerWidget {
                       )
                       .toList();
 
+                  final grouped = <String, List<AccountBalance>>{};
+                  for (final item in visible) {
+                    final groupKey = item.account.effectiveSourceName;
+                    grouped
+                        .putIfAbsent(groupKey, () => <AccountBalance>[])
+                        .add(item);
+                  }
+                  final showGroupHeaders = grouped.length > 1;
+
+                  Widget buildTile(AccountBalance item) {
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        backgroundColor: item.account.color.withValues(
+                          alpha: 0.16,
+                        ),
+                        foregroundColor: item.account.color,
+                        child: Icon(item.account.icon, size: 20),
+                      ),
+                      title: Text(
+                        item.account.name,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        item.availableCredit != null
+                            ? '${item.account.subtitle} • Owed ${formatMoney(item.amountOwed, item.account.currency)}'
+                            : item.account.subtitle,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                formatMoney(
+                                  item.availableCredit ?? item.currentBalance,
+                                  item.account.currency,
+                                ),
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              if (item.availableCredit != null)
+                                Text(
+                                  'Avail. limit',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (selectedAccountId == item.account.accountId) ...[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.check_circle,
+                              color: theme.colorScheme.primary,
+                              size: 20,
+                            ),
+                          ],
+                        ],
+                      ),
+                      onTap: () =>
+                          Navigator.pop(context, item.account.accountId),
+                    );
+                  }
+
                   return ListView(
                     shrinkWrap: true,
                     children: [
@@ -137,71 +211,20 @@ class _AccountPickerSheet extends ConsumerWidget {
                           title: const Text('No Wallet'),
                           onTap: () => Navigator.pop(context, ''),
                         ),
-                      for (final item in visible)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: CircleAvatar(
-                            backgroundColor: item.account.color.withValues(
-                              alpha: 0.16,
-                            ),
-                            foregroundColor: item.account.color,
-                            child: Icon(item.account.icon, size: 20),
-                          ),
-                          title: Text(
-                            item.account.name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            item.availableCredit != null
-                                ? '${item.account.subtitle} • Owed ${formatMoney(item.amountOwed, item.account.currency)}'
-                                : item.account.subtitle,
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    formatMoney(
-                                      item.availableCredit ??
-                                          item.currentBalance,
-                                      item.account.currency,
-                                    ),
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                  if (item.availableCredit != null)
-                                    Text(
-                                      'Avail. limit',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                    ),
-                                ],
+                      for (final entry in grouped.entries) ...[
+                        if (showGroupHeaders)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 2),
+                            child: Text(
+                              entry.key,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w800,
                               ),
-                              if (selectedAccountId ==
-                                  item.account.accountId) ...[
-                                const SizedBox(width: 8),
-                                Icon(
-                                  Icons.check_circle,
-                                  color: theme.colorScheme.primary,
-                                  size: 20,
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
-                          onTap: () =>
-                              Navigator.pop(context, item.account.accountId),
-                        ),
+                        for (final item in entry.value) buildTile(item),
+                      ],
                     ],
                   );
                 },

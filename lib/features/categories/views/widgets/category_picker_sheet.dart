@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -173,6 +176,9 @@ class _CategoryPickerSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final categoriesAsync = ref.watch(categoriesControllerProvider);
+    final usageCounts =
+        ref.watch(categoryUsageCountsProvider).asData?.value ??
+        const <String, int>{};
     final theme = Theme.of(context);
 
     return SafeArea(
@@ -227,9 +233,19 @@ class _CategoryPickerSheet extends ConsumerWidget {
                   child: Text('Error: $e'),
                 ),
                 data: (categories) {
-                  final visible = categories
+                  final indexed = categories
                       .where((c) => c.matchesType(filterType))
+                      .toList()
+                      .asMap()
+                      .entries
                       .toList();
+                  indexed.sort((a, b) {
+                    final aUsage = usageCounts[a.value.categoryId] ?? 0;
+                    final bUsage = usageCounts[b.value.categoryId] ?? 0;
+                    if (aUsage != bUsage) return bUsage.compareTo(aUsage);
+                    return a.key.compareTo(b.key);
+                  });
+                  final visible = [for (final e in indexed) e.value];
 
                   return ListView(
                     shrinkWrap: true,

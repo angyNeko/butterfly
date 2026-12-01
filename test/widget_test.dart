@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -74,7 +77,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sembast/sembast_memory.dart';
+
+class MockLicenseAssetBundle extends CachingAssetBundle {
+  @override
+  Future<String> loadString(String key, {bool cache = true}) async {
+    if (key == 'LICENSE') {
+      return 'GNU AFFERO GENERAL PUBLIC LICENSE\r\nVersion 3, 19 November 2007\r\n\r\nCopyright (C) 2007 Free Software Foundation, Inc.';
+    }
+    throw FlutterError('Unknown asset: $key');
+  }
+
+  @override
+  Future<ByteData> load(String key) async {
+    final str = await loadString(key);
+    return ByteData.sublistView(Uint8List.fromList(utf8.encode(str)));
+  }
+}
 
 void main() {
   group('formatMoney & CurrencyTotals', () {
@@ -2443,7 +2463,8 @@ void main() {
       );
       expect(dup, isNull);
 
-      // Real test trigger with same text still gets captured (distinct test dedupeKey)
+      // Real test trigger runs strictly in-memory (sandbox) and writes 0 rows to Sembast
+      final countBeforeTest = (await service.getAllTransactions()).length;
       final testTx = await inboxCtrl.ingestCapturedNotification(
         CapturedNotification(
           packageName: SupportedFinanceApp.googleWalletPackage,
@@ -2456,7 +2477,7 @@ void main() {
         ),
       );
       expect(testTx, isNotNull);
-      await inboxCtrl.ignoreTransaction(testTx!);
+      expect((await service.getAllTransactions()).length, countBeforeTest);
 
       // 2. Confirm tx1 with clean display name & category -> learns MerchantRule
       await inboxCtrl.confirmTransaction(
@@ -3255,6 +3276,7 @@ void main() {
         miniIndex: 2,
         fromAccountId: gcash.accountId,
         paidDate: now,
+        excludeFromDailySpend: false,
       );
       expect(payTx, isNotNull);
       expect(payTx!.countsAsInstallmentSpending, isTrue);
@@ -3762,6 +3784,137 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('APPEARANCE'), findsOneWidget);
           expect(find.text('Default Currency'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'SettingsView ABOUT & LICENSE section displays legal notices, opens AGPL dialogs, and copies repo URL',
+        (tester) async {
+          PackageInfo.setMockInitialValues(
+            appName: 'Butterfly',
+            packageName: 'com.angyorg.butterfly',
+            version: '1.0.2',
+            buildNumber: '3',
+            buildSignature: '',
+          );
+
+          String? copiedText;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text'] as String?;
+              return null;
+            }
+            if (call.method == 'Clipboard.getData') {
+              return <String, dynamic>{'text': copiedText};
+            }
+            return null;
+          });
+          addTearDown(() {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null);
+          });
+
+          final service = await seedRealisticData(tester);
+
+          await tester.pumpWidget(
+            wrapNarrow(
+              service: service,
+              theme: AppTheme.darkTheme,
+              child: DefaultAssetBundle(
+                bundle: MockLicenseAssetBundle(),
+                child: const SettingsView(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Scroll down to reveal ABOUT & LICENSE section
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -500),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -500),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -250),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+
+          // 1. Verify section title and tiles are present
+          expect(find.text('ABOUT & LICENSE'), findsOneWidget);
+          expect(find.text('About Butterfly'), findsOneWidget);
+          expect(find.text('View AGPL-3.0 License'), findsOneWidget);
+          expect(find.text('Source Repository'), findsOneWidget);
+          expect(find.text('Open-Source Licenses'), findsOneWidget);
+
+          // 2. Tap About Butterfly -> opens dialog with copyright, AGPL notice, and no-warranty statement
+          await tester.ensureVisible(find.text('About Butterfly'));
+          await tester.pump();
+          await tester.tap(find.text('About Butterfly'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          expect(
+            find.textContaining('Copyright (C) 2026 angyNeko'),
+            findsWidgets,
+          );
+          expect(find.textContaining('AGPL-3.0-or-later'), findsWidgets);
+          expect(find.textContaining('NO WARRANTY'), findsWidgets);
+
+          // Close the About dialog
+          final closeBtn = find.text('Close').evaluate().isNotEmpty
+              ? find.text('Close')
+              : find.text('CLOSE');
+          await tester.tap(closeBtn);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          // 3. Tap View AGPL-3.0 License -> loads bundled LICENSE asset via DefaultAssetBundle
+          await tester.ensureVisible(find.text('View AGPL-3.0 License'));
+          await tester.pump();
+          await tester.tap(find.text('View AGPL-3.0 License'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          expect(find.text('GNU AGPL-3.0 License'), findsOneWidget);
+          expect(
+            find.textContaining('GNU AFFERO GENERAL PUBLIC LICENSE'),
+            findsOneWidget,
+          );
+
+          // Close the license viewer dialog
+          await tester.tap(find.text('Close'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          // 4. Tap Source Repository -> copies URL and shows SnackBar confirmation
+          await tester.ensureVisible(find.text('Source Repository'));
+          await tester.pump();
+
+          await tester.tap(find.text('Source Repository'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(
+            find.text(
+              'Repository URL copied: https://github.com/angyNeko/butterfly',
+            ),
+            findsOneWidget,
+          );
+
+          final clipboardData = await tester.runAsync(
+            () => Clipboard.getData(Clipboard.kTextPlain),
+          );
+          expect(clipboardData?.text, 'https://github.com/angyNeko/butterfly');
+
+          // Pump to clear active SnackBar timer
+          await tester.pump(const Duration(seconds: 5));
         },
       );
 

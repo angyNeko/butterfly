@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_totals.dart';
 import 'item_model.dart';
 import 'receipt_model.dart';

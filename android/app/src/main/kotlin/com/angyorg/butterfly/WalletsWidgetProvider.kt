@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package com.angyorg.butterfly
 
 import android.appwidget.AppWidgetManager
@@ -28,6 +31,11 @@ class WalletsWidgetProvider : AppWidgetProvider() {
             R.id.wallet_row_0,
             R.id.wallet_row_1,
             R.id.wallet_row_2
+        )
+        private val dotIds = intArrayOf(
+            R.id.wallet_dot_0,
+            R.id.wallet_dot_1,
+            R.id.wallet_dot_2
         )
         private val nameIds = intArrayOf(
             R.id.wallet_name_0,
@@ -72,7 +80,7 @@ class WalletsWidgetProvider : AppWidgetProvider() {
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
             views.setTextViewText(
                 R.id.widget_wallets_due_label,
-                if (monthLabel.isNotEmpty()) "Due · $monthLabel" else "Due This Month"
+                if (monthLabel.isNotEmpty()) "DUE · ${monthLabel.uppercase()}" else "DUE THIS MONTH"
             )
             views.setTextViewText(R.id.widget_wallets_owed_total, dueFormatted)
             views.setTextViewText(R.id.widget_wallets_collect, "In $toCollectCompact")
@@ -87,8 +95,14 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                     val isCard = acc?.optBoolean("isCreditCard", false) ?: false
                     val hasLimit = acc?.optBoolean("hasLimit", false) ?: false
                     val utilPct = acc?.optInt("utilizationPercent", 0) ?: 0
+                    val colorVal = acc?.optInt("colorValue", 0xFF38BDF8.toInt()) ?: 0xFF38BDF8.toInt()
 
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
+                    WidgetDataStore.setGaugeBitmap(
+                        views,
+                        dotIds[i],
+                        WidgetDataStore.renderColorDotBitmap(colorVal)
+                    )
                     views.setTextViewText(nameIds[i], name)
                     views.setTextViewText(amountIds[i], amountText)
                     if (isCard && hasLimit) {
@@ -99,6 +113,11 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                     }
                 } else if (i == 0 && count == 0) {
                     views.setViewVisibility(rowIds[0], View.VISIBLE)
+                    WidgetDataStore.setGaugeBitmap(
+                        views,
+                        dotIds[0],
+                        WidgetDataStore.renderColorDotBitmap(0xFF38BDF8.toInt())
+                    )
                     views.setTextViewText(nameIds[0], "Open app to sync")
                     views.setTextViewText(amountIds[0], "")
                     views.setViewVisibility(progressIds[0], View.GONE)

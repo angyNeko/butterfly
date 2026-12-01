@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +10,7 @@ import '../../../../core/utils/avatar_colors.dart';
 import '../../../../core/utils/currency_totals.dart';
 import '../../../../core/utils/money_format.dart';
 import '../../../accounts/controllers/accounts_controller.dart';
+import '../../../notifications/controllers/notification_inbox_controller.dart';
 import '../../../receipts/models/item_model.dart';
 import '../../../receipts/models/receipt_model.dart';
 import '../../../settings/controllers/settings_controller.dart';
@@ -85,23 +89,33 @@ class _PersonDetailSheetState extends ConsumerState<PersonDetailSheet> {
           note: result.note,
         );
 
-    if (settlements.isNotEmpty && mounted) {
-      setState(() {
-        _selectionMode = false;
-        _selectedItemIds.clear();
-      });
+    if (settlements.isNotEmpty) {
+      if (result.linkedTransaction != null) {
+        await ref
+            .read(notificationInboxControllerProvider.notifier)
+            .linkTransactionToSettlement(
+              tx: result.linkedTransaction!,
+              settlement: settlements.first,
+            );
+      }
+      if (mounted) {
+        setState(() {
+          _selectionMode = false;
+          _selectedItemIds.clear();
+        });
 
-      final settledTotals = CurrencyTotals.fromMap({
-        for (final s in settlements)
-          s.currency ?? defaultCurrency: s.amount.abs(),
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Settled ${settledTotals.format(defaultCurrency)} with ${widget.person.name} (${DateFormat.yMMMd().format(result.settledDate)})',
+        final settledTotals = CurrencyTotals.fromMap({
+          for (final s in settlements)
+            s.currency ?? defaultCurrency: s.amount.abs(),
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Settled ${settledTotals.format(defaultCurrency)} with ${widget.person.name} (${DateFormat.yMMMd().format(result.settledDate)})',
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
   }
 

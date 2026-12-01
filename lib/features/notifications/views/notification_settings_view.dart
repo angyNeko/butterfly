@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -658,9 +661,11 @@ class _NotificationSettingsViewState
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      lastCaptured.isConfirmed
-                                          ? 'Applied live to balances!'
-                                          : 'Captured from status bar!',
+                                      lastCaptured.txId.startsWith('test_')
+                                          ? 'Sandbox preview (not saved to ledger)'
+                                          : (lastCaptured.isConfirmed
+                                                ? 'Applied live to balances!'
+                                                : 'Captured from status bar!'),
                                       style: theme.textTheme.labelMedium
                                           ?.copyWith(
                                             fontWeight: FontWeight.w700,
@@ -674,7 +679,8 @@ class _NotificationSettingsViewState
                                   ],
                                 ),
                               ),
-                              if (!lastCaptured.isConfirmed)
+                              if (!lastCaptured.isConfirmed &&
+                                  !lastCaptured.txId.startsWith('test_'))
                                 TextButton(
                                   onPressed: () {
                                     Navigator.push(

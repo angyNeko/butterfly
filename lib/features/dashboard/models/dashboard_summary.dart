@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../../core/utils/currency_totals.dart';
 import '../../finance/models/finance_summary.dart';
 import '../../finance/models/transaction_model.dart';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -5,6 +8,8 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/hyper_glass.dart';
 import '../../../core/utils/money_format.dart';
 import '../../accounts/controllers/accounts_controller.dart';
+import '../../categories/controllers/categories_controller.dart';
+import '../../categories/models/category_model.dart';
 import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../recurring/controllers/recurring_controller.dart';
 import '../../settings/controllers/settings_controller.dart';
@@ -40,6 +45,7 @@ class ActivityView extends ConsumerStatefulWidget {
 
 class _ActivityViewState extends ConsumerState<ActivityView> {
   late ActivityFilter _filter;
+  String? _selectedCategoryId;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
 
@@ -56,7 +62,7 @@ class _ActivityViewState extends ConsumerState<ActivityView> {
   }
 
   List<FinanceFeedItem> _applyFilter(List<FinanceFeedItem> items) {
-    final byKind = switch (_filter) {
+    var filtered = switch (_filter) {
       ActivityFilter.movements => items.where((i) => i.isMovement),
       ActivityFilter.payments => items.where(
         (i) =>
@@ -78,10 +84,16 @@ class _ActivityViewState extends ConsumerState<ActivityView> {
       ActivityFilter.all => items,
     };
 
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return byKind.toList();
+    if (_selectedCategoryId != null) {
+      filtered = filtered.where(
+        (i) => i.category?.categoryId == _selectedCategoryId,
+      );
+    }
 
-    return byKind.where((item) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return filtered.toList();
+
+    return filtered.where((item) {
       if (item.title.toLowerCase().contains(q)) return true;
       if (item.subtitle.toLowerCase().contains(q)) return true;
       if (item.account?.name.toLowerCase().contains(q) ?? false) return true;
@@ -125,6 +137,21 @@ class _ActivityViewState extends ConsumerState<ActivityView> {
     final summaryAsync = ref.watch(financeControllerProvider);
     final selectedMonth = ref.watch(selectedMonthProvider);
     final defaultCurrency = ref.watch(currencyProvider);
+    final allCategories =
+        ref.watch(categoriesControllerProvider).asData?.value ??
+        const <FinanceCategory>[];
+    final usageCounts =
+        ref.watch(categoryUsageCountsProvider).asData?.value ??
+        const <String, int>{};
+    final usedCategories =
+        allCategories
+            .where((c) => (usageCounts[c.categoryId] ?? 0) > 0)
+            .toList()
+          ..sort(
+            (a, b) => (usageCounts[b.categoryId] ?? 0).compareTo(
+              usageCounts[a.categoryId] ?? 0,
+            ),
+          );
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final monthLabel = DateFormat.yMMM().format(selectedMonth);
@@ -325,7 +352,7 @@ class _ActivityViewState extends ConsumerState<ActivityView> {
                         // 3. Filter Chips
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                           child: Row(
                             children: [
                               for (final f in ActivityFilter.values) ...[
@@ -341,6 +368,46 @@ class _ActivityViewState extends ConsumerState<ActivityView> {
                             ],
                           ),
                         ),
+
+                        // 3b. Active Category Filter Chips (hides zero-usage categories)
+                        if (usedCategories.isNotEmpty)
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                            child: Row(
+                              children: [
+                                if (_selectedCategoryId != null) ...[
+                                  ActionChip(
+                                    label: const Text('All Categories'),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => setState(
+                                      () => _selectedCategoryId = null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                for (final cat in usedCategories) ...[
+                                  FilterChip(
+                                    avatar: Icon(
+                                      cat.icon,
+                                      size: 14,
+                                      color: cat.color,
+                                    ),
+                                    label: Text(cat.name),
+                                    selected:
+                                        _selectedCategoryId == cat.categoryId,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (selected) => setState(
+                                      () => _selectedCategoryId = selected
+                                          ? cat.categoryId
+                                          : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                              ],
+                            ),
+                          ),
 
                         // 4. Compact Count & Cashflow Strip
                         Padding(

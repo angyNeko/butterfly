@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package com.angyorg.butterfly
 
 import android.appwidget.AppWidgetManager
@@ -57,16 +60,18 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
             views.setInt(
                 R.id.widget_daily_root,
                 "setBackgroundResource",
-                if (isOver) R.drawable.widget_bg_daily_over else R.drawable.widget_bg_daily
+                if (isOver) R.drawable.widget_bg_hyperos_frame_over
+                else R.drawable.widget_bg_hyperos_frame
             )
 
-            val gaugeBitmap = WidgetDataStore.renderHalfCircleGaugeBitmap(
+            val gaugeBitmap = WidgetDataStore.renderSpeedometerGaugeBitmap(
                 ratio = ratio,
-                width = 300,
-                height = 172,
+                width = 320,
+                height = 230,
                 strokeWidth = 22f,
                 centerAmount = todayCompact,
-                centerSub = "/ $limitCompact"
+                centerSub = "/ $limitCompact",
+                showNeedle = false
             )
             WidgetDataStore.setGaugeBitmap(views, R.id.widget_gauge_image, gaugeBitmap)
             views.setTextViewText(R.id.widget_status_text, statusText)

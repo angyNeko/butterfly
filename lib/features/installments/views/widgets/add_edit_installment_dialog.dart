@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -11,6 +14,7 @@ import '../../../accounts/models/account_model.dart';
 import '../../../categories/controllers/categories_controller.dart';
 import '../../../categories/models/category_model.dart';
 import '../../../receipts/controllers/receipts_controller.dart';
+import '../../../settings/controllers/settings_controller.dart';
 import '../../../settings/views/settings_view.dart';
 import '../../controllers/installments_controller.dart';
 import '../../models/installment_plan_model.dart';
@@ -18,14 +22,14 @@ import '../../services/ai_installment_parser.dart';
 
 typedef InstallmentScanLoader = Future<ParsedInstallmentData?> Function();
 
-/// Opens a modal sheet to create or edit an Installment plan on [account]
-/// (e.g., Atome 3-Pay, Luvit 3–6 mo, BillEase 12× 2×/mo, LazPayLater uneven
-/// monthly statements, Maya Personal Loan).
+/// Opens a modal sheet to create or edit an Installment plan on [account],
+/// or a standalone loan/BNPL schedule when [account] is null
+/// (e.g., Home Credit, GLoan, Maya Personal Loan, BillEase, LazPayLater, Atome).
 /// Users can scan 1+ bill screenshots with Gemini AI, enter an equal split,
 /// shift all due dates by ±1 month, or edit each mini's amount & due date.
 Future<InstallmentPlan?> showAddInstallmentPlanSheet(
   BuildContext context, {
-  required Account account,
+  Account? account,
   InstallmentPlan? existing,
   @visibleForTesting InstallmentScanLoader? scanOverride,
 }) {
@@ -42,12 +46,12 @@ Future<InstallmentPlan?> showAddInstallmentPlanSheet(
 }
 
 class _AddInstallmentPlanSheet extends ConsumerStatefulWidget {
-  final Account account;
+  final Account? account;
   final InstallmentPlan? existing;
   final InstallmentScanLoader? scanOverride;
 
   const _AddInstallmentPlanSheet({
-    required this.account,
+    this.account,
     this.existing,
     this.scanOverride,
   });
@@ -60,10 +64,21 @@ class _AddInstallmentPlanSheet extends ConsumerStatefulWidget {
 class _AddInstallmentPlanSheetState
     extends ConsumerState<_AddInstallmentPlanSheet> {
   final _titleCtrl = TextEditingController();
+  final _providerCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
   final _customTermCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
   final _limitInterestCtrl = TextEditingController();
+
+  static const List<String> _providerPresets = [
+    'Home Credit',
+    'GLoan',
+    'Maya Personal Loan',
+    'BillEase',
+    'SB Salad',
+    'LazPayLater',
+    'Atome',
+  ];
 
   /// `false` = user enters Total Bill (default); `true` = user enters Per Mini.
   bool _perMiniMode = false;
@@ -94,10 +109,26 @@ class _AddInstallmentPlanSheetState
 
   bool get _isEditing => widget.existing != null;
 
+  bool get _isStandaloneLoan => widget.account == null;
+
   bool get _isCustomSchedule => _customMinis != null;
 
   bool get _hasCreditLimit =>
-      widget.account.isCreditCard && (widget.account.creditLimit ?? 0) > 0;
+      widget.account != null &&
+      widget.account!.isCreditCard &&
+      (widget.account!.creditLimit ?? 0) > 0;
+
+  String get _currency =>
+      widget.account?.currency ??
+      widget.existing?.currency ??
+      ref.read(currencyProvider);
+
+  String get _providerLabel {
+    if (widget.account != null) return widget.account!.name;
+    final typed = _providerCtrl.text.trim();
+    if (typed.isNotEmpty) return typed;
+    return widget.existing?.effectiveProviderName ?? 'Standalone Loan';
+  }
 
   @override
   void initState() {
@@ -105,10 +136,13 @@ class _AddInstallmentPlanSheetState
     final existing = widget.existing;
     if (existing != null) {
       _titleCtrl.text = existing.title;
+      _providerCtrl.text = existing.providerName ?? '';
       _notesCtrl.text = existing.notes ?? '';
       _frequency = existing.frequency;
-      _selectedCategoryId = existing.categoryId;
-      _alreadyInCardBalance = existing.alreadyInCardBalance;
+      _selectedCategoryId =
+          existing.categoryId ?? FinanceCategory.billsUtilitiesId;
+      _alreadyInCardBalance =
+          !_isStandaloneLoan && existing.alreadyInCardBalance;
       _termMonths = existing.termMonths;
       if (existing.minis.isNotEmpty) {
         final copied = existing.minis.map((m) => m.copyWith()).toList();
@@ -121,6 +155,8 @@ class _AddInstallmentPlanSheetState
           2,
         );
       }
+    } else {
+      _selectedCategoryId = FinanceCategory.billsUtilitiesId;
     }
   }
 
@@ -144,6 +180,7 @@ class _AddInstallmentPlanSheetState
   @override
   void dispose() {
     _titleCtrl.dispose();
+    _providerCtrl.dispose();
     _amountCtrl.dispose();
     _customTermCtrl.dispose();
     _notesCtrl.dispose();
@@ -372,7 +409,7 @@ class _AddInstallmentPlanSheetState
         parsed = await AiInstallmentParser.parseScreenshots(
           files,
           apiKey,
-          accountNameHint: widget.account.name,
+          accountNameHint: _providerLabel,
         );
       } catch (e) {
         if (mounted) {
@@ -431,7 +468,7 @@ class _AddInstallmentPlanSheetState
     final currentList = List<InstallmentMini>.from(_previewMinis);
     if (listIndex < 0 || listIndex >= currentList.length) return;
     final target = currentList[listIndex];
-    final cur = widget.account.currency;
+    final cur = _currency;
 
     final result = await _showMiniEditorDialog(
       title: 'Edit Mini ${target.index}/${currentList.length}',
@@ -457,7 +494,7 @@ class _AddInstallmentPlanSheetState
 
   Future<void> _addCustomMini() async {
     final currentList = List<InstallmentMini>.from(_previewMinis);
-    final cur = widget.account.currency;
+    final cur = _currency;
     final defaultDate = currentList.isNotEmpty
         ? InstallmentPlan.dueDateAt(currentList.last.dueDate, 1, _frequency)
         : _firstDueDate;
@@ -515,8 +552,13 @@ class _AddInstallmentPlanSheetState
     setState(() => _saving = true);
     try {
       final cleanTitle = _titleCtrl.text.trim().isEmpty
-          ? '${widget.account.name} Installment'
+          ? '$_providerLabel ${_isStandaloneLoan ? 'Loan' : 'Installment'}'
           : _titleCtrl.text.trim();
+      final cleanProvider = _isStandaloneLoan
+          ? (_providerCtrl.text.trim().isEmpty
+                ? null
+                : _providerCtrl.text.trim())
+          : null;
       final InstallmentPlan plan;
       if (_isEditing) {
         plan = await ref
@@ -525,10 +567,12 @@ class _AddInstallmentPlanSheetState
               account: widget.account,
               existing: widget.existing!,
               title: cleanTitle,
+              providerName: cleanProvider,
               minis: _previewMinis,
               frequency: _frequency,
               excludedInterestRatio: _excludedInterestRatio,
-              alreadyInCardBalance: _alreadyInCardBalance,
+              alreadyInCardBalance:
+                  !_isStandaloneLoan && _alreadyInCardBalance,
               categoryId: _selectedCategoryId,
               notes: _notesCtrl.text,
             );
@@ -538,6 +582,8 @@ class _AddInstallmentPlanSheetState
             .createPlan(
               account: widget.account,
               title: cleanTitle,
+              providerName: cleanProvider,
+              currency: _currency,
               totalAmount: _totalAmount,
               termMonths: _effectiveTermCount,
               firstDueDate: _firstDueDate,
@@ -545,7 +591,8 @@ class _AddInstallmentPlanSheetState
               initiallyPaidIndices: Set<int>.from(_paidIndices),
               customMinis: _customMinis,
               excludedInterestRatio: _excludedInterestRatio,
-              alreadyInCardBalance: _alreadyInCardBalance,
+              alreadyInCardBalance:
+                  !_isStandaloneLoan && _alreadyInCardBalance,
               categoryId: _selectedCategoryId,
               notes: _notesCtrl.text,
             );
@@ -559,7 +606,8 @@ class _AddInstallmentPlanSheetState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cur = widget.account.currency;
+    final cur = _currency;
+    final accentColor = widget.account?.color ?? theme.colorScheme.primary;
     final categories =
         ref.watch(categoriesControllerProvider).asData?.value ?? const [];
     final expenseCats = categories
@@ -591,11 +639,16 @@ class _AddInstallmentPlanSheetState
                 children: [
                   CircleAvatar(
                     radius: 18,
-                    backgroundColor: widget.account.color.withValues(
+                    backgroundColor: accentColor.withValues(
                       alpha: 0.16,
                     ),
-                    foregroundColor: widget.account.color,
-                    child: const Icon(Icons.calendar_month_outlined, size: 20),
+                    foregroundColor: accentColor,
+                    child: Icon(
+                      _isStandaloneLoan
+                          ? Icons.account_balance_outlined
+                          : Icons.calendar_month_outlined,
+                      size: 20,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -603,13 +656,21 @@ class _AddInstallmentPlanSheetState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _isEditing ? 'Edit Installment' : 'Add Installment',
+                          _isStandaloneLoan
+                              ? (_isEditing
+                                    ? 'Edit Loan / Plan'
+                                    : 'New Loan / Plan')
+                              : (_isEditing
+                                    ? 'Edit Installment'
+                                    : 'Add Installment'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         Text(
-                          widget.account.name,
+                          _isStandaloneLoan
+                              ? 'Standalone loan · no extra wallet needed'
+                              : widget.account!.name,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -768,13 +829,50 @@ class _AddInstallmentPlanSheetState
                   ),
                   const SizedBox(height: 14),
 
+                  if (_isStandaloneLoan) ...[
+                    TextField(
+                      controller: _providerCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Lender / Provider',
+                        hintText: 'e.g. Home Credit, GLoan, BillEase, SB Salad',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final preset in _providerPresets)
+                          ChoiceChip(
+                            label: Text(
+                              preset,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            selected:
+                                _providerCtrl.text.trim().toLowerCase() ==
+                                preset.toLowerCase(),
+                            onSelected: (_) => setState(() {
+                              _providerCtrl.text = preset;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
                   TextField(
                     controller: _titleCtrl,
                     textCapitalization: TextCapitalization.words,
                     decoration: InputDecoration(
-                      labelText: 'Plan Title',
-                      hintText:
-                          'e.g. ${widget.account.name} Shoes, Nov Statement',
+                      labelText: _isStandaloneLoan
+                          ? 'Loan / Plan Title'
+                          : 'Plan Title',
+                      hintText: _isStandaloneLoan
+                          ? 'e.g. XIAOMI Loan, Cash Loan, Laptop 12-mo'
+                          : 'e.g. ${widget.account!.name} Shoes, Nov Statement',
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -953,26 +1051,28 @@ class _AddInstallmentPlanSheetState
                   ),
                   const SizedBox(height: 12),
 
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Already in card balance',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                  if (!_isStandaloneLoan)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Already in card balance',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    subtitle: Text(
-                      _alreadyInCardBalance
-                          ? 'Converting already-logged swipes (won\'t add to Owed or Daily Spend again)'
-                          : 'Locks unpaid balance on card now · counts in Daily Spend as each mini is paid',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                      subtitle: Text(
+                        _alreadyInCardBalance
+                            ? 'Converting already-logged swipes (won\'t add to Owed or Daily Spend again)'
+                            : 'Locks unpaid balance on card now · counts in Bills Paid as each mini is paid',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
+                      value: _alreadyInCardBalance,
+                      onChanged: (v) =>
+                          setState(() => _alreadyInCardBalance = v),
                     ),
-                    value: _alreadyInCardBalance,
-                    onChanged: (v) => setState(() => _alreadyInCardBalance = v),
-                  ),
 
                   if (_hasCreditLimit) ...[
                     SwitchListTile(

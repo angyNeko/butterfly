@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,6 +15,7 @@ import '../../categories/controllers/categories_controller.dart';
 import '../../categories/models/category_model.dart';
 import '../../categories/views/widgets/category_picker_sheet.dart';
 import '../../finance/models/transaction_model.dart';
+import '../../installments/services/installment_matcher.dart';
 import '../../receipts/models/receipt_summary.dart';
 import '../../receipts/views/widgets/reconcile_payment_sheet.dart';
 import '../../receipts/views/widgets/scan_receipt_flow.dart';
@@ -101,6 +105,7 @@ class NotificationInboxView extends ConsumerWidget {
     WidgetRef ref,
     FinanceTransaction tx,
     ReceiptSummary? matchedReceipt,
+    SettlementMatch? matchedSettlement,
   ) async {
     if (matchedReceipt != null) {
       final linkInstead = await showDialog<bool>(
@@ -150,6 +155,56 @@ class NotificationInboxView extends ConsumerWidget {
         }
         return;
       }
+    } else if (matchedSettlement != null) {
+      final s = matchedSettlement.settlement;
+      final isIncoming = s.amount > 0;
+      final linkInstead = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          icon: Icon(
+            Icons.link_rounded,
+            color: Theme.of(dialogCtx).colorScheme.primary,
+          ),
+          title: const Text('Matches Split Payback'),
+          content: Text(
+            'This ${formatMoney(tx.amount, tx.currency)} notification matches '
+            'your split settlement with ${matchedSettlement.personName} '
+            '(${formatMoney(s.amount.abs(), tx.currency)}). '
+            'Link them so your wallet is only ${isIncoming ? "credited" : "deducted"} once?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Log Separately'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: const Text('Link to Payback'),
+            ),
+          ],
+        ),
+      );
+      if (linkInstead == null || !context.mounted) return;
+      if (linkInstead) {
+        await ref
+            .read(notificationInboxControllerProvider.notifier)
+            .linkTransactionToSettlement(
+              tx: tx,
+              settlement: s,
+              adoptTransactionAccount: true,
+            );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Linked "${tx.title}" to ${matchedSettlement.personName}\'s split payback',
+              ),
+            ),
+          );
+        }
+        return;
+      }
     }
 
     await ref
@@ -170,6 +225,21 @@ class NotificationInboxView extends ConsumerWidget {
         ref.watch(accountsMapProvider).asData?.value ?? const {};
     final receiptMatches =
         ref.watch(pendingNotificationReceiptMatchesProvider).asData?.value ??
+        const {};
+    final settlementMatches =
+        ref.watch(pendingNotificationSettlementMatchesProvider).asData?.value ??
+        const {};
+    final installmentMatches =
+        ref
+            .watch(pendingNotificationInstallmentMatchesProvider)
+            .asData
+            ?.value ??
+        const {};
+    final personBalanceMatches =
+        ref
+            .watch(pendingNotificationPersonBalanceMatchesProvider)
+            .asData
+            ?.value ??
         const {};
     final theme = Theme.of(context);
 
@@ -265,6 +335,9 @@ class NotificationInboxView extends ConsumerWidget {
                     : null;
 
                 final matchedReceipt = receiptMatches[tx.txId];
+                final matchedSettlement = settlementMatches[tx.txId];
+                final matchedInstallment = installmentMatches[tx.txId];
+                final matchedPersonBalance = personBalanceMatches[tx.txId];
 
                 return _PendingNotificationCard(
                   tx: tx,
@@ -294,8 +367,81 @@ class NotificationInboxView extends ConsumerWidget {
                             );
                           }
                         },
-                  onConfirm: () =>
-                      _confirmOrLinkPending(context, ref, tx, matchedReceipt),
+                  matchedSettlement: matchedSettlement,
+                  onLinkMatchedSettlement: matchedSettlement == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(
+                                notificationInboxControllerProvider.notifier,
+                              )
+                              .linkTransactionToSettlement(
+                                tx: tx,
+                                settlement: matchedSettlement.settlement,
+                                adoptTransactionAccount: true,
+                              );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Linked "${tx.title}" to ${matchedSettlement.personName}\'s split payback',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  matchedPersonBalance: matchedPersonBalance,
+                  onSettleMatchedPerson: matchedPersonBalance == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(
+                                notificationInboxControllerProvider.notifier,
+                              )
+                              .settlePersonFromNotification(
+                                tx: tx,
+                                person: matchedPersonBalance.person,
+                              );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Settled ${matchedPersonBalance.person.name}\'s balance (${formatMoney(matchedPersonBalance.owedAmount, matchedPersonBalance.currency)})',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  matchedInstallment: matchedInstallment,
+                  onApplyMatchedInstallment: matchedInstallment == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(
+                                notificationInboxControllerProvider.notifier,
+                              )
+                              .applyNotificationToInstallmentMini(
+                                tx: tx,
+                                plan: matchedInstallment.plan,
+                                mini: matchedInstallment.mini,
+                              );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Applied to ${matchedInstallment.plan.title} (${matchedInstallment.mini.index}/${matchedInstallment.plan.termMonths})',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  onConfirm: () => _confirmOrLinkPending(
+                    context,
+                    ref,
+                    tx,
+                    matchedReceipt,
+                    matchedSettlement,
+                  ),
                   onEdit: () => _openEditAndConfirmSheet(context, tx),
                   onSplitReceipt: () => _splitOrScanReceipt(context, ref, tx),
                   onIgnore: () async {
@@ -320,6 +466,12 @@ class _PendingNotificationCard extends StatelessWidget {
   final Account? toAccount;
   final ReceiptSummary? matchedReceipt;
   final VoidCallback? onLinkMatchedReceipt;
+  final SettlementMatch? matchedSettlement;
+  final VoidCallback? onLinkMatchedSettlement;
+  final PersonBalanceMatch? matchedPersonBalance;
+  final VoidCallback? onSettleMatchedPerson;
+  final MatchedInstallmentMini? matchedInstallment;
+  final VoidCallback? onApplyMatchedInstallment;
   final VoidCallback onConfirm;
   final VoidCallback onEdit;
   final VoidCallback onSplitReceipt;
@@ -332,6 +484,12 @@ class _PendingNotificationCard extends StatelessWidget {
     this.toAccount,
     this.matchedReceipt,
     this.onLinkMatchedReceipt,
+    this.matchedSettlement,
+    this.onLinkMatchedSettlement,
+    this.matchedPersonBalance,
+    this.onSettleMatchedPerson,
+    this.matchedInstallment,
+    this.onApplyMatchedInstallment,
     required this.onConfirm,
     required this.onEdit,
     required this.onSplitReceipt,
@@ -512,6 +670,147 @@ class _PendingNotificationCard extends StatelessWidget {
                   ],
                 ),
               ),
+            ] else if (matchedSettlement != null &&
+                onLinkMatchedSettlement != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.handshake_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Matches split payback: ${matchedSettlement!.personName} · '
+                        '${formatMoney(matchedSettlement!.settlement.amount.abs(), tx.currency)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: onLinkMatchedSettlement,
+                      child: const Text('Link'),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (matchedPersonBalance != null &&
+                onSettleMatchedPerson != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.green.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.green.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.person_outline_rounded,
+                      size: 18,
+                      color: Colors.green.shade700,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Matches ${matchedPersonBalance!.person.name} owed · '
+                        '${formatMoney(matchedPersonBalance!.owedAmount, matchedPersonBalance!.currency)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: onSettleMatchedPerson,
+                      child: const Text('Settle'),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (matchedInstallment != null &&
+                onApplyMatchedInstallment != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.amber.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_month_outlined,
+                      size: 18,
+                      color: Colors.amber.shade800,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Matches ${matchedInstallment!.plan.title} '
+                        '(${matchedInstallment!.mini.index}/${matchedInstallment!.plan.termMonths}) · '
+                        '${formatMoney(matchedInstallment!.mini.remainingAmount, tx.currency)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: onApplyMatchedInstallment,
+                      child: const Text('Apply'),
+                    ),
+                  ],
+                ),
+              ),
             ],
             const SizedBox(height: 12),
             Row(
@@ -625,20 +924,87 @@ class _ConfirmNotificationSheetState
     if (amount == null || amount <= 0 || _saving) return;
     setState(() => _saving = true);
     try {
-      await ref
-          .read(notificationInboxControllerProvider.notifier)
-          .confirmTransaction(
-            widget.tx,
-            title: _titleCtrl.text.trim(),
-            amount: amount,
-            type: _type,
-            categoryId: _categoryId,
-            updateCategory: true,
-            accountId: _accountId,
-            updateAccount: true,
-            toAccountId: _toAccountId,
-            updateToAccount: true,
+      final ctrl = ref.read(notificationInboxControllerProvider.notifier);
+      if (_type == TransactionType.expense &&
+          (widget.tx.linkedReceiptId == null ||
+              widget.tx.linkedReceiptId!.isEmpty)) {
+        final previewTx = FinanceTransaction(
+          txId: widget.tx.txId,
+          type: _type,
+          amount: amount,
+          currency: widget.tx.currency,
+          accountId: _accountId,
+          categoryId: _categoryId,
+          title: _titleCtrl.text.trim().isNotEmpty
+              ? _titleCtrl.text.trim()
+              : widget.tx.title,
+          merchant: widget.tx.merchant,
+          date: widget.tx.date,
+          source: widget.tx.source,
+          status: widget.tx.status,
+        );
+        final candidates = await ctrl.findLinkableReceiptsForTransaction(
+          previewTx,
+        );
+        if (candidates.exactMatches.isNotEmpty && mounted) {
+          final best = candidates.exactMatches.first;
+          final linkInstead = await showDialog<bool>(
+            context: context,
+            builder: (dialogCtx) => AlertDialog(
+              icon: Icon(
+                Icons.link_rounded,
+                color: Theme.of(dialogCtx).colorScheme.primary,
+              ),
+              title: const Text('Matches Saved Receipt'),
+              content: Text(
+                'This ${formatMoney(amount, widget.tx.currency)} payment matches '
+                '"${best.receipt.store}" (${formatMoney(best.total, widget.tx.currency)}). '
+                'Link them so your card is only deducted once?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                  child: const Text('Log Separately'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(dialogCtx, true),
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: const Text('Link to Receipt'),
+                ),
+              ],
+            ),
           );
+          if (linkInstead == null || !mounted) return;
+          if (linkInstead) {
+            widget.tx.title = _titleCtrl.text.trim().isNotEmpty
+                ? _titleCtrl.text.trim()
+                : widget.tx.title;
+            widget.tx.amount = amount;
+            widget.tx.accountId = _accountId;
+            widget.tx.categoryId = _categoryId;
+            await ctrl.linkTransactionToReceipt(
+              tx: widget.tx,
+              receipt: best.receipt,
+              adoptTransactionAccount: true,
+            );
+            if (mounted) Navigator.pop(context);
+            return;
+          }
+        }
+      }
+
+      await ctrl.confirmTransaction(
+        widget.tx,
+        title: _titleCtrl.text.trim(),
+        amount: amount,
+        type: _type,
+        categoryId: _categoryId,
+        updateCategory: true,
+        accountId: _accountId,
+        updateAccount: true,
+        toAccountId: _toAccountId,
+        updateToAccount: true,
+      );
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _saving = false);

@@ -1,9 +1,13 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/theme/hyper_glass.dart';
 import '../../../core/utils/currency_totals.dart';
+import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../receipts/models/item_model.dart';
 import '../../settings/controllers/settings_controller.dart';
 import '../controllers/people_controller.dart';
@@ -102,17 +106,27 @@ class _PeopleViewState extends ConsumerState<PeopleView> {
             settledDate: result.settledDate,
             note: result.note,
           );
-      if (settlements.isNotEmpty && mounted) {
-        final settledTotals = CurrencyTotals.fromMap({
-          for (final s in settlements) s.currency ?? cur: s.amount.abs(),
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Settled ${settledTotals.format(cur)} with ${person.name} (${DateFormat.yMMMd().format(result.settledDate)})',
+      if (settlements.isNotEmpty) {
+        if (result.linkedTransaction != null) {
+          await ref
+              .read(notificationInboxControllerProvider.notifier)
+              .linkTransactionToSettlement(
+                tx: result.linkedTransaction!,
+                settlement: settlements.first,
+              );
+        }
+        if (mounted) {
+          final settledTotals = CurrencyTotals.fromMap({
+            for (final s in settlements) s.currency ?? cur: s.amount.abs(),
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Settled ${settledTotals.format(cur)} with ${person.name} (${DateFormat.yMMMd().format(result.settledDate)})',
+              ),
             ),
-          ),
-        );
+          );
+        }
       }
     }
   }
@@ -154,6 +168,15 @@ class _PeopleViewState extends ConsumerState<PeopleView> {
           settledDate: result.settledDate,
           note: result.note,
         );
+
+    if (settlements.isNotEmpty && result.linkedTransaction != null) {
+      await ref
+          .read(notificationInboxControllerProvider.notifier)
+          .linkTransactionToSettlement(
+            tx: result.linkedTransaction!,
+            settlement: settlements.first,
+          );
+    }
 
     if (mounted) {
       setState(() {
@@ -202,11 +225,12 @@ class _PeopleViewState extends ConsumerState<PeopleView> {
     final isDark = theme.brightness == Brightness.dark;
 
     final overviewData = overviewAsync.asData?.value;
-    final hasUnsettledPeople =
-        overviewData != null &&
-        overviewData.people.any(
-          (p) => overviewData.unpaidItemsFor(p.personId).isNotEmpty,
-        );
+    final unsettledPeopleCount = overviewData == null
+        ? 0
+        : overviewData.people
+              .where((p) => overviewData.unpaidItemsFor(p.personId).isNotEmpty)
+              .length;
+    final hasUnsettledPeople = unsettledPeopleCount >= 2;
 
     final headerActions = <Widget>[
       if (hasUnsettledPeople || _batchMode)

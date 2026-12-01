@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -23,8 +26,10 @@ class AccountLedgerEntry {
   final String currency;
   final bool isOpeningBalance;
   final bool isAdjustment;
+  final bool isBeforeOpeningAnchor;
   final FinanceTransaction? transaction;
   final Receipt? receipt;
+  final Settlement? settlement;
 
   const AccountLedgerEntry({
     required this.id,
@@ -35,8 +40,10 @@ class AccountLedgerEntry {
     required this.currency,
     this.isOpeningBalance = false,
     this.isAdjustment = false,
+    this.isBeforeOpeningAnchor = false,
     this.transaction,
     this.receipt,
+    this.settlement,
   });
 }
 
@@ -108,6 +115,53 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     );
   }
 
+  /// Returns `true` when [tx] is an explicit `"Opening Balance"` adjustment
+  /// line item (not an unanchored legacy `opening_<id>` migration).
+  static bool isOpeningBalanceTransaction(FinanceTransaction tx) {
+    if (tx.type != TransactionType.adjustment) return false;
+    return tx.title.trim().toLowerCase() == openingBalanceTitle.toLowerCase();
+  }
+
+  /// Resolves the effective opening-balance timestamp anchor for [account].
+  ///
+  /// Uses [Account.openingBalanceAt] as the single explicit source of truth so
+  /// pre-anchor receipts, settlements, and transactions are excluded from this
+  /// account's live balance without affecting Person Balances or Finance history.
+  static DateTime? effectiveOpeningAnchor(
+    Account account, [
+    List<FinanceTransaction> transactions = const [],
+  ]) {
+    return account.openingBalanceAt;
+  }
+
+  /// Returns `true` if [entryDate] occurred strictly before [anchor].
+  ///
+  /// Date-only records (midnight `00:00:00`, such as OCR receipts and
+  /// settlements) and date-only anchors compare by calendar day so same-day
+  /// receipts/settlements are never dropped when an account is anchored later
+  /// that same day. Timestamped entries against a timestamped anchor compare
+  /// exact timestamps.
+  static bool isBeforeOpeningAnchor(DateTime entryDate, DateTime anchor) {
+    final entryIsDateOnly =
+        entryDate.hour == 0 &&
+        entryDate.minute == 0 &&
+        entryDate.second == 0 &&
+        entryDate.millisecond == 0 &&
+        entryDate.microsecond == 0;
+    final anchorIsDateOnly =
+        anchor.hour == 0 &&
+        anchor.minute == 0 &&
+        anchor.second == 0 &&
+        anchor.millisecond == 0 &&
+        anchor.microsecond == 0;
+    if (entryIsDateOnly || anchorIsDateOnly) {
+      final eDay = DateTime(entryDate.year, entryDate.month, entryDate.day);
+      final aDay = DateTime(anchor.year, anchor.month, anchor.day);
+      return eDay.isBefore(aDay);
+    }
+    return entryDate.isBefore(anchor);
+  }
+
   /// Pure computation of live balance per account:
   /// `openingBalance` (0 for accounts with Opening Balance ledger items)
   /// `+ confirmed adjustment line items (Opening Balance & Balance Adjustments)`
@@ -116,6 +170,10 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
   /// `- outgoing transfers + incoming transfers`
   /// `- full total of receipts paid from account`
   /// `+ settlements received into account`
+  ///
+  /// Any receipt, settlement, or transaction dated before an account's
+  /// [effectiveOpeningAnchor] is excluded from that account's live balance
+  /// without altering Person Balances or historical Finance reporting.
   static List<AccountBalance> computeBalances({
     required List<Account> accounts,
     required List<Receipt> receipts,
@@ -131,12 +189,27 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
           (item.itemPrice * item.itemQty);
     }
 
+    final anchorByAccount = <String, DateTime>{};
+    for (final acc in accounts) {
+      final anchor = effectiveOpeningAnchor(acc, transactions);
+      if (anchor != null) {
+        anchorByAccount[acc.accountId] = anchor;
+      }
+    }
+
+    bool excludedForAccount(String accId, DateTime entryDate) {
+      final anchor = anchorByAccount[accId];
+      if (anchor == null) return false;
+      return isBeforeOpeningAnchor(entryDate, anchor);
+    }
+
     final deltaByAccount = <String, double>{};
     for (final receipt in receipts) {
       // Only receipts fronted by the user reduce the user's wallet balance.
       if (!receipt.isPaidBySelf) continue;
       final accId = receipt.accountId;
       if (accId == null || accId.isEmpty) continue;
+      if (excludedForAccount(accId, receipt.date)) continue;
       final total = receiptTotals[receipt.receiptId] ?? 0.0;
       deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) - total;
     }
@@ -144,6 +217,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     for (final settlement in settlements) {
       final accId = settlement.accountId;
       if (accId == null || accId.isEmpty) continue;
+      if (excludedForAccount(accId, settlement.date)) continue;
       deltaByAccount[accId] =
           (deltaByAccount[accId] ?? 0.0) + settlement.amount;
     }
@@ -153,33 +227,70 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
       final accId = tx.accountId;
       switch (tx.type) {
         case TransactionType.income:
-          if (accId != null && accId.isNotEmpty) {
+          // Skip settlement-linked income so split paybacks are not
+          // double-counted with the settlement already credited above.
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
+            continue;
+          }
+          if (accId != null &&
+              accId.isNotEmpty &&
+              !excludedForAccount(accId, tx.date)) {
+            deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) + tx.amount;
+          }
+          break;
+        case TransactionType.collection:
+          // Merged settlement-linked collections are already credited via
+          // `settlement.amount` (plus any paired Collection Adjustment to match
+          // the notification's truth amount). Standalone collections credit
+          // the account directly.
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
+            continue;
+          }
+          if (accId != null &&
+              accId.isNotEmpty &&
+              !excludedForAccount(accId, tx.date)) {
             deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) + tx.amount;
           }
           break;
         case TransactionType.expense:
-          // Skip receipt-linked expenses so they are not double-counted with
-          // the receipt total already deducted above.
+          // Skip receipt-linked and settlement-linked expenses so they are not
+          // double-counted with the receipt total or outgoing settlement above.
           if (tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty) {
             continue;
           }
-          if (accId != null && accId.isNotEmpty) {
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
+            continue;
+          }
+          if (accId != null &&
+              accId.isNotEmpty &&
+              !excludedForAccount(accId, tx.date)) {
             deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) - tx.amount;
           }
           break;
         case TransactionType.transfer:
-          if (accId != null && accId.isNotEmpty) {
+          if (accId != null &&
+              accId.isNotEmpty &&
+              !excludedForAccount(accId, tx.date)) {
             deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) - tx.amount;
           }
           final destId = tx.toAccountId;
-          if (destId != null && destId.isNotEmpty) {
+          if (destId != null &&
+              destId.isNotEmpty &&
+              !excludedForAccount(destId, tx.date)) {
             deltaByAccount[destId] =
                 (deltaByAccount[destId] ?? 0.0) + tx.amount;
           }
           break;
         case TransactionType.adjustment:
           if (accId != null && accId.isNotEmpty) {
-            deltaByAccount[accId] = (deltaByAccount[accId] ?? 0.0) + tx.amount;
+            final isOpening = isOpeningBalanceTransaction(tx);
+            if (isOpening || !excludedForAccount(accId, tx.date)) {
+              deltaByAccount[accId] =
+                  (deltaByAccount[accId] ?? 0.0) + tx.amount;
+            }
           }
           break;
       }
@@ -187,9 +298,15 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
 
     final excludedInterestByAccount = <String, double>{};
     for (final plan in installmentPlans) {
-      if (plan.isCompleted || !plan.hasExcludedInterest) continue;
-      excludedInterestByAccount[plan.accountId] =
-          (excludedInterestByAccount[plan.accountId] ?? 0.0) +
+      final accId = plan.accountId;
+      if (accId == null ||
+          accId.isEmpty ||
+          plan.isCompleted ||
+          !plan.hasExcludedInterest) {
+        continue;
+      }
+      excludedInterestByAccount[accId] =
+          (excludedInterestByAccount[accId] ?? 0.0) +
           plan.unpaidInterestExcludedFromLimit;
     }
 
@@ -207,13 +324,14 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
   }
 
   /// Creates a new account. When [openingBalance] is non-zero, it is recorded
-  /// as an explicit accounting `"Opening Balance"` ledger line item instead of
-  /// a hidden static number.
+  /// as an explicit accounting `"Opening Balance"` ledger line item anchored at
+  /// [openingBalanceAt] (defaults to now) instead of a hidden static number.
   Future<Account> addAccount({
     required String name,
     required AccountType type,
     required String currency,
     double openingBalance = 0.0,
+    DateTime? openingBalanceAt,
     double? creditLimit,
     String? lastFourDigits,
     List<String> matchKeywords = const [],
@@ -229,6 +347,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
         .toList();
     final resolvedCurrency = currency.trim().isEmpty ? '₱' : currency.trim();
     final accountId = const Uuid().v4();
+    final hasOpeningBalance = openingBalance.abs() >= 0.005;
 
     final db = ref.read(dbProvider);
     final existingActive = await db.getActiveAccounts();
@@ -250,6 +369,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
       type: type,
       currency: resolvedCurrency,
       openingBalance: 0.0,
+      openingBalanceAt: openingBalanceAt,
       creditLimit:
           type == AccountType.creditCard &&
               creditLimit != null &&
@@ -269,7 +389,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     );
     await db.saveAccount(account);
 
-    if (openingBalance.abs() >= 0.005) {
+    if (hasOpeningBalance) {
       final openingTx = FinanceTransaction(
         txId: const Uuid().v4(),
         type: TransactionType.adjustment,
@@ -280,13 +400,37 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
         notes: type == AccountType.creditCard
             ? 'Starting credit card balance owed'
             : 'Opening Balance Equity',
-        date: DateTime.now(),
+        date: openingBalanceAt ?? DateTime.now(),
       );
       await db.saveTransaction(openingTx);
     }
 
     ref.read(dataRevisionProvider.notifier).bump();
     return account;
+  }
+
+  /// Updates an account's opening balance timestamp anchor (and syncs the
+  /// account's `"Opening Balance"` adjustment transaction date if one exists).
+  Future<void> setOpeningBalanceAnchor(
+    Account account,
+    DateTime? anchorDate,
+  ) async {
+    final db = ref.read(dbProvider);
+    account.openingBalanceAt = anchorDate;
+    await db.saveAccount(account);
+    if (anchorDate != null) {
+      final txs = await db.getAllTransactions();
+      for (final tx in txs) {
+        if (tx.accountId == account.accountId &&
+            tx.isConfirmed &&
+            isOpeningBalanceTransaction(tx) &&
+            !tx.txId.startsWith('opening_')) {
+          tx.date = anchorDate;
+          await db.saveTransaction(tx);
+        }
+      }
+    }
+    ref.read(dataRevisionProvider.notifier).bump();
   }
 
   /// Accounting-style reconciliation: compares [actualTargetBalance] against
@@ -423,6 +567,18 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
     }
 
     final entries = <AccountLedgerEntry>[];
+    final openingAnchor = effectiveOpeningAnchor(account, transactions);
+    bool isPreAnchor(DateTime d) =>
+        openingAnchor != null && isBeforeOpeningAnchor(d, openingAnchor);
+
+    final linkedTxBySettlementId = <String, FinanceTransaction>{};
+    for (final tx in transactions) {
+      if (!tx.isConfirmed) continue;
+      if (tx.type == TransactionType.adjustment) continue;
+      if (tx.linkedSettlementId != null && tx.linkedSettlementId!.isNotEmpty) {
+        linkedTxBySettlementId[tx.linkedSettlementId!] = tx;
+      }
+    }
 
     for (final tx in transactions) {
       if (!tx.isConfirmed) continue;
@@ -431,6 +587,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
         case TransactionType.adjustment:
           if (tx.accountId != account.accountId) continue;
           final isOpening = tx.title.toLowerCase().contains('opening');
+          final isExactOpening = isOpeningBalanceTransaction(tx);
           entries.add(
             AccountLedgerEntry(
               id: 'tx_${tx.txId}',
@@ -443,12 +600,17 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
               currency: cur,
               isOpeningBalance: isOpening,
               isAdjustment: true,
+              isBeforeOpeningAnchor: !isExactOpening && isPreAnchor(tx.date),
               transaction: tx,
             ),
           );
           break;
         case TransactionType.income:
           if (tx.accountId != account.accountId) continue;
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
+            continue;
+          }
           entries.add(
             AccountLedgerEntry(
               id: 'tx_${tx.txId}',
@@ -457,6 +619,26 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
               date: tx.date,
               delta: tx.amount,
               currency: cur,
+              isBeforeOpeningAnchor: isPreAnchor(tx.date),
+              transaction: tx,
+            ),
+          );
+          break;
+        case TransactionType.collection:
+          if (tx.accountId != account.accountId) continue;
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
+            continue;
+          }
+          entries.add(
+            AccountLedgerEntry(
+              id: 'tx_${tx.txId}',
+              title: tx.title,
+              subtitle: 'Collection',
+              date: tx.date,
+              delta: tx.amount,
+              currency: cur,
+              isBeforeOpeningAnchor: isPreAnchor(tx.date),
               transaction: tx,
             ),
           );
@@ -464,6 +646,10 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
         case TransactionType.expense:
           if (tx.accountId != account.accountId) continue;
           if (tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty) {
+            continue;
+          }
+          if (tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty) {
             continue;
           }
           entries.add(
@@ -474,6 +660,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
               date: tx.date,
               delta: -tx.amount,
               currency: cur,
+              isBeforeOpeningAnchor: isPreAnchor(tx.date),
               transaction: tx,
             ),
           );
@@ -489,6 +676,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
                 date: tx.date,
                 delta: -tx.amount,
                 currency: cur,
+                isBeforeOpeningAnchor: isPreAnchor(tx.date),
                 transaction: tx,
               ),
             );
@@ -504,6 +692,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
                 date: tx.date,
                 delta: tx.amount,
                 currency: cur,
+                isBeforeOpeningAnchor: isPreAnchor(tx.date),
                 transaction: tx,
               ),
             );
@@ -526,6 +715,7 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
           date: receipt.date,
           delta: -total,
           currency: receipt.currency ?? account.currency,
+          isBeforeOpeningAnchor: isPreAnchor(receipt.date),
           receipt: receipt,
         ),
       );
@@ -533,14 +723,28 @@ class AccountsController extends AsyncNotifier<List<AccountBalance>> {
 
     for (final settlement in settlements) {
       if (settlement.accountId != account.accountId) continue;
+      final linkedTx = linkedTxBySettlementId[settlement.settlementId];
+      final mergedTitle =
+          (linkedTx != null && linkedTx.title.trim().isNotEmpty)
+          ? linkedTx.title.trim()
+          : 'Split Payback';
+      final mergedSubtitle = linkedTx != null
+          ? (settlement.isYouPaidThem
+                ? 'Split Payback · Paid'
+                : 'Collection · Split Payback')
+          : (settlement.isYouPaidThem
+                ? 'Settlement paid'
+                : 'Settlement received');
       entries.add(
         AccountLedgerEntry(
           id: 'settlement_${settlement.settlementId}',
-          title: 'Split Payback',
-          subtitle: 'Settlement received',
+          title: mergedTitle,
+          subtitle: mergedSubtitle,
           date: settlement.date,
           delta: settlement.amount,
           currency: settlement.currency ?? account.currency,
+          isBeforeOpeningAnchor: isPreAnchor(settlement.date),
+          settlement: settlement,
         ),
       );
     }
@@ -598,3 +802,44 @@ final accountLedgerProvider =
         transactions: results[4] as List<FinanceTransaction>,
       );
     });
+
+/// Resolved opening-balance timestamp anchor for a specific `accountId`.
+final accountOpeningAnchorProvider = FutureProvider.family<DateTime?, String>((
+  ref,
+  accountId,
+) async {
+  ref.watch(dataRevisionProvider);
+  final db = ref.watch(dbProvider);
+  final results = await Future.wait([
+    db.getAllAccounts(),
+    db.getAllTransactions(),
+  ]);
+  final accounts = results[0] as List<Account>;
+  final txs = results[1] as List<FinanceTransaction>;
+  final account = accounts.where((a) => a.accountId == accountId).firstOrNull;
+  if (account == null) return null;
+  return AccountsController.effectiveOpeningAnchor(account, txs);
+});
+
+/// Pending notification transactions linked to (or unassigned matching currency
+/// of) [accountId], shown in the digital-account Reconcile dialog before
+/// creating a manual Balance Adjustment.
+final pendingTransactionsForAccountProvider =
+    FutureProvider.family<List<FinanceTransaction>, String>((
+      ref,
+      accountId,
+    ) async {
+      ref.watch(dataRevisionProvider);
+      final db = ref.watch(dbProvider);
+      final pending = await db.getPendingTransactions();
+      return pending
+          .where(
+            (tx) =>
+                tx.accountId == accountId ||
+                tx.toAccountId == accountId ||
+                tx.accountId == null ||
+                tx.accountId!.isEmpty,
+          )
+          .toList();
+    });
+

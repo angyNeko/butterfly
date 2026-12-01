@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +16,10 @@ import '../../accounts/views/widgets/add_edit_account_dialog.dart';
 import '../../budgets/controllers/budgets_controller.dart';
 import '../../budgets/views/widgets/add_edit_budget_sheet.dart';
 import '../../budgets/views/widgets/budgets_section_card.dart';
+import '../../installments/controllers/installments_controller.dart';
+import '../../installments/models/installment_plan_model.dart';
+import '../../installments/views/widgets/add_edit_installment_dialog.dart';
+import '../../installments/views/widgets/pay_installment_dialog.dart';
 import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../notifications/views/notification_inbox_view.dart';
 import '../../notifications/views/widgets/pending_notifications_banner.dart';
@@ -47,7 +54,9 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
     final accountsAsync = ref.watch(accountsControllerProvider);
     final budgetsAsync = ref.watch(budgetsControllerProvider);
     final recurringAsync = ref.watch(recurringControllerProvider);
+    final standaloneLoans = ref.watch(standaloneLoansProvider);
     final dueRecurring = ref.watch(dueManualRecurringRulesProvider);
+    final enableMonthlyBudgets = ref.watch(enableMonthlyBudgetsProvider);
     final selectedMonth = ref.watch(selectedMonthProvider);
     final defaultCurrency = ref.watch(currencyProvider);
     final pendingNotifCount = ref.watch(
@@ -309,48 +318,52 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
 
                         const SizedBox(height: 14),
 
-                        // 2c. Monthly Budgets Section (Overall + Per-Category)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Monthly Budgets',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.2,
+                        // 2c. Monthly Budgets Section (shown when enabled in Settings or when budgets exist)
+                        if (enableMonthlyBudgets ||
+                            (budgetsAsync.asData?.value.isNotEmpty ??
+                                false)) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Monthly Budgets',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.2,
+                                        ),
                                   ),
                                 ),
-                              ),
-                              TextButton.icon(
-                                onPressed: () =>
-                                    showAddEditBudgetSheet(context),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text('Add'),
-                              ),
-                            ],
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      showAddEditBudgetSheet(context),
+                                  icon: const Icon(Icons.add_rounded, size: 18),
+                                  label: const Text('Add'),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: BudgetsSectionCard(
-                            budgets: budgetsAsync.asData?.value ?? const [],
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: BudgetsSectionCard(
+                              budgets: budgetsAsync.asData?.value ?? const [],
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 14),
+                        ],
 
-                        const SizedBox(height: 14),
-
-                        // 2d. Recurring Bills & Income Section
+                        // 2d. Unified Bills & Plans Section (Recurring Rules + Standalone Loans)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
                           child: Row(
                             children: [
                               Expanded(
                                 child: Text(
-                                  'Recurring Bills & Income',
+                                  'Bills & Plans',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.titleMedium?.copyWith(
@@ -381,17 +394,69 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                                 ),
                                 label: const Text('Dues'),
                               ),
-                              TextButton.icon(
-                                onPressed: () =>
-                                    showAddEditRecurringSheet(context),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
+                              PopupMenuButton<String>(
+                                tooltip: 'Add Bill or Loan',
+                                onSelected: (choice) {
+                                  if (choice == 'recurring') {
+                                    showAddEditRecurringSheet(context);
+                                  } else if (choice == 'loan') {
+                                    showAddInstallmentPlanSheet(
+                                      context,
+                                      account: null,
+                                    );
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'recurring',
+                                    child: ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        Icons.event_repeat_rounded,
+                                        size: 20,
+                                      ),
+                                      title: Text('Recurring Bill / Income'),
+                                    ),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'loan',
+                                    child: ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        Icons.account_balance_outlined,
+                                        size: 20,
+                                      ),
+                                      title: Text('Standalone Loan / Plan'),
+                                    ),
+                                  ),
+                                ],
+                                child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.add_rounded,
+                                        size: 18,
+                                        color: theme.colorScheme.primary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Add',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text('Add'),
                               ),
                             ],
                           ),
@@ -402,6 +467,11 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                             rules: recurringAsync.asData?.value ?? const [],
                           ),
                         ),
+                        if (standaloneLoans.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                            child: _StandaloneLoansCard(plans: standaloneLoans),
+                          ),
 
                         const SizedBox(height: 18),
 
@@ -1106,6 +1176,154 @@ class _EmptySectionCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _StandaloneLoansCard extends StatelessWidget {
+  final List<InstallmentPlan> plans;
+
+  const _StandaloneLoansCard({required this.plans});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final paidColor = isDark ? const Color(0xFF34D399) : Colors.green.shade700;
+
+    return HyperGlassCard(
+      borderRadius: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < plans.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 16,
+                color: HyperTokens.glassBorder(theme.brightness),
+              ),
+            Builder(
+              builder: (context) {
+                final plan = plans[i];
+                final nextMini = plan.nextUnpaidMini;
+                final cur = plan.currency;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => showAddInstallmentPlanSheet(
+                    context,
+                    account: null,
+                    existing: plan,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: (plan.isCompleted
+                                  ? paidColor
+                                  : theme.colorScheme.primary)
+                              .withValues(alpha: 0.14),
+                          foregroundColor: plan.isCompleted
+                              ? paidColor
+                              : theme.colorScheme.primary,
+                          child: Icon(
+                            plan.isCompleted
+                                ? Icons.check_rounded
+                                : Icons.account_balance_outlined,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                plan.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                plan.isCompleted
+                                    ? '${plan.effectiveProviderName} · Paid off'
+                                    : '${plan.effectiveProviderName} · ${plan.paidCount}/${plan.termMonths} paid${nextMini != null ? ' · Next ${DateFormat.MMMd().format(nextMini.dueDate)}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              plan.isCompleted
+                                  ? 'Settled'
+                                  : formatMoney(plan.remainingAmount, cur),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: plan.isCompleted ? paidColor : null,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            if (nextMini != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(
+                                    HyperTokens.pillRadius,
+                                  ),
+                                  onTap: () => showPayInstallmentMiniDialog(
+                                    context,
+                                    plan: plan,
+                                    mini: nextMini,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary
+                                          .withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(
+                                        HyperTokens.pillRadius,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Pay ${formatMoney(nextMini.remainingAmount, cur)}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 10.5,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package com.angyorg.butterfly
 
 import android.app.PendingIntent
@@ -43,6 +46,7 @@ object WidgetDataStore {
         DailySpendingWidgetProvider.updateAll(context)
         WalletsWidgetProvider.updateAll(context)
         DailySpendMiniWidgetProvider.updateAll(context)
+        BentoDashboardWidgetProvider.updateAll(context)
     }
 
     fun loadSnapshot(context: Context): JSONObject? {
@@ -254,6 +258,287 @@ object WidgetDataStore {
             }
         }
 
+        return bitmap
+    }
+
+    /**
+     * HyperOS-inspired 220° Speedometer dial (like HyperOS Dashboard Speed test):
+     * radial inner tick marks, glowing Green -> Yellow -> Coral -> Red sweep arc,
+     * optional crisp indicator needle, and centered hero metric.
+     */
+    fun renderSpeedometerGaugeBitmap(
+        ratio: Double,
+        width: Int,
+        height: Int,
+        strokeWidth: Float,
+        centerAmount: String? = null,
+        centerSub: String? = null,
+        showNeedle: Boolean = false,
+    ): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val sweepFraction = ratio.coerceIn(0.0, 1.0).toFloat()
+        val isOver = ratio > 1.0001
+        val startAngle = 160f
+        val totalSweep = 220f
+
+        val radius = min(width / 2f - strokeWidth * 1.15f, height * 0.56f - strokeWidth * 0.6f)
+        val cx = width / 2f
+        val cy = height * 0.57f
+        val rect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        // Subtle inner radial tick marks (11 ticks across the 220° arch)
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38FFFFFF")
+            this.strokeWidth = 2.5f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val tickInner = radius - strokeWidth * 1.15f
+        val tickOuter = radius - strokeWidth * 0.72f
+        for (i in 0..10) {
+            val deg = startAngle + (totalSweep * i / 10f)
+            val rad = Math.toRadians(deg.toDouble())
+            canvas.drawLine(
+                cx + (tickInner * cos(rad)).toFloat(),
+                cy + (tickInner * sin(rad)).toFloat(),
+                cx + (tickOuter * cos(rad)).toFloat(),
+                cy + (tickOuter * sin(rad)).toFloat(),
+                tickPaint
+            )
+        }
+
+        // Matte dark track
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#26FFFFFF")
+            style = Paint.Style.STROKE
+            this.strokeWidth = strokeWidth
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint)
+
+        // Active sweep arc with HyperOS ambient glow
+        if (sweepFraction > 0.005f) {
+            val activeSweep = totalSweep * sweepFraction
+            val accentColor = gaugeColorForRatio(ratio)
+
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(
+                    if (isOver) 125 else 70,
+                    Color.red(accentColor),
+                    Color.green(accentColor),
+                    Color.blue(accentColor)
+                )
+                style = Paint.Style.STROKE
+                this.strokeWidth = strokeWidth + 10f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, startAngle, activeSweep, false, glowPaint)
+
+            // Rotate SweepGradient by +90° so seam is at 6 o'clock (bottom gap).
+            val colors = if (isOver) {
+                intArrayOf(
+                    Color.parseColor("#22C55E"),
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#FACC15"),
+                    Color.parseColor("#F97316"),
+                    Color.parseColor("#EF4444"),
+                    Color.parseColor("#B91C1C"),
+                    Color.parseColor("#B91C1C"),
+                )
+            } else {
+                intArrayOf(
+                    Color.parseColor("#22C55E"),
+                    Color.parseColor("#4ADE80"),
+                    Color.parseColor("#FACC15"),
+                    Color.parseColor("#F97316"),
+                    Color.parseColor("#EF4444"),
+                )
+            }
+            val stops = if (isOver) {
+                floatArrayOf(0f, 0.20f, 0.42f, 0.58f, 0.70f, 0.82f, 1f)
+            } else {
+                floatArrayOf(0f, 0.20f, 0.50f, 0.68f, 0.82f)
+            }
+            val sweepShader = SweepGradient(cx, cy, colors, stops).apply {
+                val matrix = Matrix()
+                matrix.postRotate(90f, cx, cy)
+                setLocalMatrix(matrix)
+            }
+            val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = sweepShader
+                style = Paint.Style.STROKE
+                this.strokeWidth = strokeWidth
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, startAngle, activeSweep, false, arcPaint)
+
+            // Bright indicator tip dot on the arc head
+            val tipRad = Math.toRadians((startAngle + activeSweep).toDouble())
+            val tipX = cx + (radius * cos(tipRad)).toFloat()
+            val tipY = cy + (radius * sin(tipRad)).toFloat()
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(tipX, tipY, strokeWidth * 0.28f, dotPaint)
+        }
+
+        // Optional HyperOS speedometer needle (for the 4x2 Bento Dashboard dial)
+        if (showNeedle) {
+            val needleDeg = startAngle + totalSweep * sweepFraction
+            val needleRad = Math.toRadians(needleDeg.toDouble())
+            val needleLen = radius * 0.68f
+            val needlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E6FFFFFF")
+                this.strokeWidth = 4.5f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawLine(
+                cx,
+                cy,
+                cx + (needleLen * cos(needleRad)).toFloat(),
+                cy + (needleLen * sin(needleRad)).toFloat(),
+                needlePaint
+            )
+            val hubOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = gaugeColorForRatio(ratio)
+                style = Paint.Style.FILL
+            }
+            val hubInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(cx, cy, 8f, hubOuter)
+            canvas.drawCircle(cx, cy, 4f, hubInner)
+        }
+
+        if (!centerAmount.isNullOrEmpty()) {
+            val amountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+                textSize = when {
+                    centerAmount.length <= 4 -> width * 0.19f
+                    centerAmount.length <= 6 -> width * 0.16f
+                    centerAmount.length <= 8 -> width * 0.135f
+                    else -> width * 0.11f
+                }
+            }
+            val amountY = if (showNeedle) {
+                cy + radius * 0.56f
+            } else if (!centerSub.isNullOrEmpty()) {
+                cy + radius * 0.04f
+            } else {
+                cy + radius * 0.16f
+            }
+            canvas.drawText(centerAmount, cx, amountY, amountPaint)
+
+            if (!centerSub.isNullOrEmpty()) {
+                val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#B8FFFFFF")
+                    textAlign = Paint.Align.CENTER
+                    textSize = width * 0.082f
+                }
+                val subY = if (showNeedle) amountY + width * 0.095f else amountY + width * 0.105f
+                canvas.drawText(centerSub, cx, subY, subPaint)
+            }
+        }
+
+        return bitmap
+    }
+
+    /**
+     * HyperOS-inspired chunky circular progress ring (like HyperOS Step Counter
+     * & Dashboard Steps ring) with rounded caps and centered `%` text.
+     */
+    fun renderRingGaugeBitmap(
+        ratio: Double,
+        pct: Int,
+        size: Int,
+        strokeWidth: Float,
+    ): Bitmap {
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val sweepFraction = ratio.coerceIn(0.0, 1.0).toFloat()
+        val startAngle = 135f
+        val totalSweep = 270f
+        val pad = strokeWidth * 0.85f
+        val rect = RectF(pad, pad, size - pad, size - pad)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#26FFFFFF")
+            style = Paint.Style.STROKE
+            this.strokeWidth = strokeWidth
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint)
+
+        if (sweepFraction > 0.005f) {
+            val accent = gaugeColorForRatio(ratio)
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(75, Color.red(accent), Color.green(accent), Color.blue(accent))
+                style = Paint.Style.STROKE
+                this.strokeWidth = strokeWidth + 6f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, startAngle, totalSweep * sweepFraction, false, glowPaint)
+
+            val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                style = Paint.Style.STROKE
+                this.strokeWidth = strokeWidth
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, startAngle, totalSweep * sweepFraction, false, arcPaint)
+        }
+
+        val pctText = "$pct%"
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+            textSize = if (pctText.length >= 4) size * 0.24f else size * 0.29f
+        }
+        val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(pctText, cx, textY, textPaint)
+
+        return bitmap
+    }
+
+    /**
+     * Renders a crisp brand-colored indicator dot for wallet/card bento rows.
+     */
+    fun renderColorDotBitmap(colorInt: Int, size: Int = 20): Bitmap {
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(
+                64,
+                Color.red(colorInt),
+                Color.green(colorInt),
+                Color.blue(colorInt)
+            )
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, size * 0.46f, haloPaint)
+
+        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(
+                255,
+                Color.red(colorInt),
+                Color.green(colorInt),
+                Color.blue(colorInt)
+            )
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, size * 0.30f, corePaint)
         return bitmap
     }
 }

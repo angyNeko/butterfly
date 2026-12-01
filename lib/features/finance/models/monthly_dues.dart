@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 
 import '../../accounts/models/account_model.dart';
@@ -156,12 +159,23 @@ class MonthlyDuesSnapshot {
         targetMonth.year == refNow.year && targetMonth.month == refNow.month;
     final items = <MonthlyDueItem>[];
 
-    // 1. Installment / Split-bill minis falling in targetMonth
+    // 1. Installment / Split-bill / Standalone Loan minis falling in targetMonth
     for (final plan in installmentPlans) {
       if (plan.currency != currency) continue;
-      final account = accountsMap[plan.accountId];
-      final sourceName = account?.effectiveSourceName ?? 'Installments';
-      final accent = account?.color ?? const Color(0xFFF59E0B);
+      final account = plan.accountId != null
+          ? accountsMap[plan.accountId!]
+          : null;
+      final sourceName = plan.isStandaloneLoan
+          ? plan.effectiveProviderName
+          : (account?.effectiveSourceName ?? 'Installments');
+      final suggestedColor = plan.isStandaloneLoan
+          ? Account.suggestColorForName(plan.effectiveProviderName)
+          : null;
+      final accent =
+          account?.color ??
+          (suggestedColor != null
+              ? Color(suggestedColor)
+              : const Color(0xFFF59E0B));
 
       for (final mini in plan.minis) {
         if (mini.dueDate.year != targetMonth.year ||
@@ -179,7 +193,9 @@ class MonthlyDuesSnapshot {
             title: plan.title,
             sourceName: sourceName,
             accountId: account?.accountId ?? plan.accountId,
-            accountName: account?.name,
+            accountName:
+                account?.name ??
+                (plan.isStandaloneLoan ? 'Standalone Loan' : null),
             accentColor: accent,
             dueDate: mini.dueDate,
             totalAmount: mini.amount,

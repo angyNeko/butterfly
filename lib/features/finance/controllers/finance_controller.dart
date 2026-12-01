@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -112,12 +115,16 @@ class FinanceController extends AsyncNotifier<FinanceSummary> {
     return CurrencyTotals.fromMap(spendingMap);
   }
 
-  /// True for confirmed non-receipt-linked expenses AND Option 1 installment
-  /// mini repayments (`countsAsInstallmentSpending == true`).
+  /// True for confirmed non-receipt-linked, non-settlement-linked expenses AND
+  /// Option 1 installment mini repayments (`countsAsInstallmentSpending == true`).
   static bool _txCountsAsSpending(FinanceTransaction tx) {
     if (!tx.isConfirmed) return false;
     if (tx.type == TransactionType.expense) {
-      return tx.linkedReceiptId == null || tx.linkedReceiptId!.isEmpty;
+      final hasReceipt =
+          tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty;
+      final hasSettlement =
+          tx.linkedSettlementId != null && tx.linkedSettlementId!.isNotEmpty;
+      return !hasReceipt && !hasSettlement;
     }
     if (tx.type == TransactionType.transfer && tx.countsAsInstallmentSpending) {
       return true;
@@ -249,7 +256,9 @@ class FinanceController extends AsyncNotifier<FinanceSummary> {
       final cur = tx.currency.trim().isEmpty ? defaultCurrency : tx.currency;
       if (cur != primaryCurrency) continue;
       if (tx.type == TransactionType.income) {
-        incomeByMonth[key] = (incomeByMonth[key] ?? 0.0) + tx.amount;
+        if (tx.linkedSettlementId == null || tx.linkedSettlementId!.isEmpty) {
+          incomeByMonth[key] = (incomeByMonth[key] ?? 0.0) + tx.amount;
+        }
       } else if (_txCountsAsSpending(tx)) {
         spendByMonth[key] = (spendByMonth[key] ?? 0.0) + tx.amount;
       }
@@ -427,26 +436,34 @@ class FinanceController extends AsyncNotifier<FinanceSummary> {
 
       switch (tx.type) {
         case TransactionType.income:
-          incomeMap[cur] = (incomeMap[cur] ?? 0.0) + tx.amount;
-          feedItems.add(
-            FinanceFeedItem(
-              id: 'tx_${tx.txId}',
-              kind: FinanceFeedKind.income,
-              title: tx.title,
-              subtitle: account != null ? 'To ${account.name}' : cat.name,
-              date: tx.date,
-              amount: tx.amount,
-              currency: cur,
-              category: cat,
-              account: account,
-              transaction: tx,
-            ),
-          );
+          final isSettlementLinked =
+              tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty;
+          if (!isSettlementLinked) {
+            incomeMap[cur] = (incomeMap[cur] ?? 0.0) + tx.amount;
+            feedItems.add(
+              FinanceFeedItem(
+                id: 'tx_${tx.txId}',
+                kind: FinanceFeedKind.income,
+                title: tx.title,
+                subtitle: account != null ? 'To ${account.name}' : cat.name,
+                date: tx.date,
+                amount: tx.amount,
+                currency: cur,
+                category: cat,
+                account: account,
+                transaction: tx,
+              ),
+            );
+          }
           break;
         case TransactionType.expense:
           final isReceiptLinked =
               tx.linkedReceiptId != null && tx.linkedReceiptId!.isNotEmpty;
-          if (!isReceiptLinked) {
+          final isSettlementLinked =
+              tx.linkedSettlementId != null &&
+              tx.linkedSettlementId!.isNotEmpty;
+          if (!isReceiptLinked && !isSettlementLinked) {
             spendingMap[cur] = (spendingMap[cur] ?? 0.0) + tx.amount;
 
             final catId = tx.categoryId ?? FinanceCategory.otherId;
@@ -533,6 +550,27 @@ class FinanceController extends AsyncNotifier<FinanceSummary> {
               date: tx.date,
               amount: tx.amount,
               currency: cur,
+              account: account,
+              transaction: tx,
+            ),
+          );
+          break;
+        case TransactionType.collection:
+          // Split-bill collections are reimbursements, not personal income or
+          // spending. Show them in the activity feed as a Collection movement
+          // without inflating monthly income totals.
+          feedItems.add(
+            FinanceFeedItem(
+              id: 'tx_${tx.txId}',
+              kind: FinanceFeedKind.collection,
+              title: tx.title.trim().isNotEmpty ? tx.title : 'Split Collection',
+              subtitle: account != null
+                  ? 'Collection · ${account.name}'
+                  : 'Collection',
+              date: tx.date,
+              amount: tx.amount,
+              currency: cur,
+              category: cat,
               account: account,
               transaction: tx,
             ),

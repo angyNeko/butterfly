@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -440,6 +443,36 @@ class _RecurringRuleRow extends ConsumerWidget {
                               ),
                               onTap: () async {
                                 HapticFeedback.lightImpact();
+                                if (daysUntil > 10) {
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: Text(
+                                        'Log ${DateFormat.MMMd().format(rule.nextDueDate)} cycle early?',
+                                      ),
+                                      content: Text(
+                                        '"${rule.title}" is not due for $daysUntil days. '
+                                        'Logging now will advance the next due date to '
+                                        '${DateFormat.MMMd().format(RecurringRule.advanceDueDate(rule.nextDueDate, rule.frequency))}.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, true),
+                                          child: const Text('Log Early'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm != true || !context.mounted) {
+                                    return;
+                                  }
+                                }
                                 await ref
                                     .read(recurringControllerProvider.notifier)
                                     .logRuleNow(rule);

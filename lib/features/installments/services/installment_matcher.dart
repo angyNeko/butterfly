@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import '../../finance/models/transaction_model.dart';
 import '../models/installment_plan_model.dart';
 
@@ -166,5 +169,113 @@ class InstallmentMatcher {
     }
 
     return InstallmentMatchResult.empty;
+  }
+
+  /// Matches an outgoing payment notification (either `expense` or `transfer`)
+  /// against ANY active installment or standalone loan plan by provider/title
+  /// similarity and/or mini amount (±5%, min ±1.00) so users can one-tap apply
+  /// outgoing payments (e.g., BillEase, Home Credit, GLoan, Atome) to open
+  /// minis directly from the Notification Inbox.
+  static MatchedInstallmentMini? matchMiniForOutgoingNotification({
+    required double amount,
+    required DateTime paymentDate,
+    required List<InstallmentPlan> plans,
+    String? toAccountId,
+    String? titleOrMerchant,
+    String? rawText,
+    double amountToleranceFraction = 0.05,
+  }) {
+    if (amount <= 0.005) return null;
+
+    // 1. If a destination card/BNPL account is known, prefer exact card match.
+    if (toAccountId != null && toAccountId.isNotEmpty) {
+      final cardMatch = matchMinisForPayment(
+        accountId: toAccountId,
+        amount: amount,
+        paymentDate: paymentDate,
+        plans: plans,
+      );
+      if (cardMatch.hasMatch) return cardMatch.matches.first;
+    }
+
+    final activePlans = plans.where((p) => !p.isCompleted).toList();
+    if (activePlans.isEmpty) return null;
+
+    final haystack = '${titleOrMerchant ?? ''} ${rawText ?? ''}'
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    bool mentionsPlan(InstallmentPlan plan) {
+      if (haystack.isEmpty) return false;
+      final candidates = <String>{
+        plan.title.toLowerCase(),
+        plan.effectiveProviderName.toLowerCase(),
+        if (plan.providerName != null) plan.providerName!.toLowerCase(),
+      };
+      for (final raw in candidates) {
+        final clean = raw
+            .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        if (clean.length < 3) continue;
+        if (clean == 'loan' || clean == 'installment' || clean == 'installment plan') {
+          continue;
+        }
+        if (haystack.contains(clean)) return true;
+        // Also match significant tokens (>=4 chars, e.g., "billease", "atome", "xiaomi", "gloan")
+        for (final token in clean.split(' ')) {
+          if (token.length >= 4 &&
+              token != 'loan' &&
+              token != 'plan' &&
+              token != 'auto' &&
+              token != 'maya' &&
+              token != 'installment' &&
+              haystack.contains(token)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    // 2. Provider/title match + amount within ±5% (or min ±1.00)
+    MatchedInstallmentMini? bestNamed;
+    double bestNamedScore = double.infinity;
+    for (final plan in activePlans) {
+      if (!mentionsPlan(plan)) continue;
+      final unpaid = plan.minis.where((m) => !m.paid).toList()
+        ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+      for (final mini in unpaid) {
+        final rem = mini.remainingAmount;
+        final tol = (rem * amountToleranceFraction).clamp(1.0, double.infinity);
+        final diff = (rem - amount).abs();
+        if (diff <= tol) {
+          final dayDist = mini.dueDate.difference(paymentDate).inDays.abs();
+          final score = diff + (dayDist * 0.01);
+          if (score < bestNamedScore) {
+            bestNamedScore = score;
+            bestNamed = MatchedInstallmentMini(plan: plan, mini: mini);
+          }
+          break;
+        }
+      }
+    }
+    if (bestNamed != null) return bestNamed;
+
+    // 3. Unique exact amount match (±1.00) on a mini due within ±35 days
+    final exactMatches = <MatchedInstallmentMini>[];
+    for (final plan in activePlans) {
+      final next = plan.nextUnpaidMini;
+      if (next == null) continue;
+      if ((next.remainingAmount - amount).abs() <= defaultAmountTolerance &&
+          next.dueDate.difference(paymentDate).inDays.abs() <= 35) {
+        exactMatches.add(MatchedInstallmentMini(plan: plan, mini: next));
+      }
+    }
+    if (exactMatches.length == 1) return exactMatches.first;
+
+    return null;
   }
 }

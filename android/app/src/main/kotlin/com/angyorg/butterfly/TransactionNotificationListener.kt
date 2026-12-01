@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package com.angyorg.butterfly
 
 import android.app.Notification
@@ -350,6 +353,7 @@ class TransactionNotificationListener : NotificationListenerService() {
     private fun isNoiseNotification(combinedText: String): Boolean {
         val lower = combinedText.lowercase()
         if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
+        if (PROMO_WIN_WORD_REGEX.containsMatchIn(lower)) return true
         if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
             return !hasTransactionalDetails(combinedText)
         }
@@ -366,7 +370,7 @@ class TransactionNotificationListener : NotificationListenerService() {
     companion object {
         private const val TAG = "ButterflyNotif"
         private val AMOUNT_REGEX = Regex(
-            """(₱|\$|€|£|¥|₩|\b(?:PHP|Php|P(?=\s?\d)|USD|US\$|EUR|GBP|JPY|SGD|S\$|AUD|A\$|CAD|C\$|KRW))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
+            """(₱|\$|€|£|¥|₩|\b(?:PHP|Php|php|USD|Usd|usd|EUR|Eur|eur|GBP|Gbp|gbp|JPY|Jpy|jpy|SGD|Sgd|sgd|AUD|Aud|aud|CAD|Cad|cad|KRW|Krw|krw|US\$|S\$|A\$|C\$|P(?=\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
         )
         private val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
             """\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b""",
@@ -374,6 +378,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         )
         private val TRANSACTIONAL_OTP_ACTION_REGEX = Regex(
             """\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in|cashing\s*in)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val PROMO_WIN_WORD_REGEX = Regex(
+            """\bwin\b""",
             RegexOption.IGNORE_CASE,
         )
         private val FINANCIAL_SMS_SENDERS = setOf(
@@ -447,6 +455,16 @@ class TransactionNotificationListener : NotificationListenerService() {
             "logged in on",
             "exclusive promo",
             "promo cashback",
+            "cashback",
+            "sure-win",
+            "sure win",
+            "scratch",
+            "raffle",
+            "limit up",
+            "0% interest",
+            "being processed",
+            "congrats",
+            "congratulations",
             "get up to",
             "earn up to",
             "win up to",

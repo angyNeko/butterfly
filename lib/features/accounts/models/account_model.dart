@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 
 import '../../../core/utils/currency_catalog.dart';
@@ -58,6 +61,12 @@ class Account {
   String currency;
   double openingBalance;
 
+  /// Optional timestamp anchor for this account's opening balance.
+  /// Any receipt, settlement, or transaction dated strictly before this anchor
+  /// is excluded from this account's live balance calculation (while remaining
+  /// intact for Person Balances and historical Finance reporting).
+  DateTime? openingBalanceAt;
+
   /// Optional credit limit for [AccountType.creditCard] accounts.
   /// Available credit is computed in real time as `creditLimit + currentBalance`
   /// (where spending reduces `currentBalance` below 0 and CC payments raise it back).
@@ -92,6 +101,7 @@ class Account {
     this.type = AccountType.cash,
     this.currency = CurrencyCatalog.defaultSymbol,
     this.openingBalance = 0.0,
+    this.openingBalanceAt,
     this.creditLimit,
     this.lastFourDigits,
     List<String>? matchKeywords,
@@ -145,6 +155,8 @@ class Account {
     'type': type.name,
     'currency': currency,
     'openingBalance': openingBalance,
+    if (openingBalanceAt != null)
+      'openingBalanceAt': openingBalanceAt!.toIso8601String(),
     if (creditLimit != null && creditLimit! > 0) 'creditLimit': creditLimit,
     if (lastFourDigits != null && lastFourDigits!.isNotEmpty)
       'lastFourDigits': lastFourDigits,
@@ -164,6 +176,9 @@ class Account {
     type: AccountType.fromString(map['type'] as String?),
     currency: (map['currency'] as String?) ?? CurrencyCatalog.defaultSymbol,
     openingBalance: (map['openingBalance'] as num?)?.toDouble() ?? 0.0,
+    openingBalanceAt: map['openingBalanceAt'] != null
+        ? DateTime.tryParse(map['openingBalanceAt'].toString())
+        : null,
     creditLimit: (map['creditLimit'] as num?)?.toDouble(),
     lastFourDigits: map['lastFourDigits'] as String?,
     matchKeywords: List<String>.from(map['matchKeywords'] as List? ?? const []),

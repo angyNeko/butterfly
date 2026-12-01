@@ -1,3 +1,6 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -468,10 +471,51 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
             tooltip: 'Edit Store Name',
             onPressed: () => _editStoreName(context, currentReceipt),
           ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Delete Receipt',
-            onPressed: () => _confirmDeleteReceipt(context, currentReceipt),
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            onSelected: (choice) {
+              if (choice == 'paid_by') {
+                _editPaidBy(context, currentReceipt);
+              } else if (choice == 'delete') {
+                _confirmDeleteReceipt(context, currentReceipt);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'paid_by',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    currentReceipt.isPaidBySelf
+                        ? Icons.person_outline
+                        : Icons.person,
+                    size: 20,
+                  ),
+                  title: Text(
+                    currentReceipt.isPaidBySelf
+                        ? 'Paid by someone else...'
+                        : 'Change payer...',
+                  ),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'delete',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.delete_outline,
+                    size: 20,
+                    color: theme.colorScheme.error,
+                  ),
+                  title: Text(
+                    'Delete Receipt',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -670,32 +714,28 @@ class _ReceiptDetailViewState extends ConsumerState<ReceiptDetailView> {
                                   onPressed: () =>
                                       _editCategory(context, detail.receipt),
                                 ),
-                                ActionChip(
-                                  avatar: Icon(
-                                    detail.receipt.isPaidBySelf
-                                        ? Icons.person_outline
-                                        : Icons.person,
-                                    size: 16,
-                                    color: detail.receipt.isPaidBySelf
-                                        ? theme.colorScheme.onSurfaceVariant
-                                        : Colors.amber.shade800,
+                                if (!detail.receipt.isPaidBySelf)
+                                  ActionChip(
+                                    avatar: Icon(
+                                      Icons.person,
+                                      size: 16,
+                                      color: Colors.amber.shade800,
+                                    ),
+                                    label: Text(
+                                      'Paid by ${payerDisplayName(detail.receipt.paidByPersonId, detail.peopleMap)}',
+                                    ),
+                                    backgroundColor: Colors.amber.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    side: BorderSide(
+                                      color: Colors.amber.shade700.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () =>
+                                        _editPaidBy(context, detail.receipt),
                                   ),
-                                  label: Text(
-                                    'Paid by ${payerDisplayName(detail.receipt.paidByPersonId, detail.peopleMap)}',
-                                  ),
-                                  backgroundColor: detail.receipt.isPaidBySelf
-                                      ? null
-                                      : Colors.amber.withValues(alpha: 0.16),
-                                  side: detail.receipt.isPaidBySelf
-                                      ? null
-                                      : BorderSide(
-                                          color: Colors.amber.shade700
-                                              .withValues(alpha: 0.45),
-                                        ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () =>
-                                      _editPaidBy(context, detail.receipt),
-                                ),
                                 if (detail.receipt.isPaidBySelf) ...[
                                   ActionChip(
                                     avatar: Icon(

@@ -1,0 +1,18 @@
+name: butterfly_theme
+description: "HyperOS 4 inspired theme, glassmorphic tokens, and typography for Butterfly."
+publish_to: 'none'
+version: 2.0.0-dev.0
+resolution: workspace
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  butterfly_core: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

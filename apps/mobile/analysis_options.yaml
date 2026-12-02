@@ -1,0 +1,9 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - lib/_legacy_v1/**
+    - test/_legacy_v1/**
+    - "**/*.g.dart"

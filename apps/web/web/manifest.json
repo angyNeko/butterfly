@@ -1,0 +1,10 @@
+{
+  "name": "Butterfly",
+  "short_name": "Butterfly",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0A0A0F",
+  "theme_color": "#0A0A0F",
+  "description": "Butterfly personal finance tracker",
+  "orientation": "any"
+}

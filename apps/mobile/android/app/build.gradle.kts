@@ -20,6 +20,7 @@ android {
 
     buildFeatures {
         resValues = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -33,6 +34,18 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    flavorDimensions += "capture"
+    productFlavors {
+        create("standard") {
+            dimension = "capture"
+            buildConfigField("boolean", "SUPPORTS_NOTIFICATION_CAPTURE", "false")
+        }
+        create("auto") {
+            dimension = "capture"
+            buildConfigField("boolean", "SUPPORTS_NOTIFICATION_CAPTURE", "true")
+        }
     }
 
     signingConfigs {

@@ -1,5 +1,16 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-/// Compact (< 840dp) Butterfly UI library.
-library;
+export 'home/compact_dashboard_view.dart';
+export 'ledger/compact_ledger_view.dart';
+export 'ledger/entry_composer_sheet.dart';
+export 'ledger/entry_detail_sheet.dart';
+export 'manage/compact_notifications_screen.dart';
+export 'manage/manage_editors.dart';
+export 'manage/manage_hub.dart';
+export 'manage/manage_sections.dart';
+export 'navigation.dart';
+export 'people/compact_people_view.dart';
+export 'receipts/compact_receipts_view.dart';
+export 'schedules/compact_schedules_view.dart';
+export 'shell.dart';

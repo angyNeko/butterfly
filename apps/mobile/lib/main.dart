@@ -1,25 +1,241 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:async';
+import 'dart:io';
 
-void main() {
-  runApp(const ProviderScope(child: ButterflyMobileBootstrapApp()));
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:butterfly_ui_compact/compact_ui.dart';
+import 'package:butterfly_ui_wide/wide_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'db/app_db.dart';
+import 'native/notifications/notification_capture_service.dart';
+import 'native/ocr/gemini_ocr_service.dart';
+import 'native/ota/ota_update_bridge_impl.dart';
+import 'native/saf_backup_service.dart';
+import 'native/widgets/home_widget_bridge.dart';
+import 'repos/entity_repos.dart';
+import 'repos/ledger_repo.dart';
+
+const MethodChannel _configChannel = MethodChannel(
+  'com.angyorg.butterfly/config',
+);
+
+/// Queries Android `BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE` so the `auto`
+/// flavor activates notification capture while `standard` keeps it completely
+/// disabled.
+Future<PlatformCapabilities> resolveRuntimeCapabilities() async {
+  if (!Platform.isAndroid) return PlatformCapabilities.mobileStandard;
+  try {
+    final cfg = await _configChannel.invokeMapMethod<String, dynamic>(
+      'getFlavorConfig',
+    );
+    final supportsNotif = cfg?['supportsNotificationCapture'] == true;
+    return supportsNotif
+        ? PlatformCapabilities.mobileAuto
+        : PlatformCapabilities.mobileStandard;
+  } catch (_) {
+    return PlatformCapabilities.mobileStandard;
+  }
 }
 
-class ButterflyMobileBootstrapApp extends StatelessWidget {
-  const ButterflyMobileBootstrapApp({super.key});
+/// Builds all Drift + SharedPreferences + Native Android Riverpod overrides.
+List<Override> buildMobileRepositoryOverrides({
+  required AppDatabase db,
+  required SharedPreferences prefs,
+  PlatformCapabilities capabilities = PlatformCapabilities.mobileStandard,
+  MobileNotificationCaptureService? notificationService,
+}) {
+  final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
+  final ledgerRepo = DriftLedgerRepository(db);
+  final providerRepo = DriftProviderRepository(db);
+  final merchantRepo = DriftMerchantRepository(db);
+  final stagedRepo = DriftStagedEventRepository(db);
+
+  final notifBridge = notificationService ??
+      MobileNotificationCaptureService(
+        db: db,
+        ledgerRepo: ledgerRepo,
+        providerRepo: providerRepo,
+        merchantRepo: merchantRepo,
+        stagedEventRepo: stagedRepo,
+        preferencesRepo: prefsRepo,
+      );
+
+  return [
+    platformCapabilitiesProvider.overrideWithValue(capabilities),
+    currencyRepositoryProvider.overrideWithValue(DriftCurrencyRepository(db)),
+    accountGroupRepositoryProvider.overrideWithValue(
+      DriftAccountGroupRepository(db),
+    ),
+    accountRepositoryProvider.overrideWithValue(DriftAccountRepository(db)),
+    ledgerTagRepositoryProvider.overrideWithValue(DriftLedgerTagRepository(db)),
+    scheduleCadenceRepositoryProvider.overrideWithValue(
+      DriftScheduleCadenceRepository(db),
+    ),
+    personRepositoryProvider.overrideWithValue(DriftPersonRepository(db)),
+    providerRepositoryProvider.overrideWithValue(providerRepo),
+    merchantRepositoryProvider.overrideWithValue(merchantRepo),
+    scheduleRepositoryProvider.overrideWithValue(DriftScheduleRepository(db)),
+    stagedEventRepositoryProvider.overrideWithValue(stagedRepo),
+    attachmentRepositoryProvider.overrideWithValue(
+      DriftAttachmentRepository(db),
+    ),
+    appPreferencesRepositoryProvider.overrideWithValue(prefsRepo),
+    ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
+    backupBridgeProvider.overrideWithValue(
+      SafBackupService(db: db, preferencesRepo: prefsRepo),
+    ),
+    ocrBridgeProvider.overrideWithValue(MobileGeminiOcrService()),
+    notificationCaptureBridgeProvider.overrideWithValue(
+      capabilities.supportsNotificationCapture
+          ? notifBridge
+          : const UnsupportedNotificationCaptureBridge(),
+    ),
+    otaUpdateBridgeProvider.overrideWithValue(const MobileOtaUpdateService()),
+  ];
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final db = AppDatabase();
+  final prefs = await SharedPreferences.getInstance();
+  final capabilities = await resolveRuntimeCapabilities();
+
+  final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
+  final ledgerRepo = DriftLedgerRepository(db);
+  final providerRepo = DriftProviderRepository(db);
+  final merchantRepo = DriftMerchantRepository(db);
+  final stagedRepo = DriftStagedEventRepository(db);
+
+  MobileNotificationCaptureService? notifService;
+  if (capabilities.supportsNotificationCapture) {
+    notifService = MobileNotificationCaptureService(
+      db: db,
+      ledgerRepo: ledgerRepo,
+      providerRepo: providerRepo,
+      merchantRepo: merchantRepo,
+      stagedEventRepo: stagedRepo,
+      preferencesRepo: prefsRepo,
+    );
+    unawaited(notifService.initializeLiveCapture());
+  }
+
+  runApp(
+    ProviderScope(
+      overrides: buildMobileRepositoryOverrides(
+        db: db,
+        prefs: prefs,
+        capabilities: capabilities,
+        notificationService: notifService,
+      ),
+      child: const ButterflyMobileApp(),
+    ),
+  );
+}
+
+class ButterflyMobileApp extends ConsumerStatefulWidget {
+  const ButterflyMobileApp({super.key});
+
+  @override
+  ConsumerState<ButterflyMobileApp> createState() => _ButterflyMobileAppState();
+}
+
+class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    MobileShareIntentBridge.setOnSharedImage(_handleSharedReceiptImage);
+    MobileHomeWidgetBridge.setOnWidgetAction(_handleWidgetAction);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_drainColdStartIntents());
+    });
+  }
+
+  @override
+  void dispose() {
+    MobileShareIntentBridge.clearOnSharedImage();
+    MobileHomeWidgetBridge.clearOnWidgetAction();
+    super.dispose();
+  }
+
+  Future<void> _drainColdStartIntents() async {
+    final sharedPath = await MobileShareIntentBridge.consumePendingSharedImage();
+    if (sharedPath != null && mounted) {
+      await _handleSharedReceiptImage(sharedPath);
+    }
+    final widgetAction =
+        await MobileHomeWidgetBridge.consumePendingWidgetAction();
+    if (widgetAction != null && mounted) {
+      _handleWidgetAction(widgetAction);
+    }
+  }
+
+  Future<void> _handleSharedReceiptImage(String path) async {
+    final nav = _navKey.currentState;
+    if (nav == null) return;
+    try {
+      final ocr = ref.read(ocrBridgeProvider);
+      final parsed = await ocr.parseReceiptImagePath(path);
+      if (parsed == null || !mounted) return;
+      await nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => CompactReceiptDetailScreen(prefilledOcr: parsed),
+        ),
+      );
+    } catch (_) {
+      // Silently ignore if no API key is configured yet.
+    }
+  }
+
+  void _handleWidgetAction(String action) {
+    switch (action) {
+      case MobileHomeWidgetActions.openHome:
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.home);
+        break;
+      case MobileHomeWidgetActions.openFinance:
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.ledger);
+        break;
+      case MobileHomeWidgetActions.scanReceipt:
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.receipts);
+        break;
+      case MobileHomeWidgetActions.addTransaction:
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.ledger);
+        break;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Keep Android Home Screen widgets automatically synchronized with Drift.
+    ref.watch(mobileHomeWidgetSyncProvider);
+
+    final themeMode = ref.watch(themeModeProvider);
+    final displayName =
+        ref.watch(appPreferencesProvider).asData?.value.appDisplayName ??
+            'Red Cracker';
+
     return MaterialApp(
-      title: 'Red Cracker (Dev)',
-      theme: ThemeData.dark(useMaterial3: true),
-      home: const Scaffold(
-        body: Center(
-          child: Text('Butterfly Mobile — Phase 0 Workspace Ready'),
-        ),
+      navigatorKey: _navKey,
+      title: displayName,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeMode,
+      home: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= HyperTokens.wideBreakpoint) {
+            return const WideShell();
+          }
+          return const CompactShell();
+        },
       ),
     );
   }

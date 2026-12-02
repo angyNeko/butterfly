@@ -5,6 +5,7 @@ package com.angyorg.butterfly
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -12,11 +13,10 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -26,16 +26,22 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Exposes public shared-storage access over [STORAGE_CHANNEL], in-app APK
- * installation over [UPDATER_CHANNEL], Android Share image intake over
- * [SHARE_CHANNEL], and notification auto-capture + background keep-alive over
- * [NOTIFICATIONS_CHANNEL].
+ * Exposes Android Storage Access Framework (SAF) import/export over
+ * [STORAGE_CHANNEL], runtime flavor capabilities over [CONFIG_CHANNEL],
+ * in-app APK installation over [UPDATER_CHANNEL], Android Share image intake
+ * over [SHARE_CHANNEL], notification auto-capture + background keep-alive over
+ * [NOTIFICATIONS_CHANNEL], and Home Screen Widget sync over [WIDGETS_CHANNEL].
  */
 class MainActivity : FlutterActivity() {
-    private var pendingAccessResult: MethodChannel.Result? = null
+    private var pendingSafPickResult: MethodChannel.Result? = null
+    private var pendingSafSaveResult: MethodChannel.Result? = null
+    private var pendingSafSaveSourcePath: String? = null
     private var pendingInstallPermResult: MethodChannel.Result? = null
     private var pendingPostNotifResult: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
@@ -47,7 +53,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Keep the active intent updated on warm-start transitions.
         setIntent(intent)
         captureWidgetActionFromIntent(intent)
         deliverSharedImageIfReady()
@@ -59,7 +64,8 @@ class MainActivity : FlutterActivity() {
         captureWidgetActionFromIntent(intent)
         deliverSharedImageIfReady()
         deliverWidgetActionIfReady()
-        if (NotificationCaptureBridge.isKeepAliveEnabled(this) &&
+        if (BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE &&
+            NotificationCaptureBridge.isKeepAliveEnabled(this) &&
             !BackgroundKeepAliveService.isRunning
         ) {
             BackgroundKeepAliveService.start(this)
@@ -73,22 +79,44 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONFIG_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getFlavorConfig" -> result.success(
+                        mapOf(
+                            "supportsNotificationCapture" to BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE,
+                            "applicationId" to applicationContext.packageName,
+                            "isDebug" to ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0),
+                        )
+                    )
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STORAGE_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "getPublicDocumentsPath" -> result.success(
-                        Environment.getExternalStoragePublicDirectory(
-                            Environment.DIRECTORY_DOCUMENTS
-                        ).absolutePath
-                    )
-                    "hasStorageAccess" -> result.success(hasStorageAccess())
-                    "requestStorageAccess" -> requestStorageAccess(result)
-                    "scanFile" -> {
-                        val path = call.argument<String>("path")
-                        if (path != null) {
-                            MediaScannerConnection.scanFile(this, arrayOf(path), null, null)
+                    "pickFileToTemp" -> {
+                        val mimeTypes = call.argument<List<String>>("mimeTypes")
+                            ?.filter { it.isNotBlank() }
+                            ?: listOf("*/*")
+                        launchSafOpenDocument(mimeTypes, result)
+                    }
+                    "saveFileFromPath" -> {
+                        val sourcePath = call.argument<String>("sourcePath").orEmpty()
+                        val suggestedName = call.argument<String>("suggestedName").orEmpty()
+                        val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        if (sourcePath.isBlank() || !File(sourcePath).exists()) {
+                            result.error("SOURCE_MISSING", "Source file does not exist.", null)
+                        } else {
+                            launchSafCreateDocument(
+                                sourcePath = sourcePath,
+                                suggestedName = suggestedName.ifBlank { "butterfly_export" },
+                                mimeType = mimeType,
+                                result = result,
+                            )
                         }
-                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }
@@ -128,6 +156,21 @@ class MainActivity : FlutterActivity() {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL)
                 .also { channel ->
                     channel.setMethodCallHandler { call, result ->
+                        if (!BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE) {
+                            when (call.method) {
+                                "isNotificationAccessGranted",
+                                "isKeepAliveEnabled",
+                                "isKeepAliveRunning",
+                                "setKeepAliveEnabled",
+                                "postTestNotification" -> result.success(false)
+                                "getEnabledPackages",
+                                "drainInbox",
+                                "scanActiveNotifications" -> result.success(emptyList<String>())
+                                else -> result.success(null)
+                            }
+                            return@setMethodCallHandler
+                        }
+
                         when (call.method) {
                             "isNotificationAccessGranted" ->
                                 result.success(isNotificationAccessGranted())
@@ -197,9 +240,11 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
-        NotificationCaptureBridge.setLiveListener { jsonLine ->
-            runOnUiThread {
-                notificationsChannel?.invokeMethod("onNotificationCaptured", jsonLine)
+        if (BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE) {
+            NotificationCaptureBridge.setLiveListener { jsonLine ->
+                runOnUiThread {
+                    notificationsChannel?.invokeMethod("onNotificationCaptured", jsonLine)
+                }
             }
         }
 
@@ -225,6 +270,103 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    // -------------------------------------------------------------------------
+    // Android Storage Access Framework (SAF) — Zero Storage Permissions Needed
+    // -------------------------------------------------------------------------
+
+    private fun launchSafOpenDocument(mimeTypes: List<String>, result: MethodChannel.Result) {
+        pendingSafPickResult?.success(null)
+        pendingSafPickResult = result
+
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+            if (mimeTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+            }
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_SAF_PICK_FILE)
+        } catch (e: ActivityNotFoundException) {
+            pendingSafPickResult?.error("NO_PICKER", "No document picker available: ${e.message}", null)
+            pendingSafPickResult = null
+        }
+    }
+
+    private fun launchSafCreateDocument(
+        sourcePath: String,
+        suggestedName: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        pendingSafSaveResult?.success(null)
+        pendingSafSaveResult = result
+        pendingSafSaveSourcePath = sourcePath
+
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_SAF_SAVE_FILE)
+        } catch (e: ActivityNotFoundException) {
+            pendingSafSaveResult?.error("NO_PICKER", "No save dialog available: ${e.message}", null)
+            pendingSafSaveResult = null
+            pendingSafSaveSourcePath = null
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+        } catch (_: Exception) {
+            // Fall through to default name.
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "document"
+    }
+
+    private fun copyPickedUriToCache(uri: Uri): Map<String, String> {
+        val displayName = resolveDisplayName(uri)
+        val safeSuffix = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val destFile = File(cacheDir, "saf_pick_${UUID.randomUUID()}_$safeSuffix")
+        contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(destFile).use { output ->
+                input.copyTo(output)
+            }
+        } ?: throw IllegalStateException("Could not open selected document.")
+        return mapOf(
+            "path" to destFile.absolutePath,
+            "name" to displayName,
+        )
+    }
+
+    private fun copyFileToSafUri(sourcePath: String, targetUri: Uri): String {
+        val source = File(sourcePath)
+        if (!source.exists()) {
+            throw IllegalStateException("Export source file is missing.")
+        }
+        contentResolver.openOutputStream(targetUri, "wt")?.use { output ->
+            FileInputStream(source).use { input ->
+                input.copyTo(output)
+            }
+            output.flush()
+        } ?: throw IllegalStateException("Could not open destination document for writing.")
+        return resolveDisplayName(targetUri)
+    }
+
+    // -------------------------------------------------------------------------
+    // Widgets & Shared Images
+    // -------------------------------------------------------------------------
+
     private fun captureWidgetActionFromIntent(intent: Intent?) {
         val action = intent?.getStringExtra(WidgetDataStore.EXTRA_WIDGET_ACTION) ?: return
         intent.removeExtra(WidgetDataStore.EXTRA_WIDGET_ACTION)
@@ -243,6 +385,10 @@ class MainActivity : FlutterActivity() {
         shareChannel?.invokeMethod("onSharedImage", cachedPath)
     }
 
+    // -------------------------------------------------------------------------
+    // Notification Capture Helpers (`auto` flavor)
+    // -------------------------------------------------------------------------
+
     private fun isNotificationAccessGranted(): Boolean {
         val enabledPackages = NotificationManagerCompat.getEnabledListenerPackages(this)
         if (enabledPackages.contains(packageName)) return true
@@ -255,8 +401,7 @@ class MainActivity : FlutterActivity() {
 
     private fun openNotificationAccessSettings() {
         try {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-            startActivity(intent)
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } catch (_: ActivityNotFoundException) {
             openAppDetailsSettings()
         }
@@ -394,47 +539,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun hasStorageAccess(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                PackageManager.PERMISSION_GRANTED
-        }
-
-    private fun requestStorageAccess(result: MethodChannel.Result) {
-        if (hasStorageAccess()) {
-            result.success(true)
-            return
-        }
-        // Only one request can be in flight; settle any earlier one.
-        pendingAccessResult?.success(hasStorageAccess())
-        pendingAccessResult = result
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appSpecific = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            try {
-                startActivityForResult(appSpecific, REQUEST_ALL_FILES_ACCESS)
-            } catch (_: ActivityNotFoundException) {
-                // Some OEM ROMs lack the per-app screen; fall back to the global list.
-                startActivityForResult(
-                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                    REQUEST_ALL_FILES_ACCESS
-                )
-            }
-        } else {
-            requestPermissions(
-                arrayOf(
-                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                ),
-                REQUEST_LEGACY_STORAGE
-            )
-        }
-    }
+    // -------------------------------------------------------------------------
+    // OTA APK Installer
+    // -------------------------------------------------------------------------
 
     private fun canInstallPackages(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -457,6 +564,7 @@ class MainActivity : FlutterActivity() {
                 Uri.parse("package:$packageName")
             )
             try {
+                @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQUEST_INSTALL_PACKAGES)
             } catch (_: ActivityNotFoundException) {
                 pendingInstallPermResult?.success(false)
@@ -490,13 +598,41 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
-            // The Settings screen returns no meaningful result code; re-check the actual state.
-            pendingAccessResult?.success(hasStorageAccess())
-            pendingAccessResult = null
-        } else if (requestCode == REQUEST_INSTALL_PACKAGES) {
-            pendingInstallPermResult?.success(canInstallPackages())
-            pendingInstallPermResult = null
+        when (requestCode) {
+            REQUEST_INSTALL_PACKAGES -> {
+                pendingInstallPermResult?.success(canInstallPackages())
+                pendingInstallPermResult = null
+            }
+            REQUEST_SAF_PICK_FILE -> {
+                val callback = pendingSafPickResult
+                pendingSafPickResult = null
+                if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                    callback?.success(null)
+                    return
+                }
+                val uri = data.data!!
+                try {
+                    callback?.success(copyPickedUriToCache(uri))
+                } catch (e: Exception) {
+                    callback?.error("SAF_PICK_ERROR", e.message, null)
+                }
+            }
+            REQUEST_SAF_SAVE_FILE -> {
+                val callback = pendingSafSaveResult
+                val sourcePath = pendingSafSaveSourcePath
+                pendingSafSaveResult = null
+                pendingSafSaveSourcePath = null
+                if (resultCode != Activity.RESULT_OK || data?.data == null || sourcePath == null) {
+                    callback?.success(null)
+                    return
+                }
+                val uri = data.data!!
+                try {
+                    callback?.success(copyFileToSafUri(sourcePath, uri))
+                } catch (e: Exception) {
+                    callback?.error("SAF_SAVE_ERROR", e.message, null)
+                }
+            }
         }
     }
 
@@ -506,24 +642,22 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_LEGACY_STORAGE) {
-            pendingAccessResult?.success(hasStorageAccess())
-            pendingAccessResult = null
-        } else if (requestCode == REQUEST_POST_NOTIFICATIONS) {
+        if (requestCode == REQUEST_POST_NOTIFICATIONS) {
             pendingPostNotifResult?.success(hasPostNotificationPermission())
             pendingPostNotifResult = null
         }
     }
 
     companion object {
+        private const val CONFIG_CHANNEL = "com.angyorg.butterfly/config"
         private const val STORAGE_CHANNEL = "com.angyorg.butterfly/storage"
         private const val UPDATER_CHANNEL = "com.angyorg.butterfly/updater"
         private const val SHARE_CHANNEL = "com.angyorg.butterfly/share"
         private const val NOTIFICATIONS_CHANNEL = "com.angyorg.butterfly/notifications"
         private const val WIDGETS_CHANNEL = "com.angyorg.butterfly/widgets"
-        private const val REQUEST_ALL_FILES_ACCESS = 4101
-        private const val REQUEST_LEGACY_STORAGE = 4102
         private const val REQUEST_INSTALL_PACKAGES = 4103
         private const val REQUEST_POST_NOTIFICATIONS = 4104
+        private const val REQUEST_SAF_PICK_FILE = 4105
+        private const val REQUEST_SAF_SAVE_FILE = 4106
     }
 }

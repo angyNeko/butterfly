@@ -1,0 +1,1311 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+String _todayIso() {
+  final now = DateTime.now();
+  return '${now.year.toString().padLeft(4, '0')}-'
+      '${now.month.toString().padLeft(2, '0')}-'
+      '${now.day.toString().padLeft(2, '0')}';
+}
+
+Future<T?> _showWideDialog<T>(BuildContext context, Widget child) {
+  return showDialog<T>(
+    context: context,
+    builder: (_) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 720),
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _WideColorSwatches extends StatelessWidget {
+  final String selectedHex;
+  final ValueChanged<String> onSelected;
+
+  const _WideColorSwatches({
+    required this.selectedHex,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final c in butterflyAccentPalette)
+          () {
+            final hex = colorToHex(c);
+            final active = hex.toUpperCase() == selectedHex.toUpperCase();
+            return InkWell(
+              onTap: () => onSelected(hex),
+              customBorder: const CircleBorder(),
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: active ? Colors.white : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+                child: active
+                    ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                    : null,
+              ),
+            );
+          }(),
+      ],
+    );
+  }
+}
+
+Future<void> showWideAccountDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  LedgerAccount? existing,
+}) async {
+  final groups = ref.read(accountGroupsProvider).asData?.value ?? const [];
+  final providers = ref.read(providersListProvider).asData?.value ?? const [];
+  final currencies = ref.read(currenciesProvider).asData?.value ?? const [];
+  if (groups.isEmpty) return;
+
+  await _showWideDialog<void>(
+    context,
+    _WideAccountDialogBody(
+      existing: existing,
+      groups: groups,
+      providers: providers,
+      currencies: currencies,
+      onSave: (a) => ref.read(accountRepositoryProvider).upsert(a),
+    ),
+  );
+}
+
+class _WideAccountDialogBody extends StatefulWidget {
+  final LedgerAccount? existing;
+  final List<AccountGroup> groups;
+  final List<FinancialProvider> providers;
+  final List<CurrencyRecord> currencies;
+  final Future<void> Function(LedgerAccount) onSave;
+
+  const _WideAccountDialogBody({
+    required this.existing,
+    required this.groups,
+    required this.providers,
+    required this.currencies,
+    required this.onSave,
+  });
+
+  @override
+  State<_WideAccountDialogBody> createState() => _WideAccountDialogBodyState();
+}
+
+class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _codeCtrl;
+  late final TextEditingController _limitCtrl;
+  late final TextEditingController _stmtCtrl;
+  late final TextEditingController _dueCtrl;
+  late final TextEditingController _last4Ctrl;
+  late final TextEditingController _keywordsCtrl;
+
+  late String _groupUuid;
+  String? _providerUuid;
+  late String _currencyCode;
+  late TaxTag _taxTag;
+  late bool _showOnHome;
+  late String _colorHex;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _nameCtrl = TextEditingController(text: e?.name ?? '');
+    _codeCtrl = TextEditingController(text: e?.code ?? '');
+    _limitCtrl = TextEditingController(
+      text: e?.creditLimitMinor != null
+          ? (e!.creditLimitMinor! / 100).toStringAsFixed(2)
+          : '',
+    );
+    _stmtCtrl = TextEditingController(text: e?.statementDay?.toString() ?? '');
+    _dueCtrl = TextEditingController(text: e?.dueDay?.toString() ?? '');
+    _last4Ctrl = TextEditingController(text: e?.lastFourDigits ?? '');
+    _keywordsCtrl = TextEditingController(
+      text: e?.matchKeywords.join(', ') ?? '',
+    );
+    _groupUuid = e?.accountGroupUuid ?? widget.groups.first.uuid;
+    _providerUuid = e?.providerUuid;
+    _currencyCode = e?.currencyCode ??
+        (widget.currencies.isNotEmpty ? widget.currencies.first.code : 'PHP');
+    _taxTag = e?.taxTag ?? TaxTag.none;
+    _showOnHome = e?.showOnHome ?? true;
+    _colorHex = e?.colorHex ?? '#2563EB';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _codeCtrl.dispose();
+    _limitCtrl.dispose();
+    _stmtCtrl.dispose();
+    _dueCtrl.dispose();
+    _last4Ctrl.dispose();
+    _keywordsCtrl.dispose();
+    super.dispose();
+  }
+
+  AccountGroup get _group => widget.groups.firstWhere(
+        (g) => g.uuid == _groupUuid,
+        orElse: () => widget.groups.first,
+      );
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+    setState(() => _saving = true);
+    try {
+      final spec = widget.currencies
+              .where((c) => c.code == _currencyCode)
+              .firstOrNull
+              ?.toSpec() ??
+          CurrencySpec.php;
+      final limitMinor = _limitCtrl.text.trim().isEmpty
+          ? null
+          : Money.tryParse(_limitCtrl.text, spec)?.minor;
+      final keywords = _keywordsCtrl.text
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      final e = widget.existing;
+      await widget.onSave(
+        LedgerAccount(
+          uuid: e?.uuid ?? newUuidV7(),
+          parentUuid: e?.parentUuid,
+          providerUuid: _providerUuid,
+          accountGroupUuid: _group.uuid,
+          currencyCode: _currencyCode,
+          code: _codeCtrl.text.trim().isEmpty ? null : _codeCtrl.text.trim(),
+          name: _nameCtrl.text.trim(),
+          nature: _group.nature,
+          taxTag: _taxTag,
+          creditLimitMinor: limitMinor,
+          statementDay: int.tryParse(_stmtCtrl.text.trim()),
+          dueDay: int.tryParse(_dueCtrl.text.trim()),
+          iconKey: e?.iconKey,
+          colorHex: _colorHex,
+          lastFourDigits:
+              _last4Ctrl.text.trim().isEmpty ? null : _last4Ctrl.text.trim(),
+          matchKeywords: keywords,
+          showOnHome: _showOnHome,
+          sortOrder: e?.sortOrder ?? 100,
+          isSystem: e?.isSystem ?? false,
+          archived: e?.archived ?? false,
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLiability = _group.nature == AccountNature.liability;
+    final isWalletOrLiability = _group.nature == AccountNature.asset ||
+        _group.nature == AccountNature.liability;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.existing == null ? 'New Account' : 'Edit Account',
+              style: Theme.of(context)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(labelText: 'Account Name'),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? 'Required' : null,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _groupUuid,
+                    decoration: const InputDecoration(labelText: 'Group'),
+                    items: [
+                      for (final g in widget.groups)
+                        DropdownMenuItem(
+                          value: g.uuid,
+                          child: Text('${g.name} (${g.nature.dbValue})'),
+                        ),
+                    ],
+                    onChanged: widget.existing?.isSystem == true
+                        ? null
+                        : (v) {
+                            if (v != null) setState(() => _groupUuid = v);
+                          },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _currencyCode,
+                    decoration: const InputDecoration(labelText: 'Currency'),
+                    items: [
+                      for (final c in widget.currencies)
+                        DropdownMenuItem(
+                          value: c.code,
+                          child: Text('${c.code} (${c.symbol})'),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _currencyCode = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String?>(
+                    initialValue: _providerUuid,
+                    decoration: const InputDecoration(labelText: 'Provider'),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final p in widget.providers)
+                        DropdownMenuItem<String?>(
+                          value: p.uuid,
+                          child: Text(p.name),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _providerUuid = v),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    controller: _codeCtrl,
+                    enabled: widget.existing?.isSystem != true,
+                    decoration: const InputDecoration(
+                      labelText: 'Code (optional)',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isLiability) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _limitCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Credit Limit',
+                        hintText: '50000.00',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _stmtCtrl,
+                      decoration: const InputDecoration(labelText: 'Stmt Day'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _dueCtrl,
+                      decoration: const InputDecoration(labelText: 'Due Day'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (isWalletOrLiability) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _last4Ctrl,
+                      maxLength: 4,
+                      decoration: const InputDecoration(labelText: 'Last 4'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _keywordsCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Match Keywords (comma-separated)',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Show on Home Dashboard'),
+                value: _showOnHome,
+                onChanged: (v) => setState(() => _showOnHome = v),
+              ),
+            ],
+            if (_group.nature == AccountNature.income ||
+                _group.nature == AccountNature.expense) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<TaxTag>(
+                initialValue: _taxTag,
+                decoration: const InputDecoration(labelText: 'PH Tax Tag'),
+                items: [
+                  for (final t in TaxTag.values)
+                    DropdownMenuItem(value: t, child: Text(t.dbValue)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _taxTag = v);
+                },
+              ),
+            ],
+            const SizedBox(height: 14),
+            _WideColorSwatches(
+              selectedHex: _colorHex,
+              onSelected: (hex) => setState(() => _colorHex = hex),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: _saving ? null : _submit,
+                  child: Text(widget.existing == null ? 'Create' : 'Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showWideOpeningBalanceDialog(
+  BuildContext context,
+  WidgetRef ref,
+  LedgerAccount account,
+) async {
+  final currencies = ref.read(currenciesProvider).asData?.value ?? const [];
+  final spec = currencies
+          .where((c) => c.code == account.currencyCode)
+          .firstOrNull
+          ?.toSpec() ??
+      CurrencySpec.php;
+  final amountCtrl = TextEditingController();
+  final dateCtrl = TextEditingController(text: _todayIso());
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) {
+        String? error;
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Opening Balance — ${account.name}',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: amountCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Amount (${spec.symbol})',
+                  errorText: error,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: dateCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Date (YYYY-MM-DD)',
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    onPressed: () async {
+                      final parsed = Money.tryParse(amountCtrl.text, spec);
+                      if (parsed == null || parsed.minor == 0) {
+                        setState(() => error = 'Enter a non-zero amount');
+                        return;
+                      }
+                      await ref
+                          .read(ledgerRepositoryProvider)
+                          .postOpeningBalance(
+                            accountUuid: account.uuid,
+                            amountMinor: parsed.minor,
+                            currencyCode: account.currencyCode,
+                            date: dateCtrl.text.trim().isEmpty
+                                ? _todayIso()
+                                : dateCtrl.text.trim(),
+                          );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    child: const Text('Post Opening Entry'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+Future<void> showWideProviderDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  FinancialProvider? existing,
+}) async {
+  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  var colorHex = existing?.colorHex ?? '#00B14F';
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null ? 'New Provider' : 'Edit Provider',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Provider Name'),
+            ),
+            const SizedBox(height: 14),
+            _WideColorSwatches(
+              selectedHex: colorHex,
+              onSelected: (hex) => setState(() => colorHex = hex),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    await ref.read(providerRepositoryProvider).upsert(
+                          FinancialProvider(
+                            uuid: existing?.uuid ?? newUuidV7(),
+                            name: name,
+                            iconKey: existing?.iconKey,
+                            colorHex: colorHex,
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showWideProviderPackageDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required FinancialProvider provider,
+}) async {
+  final pkgCtrl = TextEditingController();
+  final prioCtrl = TextEditingController(text: '100');
+
+  await _showWideDialog<void>(
+    context,
+    Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Add Android Package (${provider.name})',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: pkgCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Android Package',
+              hintText: 'com.paymaya',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: prioCtrl,
+            decoration: const InputDecoration(labelText: 'Priority'),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                onPressed: () async {
+                  final pkg = pkgCtrl.text.trim();
+                  if (pkg.isEmpty) return;
+                  await ref.read(providerRepositoryProvider).upsertPackage(
+                        ProviderPackage(
+                          uuid: newUuidV7(),
+                          providerUuid: provider.uuid,
+                          androidPackage: pkg,
+                          priority: int.tryParse(prioCtrl.text.trim()) ?? 100,
+                        ),
+                      );
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Add Route'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showWideMerchantDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  Merchant? existing,
+}) async {
+  final accounts = (ref.read(accountsProvider).asData?.value ?? const [])
+      .where((a) => a.nature == AccountNature.expense && !a.isSystem)
+      .toList();
+  final tags = ref.read(ledgerTagsProvider).asData?.value ?? const [];
+  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  String? expUuid = existing?.defaultExpenseAccountUuid;
+  String? tagUuid = existing?.defaultTagUuid;
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null ? 'New Merchant' : 'Edit Merchant',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Merchant Name'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: expUuid,
+              decoration: const InputDecoration(labelText: 'Default Expense'),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('None')),
+                for (final a in accounts)
+                  DropdownMenuItem<String?>(value: a.uuid, child: Text(a.name)),
+              ],
+              onChanged: (v) => setState(() => expUuid = v),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: tagUuid,
+              decoration: const InputDecoration(labelText: 'Default Tag'),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('None')),
+                for (final t in tags)
+                  DropdownMenuItem<String?>(value: t.uuid, child: Text(t.name)),
+              ],
+              onChanged: (v) => setState(() => tagUuid = v),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    await ref.read(merchantRepositoryProvider).upsert(
+                          Merchant(
+                            uuid: existing?.uuid ?? newUuidV7(),
+                            name: name,
+                            defaultExpenseAccountUuid: expUuid,
+                            defaultTagUuid: tagUuid,
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showWideMerchantAliasDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required Merchant merchant,
+}) async {
+  final patternCtrl = TextEditingController();
+  await _showWideDialog<void>(
+    context,
+    Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Add Alias (${merchant.name})',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: patternCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Raw Pattern',
+              hintText: 'SEVEN ELEVEN BGC',
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                onPressed: () async {
+                  final raw = patternCtrl.text.trim();
+                  if (raw.isEmpty) return;
+                  await ref.read(merchantRepositoryProvider).upsertAlias(
+                        MerchantAlias(
+                          uuid: newUuidV7(),
+                          merchantUuid: merchant.uuid,
+                          rawPattern: raw,
+                          defaultAccountUuid:
+                              merchant.defaultExpenseAccountUuid,
+                        ),
+                      );
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Add Alias'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showWidePersonDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  Person? existing,
+}) async {
+  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  var colorHex = existing?.avatarColor ?? '#EC4899';
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null ? 'New Person' : 'Edit Person',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            const SizedBox(height: 14),
+            _WideColorSwatches(
+              selectedHex: colorHex,
+              onSelected: (hex) => setState(() => colorHex = hex),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    await ref.read(personRepositoryProvider).upsert(
+                          Person(
+                            uuid: existing?.uuid ?? newUuidV7(),
+                            name: name,
+                            isSelf: existing?.isSelf ?? false,
+                            avatarColor: colorHex,
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showWidePersonContactDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required Person person,
+}) async {
+  final labelCtrl = TextEditingController(text: 'Mobile');
+  final phoneCtrl = TextEditingController();
+  final emailCtrl = TextEditingController();
+
+  await _showWideDialog<void>(
+    context,
+    Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Add Contact (${person.name})',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: labelCtrl,
+            decoration: const InputDecoration(labelText: 'Label'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: phoneCtrl,
+            decoration: const InputDecoration(labelText: 'Phone'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: emailCtrl,
+            decoration: const InputDecoration(labelText: 'Email (optional)'),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                onPressed: () async {
+                  final label = labelCtrl.text.trim();
+                  if (label.isEmpty) return;
+                  await ref.read(personRepositoryProvider).upsertContact(
+                        PersonContact(
+                          uuid: newUuidV7(),
+                          personUuid: person.uuid,
+                          label: label,
+                          phone: phoneCtrl.text.trim().isEmpty
+                              ? null
+                              : phoneCtrl.text.trim(),
+                          email: emailCtrl.text.trim().isEmpty
+                              ? null
+                              : emailCtrl.text.trim(),
+                          isPrimary: true,
+                        ),
+                      );
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Save Contact'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showWidePersonChannelDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required Person person,
+}) async {
+  final providers = ref.read(providersListProvider).asData?.value ?? const [];
+  if (providers.isEmpty) return;
+
+  var providerUuid = providers.first.uuid;
+  final numCtrl = TextEditingController();
+  final nameCtrl = TextEditingController(text: person.name);
+  final aliasCtrl = TextEditingController();
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Add Payment Channel (${person.name})',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: providerUuid,
+              decoration: const InputDecoration(labelText: 'Provider'),
+              items: [
+                for (final p in providers)
+                  DropdownMenuItem(value: p.uuid, child: Text(p.name)),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => providerUuid = v);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: numCtrl,
+              decoration: const InputDecoration(labelText: 'Account Number'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Account Name'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: aliasCtrl,
+              decoration: const InputDecoration(labelText: 'Sender Alias'),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final num = numCtrl.text.trim();
+                    if (num.isEmpty) return;
+                    await ref.read(personRepositoryProvider).upsertChannel(
+                          PersonChannel(
+                            uuid: newUuidV7(),
+                            personUuid: person.uuid,
+                            providerUuid: providerUuid,
+                            accountNumber: num,
+                            accountName: nameCtrl.text.trim().isEmpty
+                                ? null
+                                : nameCtrl.text.trim(),
+                            senderAlias: aliasCtrl.text.trim().isEmpty
+                                ? null
+                                : aliasCtrl.text.trim(),
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save Channel'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showWideTagDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  LedgerTag? existing,
+}) async {
+  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  var excludeDaily = existing?.excludeFromDailyGauge ?? false;
+  var taxDeductible = existing?.isTaxDeductible ?? false;
+  var colorHex = existing?.colorHex ?? '#6366F1';
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null ? 'New Ledger Tag' : 'Edit Ledger Tag',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Tag Name'),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Exclude from Daily Spend Gauge'),
+              value: excludeDaily,
+              onChanged: (v) => setState(() => excludeDaily = v),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Tax Deductible'),
+              value: taxDeductible,
+              onChanged: (v) => setState(() => taxDeductible = v),
+            ),
+            const SizedBox(height: 8),
+            _WideColorSwatches(
+              selectedHex: colorHex,
+              onSelected: (hex) => setState(() => colorHex = hex),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    await ref.read(ledgerTagRepositoryProvider).upsert(
+                          LedgerTag(
+                            uuid: existing?.uuid ?? newUuidV7(),
+                            name: name,
+                            colorHex: colorHex,
+                            excludeFromDailyGauge: excludeDaily,
+                            isTaxDeductible: taxDeductible,
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showWideCurrencyDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final codeCtrl = TextEditingController();
+  final symbolCtrl = TextEditingController();
+  final factorCtrl = TextEditingController(text: '100');
+
+  await _showWideDialog<void>(
+    context,
+    Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Add Currency',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: codeCtrl,
+                  decoration: const InputDecoration(labelText: 'Code (e.g. JPY)'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: symbolCtrl,
+                  decoration: const InputDecoration(labelText: 'Symbol (e.g. ¥)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: factorCtrl,
+            decoration: const InputDecoration(labelText: 'Minor Unit Factor'),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                onPressed: () async {
+                  final code = codeCtrl.text.trim().toUpperCase();
+                  final symbol = symbolCtrl.text.trim();
+                  if (code.length < 3 || symbol.isEmpty) return;
+                  await ref.read(currencyRepositoryProvider).upsert(
+                        CurrencyRecord(
+                          uuid: newUuidV7(),
+                          code: code,
+                          symbol: symbol,
+                          minorUnitFactor:
+                              int.tryParse(factorCtrl.text.trim()) ?? 100,
+                        ),
+                      );
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showWideCadenceDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  ScheduleCadence? existing,
+}) async {
+  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  var unit = existing?.intervalUnit ?? CadenceIntervalUnit.month;
+  final countCtrl = TextEditingController(
+    text: (existing?.intervalCount ?? 1).toString(),
+  );
+  final specCtrl = TextEditingController(text: existing?.dayOfMonthSpec ?? '');
+
+  await _showWideDialog<void>(
+    context,
+    StatefulBuilder(
+      builder: (ctx, setState) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null ? 'New Cadence' : 'Edit Cadence',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Cadence Name'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<CadenceIntervalUnit>(
+                    initialValue: unit,
+                    decoration: const InputDecoration(labelText: 'Unit'),
+                    items: [
+                      for (final u in CadenceIntervalUnit.values)
+                        DropdownMenuItem(value: u, child: Text(u.dbValue)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => unit = v);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: countCtrl,
+                    decoration: const InputDecoration(labelText: 'Every N'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: specCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Day of Month Spec (e.g. 15,30)',
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    await ref.read(scheduleCadenceRepositoryProvider).upsert(
+                          ScheduleCadence(
+                            uuid: existing?.uuid ?? newUuidV7(),
+                            name: name,
+                            intervalUnit: unit,
+                            intervalCount:
+                                int.tryParse(countCtrl.text.trim()) ?? 1,
+                            dayOfMonthSpec: specCtrl.text.trim().isEmpty
+                                ? null
+                                : specCtrl.text.trim(),
+                          ),
+                        );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

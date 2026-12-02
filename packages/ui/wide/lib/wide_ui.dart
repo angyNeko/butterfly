@@ -1,5 +1,12 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-/// Wide (>= 840dp) Butterfly UI library for tablets and Web.
-library;
+export 'home/wide_dashboard_view.dart';
+export 'ledger/wide_entry_dialogs.dart';
+export 'ledger/wide_ledger_view.dart';
+export 'manage/wide_editors.dart';
+export 'manage/wide_manage_hub.dart';
+export 'people/wide_people_view.dart';
+export 'receipts/wide_receipts_view.dart';
+export 'schedules/wide_schedules_view.dart';
+export 'shell.dart';

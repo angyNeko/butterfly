@@ -1,8 +1,20 @@
-# Butterfly (Red Cracker) — All-Data Export Analysis Guide for AI Agents
+# Butterfly (Red Cracker) — Export & Analysis Guide
 
-This document is a machine- and human-readable specification for analyzing data exported from **Butterfly (Red Cracker)** via **Settings → Backup & Export → Export All Data (CSV)** (`butterfly_all_data_<yyyyMMdd_HHmmss>.csv`).
+## 0. Butterfly v2 (Drift SQLite Double-Entry Ledger) Exports
 
-Use this reference when auditing personal finances, checking data integrity/reconciliation, or evaluating feature usage to streamline the app.
+Starting in **v2.0**, Butterfly uses a strict integer double-entry SQLite ledger (`entries`, `postings`, `reconciliations`) stored in app-private storage and exported via Android Storage Access Framework (SAF):
+
+| Export Option | Filename Pattern | Scope |
+|---|---|---|
+| **Save Backup File (.sqlite)** | `butterfly_v4_backup_<yyyyMMdd_HHmm>.sqlite` | Complete SQLite snapshot of all 20 synced ledger & masterdata tables. **Excludes** `gemini_api_key` (hardware-backed SecureStorage) and local-only `staged_events`. |
+| **Export Spreadsheet (CSV)** | `butterfly_ledger_<yyyyMMdd_HHmm>.csv` | RFC-4180 double-entry posting ledger (17 columns: `date`, `entry_uuid`, `kind`, `status`, `merchant`, `memo`, `account`, `account_nature`, `account_group`, `person`, `currency`, `debit`, `credit`, `debit_minor`, `credit_minor`, `due_date`, `tags`). Every `entry_uuid` satisfies `SUM(debit_minor) == SUM(credit_minor)` per currency. |
+| **Import from Old App (v3 JSON)** | `butterfly_backup_*.json` | Atomically converts legacy v1.0.3 Schema v1/v2/v3 JSON backups into Drift v4 with an automated balance-parity verification report. |
+
+---
+
+## Legacy v1.0.3 Reference (Schema v1–v3 All-Data CSV)
+
+This legacy section documents data exported from **Butterfly v1.0.3** via **Settings → Backup & Export → Export All Data (CSV)** (`butterfly_all_data_<yyyyMMdd_HHmmss>.csv`).
 
 ---
 

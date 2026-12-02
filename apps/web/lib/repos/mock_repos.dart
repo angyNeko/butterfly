@@ -1,0 +1,2306 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:async';
+
+import 'package:butterfly_core/core.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+
+/// Lightweight reactive store broadcasting changes to all active listeners
+/// (strictly pure-Dart, zero Drift / `dart:io` dependencies for Web).
+class _ReactiveSignal {
+  final _controller = StreamController<void>.broadcast();
+  void notify() {
+    if (!_controller.isClosed) _controller.add(null);
+  }
+
+  Stream<T> watch<T>(T Function() read) async* {
+    yield read();
+    await for (final _ in _controller.stream) {
+      yield read();
+    }
+  }
+}
+
+/// Complete in-memory repository bundle pre-seeded with realistic Philippine
+/// double-entry sample data for Flutter Web preview and UI prototyping.
+class MockButterflyBackend {
+  final _signal = _ReactiveSignal();
+
+  final Map<String, CurrencyRecord> currencies = {};
+  final Map<String, AccountGroup> accountGroups = {};
+  final Map<String, LedgerAccount> accounts = {};
+  final Map<String, LedgerTag> ledgerTags = {};
+  final Map<String, ScheduleCadence> cadences = {};
+  final Map<String, Person> people = {};
+  final Map<String, PersonContact> contacts = {};
+  final Map<String, PersonChannel> channels = {};
+  final Map<String, FinancialProvider> providers = {};
+  final Map<String, ProviderPackage> providerPackages = {};
+  final Map<String, Merchant> merchants = {};
+  final Map<String, MerchantAlias> merchantAliases = {};
+  final Map<String, LedgerSchedule> schedules = {};
+  final Map<String, StagedEvent> stagedEvents = {};
+  final Map<String, Attachment> attachments = {};
+
+  final Map<String, LedgerEntry> entries = {};
+  final Map<String, LedgerPosting> postings = {};
+  final Map<String, Reconciliation> reconciliations = {};
+  final Map<String, ReceiptItem> receiptItems = {};
+
+  AppPreferences preferences = const AppPreferences(
+    appDisplayName: 'Red Cracker',
+    dailySpendLimitMinor: 50000,
+  );
+
+  late final CurrencyRepository currencyRepo = _MockCurrencyRepo(this);
+  late final AccountGroupRepository accountGroupRepo =
+      _MockAccountGroupRepo(this);
+  late final AccountRepository accountRepo = _MockAccountRepo(this);
+  late final LedgerTagRepository ledgerTagRepo = _MockLedgerTagRepo(this);
+  late final ScheduleCadenceRepository cadenceRepo = _MockCadenceRepo(this);
+  late final PersonRepository personRepo = _MockPersonRepo(this);
+  late final ProviderRepository providerRepo = _MockProviderRepo(this);
+  late final MerchantRepository merchantRepo = _MockMerchantRepo(this);
+  late final ScheduleRepository scheduleRepo = _MockScheduleRepo(this);
+  late final StagedEventRepository stagedEventRepo = _MockStagedEventRepo(this);
+  late final AttachmentRepository attachmentRepo = _MockAttachmentRepo(this);
+  late final AppPreferencesRepository preferencesRepo =
+      _MockPreferencesRepo(this);
+  late final LedgerRepository ledgerRepo = _MockLedgerRepo(this);
+
+  MockButterflyBackend() {
+    _seedRealisticPhilippineSampleData();
+  }
+
+  List<Override> toOverrides() => [
+        platformCapabilitiesProvider.overrideWithValue(PlatformCapabilities.web),
+        currencyRepositoryProvider.overrideWithValue(currencyRepo),
+        accountGroupRepositoryProvider.overrideWithValue(accountGroupRepo),
+        accountRepositoryProvider.overrideWithValue(accountRepo),
+        ledgerTagRepositoryProvider.overrideWithValue(ledgerTagRepo),
+        scheduleCadenceRepositoryProvider.overrideWithValue(cadenceRepo),
+        personRepositoryProvider.overrideWithValue(personRepo),
+        providerRepositoryProvider.overrideWithValue(providerRepo),
+        merchantRepositoryProvider.overrideWithValue(merchantRepo),
+        scheduleRepositoryProvider.overrideWithValue(scheduleRepo),
+        stagedEventRepositoryProvider.overrideWithValue(stagedEventRepo),
+        attachmentRepositoryProvider.overrideWithValue(attachmentRepo),
+        appPreferencesRepositoryProvider.overrideWithValue(preferencesRepo),
+        ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
+      ];
+
+  void _seedRealisticPhilippineSampleData() {
+    // 1. Currencies
+    for (final c in [
+      CurrencyRecord(
+        uuid: newUuidV7(),
+        code: 'PHP',
+        symbol: '₱',
+        isDefault: true,
+      ),
+      CurrencyRecord(uuid: newUuidV7(), code: 'USD', symbol: r'$'),
+    ]) {
+      currencies[c.uuid] = c;
+    }
+
+    // 2. People
+    final me = Person(
+      uuid: newUuidV7(),
+      name: 'Me',
+      isSelf: true,
+      avatarColor: '#2563EB',
+    );
+    final alice = Person(
+      uuid: newUuidV7(),
+      name: 'Alice Santos',
+      avatarColor: '#EC4899',
+    );
+    final bob = Person(
+      uuid: newUuidV7(),
+      name: 'Bob Reyes',
+      avatarColor: '#10B981',
+    );
+    final carla = Person(
+      uuid: newUuidV7(),
+      name: 'Carla Cruz',
+      avatarColor: '#F97316',
+    );
+    for (final p in [me, alice, bob, carla]) {
+      people[p.uuid] = p;
+    }
+
+    // 3. Providers & Packages
+    FinancialProvider addProvider(
+      String name,
+      String colorHex,
+      String pkg, {
+      int priority = 100,
+    }) {
+      final p = FinancialProvider(
+        uuid: newUuidV7(),
+        name: name,
+        colorHex: colorHex,
+      );
+      providers[p.uuid] = p;
+      final pp = ProviderPackage(
+        uuid: newUuidV7(),
+        providerUuid: p.uuid,
+        androidPackage: pkg,
+        priority: priority,
+      );
+      providerPackages[pp.uuid] = pp;
+      return p;
+    }
+
+    final maya = addProvider('Maya', '#00B14F', 'com.paymaya');
+    final gotyme = addProvider('GoTyme Bank', '#00D4C8', 'ph.com.gotyme');
+    final gcash = addProvider('GCash', '#007DFE', 'com.globe.gcash.android');
+    final bpi = addProvider('BPI', '#B11116', 'com.bpi.ng.mobilebanking');
+    final atome = addProvider('Atome', '#F3F847', 'ph.atome.paylater');
+    addProvider('SeaBank / MariBank', '#FF6A00', 'ph.seabank.seabank');
+    addProvider(
+      'Google Wallet',
+      '#4285F4',
+      'com.google.android.apps.walletnfcrel',
+      priority: 10,
+    );
+
+    // Sample friend channels & contacts
+    final aliceContact = PersonContact(
+      uuid: newUuidV7(),
+      personUuid: alice.uuid,
+      label: 'Mobile',
+      phone: '+639171234567',
+      isPrimary: true,
+    );
+    contacts[aliceContact.uuid] = aliceContact;
+    final aliceChannel = PersonChannel(
+      uuid: newUuidV7(),
+      personUuid: alice.uuid,
+      providerUuid: gcash.uuid,
+      accountNumber: '09171234567',
+      accountName: 'Alice Santos',
+      senderAlias: 'ALICE S.',
+    );
+    channels[aliceChannel.uuid] = aliceChannel;
+    final bobChannel = PersonChannel(
+      uuid: newUuidV7(),
+      personUuid: bob.uuid,
+      providerUuid: gotyme.uuid,
+      accountNumber: '012345678901',
+      accountName: 'Bob Reyes',
+      senderAlias: 'BOB R.',
+    );
+    channels[bobChannel.uuid] = bobChannel;
+
+    // 4. Account Groups
+    final groupsByKey = <String, AccountGroup>{};
+    void addGroup(String key, String name, AccountNature nature, int sort) {
+      final g = AccountGroup(
+        uuid: newUuidV7(),
+        name: name,
+        nature: nature,
+        sortOrder: sort,
+      );
+      accountGroups[g.uuid] = g;
+      groupsByKey[key] = g;
+    }
+
+    addGroup('cash', 'Cash', AccountNature.asset, 10);
+    addGroup('ewallet', 'E-Wallet', AccountNature.asset, 20);
+    addGroup('bank', 'Bank', AccountNature.asset, 30);
+    addGroup('receivable', 'Receivable', AccountNature.asset, 40);
+    addGroup('cc', 'Credit Card', AccountNature.liability, 50);
+    addGroup('payable', 'Payable', AccountNature.liability, 70);
+    addGroup('equity', 'Equity', AccountNature.equity, 80);
+    addGroup('income', 'Salary & Income', AccountNature.income, 90);
+    addGroup('expense', 'Operating Expense', AccountNature.expense, 100);
+    addGroup('bills', 'Bills & Subscriptions', AccountNature.expense, 110);
+    addGroup('statutory', 'Statutory Deduction', AccountNature.expense, 120);
+    addGroup('taxes', 'Taxes', AccountNature.expense, 130);
+    addGroup('adjustments', 'Adjustments', AccountNature.expense, 140);
+
+    LedgerAccount addAccount(LedgerAccount a) {
+      accounts[a.uuid] = a;
+      return a;
+    }
+
+    // Protected system accounts
+    addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['receivable']!.uuid,
+        currencyCode: 'PHP',
+        code: SystemAccountCodes.accountsReceivable,
+        name: 'Accounts Receivable (Friends)',
+        nature: AccountNature.asset,
+        showOnHome: false,
+        isSystem: true,
+        sortOrder: 900,
+      ),
+    );
+    addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['payable']!.uuid,
+        currencyCode: 'PHP',
+        code: SystemAccountCodes.accountsPayable,
+        name: 'Accounts Payable (Friends & Bills)',
+        nature: AccountNature.liability,
+        showOnHome: false,
+        isSystem: true,
+        sortOrder: 910,
+      ),
+    );
+    addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['equity']!.uuid,
+        currencyCode: 'PHP',
+        code: SystemAccountCodes.openingBalanceEquity,
+        name: 'Opening Balance Equity',
+        nature: AccountNature.equity,
+        showOnHome: false,
+        isSystem: true,
+        sortOrder: 920,
+      ),
+    );
+    addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['adjustments']!.uuid,
+        currencyCode: 'PHP',
+        code: SystemAccountCodes.roundingVariance,
+        name: 'Rounding & Truth Variance',
+        nature: AccountNature.expense,
+        showOnHome: false,
+        isSystem: true,
+        sortOrder: 930,
+      ),
+    );
+
+    // User Wallets & Cards
+    final cashAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['cash']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Cash on Hand',
+        nature: AccountNature.asset,
+        iconKey: 'payments',
+        colorHex: '#10B981',
+        showOnHome: true,
+        sortOrder: 10,
+      ),
+    );
+    final mayaWallet = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        providerUuid: maya.uuid,
+        accountGroupUuid: groupsByKey['ewallet']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Wallet',
+        nature: AccountNature.asset,
+        iconKey: 'account_balance_wallet',
+        colorHex: '#00B14F',
+        showOnHome: true,
+        sortOrder: 20,
+      ),
+    );
+    final gotymeBank = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        providerUuid: gotyme.uuid,
+        accountGroupUuid: groupsByKey['bank']!.uuid,
+        currencyCode: 'PHP',
+        name: 'GoTyme Bank',
+        nature: AccountNature.asset,
+        iconKey: 'savings',
+        colorHex: '#00D4C8',
+        showOnHome: true,
+        sortOrder: 30,
+      ),
+    );
+    final bpiSavings = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        providerUuid: bpi.uuid,
+        accountGroupUuid: groupsByKey['bank']!.uuid,
+        currencyCode: 'PHP',
+        name: 'BPI Payroll',
+        nature: AccountNature.asset,
+        iconKey: 'account_balance',
+        colorHex: '#B11116',
+        showOnHome: true,
+        sortOrder: 40,
+      ),
+    );
+    final mayaCc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        providerUuid: maya.uuid,
+        accountGroupUuid: groupsByKey['cc']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Landers CC',
+        nature: AccountNature.liability,
+        creditLimitMinor: 5000000,
+        statementDay: 15,
+        dueDay: 5,
+        lastFourDigits: '4321',
+        matchKeywords: const ['Landers', 'Maya Black'],
+        iconKey: 'credit_card',
+        colorHex: '#6366F1',
+        showOnHome: true,
+        sortOrder: 50,
+      ),
+    );
+
+    // Income, Expense, and PH Tax Accounts
+    final grossSalary = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['income']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Gross Salary',
+        nature: AccountNature.income,
+        taxTag: TaxTag.taxableIncome,
+        iconKey: 'work',
+        colorHex: '#22C55E',
+        showOnHome: false,
+      ),
+    );
+    final deMinimis = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['income']!.uuid,
+        currencyCode: 'PHP',
+        name: 'De Minimis & Allowances',
+        nature: AccountNature.income,
+        taxTag: TaxTag.nonTaxableIncome,
+        iconKey: 'card_giftcard',
+        colorHex: '#14B8A6',
+        showOnHome: false,
+      ),
+    );
+    final foodAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['expense']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Food & Dining',
+        nature: AccountNature.expense,
+        iconKey: 'restaurant',
+        colorHex: '#F97316',
+        showOnHome: false,
+      ),
+    );
+    final billsAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['bills']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Bills & Utilities',
+        nature: AccountNature.expense,
+        iconKey: 'receipt_long',
+        colorHex: '#6366F1',
+        showOnHome: false,
+      ),
+    );
+    final birTax = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['taxes']!.uuid,
+        currencyCode: 'PHP',
+        name: 'BIR Withholding Tax',
+        nature: AccountNature.expense,
+        taxTag: TaxTag.withholdingTax,
+        iconKey: 'account_balance',
+        colorHex: '#DC2626',
+        showOnHome: false,
+      ),
+    );
+    final sssAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['statutory']!.uuid,
+        currencyCode: 'PHP',
+        name: 'SSS Contribution',
+        nature: AccountNature.expense,
+        taxTag: TaxTag.statutory,
+        iconKey: 'shield',
+        colorHex: '#2563EB',
+        showOnHome: false,
+      ),
+    );
+    final philhealthAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['statutory']!.uuid,
+        currencyCode: 'PHP',
+        name: 'PhilHealth Contribution',
+        nature: AccountNature.expense,
+        taxTag: TaxTag.statutory,
+        iconKey: 'health_and_safety',
+        colorHex: '#16A34A',
+        showOnHome: false,
+      ),
+    );
+    final pagibigAcc = addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['statutory']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Pag-IBIG Contribution',
+        nature: AccountNature.expense,
+        taxTag: TaxTag.statutory,
+        iconKey: 'home_work',
+        colorHex: '#EAB308',
+        showOnHome: false,
+      ),
+    );
+
+    // 5. Ledger Tags
+    final fixedBillTag = LedgerTag(
+      uuid: newUuidV7(),
+      name: 'Fixed Bill',
+      colorHex: '#6366F1',
+      excludeFromDailyGauge: true,
+    );
+    final statutoryTag = LedgerTag(
+      uuid: newUuidV7(),
+      name: 'Statutory',
+      colorHex: '#0EA5E9',
+      excludeFromDailyGauge: true,
+      isTaxDeductible: true,
+    );
+    final installmentTag = LedgerTag(
+      uuid: newUuidV7(),
+      name: 'Installment',
+      colorHex: '#8B5CF6',
+      excludeFromDailyGauge: true,
+    );
+    for (final t in [
+      fixedBillTag,
+      installmentTag,
+      statutoryTag,
+      LedgerTag(
+        uuid: newUuidV7(),
+        name: 'Reimbursable',
+        colorHex: '#F59E0B',
+        excludeFromDailyGauge: true,
+      ),
+    ]) {
+      ledgerTags[t.uuid] = t;
+    }
+
+    // 6. Schedule Cadences
+    final monthlyCadence = ScheduleCadence(
+      uuid: newUuidV7(),
+      name: 'Monthly',
+      intervalUnit: CadenceIntervalUnit.month,
+    );
+    final semiMonthly = ScheduleCadence(
+      uuid: newUuidV7(),
+      name: '15th & 30th',
+      intervalUnit: CadenceIntervalUnit.month,
+      dayOfMonthSpec: '15,30',
+    );
+    for (final c in [
+      monthlyCadence,
+      semiMonthly,
+      ScheduleCadence(
+        uuid: newUuidV7(),
+        name: 'Weekly',
+        intervalUnit: CadenceIntervalUnit.week,
+      ),
+      ScheduleCadence(
+        uuid: newUuidV7(),
+        name: 'Annual',
+        intervalUnit: CadenceIntervalUnit.year,
+      ),
+    ]) {
+      cadences[c.uuid] = c;
+    }
+
+    // 7. Sample Merchants & Aliases
+    final sevenEleven = Merchant(
+      uuid: newUuidV7(),
+      name: '7-Eleven',
+      defaultExpenseAccountUuid: foodAcc.uuid,
+    );
+    final converge = Merchant(
+      uuid: newUuidV7(),
+      name: 'Converge ICT',
+      defaultExpenseAccountUuid: billsAcc.uuid,
+      defaultTagUuid: fixedBillTag.uuid,
+    );
+    merchants[sevenEleven.uuid] = sevenEleven;
+    merchants[converge.uuid] = converge;
+    final alias = MerchantAlias(
+      uuid: newUuidV7(),
+      merchantUuid: sevenEleven.uuid,
+      rawPattern: 'seven eleven bgc',
+      defaultAccountUuid: foodAcc.uuid,
+    );
+    merchantAliases[alias.uuid] = alias;
+
+    // 8. Seed Live Double-Entry Sample Transactions
+    final today = _todayIso();
+    final mockLedger = ledgerRepo as _MockLedgerRepo;
+    mockLedger.postOpeningBalanceSync(
+      accountUuid: cashAcc.uuid,
+      amountMinor: 250000,
+      currencyCode: 'PHP',
+      date: today,
+    );
+    mockLedger.postOpeningBalanceSync(
+      accountUuid: mayaWallet.uuid,
+      amountMinor: 1245000,
+      currencyCode: 'PHP',
+      date: today,
+    );
+    mockLedger.postOpeningBalanceSync(
+      accountUuid: gotymeBank.uuid,
+      amountMinor: 4800000,
+      currencyCode: 'PHP',
+      date: today,
+    );
+    mockLedger.postOpeningBalanceSync(
+      accountUuid: mayaCc.uuid,
+      amountMinor: 820000,
+      currencyCode: 'PHP',
+      date: today,
+    );
+
+    // Direct expense: ₱149.00 at 7-Eleven
+    mockLedger.postExpenseSync(
+      date: today,
+      expenseAccountUuid: foodAcc.uuid,
+      paymentAccountUuid: mayaCc.uuid,
+      amountMinor: 14900,
+      currencyCode: 'PHP',
+      merchantUuid: sevenEleven.uuid,
+      memo: '7-Eleven Coffee & Siopao',
+    );
+
+    // 4-Way Split Dinner Receipt: ₱480.00 paid by Me via Maya Wallet
+    mockLedger.postReceiptSync(
+      date: today,
+      payerPersonUuid: me.uuid,
+      paymentAccountUuid: mayaWallet.uuid,
+      currencyCode: 'PHP',
+      memo: 'Samgyup Group Dinner',
+      items: [
+        ReceiptItemDraft(
+          name: 'Unli Pork & Beef Set',
+          unitPriceMinor: 48000,
+          lineTotalMinor: 48000,
+          expenseAccountUuid: foodAcc.uuid,
+          assigneePersonUuids: [me.uuid, alice.uuid, bob.uuid, carla.uuid],
+          components: const ['Steamed Rice', 'Iced Tea'],
+        ),
+      ],
+    );
+
+    // Partial settlement from Alice: ₱100.00 into GoTyme
+    mockLedger.postFriendPaymentSync(
+      date: today,
+      personUuid: alice.uuid,
+      accountUuid: gotymeBank.uuid,
+      amountMinor: 10000,
+      currencyCode: 'PHP',
+      isReceivingFromFriend: true,
+      memo: 'Alice partial InstaPay',
+    );
+
+    // PH Payslip
+    mockLedger.postPayslipSync(
+      date: today,
+      depositAccountUuid: bpiSavings.uuid,
+      netDepositMinor: 3660000,
+      currencyCode: 'PHP',
+      incomeByAccountUuid: {
+        grossSalary.uuid: 4000000,
+        deMinimis.uuid: 200000,
+      },
+      deductionsByAccountUuid: {
+        birTax.uuid: 350000,
+        sssAcc.uuid: 90000,
+        philhealthAcc.uuid: 80000,
+        pagibigAcc.uuid: 20000,
+      },
+      deductionTagUuids: [statutoryTag.uuid],
+      memo: 'PH Payroll Cutoff',
+    );
+
+    // Recent-day discretionary expenses & fixed bill for charts
+    final now = DateTime.now();
+    String daysAgo(int d) => formatIsoDate(now.subtract(Duration(days: d)));
+    mockLedger.postExpenseSync(
+      date: daysAgo(1),
+      expenseAccountUuid: foodAcc.uuid,
+      paymentAccountUuid: cashAcc.uuid,
+      amountMinor: 28500,
+      currencyCode: 'PHP',
+      memo: 'Lunch Bowl & Matcha',
+    );
+    mockLedger.postExpenseSync(
+      date: daysAgo(3),
+      expenseAccountUuid: foodAcc.uuid,
+      paymentAccountUuid: mayaWallet.uuid,
+      amountMinor: 39000,
+      currencyCode: 'PHP',
+      memo: 'Grocery Run',
+    );
+    mockLedger.postExpenseSync(
+      date: daysAgo(2),
+      expenseAccountUuid: billsAcc.uuid,
+      paymentAccountUuid: gotymeBank.uuid,
+      amountMinor: 150000,
+      currencyCode: 'PHP',
+      merchantUuid: converge.uuid,
+      tagUuids: [fixedBillTag.uuid],
+      memo: 'Converge Fiber Monthly',
+    );
+
+    // 9. Seed Unified Schedules (Recurring Bill + Fixed-Term Installment + Income)
+    final dueDay15 = formatIsoDate(
+      clampCalendarDate(now.year, now.month, 15),
+    );
+    final dueDay25 = formatIsoDate(
+      clampCalendarDate(now.year, now.month, 25),
+    );
+    final schedBill = LedgerSchedule(
+      uuid: newUuidV7(),
+      name: 'Converge Fiber 1500',
+      kind: ScheduleKind.bill,
+      cadenceUuid: monthlyCadence.uuid,
+      merchantUuid: converge.uuid,
+      accountUuid: mayaWallet.uuid,
+      nextRunDate: dueDay25,
+      templateJson: ScheduleTemplate(
+        amountMinor: 150000,
+        currencyCode: 'PHP',
+        expenseOrIncomeAccountUuid: billsAcc.uuid,
+        paymentOrDepositAccountUuid: mayaWallet.uuid,
+        tagUuids: [fixedBillTag.uuid],
+        memo: 'Converge Fiber 1500',
+      ).toJsonString(),
+    );
+    final schedInstallment = LedgerSchedule(
+      uuid: newUuidV7(),
+      name: 'Atome Sneakers 0% (3 mos)',
+      kind: ScheduleKind.installment,
+      cadenceUuid: monthlyCadence.uuid,
+      providerUuid: atome.uuid,
+      nextRunDate: dueDay15,
+      remainingCycles: 3,
+      templateJson: ScheduleTemplate(
+        amountMinor: 120000,
+        currencyCode: 'PHP',
+        expenseOrIncomeAccountUuid: billsAcc.uuid,
+        paymentOrDepositAccountUuid: gotymeBank.uuid,
+        tagUuids: [installmentTag.uuid],
+        memo: 'Atome 0% Installment',
+      ).toJsonString(),
+    );
+    schedules[schedBill.uuid] = schedBill;
+    schedules[schedInstallment.uuid] = schedInstallment;
+  }
+
+  static String _todayIso() => todayIsoDate();
+}
+
+/// Convenience factory for `apps/web/lib/main.dart`.
+List<Override> createMockRepositoryOverrides() =>
+    MockButterflyBackend().toOverrides();
+
+// ---------------------------------------------------------------------------
+// In-Memory Repository Implementations
+// ---------------------------------------------------------------------------
+
+class _MockCurrencyRepo implements CurrencyRepository {
+  final MockButterflyBackend _db;
+  _MockCurrencyRepo(this._db);
+
+  @override
+  Stream<List<CurrencyRecord>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.currencies.values
+            .where((c) => includeArchived || c.active)
+            .toList()
+          ..sort((a, b) => a.code.compareTo(b.code)),
+      );
+
+  @override
+  Future<CurrencyRecord?> getByUuid(String uuid) async => _db.currencies[uuid];
+
+  @override
+  Future<void> upsert(CurrencyRecord item) async {
+    _db.currencies[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.currencies[uuid];
+    if (existing == null) return;
+    if (existing.isDefault) {
+      throw SystemRecordProtectedException(
+        'Cannot delete default currency ${existing.code}.',
+      );
+    }
+    _db.currencies[uuid] = existing.copyWith(active: false);
+    _db._signal.notify();
+  }
+
+  @override
+  Stream<CurrencyRecord?> watchDefault() => _db._signal.watch(
+        () => _db.currencies.values.where((c) => c.isDefault).firstOrNull,
+      );
+
+  @override
+  Future<CurrencyRecord?> getByCode(String code) async => _db.currencies.values
+      .where((c) => c.code.toUpperCase() == code.toUpperCase())
+      .firstOrNull;
+
+  @override
+  Future<void> setDefault(String code) async {
+    final upper = code.toUpperCase();
+    for (final entry in _db.currencies.entries.toList()) {
+      _db.currencies[entry.key] = entry.value.copyWith(
+        isDefault: entry.value.code == upper,
+      );
+    }
+    _db._signal.notify();
+  }
+}
+
+class _MockAccountGroupRepo implements AccountGroupRepository {
+  final MockButterflyBackend _db;
+  _MockAccountGroupRepo(this._db);
+
+  @override
+  Stream<List<AccountGroup>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.accountGroups.values.toList()
+          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder)),
+      );
+
+  @override
+  Future<AccountGroup?> getByUuid(String uuid) async =>
+      _db.accountGroups[uuid];
+
+  @override
+  Future<void> upsert(AccountGroup item) async {
+    _db.accountGroups[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    _db.accountGroups.remove(uuid);
+    _db._signal.notify();
+  }
+}
+
+class _MockAccountRepo implements AccountRepository {
+  final MockButterflyBackend _db;
+  _MockAccountRepo(this._db);
+
+  @override
+  Stream<List<LedgerAccount>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.accounts.values
+            .where((a) => includeArchived || !a.archived)
+            .toList()
+          ..sort((a, b) {
+            final cmp = a.sortOrder.compareTo(b.sortOrder);
+            return cmp != 0 ? cmp : a.name.compareTo(b.name);
+          }),
+      );
+
+  @override
+  Future<LedgerAccount?> getByUuid(String uuid) async => _db.accounts[uuid];
+
+  @override
+  Future<void> upsert(LedgerAccount item) async {
+    _db.accounts[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.accounts[uuid];
+    if (existing == null) return;
+    if (existing.isSystem) {
+      throw SystemRecordProtectedException(
+        'System account "${existing.name}" cannot be deleted.',
+      );
+    }
+    _db.accounts[uuid] = existing.copyWith(archived: true);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<LedgerAccount?> getByCode(String code) async =>
+      _db.accounts.values.where((a) => a.code == code).firstOrNull;
+
+  @override
+  Stream<List<LedgerAccount>> watchByNature(
+    AccountNature nature, {
+    bool includeArchived = false,
+  }) =>
+      _db._signal.watch(
+        () => _db.accounts.values
+            .where(
+              (a) => a.nature == nature && (includeArchived || !a.archived),
+            )
+            .toList(),
+      );
+
+  @override
+  Stream<List<LedgerAccount>> watchHomeAccounts() => _db._signal.watch(
+        () => _db.accounts.values
+            .where((a) => !a.archived && !a.isSystem && a.showOnHome)
+            .toList()
+          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder)),
+      );
+
+  @override
+  Future<void> reorder(List<String> orderedUuids) async {
+    for (var i = 0; i < orderedUuids.length; i++) {
+      final existing = _db.accounts[orderedUuids[i]];
+      if (existing != null) {
+        _db.accounts[orderedUuids[i]] = existing.copyWith(sortOrder: i * 10);
+      }
+    }
+    _db._signal.notify();
+  }
+}
+
+class _MockLedgerTagRepo implements LedgerTagRepository {
+  final MockButterflyBackend _db;
+  _MockLedgerTagRepo(this._db);
+
+  @override
+  Stream<List<LedgerTag>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.ledgerTags.values
+            .where((t) => includeArchived || t.active)
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name)),
+      );
+
+  @override
+  Future<LedgerTag?> getByUuid(String uuid) async => _db.ledgerTags[uuid];
+
+  @override
+  Future<void> upsert(LedgerTag item) async {
+    _db.ledgerTags[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.ledgerTags[uuid];
+    if (existing != null) {
+      _db.ledgerTags[uuid] = existing.copyWith(active: false);
+      _db._signal.notify();
+    }
+  }
+}
+
+class _MockCadenceRepo implements ScheduleCadenceRepository {
+  final MockButterflyBackend _db;
+  _MockCadenceRepo(this._db);
+
+  @override
+  Stream<List<ScheduleCadence>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.cadences.values
+            .where((c) => includeArchived || c.active)
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name)),
+      );
+
+  @override
+  Future<ScheduleCadence?> getByUuid(String uuid) async => _db.cadences[uuid];
+
+  @override
+  Future<void> upsert(ScheduleCadence item) async {
+    _db.cadences[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.cadences[uuid];
+    if (existing != null) {
+      _db.cadences[uuid] = existing.copyWith(active: false);
+      _db._signal.notify();
+    }
+  }
+}
+
+class _MockPersonRepo implements PersonRepository {
+  final MockButterflyBackend _db;
+  _MockPersonRepo(this._db);
+
+  @override
+  Stream<List<Person>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.people.values
+            .where((p) => includeArchived || !p.archived)
+            .toList()
+          ..sort((a, b) {
+            if (a.isSelf != b.isSelf) return a.isSelf ? -1 : 1;
+            return a.name.compareTo(b.name);
+          }),
+      );
+
+  @override
+  Future<Person?> getByUuid(String uuid) async => _db.people[uuid];
+
+  @override
+  Future<void> upsert(Person item) async {
+    _db.people[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.people[uuid];
+    if (existing == null) return;
+    if (existing.isSelf) {
+      throw const SystemRecordProtectedException('Cannot delete Me.');
+    }
+    _db.people[uuid] = existing.copyWith(archived: true);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<Person> getSelf() async =>
+      _db.people.values.firstWhere((p) => p.isSelf);
+
+  @override
+  Stream<List<PersonWithDetails>> watchWithDetails({
+    bool includeArchived = false,
+  }) =>
+      _db._signal.watch(() {
+        final list = _db.people.values
+            .where((p) => includeArchived || !p.archived)
+            .toList()
+          ..sort((a, b) {
+            if (a.isSelf != b.isSelf) return a.isSelf ? -1 : 1;
+            return a.name.compareTo(b.name);
+          });
+        return list
+            .map(
+              (p) => PersonWithDetails(
+                person: p,
+                contacts: _db.contacts.values
+                    .where((c) => c.personUuid == p.uuid)
+                    .toList(growable: false),
+                channels: _db.channels.values
+                    .where((ch) => ch.personUuid == p.uuid)
+                    .toList(growable: false),
+              ),
+            )
+            .toList(growable: false);
+      });
+
+  @override
+  Future<void> upsertContact(PersonContact contact) async {
+    _db.contacts[contact.uuid] = contact;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDeleteContact(String contactUuid) async {
+    _db.contacts.remove(contactUuid);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> upsertChannel(PersonChannel channel) async {
+    _db.channels[channel.uuid] = channel;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDeleteChannel(String channelUuid) async {
+    _db.channels.remove(channelUuid);
+    _db._signal.notify();
+  }
+}
+
+class _MockProviderRepo implements ProviderRepository {
+  final MockButterflyBackend _db;
+  _MockProviderRepo(this._db);
+
+  @override
+  Stream<List<FinancialProvider>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.providers.values
+            .where((p) => includeArchived || !p.archived)
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name)),
+      );
+
+  @override
+  Future<FinancialProvider?> getByUuid(String uuid) async =>
+      _db.providers[uuid];
+
+  @override
+  Future<void> upsert(FinancialProvider item) async {
+    _db.providers[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.providers[uuid];
+    if (existing != null) {
+      _db.providers[uuid] = existing.copyWith(archived: true);
+      _db._signal.notify();
+    }
+  }
+
+  @override
+  Stream<List<ProviderPackage>> watchPackages({String? providerUuid}) =>
+      _db._signal.watch(
+        () => _db.providerPackages.values
+            .where(
+              (p) =>
+                  p.active &&
+                  (providerUuid == null || p.providerUuid == providerUuid),
+            )
+            .toList()
+          ..sort((a, b) => b.priority.compareTo(a.priority)),
+      );
+
+  @override
+  Future<void> upsertPackage(ProviderPackage package) async {
+    _db.providerPackages[package.uuid] = package;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDeletePackage(String packageUuid) async {
+    _db.providerPackages.remove(packageUuid);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<ProviderPackage?> resolveByAndroidPackage(
+    String androidPackage,
+  ) async =>
+      _db.providerPackages.values
+          .where((p) => p.active && p.androidPackage == androidPackage)
+          .firstOrNull;
+}
+
+class _MockMerchantRepo implements MerchantRepository {
+  final MockButterflyBackend _db;
+  _MockMerchantRepo(this._db);
+
+  @override
+  Stream<List<Merchant>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.merchants.values
+            .where((m) => includeArchived || !m.archived)
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name)),
+      );
+
+  @override
+  Future<Merchant?> getByUuid(String uuid) async => _db.merchants[uuid];
+
+  @override
+  Future<void> upsert(Merchant item) async {
+    _db.merchants[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.merchants[uuid];
+    if (existing != null) {
+      _db.merchants[uuid] = existing.copyWith(archived: true);
+      _db._signal.notify();
+    }
+  }
+
+  @override
+  Stream<List<MerchantAlias>> watchAliases({String? merchantUuid}) =>
+      _db._signal.watch(
+        () => _db.merchantAliases.values
+            .where((a) => merchantUuid == null || a.merchantUuid == merchantUuid)
+            .toList(),
+      );
+
+  @override
+  Future<void> upsertAlias(MerchantAlias alias) async {
+    _db.merchantAliases[alias.uuid] =
+        alias.copyWith(rawPattern: alias.rawPattern.trim().toLowerCase());
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDeleteAlias(String aliasUuid) async {
+    _db.merchantAliases.remove(aliasUuid);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<MerchantAlias?> resolveByRawPattern(String rawPattern) async {
+    final norm = rawPattern.trim().toLowerCase();
+    return _db.merchantAliases.values
+        .where((a) => a.rawPattern == norm)
+        .firstOrNull;
+  }
+}
+
+class _MockScheduleRepo implements ScheduleRepository {
+  final MockButterflyBackend _db;
+  _MockScheduleRepo(this._db);
+
+  @override
+  Stream<List<LedgerSchedule>> watchAll({bool includeArchived = false}) =>
+      _db._signal.watch(
+        () => _db.schedules.values
+            .where((s) => includeArchived || s.active)
+            .toList(),
+      );
+
+  @override
+  Future<LedgerSchedule?> getByUuid(String uuid) async => _db.schedules[uuid];
+
+  @override
+  Future<void> upsert(LedgerSchedule item) async {
+    _db.schedules[item.uuid] = item;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final existing = _db.schedules[uuid];
+    if (existing != null) {
+      _db.schedules[uuid] = existing.copyWith(active: false);
+      _db._signal.notify();
+    }
+  }
+
+  @override
+  Future<void> advanceSchedule(
+    String scheduleUuid, {
+    required String nextRunDate,
+    int? remainingCycles,
+  }) async {
+    final existing = _db.schedules[scheduleUuid];
+    if (existing != null) {
+      _db.schedules[scheduleUuid] = existing.copyWith(
+        nextRunDate: nextRunDate,
+        remainingCycles: remainingCycles,
+        active: remainingCycles == null || remainingCycles > 0,
+      );
+      _db._signal.notify();
+    }
+  }
+}
+
+class _MockStagedEventRepo implements StagedEventRepository {
+  final MockButterflyBackend _db;
+  _MockStagedEventRepo(this._db);
+
+  @override
+  Stream<List<StagedEvent>> watchAll({StagedEventStatus? status}) =>
+      _db._signal.watch(
+        () => _db.stagedEvents.values
+            .where((e) => status == null || e.status == status)
+            .toList(),
+      );
+
+  @override
+  Stream<int> watchPendingCount() => _db._signal.watch(
+        () => _db.stagedEvents.values
+            .where((e) => e.status == StagedEventStatus.pending)
+            .length,
+      );
+
+  @override
+  Future<StagedEvent?> getByUuid(String uuid) async => _db.stagedEvents[uuid];
+
+  @override
+  Future<bool> existsByNotificationKey(String notificationKey) async =>
+      _db.stagedEvents.values.any((e) => e.notificationKey == notificationKey);
+
+  @override
+  Future<bool> existsByDedupeHash(
+    String dedupeHash, {
+    required int sinceEpochMs,
+  }) async =>
+      _db.stagedEvents.values.any(
+        (e) => e.dedupeHash == dedupeHash && e.receivedAt >= sinceEpochMs,
+      );
+
+  @override
+  Future<bool> insertIfNew(
+    StagedEvent event, {
+    int dedupeWindowMs = 120000,
+  }) async {
+    if (event.notificationKey != null &&
+        await existsByNotificationKey(event.notificationKey!)) {
+      return false;
+    }
+    if (await existsByDedupeHash(
+      event.dedupeHash,
+      sinceEpochMs: event.receivedAt - dedupeWindowMs,
+    )) {
+      return false;
+    }
+    _db.stagedEvents[event.uuid] = event;
+    _db._signal.notify();
+    return true;
+  }
+
+  @override
+  Future<void> updateStatus(
+    String uuid,
+    StagedEventStatus status, {
+    String? linkedEntryUuid,
+  }) async {
+    final existing = _db.stagedEvents[uuid];
+    if (existing != null) {
+      _db.stagedEvents[uuid] = existing.copyWith(
+        status: status,
+        linkedEntryUuid: linkedEntryUuid,
+      );
+      _db._signal.notify();
+    }
+  }
+}
+
+class _MockAttachmentRepo implements AttachmentRepository {
+  final MockButterflyBackend _db;
+  _MockAttachmentRepo(this._db);
+
+  @override
+  Stream<List<Attachment>> watchForEntry(String entryUuid) => _db._signal.watch(
+        () => _db.attachments.values
+            .where((a) => a.entryUuid == entryUuid)
+            .toList(),
+      );
+
+  @override
+  Future<void> upsert(Attachment attachment) async {
+    _db.attachments[attachment.uuid] = attachment;
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    _db.attachments.remove(uuid);
+    _db._signal.notify();
+  }
+}
+
+class _MockPreferencesRepo implements AppPreferencesRepository {
+  final MockButterflyBackend _db;
+  _MockPreferencesRepo(this._db);
+
+  @override
+  Future<AppPreferences> load() async => _db.preferences;
+
+  @override
+  Stream<AppPreferences> watch() => _db._signal.watch(() => _db.preferences);
+
+  @override
+  Future<AppPreferences> update(
+    AppPreferences Function(AppPreferences current) transform,
+  ) async {
+    _db.preferences = transform(_db.preferences);
+    _db._signal.notify();
+    return _db.preferences;
+  }
+}
+
+class _MockLedgerRepo implements LedgerRepository {
+  final MockButterflyBackend _db;
+  _MockLedgerRepo(this._db);
+
+  LedgerAccount _sysAccount(String code) =>
+      _db.accounts.values.firstWhere((a) => a.isSystem && a.code == code);
+
+  Person _selfPerson() => _db.people.values.firstWhere((p) => p.isSelf);
+
+  String _postSync(EntryDraft draft, {EntryStatus status = EntryStatus.posted}) {
+    if (status == EntryStatus.posted) {
+      final dr = <String, int>{};
+      final cr = <String, int>{};
+      for (final p in draft.postings) {
+        final c = p.currencyCode.toUpperCase();
+        dr[c] = (dr[c] ?? 0) + p.debitMinor;
+        cr[c] = (cr[c] ?? 0) + p.creditMinor;
+      }
+      for (final c in {...dr.keys, ...cr.keys}) {
+        if ((dr[c] ?? 0) != (cr[c] ?? 0)) {
+          throw UnbalancedEntryException(
+            currencyCode: c,
+            totalDebitMinor: dr[c] ?? 0,
+            totalCreditMinor: cr[c] ?? 0,
+          );
+        }
+      }
+    }
+    final entryUuid = draft.uuid ?? newUuidV7();
+    _db.entries[entryUuid] = LedgerEntry(
+      uuid: entryUuid,
+      date: draft.date,
+      kind: draft.kind,
+      status: status,
+      merchantUuid: draft.merchantUuid,
+      memo: draft.memo,
+      externalRef: draft.externalRef,
+    );
+    for (final p in draft.postings) {
+      final pId = newUuidV7();
+      _db.postings[pId] = LedgerPosting(
+        uuid: pId,
+        entryUuid: entryUuid,
+        accountUuid: p.accountUuid,
+        personUuid: p.personUuid,
+        debitMinor: p.debitMinor,
+        creditMinor: p.creditMinor,
+        currencyCode: p.currencyCode.toUpperCase(),
+        dueDate: p.dueDate,
+        tagUuids: List.unmodifiable(p.tagUuids),
+      );
+    }
+    for (final item in draft.receiptItems) {
+      final rId = newUuidV7();
+      _db.receiptItems[rId] = ReceiptItem(
+        uuid: rId,
+        entryUuid: entryUuid,
+        name: item.name,
+        qty: item.qty,
+        unitPriceMinor: item.unitPriceMinor,
+        lineTotalMinor: item.lineTotalMinor,
+        expenseAccountUuid: item.expenseAccountUuid,
+        assigneePersonUuids: List.unmodifiable(item.assigneePersonUuids),
+        components: List.unmodifiable(item.components),
+      );
+    }
+    _db._signal.notify();
+    return entryUuid;
+  }
+
+  String postOpeningBalanceSync({
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required String date,
+    String? memo,
+  }) {
+    final acc = _db.accounts[accountUuid]!;
+    final equity = _sysAccount(SystemAccountCodes.openingBalanceEquity);
+    final debitTarget = (acc.nature.isDebitNormal && amountMinor > 0) ||
+        (!acc.nature.isDebitNormal && amountMinor < 0);
+    final absAmt = amountMinor.abs();
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.opening,
+        memo: memo ?? 'Opening Balance (${acc.name})',
+        postings: debitTarget
+            ? [
+                PostingDraft.debit(
+                  accountUuid: accountUuid,
+                  amountMinor: absAmt,
+                  currencyCode: currencyCode,
+                ),
+                PostingDraft.credit(
+                  accountUuid: equity.uuid,
+                  amountMinor: absAmt,
+                  currencyCode: currencyCode,
+                ),
+              ]
+            : [
+                PostingDraft.debit(
+                  accountUuid: equity.uuid,
+                  amountMinor: absAmt,
+                  currencyCode: currencyCode,
+                ),
+                PostingDraft.credit(
+                  accountUuid: accountUuid,
+                  amountMinor: absAmt,
+                  currencyCode: currencyCode,
+                ),
+              ],
+      ),
+    );
+  }
+
+  String postExpenseSync({
+    required String date,
+    required String expenseAccountUuid,
+    required String paymentAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  }) =>
+      _postSync(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.expense,
+          merchantUuid: merchantUuid,
+          memo: memo,
+          externalRef: externalRef,
+          postings: [
+            PostingDraft.debit(
+              accountUuid: expenseAccountUuid,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+              tagUuids: tagUuids,
+            ),
+            PostingDraft.credit(
+              accountUuid: paymentAccountUuid,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+            ),
+          ],
+        ),
+      );
+
+  String postReceiptSync({
+    required String date,
+    required String payerPersonUuid,
+    String? paymentAccountUuid,
+    required String currencyCode,
+    required List<ReceiptItemDraft> items,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+  }) {
+    final self = _selfPerson();
+    final sysAr = _sysAccount(SystemAccountCodes.accountsReceivable);
+    final sysAp = _sysAccount(SystemAccountCodes.accountsPayable);
+    final myExpense = <String, int>{};
+    final arByPerson = <String, int>{};
+    var total = 0;
+
+    for (final item in items) {
+      final assignees = List<String>.from(item.assigneePersonUuids)
+        ..sort((a, b) {
+          if (a == self.uuid && b != self.uuid) return -1;
+          if (b == self.uuid && a != self.uuid) return 1;
+          return a.compareTo(b);
+        });
+      final shares = Money.splitEvenly(item.lineTotalMinor, assignees.length);
+      total += item.lineTotalMinor;
+      for (var i = 0; i < assignees.length; i++) {
+        if (assignees[i] == self.uuid) {
+          myExpense[item.expenseAccountUuid] =
+              (myExpense[item.expenseAccountUuid] ?? 0) + shares[i];
+        } else {
+          arByPerson[assignees[i]] = (arByPerson[assignees[i]] ?? 0) + shares[i];
+        }
+      }
+    }
+
+    final lines = <PostingDraft>[
+      for (final e in myExpense.entries)
+        PostingDraft.debit(
+          accountUuid: e.key,
+          amountMinor: e.value,
+          currencyCode: currencyCode,
+        ),
+    ];
+    if (payerPersonUuid == self.uuid) {
+      for (final e in arByPerson.entries) {
+        lines.add(
+          PostingDraft.debit(
+            accountUuid: sysAr.uuid,
+            personUuid: e.key,
+            amountMinor: e.value,
+            currencyCode: currencyCode,
+          ),
+        );
+      }
+      lines.add(
+        PostingDraft.credit(
+          accountUuid: paymentAccountUuid!,
+          amountMinor: total,
+          currencyCode: currencyCode,
+        ),
+      );
+    } else {
+      final myTotal = myExpense.values.fold<int>(0, (s, v) => s + v);
+      lines.add(
+        PostingDraft.credit(
+          accountUuid: sysAp.uuid,
+          personUuid: payerPersonUuid,
+          amountMinor: myTotal,
+          currencyCode: currencyCode,
+        ),
+      );
+    }
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.receipt,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        postings: lines,
+        receiptItems: items,
+      ),
+    );
+  }
+
+  String postFriendPaymentSync({
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceivingFromFriend,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+    String? externalRef,
+  }) {
+    final sysAr = _sysAccount(SystemAccountCodes.accountsReceivable);
+    final sysAp = _sysAccount(SystemAccountCodes.accountsPayable);
+    final total = amountMinor + roundingWriteOffMinor;
+    final entryUuid = _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.payment,
+        memo: memo,
+        externalRef: externalRef,
+        postings: isReceivingFromFriend
+            ? [
+                PostingDraft.debit(
+                  accountUuid: accountUuid,
+                  amountMinor: amountMinor,
+                  currencyCode: currencyCode,
+                ),
+                if (roundingWriteOffMinor > 0)
+                  PostingDraft.debit(
+                    accountUuid:
+                        _sysAccount(SystemAccountCodes.roundingVariance).uuid,
+                    amountMinor: roundingWriteOffMinor,
+                    currencyCode: currencyCode,
+                  ),
+                PostingDraft.credit(
+                  accountUuid: sysAr.uuid,
+                  personUuid: personUuid,
+                  amountMinor: total,
+                  currencyCode: currencyCode,
+                ),
+              ]
+            : [
+                PostingDraft.debit(
+                  accountUuid: sysAp.uuid,
+                  personUuid: personUuid,
+                  amountMinor: total,
+                  currencyCode: currencyCode,
+                ),
+                PostingDraft.credit(
+                  accountUuid: accountUuid,
+                  amountMinor: amountMinor,
+                  currencyCode: currencyCode,
+                ),
+                if (roundingWriteOffMinor > 0)
+                  PostingDraft.credit(
+                    accountUuid:
+                        _sysAccount(SystemAccountCodes.roundingVariance).uuid,
+                    amountMinor: roundingWriteOffMinor,
+                    currencyCode: currencyCode,
+                  ),
+              ],
+      ),
+    );
+
+    // FIFO (or targeted) reconciliation against open AR/AP postings.
+    final settlementPosting = _db.postings.values.firstWhere(
+      (p) =>
+          p.entryUuid == entryUuid &&
+          p.personUuid == personUuid &&
+          (isReceivingFromFriend ? p.creditMinor > 0 : p.debitMinor > 0),
+    );
+    var remainingToAllocate = total;
+    final openItems = _computeOpenReceivables(personUuid)
+        .where((o) => o.isReceivable == isReceivingFromFriend)
+        .toList();
+    if (targetPostingUuid != null) {
+      openItems.sort((a, b) {
+        if (a.postingUuid == targetPostingUuid) return -1;
+        if (b.postingUuid == targetPostingUuid) return 1;
+        return a.entryDate.compareTo(b.entryDate);
+      });
+    }
+    for (final open in openItems) {
+      if (remainingToAllocate <= 0) break;
+      final alloc = remainingToAllocate < open.remainingMinor
+          ? remainingToAllocate
+          : open.remainingMinor;
+      final recId = newUuidV7();
+      _db.reconciliations[recId] = Reconciliation(
+        uuid: recId,
+        debitPostingUuid:
+            isReceivingFromFriend ? open.postingUuid : settlementPosting.uuid,
+        creditPostingUuid:
+            isReceivingFromFriend ? settlementPosting.uuid : open.postingUuid,
+        amountMinor: alloc,
+        reconciledAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      remainingToAllocate -= alloc;
+    }
+    _db._signal.notify();
+    return entryUuid;
+  }
+
+  List<OpenReceivablePosting> _computeOpenReceivables(String personUuid) {
+    final sysAr = _sysAccount(SystemAccountCodes.accountsReceivable);
+    final sysAp = _sysAccount(SystemAccountCodes.accountsPayable);
+    final items = <OpenReceivablePosting>[];
+    for (final p in _db.postings.values) {
+      if (p.personUuid != personUuid) continue;
+      final e = _db.entries[p.entryUuid];
+      if (e == null ||
+          e.status != EntryStatus.posted ||
+          e.reversedEntryUuid != null) {
+        continue;
+      }
+      final isAr = p.accountUuid == sysAr.uuid && p.debitMinor > 0;
+      final isAp = p.accountUuid == sysAp.uuid && p.creditMinor > 0;
+      if (!isAr && !isAp) continue;
+      final original = isAr ? p.debitMinor : p.creditMinor;
+      var reconciled = 0;
+      for (final r in _db.reconciliations.values) {
+        if (isAr && r.debitPostingUuid == p.uuid) reconciled += r.amountMinor;
+        if (isAp && r.creditPostingUuid == p.uuid) reconciled += r.amountMinor;
+      }
+      if (original - reconciled <= 0) continue;
+      items.add(
+        OpenReceivablePosting(
+          postingUuid: p.uuid,
+          entryUuid: e.uuid,
+          entryDate: e.date,
+          memo: e.memo,
+          merchantName:
+              e.merchantUuid == null ? null : _db.merchants[e.merchantUuid]?.name,
+          personUuid: personUuid,
+          accountUuid: p.accountUuid,
+          isReceivable: isAr,
+          originalMinor: original,
+          reconciledMinor: reconciled,
+          currencyCode: p.currencyCode,
+          dueDate: p.dueDate,
+        ),
+      );
+    }
+    items.sort((a, b) => a.entryDate.compareTo(b.entryDate));
+    return items;
+  }
+
+  String postPayslipSync({
+    required String date,
+    required String depositAccountUuid,
+    required int netDepositMinor,
+    required String currencyCode,
+    required Map<String, int> incomeByAccountUuid,
+    required Map<String, int> deductionsByAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    List<String> deductionTagUuids = const [],
+  }) =>
+      _postSync(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.income,
+          merchantUuid: merchantUuid,
+          memo: memo ?? 'Payslip',
+          postings: [
+            PostingDraft.debit(
+              accountUuid: depositAccountUuid,
+              amountMinor: netDepositMinor,
+              currencyCode: currencyCode,
+            ),
+            for (final d in deductionsByAccountUuid.entries)
+              PostingDraft.debit(
+                accountUuid: d.key,
+                amountMinor: d.value,
+                currencyCode: currencyCode,
+                tagUuids: deductionTagUuids,
+              ),
+            for (final i in incomeByAccountUuid.entries)
+              PostingDraft.credit(
+                accountUuid: i.key,
+                amountMinor: i.value,
+                currencyCode: currencyCode,
+              ),
+          ],
+        ),
+      );
+
+  @override
+  Future<String> postEntry(EntryDraft draft) async => _postSync(draft);
+
+  @override
+  Future<String> saveDraft(EntryDraft draft) async =>
+      _postSync(draft, status: EntryStatus.draft);
+
+  @override
+  Future<void> deleteDraft(String entryUuid) async {
+    final e = _db.entries[entryUuid];
+    if (e == null) return;
+    if (e.status != EntryStatus.draft) {
+      throw ImmutablePostedEntryException(entryUuid);
+    }
+    _db.entries.remove(entryUuid);
+    _db.postings.removeWhere((_, p) => p.entryUuid == entryUuid);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<String> voidAndRepost(
+    String originalEntryUuid, {
+    EntryDraft? replacement,
+  }) async {
+    final orig = _db.entries[originalEntryUuid]!;
+    _db.entries[originalEntryUuid] = orig.copyWith(status: EntryStatus.voided);
+    final origLines = _db.postings.values
+        .where((p) => p.entryUuid == originalEntryUuid)
+        .toList();
+    final revUuid = newUuidV7();
+    _db.entries[revUuid] = LedgerEntry(
+      uuid: revUuid,
+      date: orig.date,
+      kind: orig.kind,
+      status: EntryStatus.posted,
+      reversedEntryUuid: originalEntryUuid,
+      memo: 'Reversal: ${orig.memo ?? orig.uuid}',
+    );
+    for (final p in origLines) {
+      final pId = newUuidV7();
+      _db.postings[pId] = LedgerPosting(
+        uuid: pId,
+        entryUuid: revUuid,
+        accountUuid: p.accountUuid,
+        personUuid: p.personUuid,
+        debitMinor: p.creditMinor,
+        creditMinor: p.debitMinor,
+        currencyCode: p.currencyCode,
+        tagUuids: p.tagUuids,
+      );
+    }
+    if (replacement != null) {
+      return _postSync(replacement);
+    }
+    _db._signal.notify();
+    return revUuid;
+  }
+
+  @override
+  Future<String> reconcile(ReconciliationRequest request) async {
+    final id = newUuidV7();
+    _db.reconciliations[id] = Reconciliation(
+      uuid: id,
+      debitPostingUuid: request.debitPostingUuid,
+      creditPostingUuid: request.creditPostingUuid,
+      amountMinor: request.amountMinor,
+      reconciledAt:
+          request.reconciledAt ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    _db._signal.notify();
+    return id;
+  }
+
+  @override
+  Future<String> postOpeningBalance({
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required String date,
+    String? memo,
+  }) async =>
+      postOpeningBalanceSync(
+        accountUuid: accountUuid,
+        amountMinor: amountMinor,
+        currencyCode: currencyCode,
+        date: date,
+        memo: memo,
+      );
+
+  @override
+  Future<String> postExpense({
+    required String date,
+    required String expenseAccountUuid,
+    required String paymentAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  }) async =>
+      postExpenseSync(
+        date: date,
+        expenseAccountUuid: expenseAccountUuid,
+        paymentAccountUuid: paymentAccountUuid,
+        amountMinor: amountMinor,
+        currencyCode: currencyCode,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        tagUuids: tagUuids,
+      );
+
+  @override
+  Future<String> postTransfer({
+    required String date,
+    required String fromAccountUuid,
+    required String toAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  }) async =>
+      _postSync(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.transfer,
+          memo: memo,
+          externalRef: externalRef,
+          postings: [
+            PostingDraft.debit(
+              accountUuid: toAccountUuid,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+            ),
+            PostingDraft.credit(
+              accountUuid: fromAccountUuid,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Future<String> postReceipt({
+    required String date,
+    required String payerPersonUuid,
+    String? paymentAccountUuid,
+    required String currencyCode,
+    required List<ReceiptItemDraft> items,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+  }) async =>
+      postReceiptSync(
+        date: date,
+        payerPersonUuid: payerPersonUuid,
+        paymentAccountUuid: paymentAccountUuid,
+        currencyCode: currencyCode,
+        items: items,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+      );
+
+  @override
+  Future<String> postFriendPayment({
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceivingFromFriend,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+    String? externalRef,
+  }) async =>
+      postFriendPaymentSync(
+        date: date,
+        personUuid: personUuid,
+        accountUuid: accountUuid,
+        amountMinor: amountMinor,
+        currencyCode: currencyCode,
+        isReceivingFromFriend: isReceivingFromFriend,
+        roundingWriteOffMinor: roundingWriteOffMinor,
+        targetPostingUuid: targetPostingUuid,
+        memo: memo,
+        externalRef: externalRef,
+      );
+
+  @override
+  Future<String> postPayslip({
+    required String date,
+    required String depositAccountUuid,
+    required int netDepositMinor,
+    required String currencyCode,
+    required Map<String, int> incomeByAccountUuid,
+    required Map<String, int> deductionsByAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    List<String> deductionTagUuids = const [],
+  }) async =>
+      postPayslipSync(
+        date: date,
+        depositAccountUuid: depositAccountUuid,
+        netDepositMinor: netDepositMinor,
+        currencyCode: currencyCode,
+        incomeByAccountUuid: incomeByAccountUuid,
+        deductionsByAccountUuid: deductionsByAccountUuid,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        deductionTagUuids: deductionTagUuids,
+      );
+
+  @override
+  Stream<List<AccountBalance>> watchAccountBalances({
+    bool includeArchived = false,
+  }) =>
+      _db._signal.watch(() {
+        final accs = _db.accounts.values
+            .where((a) => includeArchived || !a.archived)
+            .toList()
+          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+        return accs.map((a) {
+          var bal = 0;
+          for (final p in _db.postings.values) {
+            if (p.accountUuid != a.uuid) continue;
+            final e = _db.entries[p.entryUuid];
+            if (e == null || e.status == EntryStatus.draft) continue;
+            bal += a.nature.isDebitNormal
+                ? (p.debitMinor - p.creditMinor)
+                : (p.creditMinor - p.debitMinor);
+          }
+          return AccountBalance(account: a, balanceMinor: bal);
+        }).toList(growable: false);
+      });
+
+  @override
+  Stream<DailySpendSummary> watchDailySpend(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      _db._signal.watch(() {
+        final ccy = (currencyCode ?? _db.preferences.activeCurrencyCode)
+            .toUpperCase();
+        var total = 0;
+        final byDate = <String, int>{};
+        final byAcc = <String, int>{};
+        for (final p in _db.postings.values) {
+          if (p.currencyCode != ccy) continue;
+          final e = _db.entries[p.entryUuid];
+          if (e == null || e.status == EntryStatus.draft) continue;
+          if (e.date.compareTo(range.startDate) < 0 ||
+              e.date.compareTo(range.endDate) > 0) {
+            continue;
+          }
+          final acc = _db.accounts[p.accountUuid];
+          if (acc == null ||
+              acc.nature != AccountNature.expense ||
+              acc.taxTag != TaxTag.none ||
+              acc.code == SystemAccountCodes.roundingVariance) {
+            continue;
+          }
+          final excluded = p.tagUuids.any(
+            (id) => _db.ledgerTags[id]?.excludeFromDailyGauge ?? false,
+          );
+          if (excluded) continue;
+          final net = p.debitMinor - p.creditMinor;
+          total += net;
+          byDate[e.date] = (byDate[e.date] ?? 0) + net;
+          byAcc[acc.uuid] = (byAcc[acc.uuid] ?? 0) + net;
+        }
+        return DailySpendSummary(
+          startDate: range.startDate,
+          endDate: range.endDate,
+          currencyCode: ccy,
+          totalMinor: total,
+          byDateMinor: byDate,
+          byAccountUuidMinor: byAcc,
+        );
+      });
+
+  @override
+  Stream<List<PersonBalance>> watchPeopleBalances({String? currencyCode}) =>
+      _db._signal.watch(() {
+        final ccy = (currencyCode ?? _db.preferences.activeCurrencyCode)
+            .toUpperCase();
+        final arAcc = _sysAccount(SystemAccountCodes.accountsReceivable);
+        final apAcc = _sysAccount(SystemAccountCodes.accountsPayable);
+        final friends = _db.people.values
+            .where((p) => !p.isSelf && !p.archived)
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
+        return friends.map((f) {
+          var ar = 0;
+          var ap = 0;
+          for (final p in _db.postings.values) {
+            if (p.personUuid != f.uuid || p.currencyCode != ccy) continue;
+            final e = _db.entries[p.entryUuid];
+            if (e == null || e.status == EntryStatus.draft) continue;
+            if (p.accountUuid == arAcc.uuid) {
+              ar += p.debitMinor - p.creditMinor;
+            } else if (p.accountUuid == apAcc.uuid) {
+              ap += p.creditMinor - p.debitMinor;
+            }
+          }
+          return PersonBalance(
+            person: f,
+            currencyCode: ccy,
+            receivableMinor: ar,
+            payableMinor: ap,
+          );
+        }).toList(growable: false);
+      });
+
+  @override
+  Stream<List<OpenReceivablePosting>> watchOpenReceivablesForPerson(
+    String personUuid,
+  ) =>
+      _db._signal.watch(() => _computeOpenReceivables(personUuid));
+
+  @override
+  Stream<List<MonthlyDueItem>> watchMonthlyDues(int year, int month) =>
+      _db._signal.watch(() {
+        final monthStr = month.toString().padLeft(2, '0');
+        final daysInMonth = DateTime(year, month + 1, 0).day;
+        final monthStart = '$year-$monthStr-01';
+        final monthEnd =
+            '$year-$monthStr-${daysInMonth.toString().padLeft(2, '0')}';
+        final items = <MonthlyDueItem>[];
+
+        for (final p in _db.postings.values) {
+          final dd = p.dueDate;
+          if (dd == null ||
+              dd.compareTo(monthStart) < 0 ||
+              dd.compareTo(monthEnd) > 0) {
+            continue;
+          }
+          final e = _db.entries[p.entryUuid];
+          if (e == null ||
+              e.status != EntryStatus.posted ||
+              e.reversedEntryUuid != null) {
+            continue;
+          }
+          final orig = p.debitMinor + p.creditMinor;
+          var rec = 0;
+          for (final r in _db.reconciliations.values) {
+            if (p.debitMinor > 0 && r.debitPostingUuid == p.uuid) {
+              rec += r.amountMinor;
+            }
+            if (p.creditMinor > 0 && r.creditPostingUuid == p.uuid) {
+              rec += r.amountMinor;
+            }
+          }
+          final rem = orig - rec;
+          final acc = _db.accounts[p.accountUuid];
+          final title = e.memo ??
+              (e.merchantUuid == null
+                  ? null
+                  : _db.merchants[e.merchantUuid]?.name) ??
+              acc?.name ??
+              'Due';
+          items.add(
+            MonthlyDueItem(
+              id: 'posting:${p.uuid}',
+              title: title,
+              dueDate: dd,
+              amountMinor: rem > 0 ? rem : orig,
+              currencyCode: p.currencyCode,
+              source: MonthlyDueSource.posting,
+              postingUuid: p.uuid,
+              providerUuid: acc?.providerUuid,
+              merchantUuid: e.merchantUuid,
+              accountUuid: p.accountUuid,
+              isPaid: rem <= 0,
+            ),
+          );
+        }
+
+        for (final s in _db.schedules.values) {
+          if (!s.active) continue;
+          final cadence = _db.cadences[s.cadenceUuid];
+          final anchor = parseIsoDate(s.nextRunDate);
+          if (cadence == null || anchor == null) continue;
+          final occurrences = projectScheduleOccurrencesInMonth(
+            anchor: anchor,
+            targetYear: year,
+            targetMonth: month,
+            cadence: cadence,
+            remainingCycles: s.remainingCycles,
+          );
+          final tpl = ScheduleTemplate.fromJsonString(s.templateJson);
+          for (final dt in occurrences) {
+            final iso = formatIsoDate(dt);
+            items.add(
+              MonthlyDueItem(
+                id: 'schedule:${s.uuid}:$iso',
+                title: s.name,
+                dueDate: iso,
+                amountMinor: tpl.amountMinor,
+                currencyCode: tpl.currencyCode,
+                source: MonthlyDueSource.schedule,
+                scheduleUuid: s.uuid,
+                providerUuid: s.providerUuid,
+                merchantUuid: s.merchantUuid,
+                accountUuid: s.accountUuid,
+                isPaid: false,
+                remainingCycles: s.remainingCycles,
+              ),
+            );
+          }
+        }
+
+        items.sort((a, b) {
+          final cmp = a.dueDate.compareTo(b.dueDate);
+          return cmp != 0 ? cmp : a.title.compareTo(b.title);
+        });
+        return items;
+      });
+
+  @override
+  Stream<TaxYtdSummary> watchTaxYtd(int year, {String? currencyCode}) =>
+      _db._signal.watch(() {
+        final ccy = (currencyCode ?? _db.preferences.activeCurrencyCode)
+            .toUpperCase();
+        final prefix = '$year-';
+        var taxable = 0;
+        var nonTaxable = 0;
+        var wht = 0;
+        var statutory = 0;
+        for (final p in _db.postings.values) {
+          if (p.currencyCode != ccy) continue;
+          final e = _db.entries[p.entryUuid];
+          if (e == null ||
+              e.status == EntryStatus.draft ||
+              !e.date.startsWith(prefix)) {
+            continue;
+          }
+          final acc = _db.accounts[p.accountUuid];
+          if (acc == null) continue;
+          switch (acc.taxTag) {
+            case TaxTag.taxableIncome:
+              taxable += p.creditMinor - p.debitMinor;
+            case TaxTag.nonTaxableIncome:
+              nonTaxable += p.creditMinor - p.debitMinor;
+            case TaxTag.withholdingTax:
+              wht += p.debitMinor - p.creditMinor;
+            case TaxTag.statutory:
+              statutory += p.debitMinor - p.creditMinor;
+            case TaxTag.none:
+              break;
+          }
+        }
+        return TaxYtdSummary(
+          year: year,
+          currencyCode: ccy,
+          taxableIncomeMinor: taxable,
+          nonTaxableIncomeMinor: nonTaxable,
+          withholdingTaxMinor: wht,
+          statutoryDeductionsMinor: statutory,
+        );
+      });
+
+  @override
+  Stream<List<EntryWithDetails>> watchActivityFeed(ActivityFilter filter) =>
+      _db._signal.watch(() {
+        final q = filter.searchQuery?.trim().toLowerCase();
+        final list = _db.entries.values.where((e) {
+          if (filter.includeVoid) {
+            if (e.status == EntryStatus.draft) return false;
+          } else {
+            if (e.status != EntryStatus.posted || e.reversedEntryUuid != null) {
+              return false;
+            }
+          }
+          if (filter.kind != null && e.kind != filter.kind) return false;
+          if (filter.startDate != null &&
+              e.date.compareTo(filter.startDate!) < 0) {
+            return false;
+          }
+          if (filter.endDate != null && e.date.compareTo(filter.endDate!) > 0) {
+            return false;
+          }
+          final ePostings = _db.postings.values
+              .where((p) => p.entryUuid == e.uuid)
+              .toList(growable: false);
+          if (filter.accountUuid != null &&
+              !ePostings.any((p) => p.accountUuid == filter.accountUuid)) {
+            return false;
+          }
+          if (filter.personUuid != null &&
+              !ePostings.any((p) => p.personUuid == filter.personUuid)) {
+            return false;
+          }
+          if (filter.tagUuid != null &&
+              !ePostings.any((p) => p.tagUuids.contains(filter.tagUuid))) {
+            return false;
+          }
+          if (q != null && q.isNotEmpty) {
+            final merchant = e.merchantUuid == null
+                ? ''
+                : (_db.merchants[e.merchantUuid]?.name ?? '');
+            final hay =
+                '${e.memo ?? ''} ${e.externalRef ?? ''} $merchant'.toLowerCase();
+            if (!hay.contains(q)) return false;
+          }
+          return true;
+        }).toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+
+        final capped = filter.limit != null && list.length > filter.limit!
+            ? list.take(filter.limit!).toList()
+            : list;
+
+        return capped
+            .map(
+              (e) => EntryWithDetails(
+                entry: e,
+                postings: _db.postings.values
+                    .where((p) => p.entryUuid == e.uuid)
+                    .toList(growable: false),
+                receiptItems: _db.receiptItems.values
+                    .where((r) => r.entryUuid == e.uuid)
+                    .toList(growable: false),
+                merchantName: e.merchantUuid == null
+                    ? null
+                    : _db.merchants[e.merchantUuid]?.name,
+              ),
+            )
+            .toList(growable: false);
+      });
+
+  @override
+  Stream<EntryWithDetails?> watchEntryDetails(String entryUuid) =>
+      _db._signal.watch(() {
+        final e = _db.entries[entryUuid];
+        if (e == null) return null;
+        return EntryWithDetails(
+          entry: e,
+          postings: _db.postings.values
+              .where((p) => p.entryUuid == e.uuid)
+              .toList(growable: false),
+          receiptItems: _db.receiptItems.values
+              .where((r) => r.entryUuid == e.uuid)
+              .toList(growable: false),
+          merchantName: e.merchantUuid == null
+              ? null
+              : _db.merchants[e.merchantUuid]?.name,
+        );
+      });
+}

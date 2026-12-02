@@ -1,0 +1,987 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../shared/ui_helpers.dart';
+
+enum ManualEntryMode { expense, payslip, transfer, refund, opening }
+
+/// Full Manual Entry composer supporting Expense (with tags), Multi-line PH
+/// Payslip / Income, Transfer / CC Payment, Refund, and Opening Balance.
+///
+/// When [replaceEntryUuid] is supplied, submitting atomically executes
+/// `LedgerRepository.voidAndRepost` instead of creating an orphan entry.
+Future<String?> showEntryComposerSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  ManualEntryMode initialMode = ManualEntryMode.expense,
+  String? preselectedAccountUuid,
+  String? replaceEntryUuid,
+  String? initialMemo,
+  String? initialDate,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _EntryComposerSheet(
+      initialMode: initialMode,
+      preselectedAccountUuid: preselectedAccountUuid,
+      replaceEntryUuid: replaceEntryUuid,
+      initialMemo: initialMemo,
+      initialDate: initialDate,
+    ),
+  );
+}
+
+class _EntryComposerSheet extends ConsumerStatefulWidget {
+  final ManualEntryMode initialMode;
+  final String? preselectedAccountUuid;
+  final String? replaceEntryUuid;
+  final String? initialMemo;
+  final String? initialDate;
+
+  const _EntryComposerSheet({
+    required this.initialMode,
+    this.preselectedAccountUuid,
+    this.replaceEntryUuid,
+    this.initialMemo,
+    this.initialDate,
+  });
+
+  @override
+  ConsumerState<_EntryComposerSheet> createState() =>
+      _EntryComposerSheetState();
+}
+
+class _PayslipLineRow {
+  String? accountUuid;
+  final TextEditingController amountCtrl;
+  _PayslipLineRow({this.accountUuid, String initial = ''})
+      : amountCtrl = TextEditingController(text: initial);
+  void dispose() => amountCtrl.dispose();
+}
+
+class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
+  late ManualEntryMode _mode = widget.initialMode;
+  late String _date = widget.initialDate ?? todayIsoDate();
+  late final TextEditingController _amountCtrl = TextEditingController();
+  late final TextEditingController _memoCtrl =
+      TextEditingController(text: widget.initialMemo ?? '');
+
+  String? _paymentAccountUuid;
+  String? _expenseAccountUuid;
+  String? _fromAccountUuid;
+  String? _toAccountUuid;
+  String? _openingAccountUuid;
+  String? _merchantUuid;
+  final Set<String> _selectedTagUuids = {};
+
+  final List<_PayslipLineRow> _incomeLines = [];
+  final List<_PayslipLineRow> _deductionLines = [];
+  bool _initializedDefaults = false;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _memoCtrl.dispose();
+    for (final r in _incomeLines) {
+      r.dispose();
+    }
+    for (final r in _deductionLines) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  void _initDefaults(List<LedgerAccount> accounts, List<LedgerTag> tags) {
+    if (_initializedDefaults || accounts.isEmpty) return;
+    _initializedDefaults = true;
+
+    final userAccounts = accounts.where((a) => !a.isSystem).toList();
+    final liquid = userAccounts
+        .where(
+          (a) =>
+              a.nature == AccountNature.asset ||
+              a.nature == AccountNature.liability,
+        )
+        .toList();
+    final expenses = userAccounts
+        .where(
+          (a) =>
+              a.nature == AccountNature.expense && a.taxTag == TaxTag.none,
+        )
+        .toList();
+    final incomes =
+        userAccounts.where((a) => a.nature == AccountNature.income).toList();
+    final taxAndStat = userAccounts
+        .where(
+          (a) =>
+              a.taxTag == TaxTag.withholdingTax || a.taxTag == TaxTag.statutory,
+        )
+        .toList();
+
+    _paymentAccountUuid =
+        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+    _expenseAccountUuid = expenses.firstOrNull?.uuid;
+    _fromAccountUuid = widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+    _toAccountUuid = liquid.length > 1 ? liquid[1].uuid : liquid.firstOrNull?.uuid;
+    _openingAccountUuid =
+        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+
+    if (incomes.isNotEmpty) {
+      final gross = incomes
+              .where((a) => a.taxTag == TaxTag.taxableIncome)
+              .firstOrNull ??
+          incomes.first;
+      _incomeLines.add(_PayslipLineRow(accountUuid: gross.uuid));
+      final deMinimis = incomes
+          .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
+          .firstOrNull;
+      if (deMinimis != null && deMinimis.uuid != gross.uuid) {
+        _incomeLines.add(_PayslipLineRow(accountUuid: deMinimis.uuid));
+      }
+    }
+
+    for (final acc in taxAndStat.take(4)) {
+      _deductionLines.add(_PayslipLineRow(accountUuid: acc.uuid));
+    }
+  }
+
+  int _sumLines(List<_PayslipLineRow> rows, CurrencySpec spec) {
+    var total = 0;
+    for (final row in rows) {
+      final v = parseMinorInput(row.amountCtrl.text, spec);
+      if (v != null && v > 0) total += v;
+    }
+    return total;
+  }
+
+  Future<void> _submit(
+    List<LedgerAccount> accounts,
+    List<CurrencyRecord> currencies,
+    List<LedgerTag> tags,
+    String defaultCurrency,
+  ) async {
+    setState(() {
+      _error = null;
+      _submitting = true;
+    });
+
+    try {
+      final ledger = ref.read(ledgerRepositoryProvider);
+      final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
+      final byId = {for (final a in accounts) a.uuid: a};
+
+      String resultUuid;
+
+      switch (_mode) {
+        case ManualEntryMode.expense:
+          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
+            throw StateError('Select both expense category and payment account.');
+          }
+          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
+          final spec = resolveCurrencySpec(currencies, ccy);
+          final minor = parseMinorInput(_amountCtrl.text, spec);
+          if (minor == null || minor <= 0) {
+            throw StateError('Enter a valid amount greater than 0.');
+          }
+          if (widget.replaceEntryUuid != null) {
+            resultUuid = await ledger.voidAndRepost(
+              widget.replaceEntryUuid!,
+              replacement: EntryDraft(
+                date: _date,
+                kind: EntryKind.expense,
+                merchantUuid: _merchantUuid,
+                memo: memo,
+                postings: [
+                  PostingDraft.debit(
+                    accountUuid: _expenseAccountUuid!,
+                    amountMinor: minor,
+                    currencyCode: ccy,
+                    tagUuids: _selectedTagUuids.toList(),
+                  ),
+                  PostingDraft.credit(
+                    accountUuid: _paymentAccountUuid!,
+                    amountMinor: minor,
+                    currencyCode: ccy,
+                  ),
+                ],
+              ),
+            );
+          } else {
+            resultUuid = await ledger.postExpense(
+              date: _date,
+              expenseAccountUuid: _expenseAccountUuid!,
+              paymentAccountUuid: _paymentAccountUuid!,
+              amountMinor: minor,
+              currencyCode: ccy,
+              merchantUuid: _merchantUuid,
+              memo: memo,
+              tagUuids: _selectedTagUuids.toList(),
+            );
+          }
+
+        case ManualEntryMode.payslip:
+          if (_paymentAccountUuid == null) {
+            throw StateError('Select a deposit account.');
+          }
+          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
+          final spec = resolveCurrencySpec(currencies, ccy);
+          final incomeMap = <String, int>{};
+          for (final row in _incomeLines) {
+            final v = parseMinorInput(row.amountCtrl.text, spec);
+            if (row.accountUuid != null && v != null && v > 0) {
+              incomeMap[row.accountUuid!] =
+                  (incomeMap[row.accountUuid!] ?? 0) + v;
+            }
+          }
+          final deductionMap = <String, int>{};
+          for (final row in _deductionLines) {
+            final v = parseMinorInput(row.amountCtrl.text, spec);
+            if (row.accountUuid != null && v != null && v > 0) {
+              deductionMap[row.accountUuid!] =
+                  (deductionMap[row.accountUuid!] ?? 0) + v;
+            }
+          }
+          final totalIn = incomeMap.values.fold<int>(0, (s, v) => s + v);
+          final totalDed = deductionMap.values.fold<int>(0, (s, v) => s + v);
+          final netDeposit = totalIn - totalDed;
+          if (totalIn <= 0 || netDeposit <= 0) {
+            throw StateError(
+              'Gross income must be greater than total deductions.',
+            );
+          }
+          final statutoryTag = tags
+              .where((t) => t.name.toLowerCase().contains('statutory'))
+              .firstOrNull;
+          final dedTags = <String>[
+            ..._selectedTagUuids,
+            if (statutoryTag != null &&
+                !_selectedTagUuids.contains(statutoryTag.uuid))
+              statutoryTag.uuid,
+          ];
+          if (widget.replaceEntryUuid != null) {
+            resultUuid = await ledger.voidAndRepost(
+              widget.replaceEntryUuid!,
+              replacement: EntryDraft(
+                date: _date,
+                kind: EntryKind.income,
+                merchantUuid: _merchantUuid,
+                memo: memo ?? 'Payslip',
+                postings: [
+                  PostingDraft.debit(
+                    accountUuid: _paymentAccountUuid!,
+                    amountMinor: netDeposit,
+                    currencyCode: ccy,
+                  ),
+                  for (final d in deductionMap.entries)
+                    PostingDraft.debit(
+                      accountUuid: d.key,
+                      amountMinor: d.value,
+                      currencyCode: ccy,
+                      tagUuids: dedTags,
+                    ),
+                  for (final inc in incomeMap.entries)
+                    PostingDraft.credit(
+                      accountUuid: inc.key,
+                      amountMinor: inc.value,
+                      currencyCode: ccy,
+                    ),
+                ],
+              ),
+            );
+          } else {
+            resultUuid = await ledger.postPayslip(
+              date: _date,
+              depositAccountUuid: _paymentAccountUuid!,
+              netDepositMinor: netDeposit,
+              currencyCode: ccy,
+              incomeByAccountUuid: incomeMap,
+              deductionsByAccountUuid: deductionMap,
+              merchantUuid: _merchantUuid,
+              memo: memo ?? 'Payslip',
+              deductionTagUuids: dedTags,
+            );
+          }
+
+        case ManualEntryMode.transfer:
+          if (_fromAccountUuid == null ||
+              _toAccountUuid == null ||
+              _fromAccountUuid == _toAccountUuid) {
+            throw StateError('Select two different accounts for transfer.');
+          }
+          final ccy = byId[_fromAccountUuid]?.currencyCode ?? defaultCurrency;
+          final spec = resolveCurrencySpec(currencies, ccy);
+          final minor = parseMinorInput(_amountCtrl.text, spec);
+          if (minor == null || minor <= 0) {
+            throw StateError('Enter a valid transfer amount.');
+          }
+          if (widget.replaceEntryUuid != null) {
+            resultUuid = await ledger.voidAndRepost(
+              widget.replaceEntryUuid!,
+              replacement: EntryDraft(
+                date: _date,
+                kind: EntryKind.transfer,
+                memo: memo,
+                postings: [
+                  PostingDraft.debit(
+                    accountUuid: _toAccountUuid!,
+                    amountMinor: minor,
+                    currencyCode: ccy,
+                  ),
+                  PostingDraft.credit(
+                    accountUuid: _fromAccountUuid!,
+                    amountMinor: minor,
+                    currencyCode: ccy,
+                  ),
+                ],
+              ),
+            );
+          } else {
+            resultUuid = await ledger.postTransfer(
+              date: _date,
+              fromAccountUuid: _fromAccountUuid!,
+              toAccountUuid: _toAccountUuid!,
+              amountMinor: minor,
+              currencyCode: ccy,
+              memo: memo,
+            );
+          }
+
+        case ManualEntryMode.refund:
+          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
+            throw StateError('Select both refund destination and category.');
+          }
+          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
+          final spec = resolveCurrencySpec(currencies, ccy);
+          final minor = parseMinorInput(_amountCtrl.text, spec);
+          if (minor == null || minor <= 0) {
+            throw StateError('Enter a valid refund amount.');
+          }
+          final draft = EntryDraft(
+            date: _date,
+            kind: EntryKind.refund,
+            merchantUuid: _merchantUuid,
+            memo: memo ?? 'Refund',
+            postings: [
+              PostingDraft.debit(
+                accountUuid: _paymentAccountUuid!,
+                amountMinor: minor,
+                currencyCode: ccy,
+              ),
+              PostingDraft.credit(
+                accountUuid: _expenseAccountUuid!,
+                amountMinor: minor,
+                currencyCode: ccy,
+                tagUuids: _selectedTagUuids.toList(),
+              ),
+            ],
+          );
+          resultUuid = widget.replaceEntryUuid != null
+              ? await ledger.voidAndRepost(
+                  widget.replaceEntryUuid!,
+                  replacement: draft,
+                )
+              : await ledger.postEntry(draft);
+
+        case ManualEntryMode.opening:
+          if (_openingAccountUuid == null) {
+            throw StateError('Select an account for opening balance.');
+          }
+          final ccy = byId[_openingAccountUuid]?.currencyCode ?? defaultCurrency;
+          final spec = resolveCurrencySpec(currencies, ccy);
+          final minor = parseMinorInput(_amountCtrl.text, spec);
+          if (minor == null || minor == 0) {
+            throw StateError('Enter a non-zero opening balance.');
+          }
+          resultUuid = await ledger.postOpeningBalance(
+            accountUuid: _openingAccountUuid!,
+            amountMinor: minor,
+            currencyCode: ccy,
+            date: _date,
+            memo: memo,
+          );
+      }
+
+      if (mounted) Navigator.of(context).pop(resultUuid);
+    } catch (e) {
+      setState(() {
+        _error = e.toString().replaceFirst('Bad state: ', '');
+        _submitting = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
+    final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
+    final prefs =
+        ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+
+    _initDefaults(accounts, tags);
+
+    final userAccounts = accounts.where((a) => !a.isSystem).toList();
+    final liquidAccounts = userAccounts
+        .where(
+          (a) =>
+              a.nature == AccountNature.asset ||
+              a.nature == AccountNature.liability,
+        )
+        .toList();
+    final assetAccounts =
+        userAccounts.where((a) => a.nature == AccountNature.asset).toList();
+    final expenseAccounts = userAccounts
+        .where((a) => a.nature == AccountNature.expense)
+        .toList();
+    final incomeAccounts =
+        userAccounts.where((a) => a.nature == AccountNature.income).toList();
+
+    final activeCcyCode = switch (_mode) {
+      ManualEntryMode.transfer => userAccounts
+              .where((a) => a.uuid == _fromAccountUuid)
+              .firstOrNull
+              ?.currencyCode ??
+          prefs.activeCurrencyCode,
+      ManualEntryMode.opening => userAccounts
+              .where((a) => a.uuid == _openingAccountUuid)
+              .firstOrNull
+              ?.currencyCode ??
+          prefs.activeCurrencyCode,
+      _ => userAccounts
+              .where((a) => a.uuid == _paymentAccountUuid)
+              .firstOrNull
+              ?.currencyCode ??
+          prefs.activeCurrencyCode,
+    };
+    final spec = resolveCurrencySpec(currencies, activeCcyCode);
+
+    final grossMinor = _sumLines(_incomeLines, spec);
+    final dedMinor = _sumLines(_deductionLines, spec);
+    final netPayslipMinor = grossMinor - dedMinor;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.86,
+        minChildSize: 0.55,
+        maxChildSize: 0.96,
+        builder: (ctx, scrollCtrl) => ListView(
+          controller: scrollCtrl,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+          children: [
+            const HyperSheetHandle(),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.replaceEntryUuid != null
+                        ? 'Edit & Replace Transaction'
+                        : 'Add Transaction',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final picked = await pickIsoDate(context, _date);
+                    if (picked != null) setState(() => _date = picked);
+                  },
+                  icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                  label: Text(_date),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final m in ManualEntryMode.values) ...[
+                    ChoiceChip(
+                      label: Text(_modeLabel(m)),
+                      selected: _mode == m,
+                      onSelected: (_) => setState(() {
+                        _mode = m;
+                        _error = null;
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_error != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: theme.colorScheme.onErrorContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_mode != ManualEntryMode.payslip) ...[
+              TextField(
+                controller: _amountCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Amount (${spec.code})',
+                  prefixText: '${spec.symbol} ',
+                  hintText: '0.00',
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (_mode == ManualEntryMode.expense ||
+                _mode == ManualEntryMode.refund) ...[
+              DropdownButtonFormField<String>(
+                initialValue:
+                    expenseAccounts.any((a) => a.uuid == _expenseAccountUuid)
+                        ? _expenseAccountUuid
+                        : null,
+                decoration: InputDecoration(
+                  labelText: _mode == ManualEntryMode.refund
+                      ? 'Original Expense Category'
+                      : 'Expense Category',
+                ),
+                items: [
+                  for (final a in expenseAccounts)
+                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                ],
+                onChanged: (v) => setState(() => _expenseAccountUuid = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    liquidAccounts.any((a) => a.uuid == _paymentAccountUuid)
+                        ? _paymentAccountUuid
+                        : null,
+                decoration: InputDecoration(
+                  labelText: _mode == ManualEntryMode.refund
+                      ? 'Refund To Account'
+                      : 'Paid From Account',
+                ),
+                items: [
+                  for (final a in liquidAccounts)
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text('${a.name} (${a.currencyCode})'),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _paymentAccountUuid = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String?>(
+                initialValue: _merchantUuid,
+                decoration:
+                    const InputDecoration(labelText: 'Merchant (optional)'),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('None'),
+                  ),
+                  for (final m in merchants)
+                    DropdownMenuItem<String?>(value: m.uuid, child: Text(m.name)),
+                ],
+                onChanged: (v) {
+                  setState(() {
+                    _merchantUuid = v;
+                    final m = merchants.where((x) => x.uuid == v).firstOrNull;
+                    if (m?.defaultExpenseAccountUuid != null) {
+                      _expenseAccountUuid = m!.defaultExpenseAccountUuid;
+                    }
+                    if (m?.defaultTagUuid != null) {
+                      _selectedTagUuids.add(m!.defaultTagUuid!);
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              const HyperSectionLabel('TAGS (OPTIONAL)'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final t in tags)
+                    FilterChip(
+                      label: Text(
+                        t.excludeFromDailyGauge ? '${t.name} (No Daily Limit)' : t.name,
+                      ),
+                      selected: _selectedTagUuids.contains(t.uuid),
+                      onSelected: (sel) => setState(() {
+                        if (sel) {
+                          _selectedTagUuids.add(t.uuid);
+                        } else {
+                          _selectedTagUuids.remove(t.uuid);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ],
+            if (_mode == ManualEntryMode.transfer) ...[
+              DropdownButtonFormField<String>(
+                initialValue:
+                    liquidAccounts.any((a) => a.uuid == _fromAccountUuid)
+                        ? _fromAccountUuid
+                        : null,
+                decoration: const InputDecoration(labelText: 'From Account'),
+                items: [
+                  for (final a in liquidAccounts)
+                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                ],
+                onChanged: (v) => setState(() => _fromAccountUuid = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    liquidAccounts.any((a) => a.uuid == _toAccountUuid)
+                        ? _toAccountUuid
+                        : null,
+                decoration: const InputDecoration(
+                  labelText: 'To Account / Credit Card',
+                ),
+                items: [
+                  for (final a in liquidAccounts)
+                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                ],
+                onChanged: (v) => setState(() => _toAccountUuid = v),
+              ),
+            ],
+            if (_mode == ManualEntryMode.opening) ...[
+              DropdownButtonFormField<String>(
+                initialValue:
+                    liquidAccounts.any((a) => a.uuid == _openingAccountUuid)
+                        ? _openingAccountUuid
+                        : null,
+                decoration: const InputDecoration(labelText: 'Wallet / Card'),
+                items: [
+                  for (final a in liquidAccounts)
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(
+                        '${a.name} (${a.nature == AccountNature.liability ? "Card / Debt" : "Wallet"})',
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _openingAccountUuid = v),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Sets the starting balance for this wallet or credit card.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (_mode == ManualEntryMode.payslip) ...[
+              DropdownButtonFormField<String>(
+                initialValue:
+                    assetAccounts.any((a) => a.uuid == _paymentAccountUuid)
+                        ? _paymentAccountUuid
+                        : assetAccounts.firstOrNull?.uuid,
+                decoration: const InputDecoration(
+                  labelText: 'Deposit Bank / Wallet',
+                ),
+                items: [
+                  for (final a in assetAccounts)
+                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                ],
+                onChanged: (v) => setState(() => _paymentAccountUuid = v),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: HyperSectionLabel('EARNINGS (GROSS & DE MINIMIS)'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _incomeLines.add(
+                        _PayslipLineRow(
+                          accountUuid: incomeAccounts.firstOrNull?.uuid,
+                        ),
+                      );
+                    }),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Line'),
+                  ),
+                ],
+              ),
+              for (var i = 0; i < _incomeLines.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: incomeAccounts
+                                  .any((a) => a.uuid == _incomeLines[i].accountUuid)
+                              ? _incomeLines[i].accountUuid
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText: 'Income Account',
+                            isDense: true,
+                          ),
+                          items: [
+                            for (final a in incomeAccounts)
+                              DropdownMenuItem(
+                                value: a.uuid,
+                                child: Text(
+                                  a.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _incomeLines[i].accountUuid = v),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _incomeLines[i].amountCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            labelText: spec.symbol,
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      if (_incomeLines.length > 1)
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() {
+                            _incomeLines.removeAt(i).dispose();
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Expanded(
+                    child: HyperSectionLabel('TAXES & DEDUCTIONS'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _deductionLines.add(
+                        _PayslipLineRow(
+                          accountUuid: expenseAccounts.firstOrNull?.uuid,
+                        ),
+                      );
+                    }),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Deduction'),
+                  ),
+                ],
+              ),
+              for (var i = 0; i < _deductionLines.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: expenseAccounts.any(
+                            (a) => a.uuid == _deductionLines[i].accountUuid,
+                          )
+                              ? _deductionLines[i].accountUuid
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText: 'Deduction Account',
+                            isDense: true,
+                          ),
+                          items: [
+                            for (final a in expenseAccounts)
+                              DropdownMenuItem(
+                                value: a.uuid,
+                                child: Text(
+                                  a.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) => setState(
+                            () => _deductionLines[i].accountUuid = v,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _deductionLines[i].amountCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            labelText: spec.symbol,
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => setState(() {
+                          _deductionLines.removeAt(i).dispose();
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
+              HyperGlassCard(
+                tintColor: const Color(0xFF10B981),
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: [
+                    _SummaryRow(
+                      label: 'Gross Earnings',
+                      value: formatMinor(grossMinor, spec),
+                    ),
+                    const SizedBox(height: 4),
+                    _SummaryRow(
+                      label: 'Taxes & Deductions',
+                      value: '-${formatMinor(dedMinor, spec)}',
+                    ),
+                    const Divider(height: 16),
+                    _SummaryRow(
+                      label: 'Take-Home Deposit',
+                      value: formatMinor(netPayslipMinor, spec),
+                      bold: true,
+                      valueColor: netPayslipMinor > 0
+                          ? const Color(0xFF10B981)
+                          : theme.colorScheme.error,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _memoCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Memo / Description',
+                hintText: 'e.g. 7-Eleven Coffee, BPI Payroll Cutoff',
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _submitting
+                  ? null
+                  : () => _submit(
+                        accounts,
+                        currencies,
+                        tags,
+                        prefs.activeCurrencyCode,
+                      ),
+              icon: _submitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check_rounded),
+              label: Text(
+                widget.replaceEntryUuid != null
+                    ? 'Save Replacement'
+                    : 'Save Transaction',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _modeLabel(ManualEntryMode m) => switch (m) {
+        ManualEntryMode.expense => 'Expense',
+        ManualEntryMode.payslip => 'Payslip',
+        ManualEntryMode.transfer => 'Transfer',
+        ManualEntryMode.refund => 'Refund',
+        ManualEntryMode.opening => 'Starting Bal.',
+      };
+}
+
+class _SummaryRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool bold;
+  final Color? valueColor;
+
+  const _SummaryRow({
+    required this.label,
+    required this.value,
+    this.bold = false,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: bold
+              ? theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w800)
+              : theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+        ),
+        Text(
+          value,
+          style: (bold
+                  ? theme.textTheme.titleMedium
+                  : theme.textTheme.bodyMedium)
+              ?.copyWith(
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+            color: valueColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}

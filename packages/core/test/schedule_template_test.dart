@@ -1,0 +1,106 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('ScheduleTemplate JSON codec', () {
+    test('round-trips structured template fields', () {
+      const tpl = ScheduleTemplate(
+        amountMinor: 150000,
+        currencyCode: 'PHP',
+        expenseOrIncomeAccountUuid: 'acc-bills',
+        paymentOrDepositAccountUuid: 'acc-gotyme',
+        tagUuids: ['tag-fixed'],
+        memo: 'Converge Fiber 1500',
+      );
+      final decoded = ScheduleTemplate.fromJsonString(tpl.toJsonString());
+      expect(decoded.amountMinor, 150000);
+      expect(decoded.currencyCode, 'PHP');
+      expect(decoded.expenseOrIncomeAccountUuid, 'acc-bills');
+      expect(decoded.paymentOrDepositAccountUuid, 'acc-gotyme');
+      expect(decoded.tagUuids, ['tag-fixed']);
+      expect(decoded.memo, 'Converge Fiber 1500');
+    });
+
+    test('parses legacy snake_case JSON and malformed JSON safely', () {
+      final legacy = ScheduleTemplate.fromJsonString(
+        '{"amount_minor": 49900, "currency_code": "usd"}',
+      );
+      expect(legacy.amountMinor, 49900);
+      expect(legacy.currencyCode, 'USD');
+
+      final fallback = ScheduleTemplate.fromJsonString('not-json');
+      expect(fallback.amountMinor, 0);
+      expect(fallback.currencyCode, 'PHP');
+    });
+  });
+
+  group('Schedule calendar date math', () {
+    test('clamps month-end dates across leap and non-leap February', () {
+      expect(formatIsoDate(clampCalendarDate(2026, 2, 31)), '2026-02-28');
+      expect(formatIsoDate(clampCalendarDate(2024, 2, 31)), '2024-02-29');
+    });
+
+    test('advances monthly, semi-monthly (15,30), and weekly cadences', () {
+      const monthly = ScheduleCadence(
+        uuid: 'c-mon',
+        name: 'Monthly',
+        intervalUnit: CadenceIntervalUnit.month,
+        intervalCount: 1,
+      );
+      expect(advanceScheduleNextRunDate('2026-01-31', monthly), '2026-02-28');
+
+      const semiMonthly = ScheduleCadence(
+        uuid: 'c-semi',
+        name: 'Semi-Monthly (15,30)',
+        intervalUnit: CadenceIntervalUnit.month,
+        intervalCount: 1,
+        dayOfMonthSpec: '15,30',
+      );
+      expect(
+        advanceScheduleNextRunDate('2026-02-15', semiMonthly),
+        '2026-02-28',
+      );
+      expect(
+        advanceScheduleNextRunDate('2026-02-28', semiMonthly),
+        '2026-03-15',
+      );
+
+      const biWeekly = ScheduleCadence(
+        uuid: 'c-biwk',
+        name: 'Bi-Weekly',
+        intervalUnit: CadenceIntervalUnit.week,
+        intervalCount: 2,
+      );
+      expect(advanceScheduleNextRunDate('2026-03-01', biWeekly), '2026-03-15');
+    });
+
+    test('projects semi-monthly occurrences and honors remainingCycles', () {
+      const semiMonthly = ScheduleCadence(
+        uuid: 'c-semi',
+        name: 'Semi-Monthly (15,30)',
+        intervalUnit: CadenceIntervalUnit.month,
+        intervalCount: 1,
+        dayOfMonthSpec: '15,30',
+      );
+      final allTwo = projectScheduleOccurrencesInMonth(
+        anchor: DateTime(2026, 3, 15),
+        targetYear: 2026,
+        targetMonth: 3,
+        cadence: semiMonthly,
+      );
+      expect(allTwo.map(formatIsoDate).toList(), ['2026-03-15', '2026-03-30']);
+
+      final capped = projectScheduleOccurrencesInMonth(
+        anchor: DateTime(2026, 3, 15),
+        targetYear: 2026,
+        targetMonth: 3,
+        cadence: semiMonthly,
+        remainingCycles: 1,
+      );
+      expect(capped.map(formatIsoDate).toList(), ['2026-03-15']);
+    });
+  });
+}

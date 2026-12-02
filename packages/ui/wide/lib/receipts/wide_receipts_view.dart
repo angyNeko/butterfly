@@ -1,0 +1,892 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../ledger/wide_entry_dialogs.dart';
+import '../shared/wide_helpers.dart';
+
+class _WideReceiptLine {
+  String name;
+  double qty;
+  int lineTotalMinor;
+  String expenseAccountUuid;
+  final Set<String> assignees;
+  final List<String> components;
+
+  _WideReceiptLine({
+    required this.name,
+    this.qty = 1.0,
+    required this.lineTotalMinor,
+    required this.expenseAccountUuid,
+    required Set<String> assignees,
+    List<String> components = const [],
+  })  : assignees = Set<String>.from(assignees),
+        components = List<String>.from(components);
+}
+
+/// Wide Master-Detail Receipts workspace:
+/// Left column lists posted split receipts; right pane is a live interactive
+/// Receipt Split Editor with multi-person assignee chips, bundle components,
+/// per-item expense account override, live per-person totals, and Save/Repost.
+class WideReceiptsView extends ConsumerStatefulWidget {
+  const WideReceiptsView({super.key});
+
+  @override
+  ConsumerState<WideReceiptsView> createState() => _WideReceiptsViewState();
+}
+
+class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
+  String? _selectedEntryUuid;
+  bool _creatingNew = false;
+
+  late String _date = todayIsoDate();
+  final TextEditingController _memoCtrl = TextEditingController();
+  String? _merchantUuid;
+  String? _payerPersonUuid;
+  String? _paymentAccountUuid;
+  final List<_WideReceiptLine> _lines = [];
+  String? _loadedKey;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _memoCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startNew(List<Person> people, List<LedgerAccount> accounts) {
+    final self = people.where((p) => p.isSelf).firstOrNull ?? people.firstOrNull;
+    final liquid = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              (a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability),
+        )
+        .toList();
+    setState(() {
+      _creatingNew = true;
+      _selectedEntryUuid = null;
+      _loadedKey = 'new';
+      _date = todayIsoDate();
+      _memoCtrl.clear();
+      _merchantUuid = null;
+      _payerPersonUuid = self?.uuid;
+      _paymentAccountUuid = liquid.firstOrNull?.uuid;
+      _lines.clear();
+      _error = null;
+    });
+  }
+
+  void _loadFromEntry(
+    EntryWithDetails details,
+    List<Person> people,
+    List<LedgerAccount> accounts,
+  ) {
+    final self = people.where((p) => p.isSelf).firstOrNull ?? people.firstOrNull;
+    final liquid = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              (a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability),
+        )
+        .toList();
+    _loadedKey = details.entry.uuid;
+    _date = details.entry.date;
+    _memoCtrl.text = details.entry.memo ?? '';
+    _merchantUuid = details.entry.merchantUuid;
+
+    final sysAp = accounts
+        .where((a) => a.code == SystemAccountCodes.accountsPayable)
+        .firstOrNull;
+    final apPosting = sysAp == null
+        ? null
+        : details.postings
+            .where((p) => p.accountUuid == sysAp.uuid && p.creditMinor > 0)
+            .firstOrNull;
+    if (apPosting?.personUuid != null) {
+      _payerPersonUuid = apPosting!.personUuid;
+      _paymentAccountUuid = null;
+    } else {
+      _payerPersonUuid = self?.uuid;
+      _paymentAccountUuid = details.postings
+              .where((p) => p.creditMinor > 0)
+              .firstOrNull
+              ?.accountUuid ??
+          liquid.firstOrNull?.uuid;
+    }
+    _lines
+      ..clear()
+      ..addAll(
+        details.receiptItems.map(
+          (i) => _WideReceiptLine(
+            name: i.name,
+            qty: i.qty,
+            lineTotalMinor: i.lineTotalMinor,
+            expenseAccountUuid: i.expenseAccountUuid,
+            assignees: i.assigneePersonUuids.toSet(),
+            components: i.components,
+          ),
+        ),
+      );
+    _error = null;
+  }
+
+  Future<void> _openLineDialog({
+    required List<LedgerAccount> expenseAccounts,
+    required List<Person> people,
+    required CurrencySpec spec,
+    _WideReceiptLine? existing,
+    int? index,
+  }) async {
+    final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final totalCtrl = TextEditingController(
+      text: existing != null
+          ? wideEditableMajor(existing.lineTotalMinor, spec)
+          : '',
+    );
+    final qtyCtrl = TextEditingController(
+      text: existing != null ? existing.qty.toString() : '1',
+    );
+    final compCtrl = TextEditingController(
+      text: existing?.components.join(', ') ?? '',
+    );
+    var catUuid = existing?.expenseAccountUuid ??
+        expenseAccounts.firstOrNull?.uuid;
+    final assignees = existing != null
+        ? Set<String>.from(existing.assignees)
+        : <String>{self.uuid};
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: Text(existing == null ? 'Add Receipt Line' : 'Edit Receipt Line'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Item Name'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: totalCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Line Total (${spec.code})',
+                            prefixText: '${spec.symbol} ',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: qtyCtrl,
+                          decoration: const InputDecoration(labelText: 'Qty'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: expenseAccounts.any((a) => a.uuid == catUuid)
+                        ? catUuid
+                        : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Expense Category Override',
+                    ),
+                    items: [
+                      for (final a in expenseAccounts)
+                        DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                    ],
+                    onChanged: (v) => setModalState(() => catUuid = v),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: compCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Bundle Components (comma-separated)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const HyperSectionLabel('SPLIT ASSIGNEES'),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in people)
+                        FilterChip(
+                          label: Text(p.isSelf ? 'Me' : p.name),
+                          selected: assignees.contains(p.uuid),
+                          onSelected: (sel) => setModalState(() {
+                            if (sel) {
+                              assignees.add(p.uuid);
+                            } else if (assignees.length > 1) {
+                              assignees.remove(p.uuid);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = nameCtrl.text.trim();
+                final minor = wideParseMinor(totalCtrl.text, spec);
+                if (name.isEmpty ||
+                    minor == null ||
+                    minor <= 0 ||
+                    catUuid == null ||
+                    assignees.isEmpty) {
+                  return;
+                }
+                final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
+                final comps = compCtrl.text
+                    .split(',')
+                    .map((s) => s.trim())
+                    .where((s) => s.isNotEmpty)
+                    .toList();
+                final next = _WideReceiptLine(
+                  name: name,
+                  qty: qty > 0 ? qty : 1.0,
+                  lineTotalMinor: minor,
+                  expenseAccountUuid: catUuid!,
+                  assignees: assignees,
+                  components: comps,
+                );
+                if (index != null) {
+                  _lines[index] = next;
+                } else {
+                  _lines.add(next);
+                }
+                Navigator.pop(dCtx, true);
+              },
+              child: const Text('Save Line'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+    totalCtrl.dispose();
+    qtyCtrl.dispose();
+    compCtrl.dispose();
+    if (ok == true && mounted) setState(() {});
+  }
+
+  Future<void> _save({
+    required List<Person> people,
+    required String currencyCode,
+  }) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      if (_lines.isEmpty) throw StateError('Add at least one receipt item.');
+      if (_payerPersonUuid == null) throw StateError('Select a payer.');
+      final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
+      final isSelf = _payerPersonUuid == self.uuid;
+      if (isSelf && _paymentAccountUuid == null) {
+        throw StateError('Select payment account.');
+      }
+
+      final drafts = _lines
+          .map(
+            (l) => ReceiptItemDraft(
+              name: l.name,
+              qty: l.qty,
+              unitPriceMinor:
+                  l.qty > 0 ? (l.lineTotalMinor / l.qty).round() : l.lineTotalMinor,
+              lineTotalMinor: l.lineTotalMinor,
+              expenseAccountUuid: l.expenseAccountUuid,
+              assigneePersonUuids: l.assignees.toList(),
+              components: l.components,
+            ),
+          )
+          .toList();
+
+      final ledger = ref.read(ledgerRepositoryProvider);
+      if (!_creatingNew && _selectedEntryUuid != null) {
+        await ledger.voidAndRepost(_selectedEntryUuid!);
+      }
+      final newUuid = await ledger.postReceipt(
+        date: _date,
+        payerPersonUuid: _payerPersonUuid!,
+        paymentAccountUuid: isSelf ? _paymentAccountUuid : null,
+        currencyCode: currencyCode,
+        items: drafts,
+        merchantUuid: _merchantUuid,
+        memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
+      );
+      setState(() {
+        _creatingNew = false;
+        _selectedEntryUuid = newUuid;
+        _loadedKey = null;
+        _saving = false;
+      });
+    } catch (e) {
+      setState(() {
+        _error = e.toString().replaceFirst('Bad state: ', '');
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final receipts = ref
+            .watch(
+              activityFeedProvider(
+                const ActivityFilter(kind: EntryKind.receipt),
+              ),
+            )
+            .asData
+            ?.value ??
+        const [];
+    final people = ref.watch(peopleProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final prefs =
+        ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+
+    final self = people.where((p) => p.isSelf).firstOrNull;
+    final liquid = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              (a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability),
+        )
+        .toList();
+    final expenseAccounts = accounts
+        .where((a) => !a.isSystem && a.nature == AccountNature.expense)
+        .toList();
+    final accById = {for (final a in accounts) a.uuid: a};
+    final personById = {for (final p in people) p.uuid: p};
+
+    if (!_creatingNew && _selectedEntryUuid == null && receipts.isNotEmpty) {
+      _selectedEntryUuid = receipts.first.entry.uuid;
+    }
+    final activeReceipt = _creatingNew || _selectedEntryUuid == null
+        ? null
+        : receipts
+            .where((r) => r.entry.uuid == _selectedEntryUuid)
+            .firstOrNull;
+    if (activeReceipt != null && _loadedKey != activeReceipt.entry.uuid) {
+      _loadFromEntry(activeReceipt, people, accounts);
+    }
+
+    final ccy = accById[_paymentAccountUuid]?.currencyCode ??
+        prefs.activeCurrencyCode;
+    final spec = wideResolveCurrency(currencies, ccy);
+    final isSelfPayer = self != null && _payerPersonUuid == self.uuid;
+
+    final splitTotals = <String, int>{};
+    var totalMinor = 0;
+    for (final line in _lines) {
+      totalMinor += line.lineTotalMinor;
+      if (line.assignees.isEmpty || line.lineTotalMinor <= 0) continue;
+      final sorted = line.assignees.toList()
+        ..sort((a, b) {
+          if (a == self?.uuid && b != self?.uuid) return -1;
+          if (b == self?.uuid && a != self?.uuid) return 1;
+          return a.compareTo(b);
+        });
+      final shares = Money.splitEvenly(line.lineTotalMinor, sorted.length);
+      for (var i = 0; i < sorted.length; i++) {
+        splitTotals[sorted[i]] = (splitTotals[sorted[i]] ?? 0) + shares[i];
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Split Receipts',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _startNew(people, accounts),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('New Split Receipt'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Left: Receipts list
+                SizedBox(
+                  width: 320,
+                  child: HyperGlassCard(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: receipts.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Text(
+                                'No split receipts posted yet.',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: receipts.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 1),
+                            itemBuilder: (context, idx) {
+                              final r = receipts[idx];
+                              final rSpec = wideResolveCurrency(
+                                currencies,
+                                r.postings.firstOrNull?.currencyCode,
+                              );
+                              final selected =
+                                  !_creatingNew &&
+                                      _selectedEntryUuid == r.entry.uuid;
+                              return ListTile(
+                                selected: selected,
+                                onTap: () => setState(() {
+                                  _creatingNew = false;
+                                  _selectedEntryUuid = r.entry.uuid;
+                                  _loadedKey = null;
+                                }),
+                                title: Text(
+                                  r.entry.memo ??
+                                      r.merchantName ??
+                                      'Split Receipt',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${r.entry.date} · ${r.receiptItems.length} item(s)',
+                                ),
+                                trailing: Text(
+                                  wideFormatMinor(r.totalDebitMinor, rSpec),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 18),
+
+                // Right: Live Receipt Split Detail & Editor
+                Expanded(
+                  child: (!_creatingNew && activeReceipt == null)
+                      ? HyperGlassCard(
+                          padding: const EdgeInsets.all(24),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.receipt_long_rounded, size: 42),
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'Select a receipt or create a new split receipt.',
+                                ),
+                                const SizedBox(height: 12),
+                                FilledButton.icon(
+                                  onPressed: () => _startNew(people, accounts),
+                                  icon: const Icon(Icons.add_rounded),
+                                  label: const Text('New Split Receipt'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : HyperGlassCard(
+                          padding: const EdgeInsets.all(20),
+                          child: ListView(
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _creatingNew
+                                          ? 'New Split Receipt'
+                                          : 'Edit Split Receipt',
+                                      style:
+                                          theme.textTheme.titleLarge?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  if (!_creatingNew &&
+                                      _selectedEntryUuid != null)
+                                    OutlinedButton.icon(
+                                      onPressed: () => showWideEntryDetailDialog(
+                                        context,
+                                        ref,
+                                        _selectedEntryUuid!,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.account_balance_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Postings'),
+                                    ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final picked =
+                                          await widePickDate(context, _date);
+                                      if (picked != null) {
+                                        setState(() => _date = picked);
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.calendar_today_rounded,
+                                      size: 15,
+                                    ),
+                                    label: Text(_date),
+                                  ),
+                                ],
+                              ),
+                              if (_error != null) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _memoCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Title / Memo',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: DropdownButtonFormField<String?>(
+                                      initialValue: _merchantUuid,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Merchant',
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem<String?>(
+                                          value: null,
+                                          child: Text('None'),
+                                        ),
+                                        for (final m in merchants)
+                                          DropdownMenuItem<String?>(
+                                            value: m.uuid,
+                                            child: Text(m.name),
+                                          ),
+                                      ],
+                                      onChanged: (v) =>
+                                          setState(() => _merchantUuid = v),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: DropdownButtonFormField<String>(
+                                      initialValue: people.any(
+                                        (p) => p.uuid == _payerPersonUuid,
+                                      )
+                                          ? _payerPersonUuid
+                                          : null,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Paid By',
+                                      ),
+                                      items: [
+                                        for (final p in people)
+                                          DropdownMenuItem(
+                                            value: p.uuid,
+                                            child:
+                                                Text(p.isSelf ? 'Me' : p.name),
+                                          ),
+                                      ],
+                                      onChanged: (v) =>
+                                          setState(() => _payerPersonUuid = v),
+                                    ),
+                                  ),
+                                  if (isSelfPayer) ...[
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: DropdownButtonFormField<String>(
+                                        initialValue: liquid.any(
+                                          (a) => a.uuid == _paymentAccountUuid,
+                                        )
+                                            ? _paymentAccountUuid
+                                            : null,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Paid From Account',
+                                        ),
+                                        items: [
+                                          for (final a in liquid)
+                                            DropdownMenuItem(
+                                              value: a.uuid,
+                                              child: Text(a.name),
+                                            ),
+                                        ],
+                                        onChanged: (v) => setState(
+                                          () => _paymentAccountUuid = v,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: HyperSectionLabel('LINE ITEMS'),
+                                  ),
+                                  FilledButton.tonalIcon(
+                                    onPressed: () => _openLineDialog(
+                                      expenseAccounts: expenseAccounts,
+                                      people: people,
+                                      spec: spec,
+                                    ),
+                                    icon: const Icon(Icons.add_rounded, size: 16),
+                                    label: const Text('Add Item'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              for (var i = 0; i < _lines.length; i++)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: HyperGlassCard(
+                                    borderRadius: HyperTokens.compactRadius,
+                                    padding: const EdgeInsets.all(12),
+                                    onTap: () => _openLineDialog(
+                                      expenseAccounts: expenseAccounts,
+                                      people: people,
+                                      spec: spec,
+                                      existing: _lines[i],
+                                      index: i,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${_lines[i].name} · ${accById[_lines[i].expenseAccountUuid]?.name ?? 'Expense'}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              wideFormatMinor(
+                                                _lines[i].lineTotalMinor,
+                                                spec,
+                                              ),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                                size: 18,
+                                              ),
+                                              onPressed: () => setState(
+                                                () => _lines.removeAt(i),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (_lines[i].components.isNotEmpty)
+                                          Text(
+                                            'Includes: ${_lines[i].components.join(' · ')}',
+                                            style: theme.textTheme.labelSmall,
+                                          ),
+                                        const SizedBox(height: 6),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            for (final p in people)
+                                              FilterChip(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                label: Text(
+                                                  p.isSelf ? 'Me' : p.name,
+                                                ),
+                                                selected: _lines[i]
+                                                    .assignees
+                                                    .contains(p.uuid),
+                                                onSelected: (sel) =>
+                                                    setState(() {
+                                                  if (sel) {
+                                                    _lines[i]
+                                                        .assignees
+                                                        .add(p.uuid);
+                                                  } else if (_lines[i]
+                                                          .assignees
+                                                          .length >
+                                                      1) {
+                                                    _lines[i]
+                                                        .assignees
+                                                        .remove(p.uuid);
+                                                  }
+                                                }),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: 12),
+                              HyperGlassCard(
+                                tintColor: const Color(0xFFF97316),
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Text(
+                                          'Live Per-Person Split Total',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text(
+                                          wideFormatMinor(totalMinor, spec),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (splitTotals.isNotEmpty) ...[
+                                      const Divider(height: 14),
+                                      for (final e in splitTotals.entries)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 2,
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                personById[e.key]?.isSelf ==
+                                                        true
+                                                    ? 'Me (Expense)'
+                                                    : '${personById[e.key]?.name ?? 'Friend'} (${isSelfPayer ? 'AR' : 'Share'})',
+                                              ),
+                                              Text(
+                                                wideFormatMinor(e.value, spec),
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontFeatures: [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: FilledButton.icon(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _save(
+                                            people: people,
+                                            currencyCode: spec.code,
+                                          ),
+                                  icon: const Icon(Icons.check_rounded),
+                                  label: Text(
+                                    _creatingNew
+                                        ? 'Post Balanced Receipt'
+                                        : 'Void & Repost Receipt',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

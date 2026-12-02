@@ -15,6 +15,7 @@ import 'navigation.dart';
 import 'people/compact_people_view.dart';
 import 'receipts/compact_receipts_view.dart';
 import 'schedules/compact_schedules_view.dart';
+import 'transactions/compact_transactions_view.dart';
 
 /// Compact (< 840dp) phone shell preserving Butterfly's HyperOS 4 floating
 /// frosted-glass bottom dock, quick-action orb, and double-back `PopScope`.
@@ -30,8 +31,8 @@ class _CompactShellState extends ConsumerState<CompactShell> {
 
   static const List<Widget> _tabs = [
     CompactDashboardView(),
-    CompactLedgerView(),
-    CompactReceiptsView(),
+    CompactFinanceView(),
+    CompactTransactionsView(),
     CompactPeopleView(),
     CompactManageHub(),
   ];
@@ -168,12 +169,6 @@ class _CompactShellState extends ConsumerState<CompactShell> {
 
   Future<void> _handleActionTap(int currentIndex) async {
     switch (currentIndex) {
-      case CompactTabs.receipts:
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const CompactReceiptDetailScreen(),
-          ),
-        );
       case CompactTabs.people:
         await showPersonEditorSheet(context, ref);
       case CompactTabs.manage:
@@ -268,14 +263,14 @@ class _HyperFloatingDock extends StatelessWidget {
       selectedIcon: Icons.space_dashboard_rounded,
     ),
     _DockTabItem(
-      label: 'Wallets',
+      label: 'Finance',
       icon: Icons.account_balance_wallet_outlined,
       selectedIcon: Icons.account_balance_wallet_rounded,
     ),
     _DockTabItem(
-      label: 'Receipts',
-      icon: Icons.receipt_long_outlined,
-      selectedIcon: Icons.receipt_long_rounded,
+      label: 'Transactions',
+      icon: Icons.swap_vert_circle_outlined,
+      selectedIcon: Icons.swap_vert_circle_rounded,
     ),
     _DockTabItem(
       label: 'People',

@@ -35,21 +35,37 @@ class CompactReceiptsView extends ConsumerWidget {
       final messenger = ScaffoldMessenger.of(context);
       try {
         final ocr = ref.read(ocrBridgeProvider);
-        final hasKey = await ocr.hasApiKey();
-        if (!hasKey) {
-          messenger.showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Add your Gemini API key in Manage → Settings first to scan receipts.',
-              ),
-            ),
-          );
+        final status = await ocr.checkEngineStatus();
+        if (!status.canScan) {
+          final hint = status.aiCore == AiCoreAvailability.downloadable
+              ? 'Download On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.'
+              : 'Enable On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.';
+          messenger.showSnackBar(SnackBar(content: Text(hint)));
           return;
         }
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Scanning receipt...')),
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Scanning receipt...'),
+              duration: Duration(seconds: 20),
+            ),
+          );
+        final parsed = await ocr.scanReceipt(
+          fromCamera: fromCamera,
+          onProgress: (msg) {
+            if (!context.mounted) return;
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(msg),
+                  duration: const Duration(seconds: 20),
+                ),
+              );
+          },
         );
-        final parsed = await ocr.scanReceipt(fromCamera: fromCamera);
+        messenger.hideCurrentSnackBar();
         if (parsed == null || !context.mounted) return;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -57,9 +73,11 @@ class CompactReceiptsView extends ConsumerWidget {
           ),
         );
       } catch (e) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('Scan failed: $e')),
-        );
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Scan failed: $e')),
+          );
       }
     }
 
@@ -766,6 +784,34 @@ class _CompactReceiptDetailScreenState
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
               sliver: SliverList.list(
                 children: [
+                  if (widget.prefilledOcr?.modelDisplayName != null) ...[
+                    HyperGlassCard(
+                      tintColor: const Color(0xFF8B5CF6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 18,
+                            color: Color(0xFF8B5CF6),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Scanned with ${widget.prefilledOcr!.modelDisplayName}',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (_error != null) ...[
                     Container(
                       padding: const EdgeInsets.all(12),

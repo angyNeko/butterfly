@@ -142,6 +142,42 @@ enum ScheduleKind {
   }
 }
 
+/// How due dates are determined for a [LedgerSchedule].
+enum ScheduleTimingMode {
+  /// Repeats automatically from a [ScheduleCadence] (e.g. 1x or 2x a month).
+  staticTiming('static'),
+
+  /// Explicit child due lines (`ScheduleOccurrence`) for irregular/BNPL dates.
+  manual('manual');
+
+  final String dbValue;
+  const ScheduleTimingMode(this.dbValue);
+
+  static ScheduleTimingMode fromDbValue(String value) {
+    return ScheduleTimingMode.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => ScheduleTimingMode.staticTiming,
+    );
+  }
+}
+
+/// Lifecycle state of a child bill line (`schedule_occurrences.status`).
+enum ScheduleOccurrenceStatus {
+  unpaid('unpaid'),
+  paid('paid'),
+  skipped('skipped');
+
+  final String dbValue;
+  const ScheduleOccurrenceStatus(this.dbValue);
+
+  static ScheduleOccurrenceStatus fromDbValue(String value) {
+    return ScheduleOccurrenceStatus.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => ScheduleOccurrenceStatus.unpaid,
+    );
+  }
+}
+
 /// Triage status of a captured Android notification in `staged_events`.
 enum StagedEventStatus {
   pending('pending'),

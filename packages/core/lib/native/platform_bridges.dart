@@ -180,6 +180,50 @@ class OcrReceiptResult {
     this.attachmentMimeType,
     required this.items,
   });
+
+  /// Human-readable label for [modelUsed].
+  String? get modelDisplayName => formatAiModelDisplayName(modelUsed);
+}
+
+/// Maps internal AI model identifiers to user-friendly display labels.
+String? formatAiModelDisplayName(String? modelId) {
+  if (modelId == null || modelId.trim().isEmpty) return null;
+  return switch (modelId.trim()) {
+    'aicore-gemini-nano' => 'On-Device AI Core (Gemini Nano)',
+    'gemini-3.5-flash-lite' => 'Gemini 3.5 Flash-Lite',
+    'gemini-4-hydrogen' => 'Gemini 4 Hydrogen',
+    final other => other,
+  };
+}
+
+/// Availability state of on-device Android AI Core (Gemini Nano).
+enum AiCoreAvailability {
+  available,
+  downloadable,
+  downloading,
+  unavailable,
+  unsupported,
+}
+
+/// Snapshot of Butterfly's 3-tier AI waterfall readiness:
+/// 1. On-Device AI Core (Gemini Nano)
+/// 2. Gemini 3.5 Flash-Lite (Cloud)
+/// 3. Gemini 4 Hydrogen (Cloud)
+class AiEngineStatus {
+  final AiCoreAvailability aiCore;
+  final bool hasCloudApiKey;
+  final String? aiCoreDetail;
+  final List<String> activeChainLabels;
+
+  const AiEngineStatus({
+    required this.aiCore,
+    required this.hasCloudApiKey,
+    this.aiCoreDetail,
+    this.activeChainLabels = const [],
+  });
+
+  bool get isAiCoreReady => aiCore == AiCoreAvailability.available;
+  bool get canScan => isAiCoreReady || hasCloudApiKey;
 }
 
 abstract class OcrBridge {
@@ -187,8 +231,22 @@ abstract class OcrBridge {
   Future<void> saveApiKey(String apiKey);
   Future<void> clearApiKey();
 
+  /// Checks both on-device AI Core readiness and cloud Gemini API key presence.
+  Future<AiEngineStatus> checkEngineStatus();
+
+  /// Triggers an on-device AI Core model download if downloadable and returns
+  /// the updated engine status.
+  Future<AiEngineStatus> prepareAiCore();
+
+  /// Runs general text generation through the 3-tier waterfall
+  /// (On-Device AI Core → Gemini 3.5 Flash-Lite → Gemini 4 Hydrogen).
+  Future<String?> generateText(
+    String prompt, {
+    String? systemInstruction,
+  });
+
   /// Launches camera or gallery picker, stores the image safely under
-  /// app-private `attachments/<sha256>.<ext>`, and runs Gemini OCR.
+  /// app-private `attachments/<sha256>.<ext>`, and runs the 3-tier AI OCR.
   /// Returns `null` if user cancelled image selection.
   Future<OcrReceiptResult?> scanReceipt({
     required bool fromCamera,
@@ -213,6 +271,25 @@ class UnsupportedOcrBridge implements OcrBridge {
 
   @override
   Future<void> clearApiKey() async {}
+
+  @override
+  Future<AiEngineStatus> checkEngineStatus() async => const AiEngineStatus(
+        aiCore: AiCoreAvailability.unsupported,
+        hasCloudApiKey: false,
+        aiCoreDetail: 'On-device AI Core is only available on Android.',
+      );
+
+  @override
+  Future<AiEngineStatus> prepareAiCore() => checkEngineStatus();
+
+  @override
+  Future<String?> generateText(
+    String prompt, {
+    String? systemInstruction,
+  }) =>
+      Future.error(
+        UnsupportedError('AI text generation is only available on mobile.'),
+      );
 
   @override
   Future<OcrReceiptResult?> scanReceipt({

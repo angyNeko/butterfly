@@ -1038,6 +1038,7 @@ class DriftScheduleRepository
         uuid: row.uuid,
         name: row.name,
         kind: ScheduleKind.fromDbValue(row.kind),
+        timingMode: ScheduleTimingMode.fromDbValue(row.timingMode),
         cadenceUuid: row.cadenceUuid,
         providerUuid: row.providerUuid,
         merchantUuid: row.merchantUuid,
@@ -1061,6 +1062,7 @@ class DriftScheduleRepository
         uuid: Value(item.uuid),
         name: Value(item.name),
         kind: Value(item.kind.dbValue),
+        timingMode: Value(item.timingMode.dbValue),
         cadenceUuid: Value(item.cadenceUuid),
         providerUuid: Value(item.providerUuid),
         merchantUuid: Value(item.merchantUuid),
@@ -1082,6 +1084,267 @@ class DriftScheduleRepository
         deletedAt: Value(nowMs),
         updatedAt: Value(nowMs),
       );
+
+  ScheduleOccurrence _occurrenceFromRow(ScheduleOccurrenceRow row) =>
+      ScheduleOccurrence(
+        uuid: row.uuid,
+        scheduleUuid: row.scheduleUuid,
+        sequence: row.sequence,
+        dueDate: row.dueDate,
+        amountMinor: row.amountMinor,
+        currencyCode: row.currencyCode,
+        status: ScheduleOccurrenceStatus.fromDbValue(row.status),
+        paidDate: row.paidDate,
+        linkedEntryUuid: row.linkedEntryUuid,
+        memo: row.memo,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Stream<List<ScheduleOccurrence>> watchOccurrences(String scheduleUuid) {
+    return (db.select(db.scheduleOccurrences)
+          ..where(
+            (t) =>
+                t.scheduleUuid.equals(scheduleUuid) & t.deletedAt.isNull(),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.sequence),
+            (t) => OrderingTerm.asc(t.dueDate),
+          ]))
+        .watch()
+        .map((rows) => rows.map(_occurrenceFromRow).toList(growable: false));
+  }
+
+  @override
+  Stream<List<ScheduleOccurrence>> watchAllOccurrences() {
+    return (db.select(db.scheduleOccurrences)
+          ..where((t) => t.deletedAt.isNull())
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.dueDate),
+            (t) => OrderingTerm.asc(t.sequence),
+          ]))
+        .watch()
+        .map((rows) => rows.map(_occurrenceFromRow).toList(growable: false));
+  }
+
+  @override
+  Future<void> upsertWithOccurrences(
+    LedgerSchedule schedule,
+    List<ScheduleOccurrenceDraft> occurrences,
+  ) async {
+    await db.transaction(() async {
+      final now = nowEpochMs();
+      final sorted = [...occurrences]..sort((a, b) {
+          final cmp = a.dueDate.compareTo(b.dueDate);
+          return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
+        });
+
+      var header = schedule;
+      if (schedule.timingMode == ScheduleTimingMode.manual) {
+        final unpaid = sorted
+            .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
+            .toList(growable: false);
+        final derivedNextRun = unpaid.firstOrNull?.dueDate ??
+            sorted.lastOrNull?.dueDate ??
+            schedule.nextRunDate;
+        final derivedActive =
+            schedule.active && (sorted.isEmpty || unpaid.isNotEmpty);
+        header = schedule.copyWith(
+          clearCadenceUuid: true,
+          nextRunDate: derivedNextRun,
+          remainingCycles: unpaid.length,
+          active: derivedActive,
+        );
+      }
+
+      await db.into(db.schedules).insertOnConflictUpdate(
+            toCompanion(header, now),
+          );
+
+      final existingRows = await (db.select(db.scheduleOccurrences)
+            ..where(
+              (t) =>
+                  t.scheduleUuid.equals(header.uuid) & t.deletedAt.isNull(),
+            ))
+          .get();
+      final keptIds = {
+        for (final o in sorted)
+          if (o.uuid != null) o.uuid!,
+      };
+      for (final row in existingRows) {
+        if (!keptIds.contains(row.uuid)) {
+          await (db.update(db.scheduleOccurrences)
+                ..where((t) => t.uuid.equals(row.uuid)))
+              .write(
+            ScheduleOccurrencesCompanion(
+              deletedAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+      }
+
+      for (var i = 0; i < sorted.length; i++) {
+        final occ = sorted[i];
+        await db.into(db.scheduleOccurrences).insertOnConflictUpdate(
+              ScheduleOccurrencesCompanion(
+                uuid: Value(occ.uuid ?? newUuidV7()),
+                scheduleUuid: Value(header.uuid),
+                sequence: Value(i + 1),
+                dueDate: Value(occ.dueDate),
+                amountMinor: Value(occ.amountMinor),
+                currencyCode: Value(occ.currencyCode),
+                status: Value(occ.status.dbValue),
+                paidDate: Value(occ.paidDate),
+                linkedEntryUuid: Value(occ.linkedEntryUuid),
+                memo: Value(occ.memo),
+                updatedAt: Value(now),
+                deletedAt: const Value(null),
+              ),
+            );
+      }
+    });
+  }
+
+  Future<void> _syncManualHeaderFromOccurrences(
+    String scheduleUuid,
+    int now,
+  ) async {
+    final sched = await (db.select(db.schedules)
+          ..where((t) => t.uuid.equals(scheduleUuid) & t.deletedAt.isNull()))
+        .getSingleOrNull();
+    if (sched == null) return;
+
+    if (ScheduleTimingMode.fromDbValue(sched.timingMode) ==
+        ScheduleTimingMode.manual) {
+      final unpaid = await (db.select(db.scheduleOccurrences)
+            ..where(
+              (t) =>
+                  t.scheduleUuid.equals(scheduleUuid) &
+                  t.deletedAt.isNull() &
+                  t.status.equals(ScheduleOccurrenceStatus.unpaid.dbValue),
+            )
+            ..orderBy([
+              (t) => OrderingTerm.asc(t.dueDate),
+              (t) => OrderingTerm.asc(t.sequence),
+            ]))
+          .get();
+      await (db.update(db.schedules)..where((t) => t.uuid.equals(scheduleUuid)))
+          .write(
+        SchedulesCompanion(
+          nextRunDate: Value(unpaid.firstOrNull?.dueDate ?? sched.nextRunDate),
+          remainingCycles: Value(unpaid.length),
+          active: Value(unpaid.isNotEmpty),
+          updatedAt: Value(now),
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> markOccurrencePaid(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    int? paidAmountMinor,
+  }) async {
+    await db.transaction(() async {
+      final row = await (db.select(db.scheduleOccurrences)
+            ..where(
+              (t) => t.uuid.equals(occurrenceUuid) & t.deletedAt.isNull(),
+            ))
+          .getSingleOrNull();
+      if (row == null) return;
+      final now = nowEpochMs();
+      await (db.update(db.scheduleOccurrences)
+            ..where((t) => t.uuid.equals(occurrenceUuid)))
+          .write(
+        ScheduleOccurrencesCompanion(
+          status: Value(ScheduleOccurrenceStatus.paid.dbValue),
+          paidDate: Value(paidDate),
+          linkedEntryUuid: Value(linkedEntryUuid),
+          amountMinor: paidAmountMinor != null && paidAmountMinor > 0
+              ? Value(paidAmountMinor)
+              : const Value.absent(),
+          updatedAt: Value(now),
+        ),
+      );
+      await _syncManualHeaderFromOccurrences(row.scheduleUuid, now);
+    });
+  }
+
+  @override
+  Future<void> markStaticOccurrencePaid({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    required String paidDate,
+    required String linkedEntryUuid,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  }) async {
+    await db.transaction(() async {
+      final now = nowEpochMs();
+      await db.into(db.scheduleOccurrences).insert(
+            ScheduleOccurrencesCompanion.insert(
+              uuid: newUuidV7(),
+              scheduleUuid: scheduleUuid,
+              sequence: const Value(1),
+              dueDate: dueDate,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+              status: Value(ScheduleOccurrenceStatus.paid.dbValue),
+              paidDate: Value(paidDate),
+              linkedEntryUuid: Value(linkedEntryUuid),
+              memo: Value(memo),
+              updatedAt: now,
+            ),
+          );
+      if (nextRunDate != null) {
+        final stillActive = remainingCycles == null || remainingCycles > 0;
+        await (db.update(db.schedules)
+              ..where((t) => t.uuid.equals(scheduleUuid)))
+            .write(
+          SchedulesCompanion(
+            nextRunDate: Value(nextRunDate),
+            remainingCycles: Value(remainingCycles),
+            active: Value(stillActive),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+    });
+  }
+
+  @override
+  Future<void> skipOccurrence(String occurrenceUuid) async {
+    await db.transaction(() async {
+      final row = await (db.select(db.scheduleOccurrences)
+            ..where(
+              (t) => t.uuid.equals(occurrenceUuid) & t.deletedAt.isNull(),
+            ))
+          .getSingleOrNull();
+      if (row == null) return;
+      final now = nowEpochMs();
+      await (db.update(db.scheduleOccurrences)
+            ..where((t) => t.uuid.equals(occurrenceUuid)))
+          .write(
+        ScheduleOccurrencesCompanion(
+          status: Value(ScheduleOccurrenceStatus.skipped.dbValue),
+          updatedAt: Value(now),
+        ),
+      );
+      await _syncManualHeaderFromOccurrences(row.scheduleUuid, now);
+    });
+  }
 
   @override
   Future<void> advanceSchedule(

@@ -455,6 +455,7 @@ class DriftLedgerQueries {
         db.postings,
         db.reconciliations,
         db.schedules,
+        db.scheduleOccurrences,
         db.scheduleCadences,
         db.merchants,
         db.accounts,
@@ -532,7 +533,81 @@ class DriftLedgerQueries {
           );
         }
 
-        // 2. Active schedules projected into [monthStart, monthEnd].
+        // 2a. Explicit child occurrences (`schedule_occurrences`) in [monthStart, monthEnd].
+        final occRows = await db.customSelect(
+          '''
+          SELECT o.uuid AS occurrence_uuid,
+                 o.schedule_uuid AS schedule_uuid,
+                 o.sequence AS sequence,
+                 o.due_date AS due_date,
+                 o.amount_minor AS amount_minor,
+                 o.currency_code AS currency_code,
+                 o.status AS status,
+                 o.linked_entry_uuid AS linked_entry_uuid,
+                 o.memo AS occ_memo,
+                 s.name AS schedule_name,
+                 s.timing_mode AS timing_mode,
+                 s.provider_uuid AS provider_uuid,
+                 s.merchant_uuid AS merchant_uuid,
+                 s.account_uuid AS account_uuid,
+                 s.remaining_cycles AS remaining_cycles
+          FROM schedule_occurrences o
+          INNER JOIN schedules s
+            ON s.uuid = o.schedule_uuid
+           AND s.deleted_at IS NULL
+          WHERE o.deleted_at IS NULL
+            AND o.due_date >= ?
+            AND o.due_date <= ?
+            AND (s.active = 1 OR o.status = 'paid')
+          ''',
+          variables: [
+            Variable.withString(monthStart),
+            Variable.withString(monthEnd),
+          ],
+        ).get();
+
+        final materializedDatesBySchedule = <String, Set<String>>{};
+        for (final row in occRows) {
+          final schedUuid = row.read<String>('schedule_uuid');
+          final dueIso = row.read<String>('due_date');
+          materializedDatesBySchedule
+              .putIfAbsent(schedUuid, () => <String>{})
+              .add(dueIso);
+
+          final status = ScheduleOccurrenceStatus.fromDbValue(
+            row.read<String>('status'),
+          );
+          final occUuid = row.read<String>('occurrence_uuid');
+          final occMemo = row.readNullable<String>('occ_memo');
+          final schedName = row.read<String>('schedule_name');
+          items.add(
+            MonthlyDueItem(
+              id: 'occ:$occUuid',
+              title: (occMemo != null && occMemo.trim().isNotEmpty)
+                  ? occMemo.trim()
+                  : schedName,
+              dueDate: dueIso,
+              amountMinor: row.read<int>('amount_minor'),
+              currencyCode: row.read<String>('currency_code'),
+              source: MonthlyDueSource.schedule,
+              scheduleUuid: schedUuid,
+              occurrenceUuid: occUuid,
+              linkedEntryUuid: row.readNullable<String>('linked_entry_uuid'),
+              sequence: row.read<int>('sequence'),
+              timingMode: ScheduleTimingMode.fromDbValue(
+                row.read<String>('timing_mode'),
+              ),
+              providerUuid: row.readNullable<String>('provider_uuid'),
+              merchantUuid: row.readNullable<String>('merchant_uuid'),
+              accountUuid: row.readNullable<String>('account_uuid'),
+              isPaid: status == ScheduleOccurrenceStatus.paid,
+              isSkipped: status == ScheduleOccurrenceStatus.skipped,
+              remainingCycles: row.readNullable<int>('remaining_cycles'),
+            ),
+          );
+        }
+
+        // 2b. Active static schedules projected into [monthStart, monthEnd].
         final scheduleRows = await db.customSelect(
           '''
           SELECT s.uuid AS schedule_uuid,
@@ -551,6 +626,7 @@ class DriftLedgerQueries {
             ON c.uuid = s.cadence_uuid
           WHERE s.deleted_at IS NULL
             AND s.active = 1
+            AND s.timing_mode = 'static'
           ''',
         ).get();
 
@@ -576,9 +652,11 @@ class DriftLedgerQueries {
 
           final parsed = _parseScheduleTemplate(row.read<String>('template_json'));
           final schedUuid = row.read<String>('schedule_uuid');
+          final materialized = materializedDatesBySchedule[schedUuid];
 
           for (var i = 0; i < occurrences.length; i++) {
             final iso = _formatIsoDate(occurrences[i]);
+            if (materialized != null && materialized.contains(iso)) continue;
             items.add(
               MonthlyDueItem(
                 id: 'schedule:$schedUuid:$iso',
@@ -588,6 +666,7 @@ class DriftLedgerQueries {
                 currencyCode: parsed.currencyCode,
                 source: MonthlyDueSource.schedule,
                 scheduleUuid: schedUuid,
+                timingMode: ScheduleTimingMode.staticTiming,
                 providerUuid: row.readNullable<String>('provider_uuid'),
                 merchantUuid: row.readNullable<String>('merchant_uuid'),
                 accountUuid: row.readNullable<String>('account_uuid'),

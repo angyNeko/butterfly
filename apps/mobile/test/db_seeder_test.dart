@@ -427,5 +427,168 @@ void main() {
       expect(updated.dailySpendLimitMinor, 75000);
       expect((await repo.load()).dailySpendLimitMinor, 75000);
     });
+
+    test('Schema migration v1 -> v2 preserves existing schedules and creates schedule_occurrences', () async {
+      final v1Db = AppDatabase(
+        NativeDatabase.memory(
+          setup: (rawDb) {
+            final uv = rawDb.select('PRAGMA user_version;').first.values.first as int;
+            if (uv == 0) {
+              rawDb.execute('''
+                CREATE TABLE currencies (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  code TEXT NOT NULL UNIQUE,
+                  symbol TEXT NOT NULL,
+                  minor_unit_factor INTEGER NOT NULL DEFAULT 100,
+                  is_default INTEGER NOT NULL DEFAULT 0,
+                  active INTEGER NOT NULL DEFAULT 1,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE schedule_cadences (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  interval_unit TEXT NOT NULL,
+                  interval_count INTEGER NOT NULL DEFAULT 1,
+                  day_of_month_spec TEXT,
+                  active INTEGER NOT NULL DEFAULT 1,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE providers (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  color_hex TEXT,
+                  icon_key TEXT,
+                  archived INTEGER NOT NULL DEFAULT 0,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE merchants (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  default_expense_account_uuid TEXT,
+                  default_tag_uuid TEXT,
+                  archived INTEGER NOT NULL DEFAULT 0,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE accounts (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  parent_uuid TEXT,
+                  provider_uuid TEXT,
+                  account_group_uuid TEXT NOT NULL,
+                  currency_code TEXT NOT NULL,
+                  code TEXT,
+                  name TEXT NOT NULL,
+                  nature TEXT NOT NULL,
+                  tax_tag TEXT NOT NULL DEFAULT 'none',
+                  credit_limit_minor INTEGER,
+                  statement_day INTEGER,
+                  due_day INTEGER,
+                  icon_key TEXT,
+                  color_hex TEXT,
+                  last_four_digits TEXT,
+                  match_keywords_json TEXT NOT NULL DEFAULT '[]',
+                  show_on_home INTEGER NOT NULL DEFAULT 1,
+                  sort_order INTEGER NOT NULL DEFAULT 0,
+                  is_system INTEGER NOT NULL DEFAULT 0,
+                  archived INTEGER NOT NULL DEFAULT 0,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE entries (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  date TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  status TEXT NOT NULL DEFAULT 'posted',
+                  merchant_uuid TEXT,
+                  memo TEXT,
+                  external_ref TEXT,
+                  reversed_entry_uuid TEXT,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                CREATE TABLE schedules (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  kind TEXT NOT NULL,
+                  cadence_uuid TEXT NOT NULL REFERENCES schedule_cadences(uuid) ON DELETE RESTRICT,
+                  provider_uuid TEXT REFERENCES providers(uuid) ON DELETE RESTRICT,
+                  merchant_uuid TEXT REFERENCES merchants(uuid) ON DELETE SET NULL,
+                  account_uuid TEXT REFERENCES accounts(uuid) ON DELETE SET NULL,
+                  next_run_date TEXT NOT NULL,
+                  remaining_cycles INTEGER,
+                  template_json TEXT NOT NULL,
+                  active INTEGER NOT NULL DEFAULT 1,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
+                INSERT INTO currencies (uuid, code, symbol, is_default, updated_at)
+                VALUES ('c-php', 'PHP', '₱', 1, 1000);
+                INSERT INTO schedule_cadences (uuid, name, interval_unit, updated_at)
+                VALUES ('cad-mon', 'Monthly', 'month', 1000);
+                INSERT INTO schedules (uuid, name, kind, cadence_uuid, next_run_date, template_json, updated_at)
+                VALUES ('sched-v1', 'Legacy Internet', 'bill', 'cad-mon', '2026-06-05', '{"amountMinor":150000}', 1000);
+                PRAGMA user_version = 1;
+              ''');
+            }
+          },
+        ),
+      );
+      addTearDown(v1Db.close);
+
+      final schedRepo = DriftScheduleRepository(v1Db);
+      final migrated = await schedRepo.getByUuid('sched-v1');
+      expect(migrated, isNotNull);
+      expect(migrated!.timingMode, ScheduleTimingMode.staticTiming);
+      expect(migrated.cadenceUuid, 'cad-mon');
+
+      // Verify manual schedule with NULL cadence_uuid and child occurrences works post-upgrade.
+      final manualId = newUuidV7();
+      await schedRepo.upsertWithOccurrences(
+        LedgerSchedule(
+          uuid: manualId,
+          name: 'BillEase v2',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          cadenceUuid: null,
+          nextRunDate: '2026-06-15',
+          templateJson: '{"amountMinor":99900,"currencyCode":"PHP"}',
+        ),
+        const [
+          ScheduleOccurrenceDraft(
+            sequence: 1,
+            dueDate: '2026-06-15',
+            amountMinor: 99900,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+      final occs = await schedRepo.watchOccurrences(manualId).first;
+      expect(occs.length, 1);
+      expect(occs.first.amountMinor, 99900);
+    });
   });
 }

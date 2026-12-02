@@ -176,3 +176,91 @@ List<DateTime> projectScheduleOccurrencesInMonth({
   }
   return results;
 }
+
+/// Quick-generate frequency presets for manual child due lines (e.g. BillEase).
+enum ManualSchedulePattern {
+  onceMonthly('1x a month'),
+  twiceMonthly('2x a month'),
+  biweekly('Every 2 weeks'),
+  weekly('Every week');
+
+  final String label;
+  const ManualSchedulePattern(this.label);
+}
+
+/// Returns `true` if [isoDate] (`YYYY-MM-DD`) falls on Saturday or Sunday.
+bool isWeekendIso(String isoDate) {
+  final dt = parseIsoDate(isoDate);
+  if (dt == null) return false;
+  return dt.weekday == DateTime.saturday || dt.weekday == DateTime.sunday;
+}
+
+/// If [isoDate] falls on Saturday or Sunday, returns the following Monday;
+/// otherwise returns [isoDate] unchanged.
+String shiftWeekendToMonday(String isoDate) {
+  final dt = parseIsoDate(isoDate);
+  if (dt == null) return isoDate;
+  if (dt.weekday == DateTime.saturday) {
+    return formatIsoDate(dt.add(const Duration(days: 2)));
+  }
+  if (dt.weekday == DateTime.sunday) {
+    return formatIsoDate(dt.add(const Duration(days: 1)));
+  }
+  return isoDate;
+}
+
+/// Generates [count] due dates starting from [startDate] (`YYYY-MM-DD`) using
+/// [pattern], optionally shifting weekend due dates to the next Monday without
+/// drifting subsequent anchor dates.
+List<String> generateManualDueDates({
+  required String startDate,
+  required ManualSchedulePattern pattern,
+  required int count,
+  bool dodgeWeekends = false,
+  int secondDayOfMonth = 30,
+}) {
+  if (count <= 0) return const [];
+  final start = parseIsoDate(startDate) ?? DateTime.now();
+  final safeCount = count.clamp(1, 120);
+  final rawDates = <DateTime>[];
+
+  switch (pattern) {
+    case ManualSchedulePattern.onceMonthly:
+      for (var i = 0; i < safeCount; i++) {
+        rawDates.add(
+          clampCalendarDate(start.year, start.month + i, start.day),
+        );
+      }
+    case ManualSchedulePattern.twiceMonthly:
+      final d1 = start.day.clamp(1, 31);
+      final d2 = secondDayOfMonth.clamp(1, 31);
+      final days = {d1, d2}.toList()..sort();
+      var monthOffset = 0;
+      while (rawDates.length < safeCount && monthOffset < 120) {
+        final targetMonth = DateTime(start.year, start.month + monthOffset, 1);
+        for (final day in days) {
+          if (rawDates.length >= safeCount) break;
+          final candidate =
+              clampCalendarDate(targetMonth.year, targetMonth.month, day);
+          if (!candidate.isBefore(start)) {
+            rawDates.add(candidate);
+          }
+        }
+        monthOffset++;
+      }
+    case ManualSchedulePattern.biweekly:
+      for (var i = 0; i < safeCount; i++) {
+        rawDates.add(start.add(Duration(days: 14 * i)));
+      }
+    case ManualSchedulePattern.weekly:
+      for (var i = 0; i < safeCount; i++) {
+        rawDates.add(start.add(Duration(days: 7 * i)));
+      }
+  }
+
+  return rawDates.map((dt) {
+    final iso = formatIsoDate(dt);
+    return dodgeWeekends ? shiftWeekendToMonday(iso) : iso;
+  }).toList(growable: false);
+}
+

@@ -35,6 +35,7 @@ part 'app_db.g.dart';
     ReceiptItemAssignees,
     Attachments,
     Schedules,
+    ScheduleOccurrences,
     StagedEvents,
   ],
 )
@@ -46,7 +47,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -57,6 +58,25 @@ class AppDatabase extends _$AppDatabase {
         onCreate: (m) async {
           await m.createAll();
           await seedInitialMasterdata(this);
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await customStatement('PRAGMA foreign_keys = OFF;');
+            try {
+              await m.alterTable(
+                TableMigration(
+                  schedules,
+                  newColumns: [schedules.timingMode],
+                  columnTransformer: {
+                    schedules.timingMode: const Constant('static'),
+                  },
+                ),
+              );
+              await m.createTable(scheduleOccurrences);
+            } finally {
+              await customStatement('PRAGMA foreign_keys = ON;');
+            }
+          }
         },
       );
 

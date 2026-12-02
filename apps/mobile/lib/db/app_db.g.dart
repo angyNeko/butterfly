@@ -12743,6 +12743,18 @@ class $SchedulesTable extends Schedules
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _timingModeMeta = const VerificationMeta(
+    'timingMode',
+  );
+  @override
+  late final GeneratedColumn<String> timingMode = GeneratedColumn<String>(
+    'timing_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('static'),
+  );
   static const VerificationMeta _cadenceUuidMeta = const VerificationMeta(
     'cadenceUuid',
   );
@@ -12750,9 +12762,9 @@ class $SchedulesTable extends Schedules
   late final GeneratedColumn<String> cadenceUuid = GeneratedColumn<String>(
     'cadence_uuid',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.string,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'REFERENCES schedule_cadences (uuid) ON DELETE RESTRICT',
     ),
@@ -12855,6 +12867,7 @@ class $SchedulesTable extends Schedules
     syncScope,
     name,
     kind,
+    timingMode,
     cadenceUuid,
     providerUuid,
     merchantUuid,
@@ -12932,6 +12945,12 @@ class $SchedulesTable extends Schedules
     } else if (isInserting) {
       context.missing(_kindMeta);
     }
+    if (data.containsKey('timing_mode')) {
+      context.handle(
+        _timingModeMeta,
+        timingMode.isAcceptableOrUnknown(data['timing_mode']!, _timingModeMeta),
+      );
+    }
     if (data.containsKey('cadence_uuid')) {
       context.handle(
         _cadenceUuidMeta,
@@ -12940,8 +12959,6 @@ class $SchedulesTable extends Schedules
           _cadenceUuidMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_cadenceUuidMeta);
     }
     if (data.containsKey('provider_uuid')) {
       context.handle(
@@ -13048,10 +13065,14 @@ class $SchedulesTable extends Schedules
         DriftSqlType.string,
         data['${effectivePrefix}kind'],
       )!,
+      timingMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}timing_mode'],
+      )!,
       cadenceUuid: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}cadence_uuid'],
-      )!,
+      ),
       providerUuid: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}provider_uuid'],
@@ -13109,7 +13130,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
   final String syncScope;
   final String name;
   final String kind;
-  final String cadenceUuid;
+  final String timingMode;
+  final String? cadenceUuid;
   final String? providerUuid;
   final String? merchantUuid;
   final String? accountUuid;
@@ -13126,7 +13148,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
     required this.syncScope,
     required this.name,
     required this.kind,
-    required this.cadenceUuid,
+    required this.timingMode,
+    this.cadenceUuid,
     this.providerUuid,
     this.merchantUuid,
     this.accountUuid,
@@ -13148,7 +13171,10 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
     map['sync_scope'] = Variable<String>(syncScope);
     map['name'] = Variable<String>(name);
     map['kind'] = Variable<String>(kind);
-    map['cadence_uuid'] = Variable<String>(cadenceUuid);
+    map['timing_mode'] = Variable<String>(timingMode);
+    if (!nullToAbsent || cadenceUuid != null) {
+      map['cadence_uuid'] = Variable<String>(cadenceUuid);
+    }
     if (!nullToAbsent || providerUuid != null) {
       map['provider_uuid'] = Variable<String>(providerUuid);
     }
@@ -13179,7 +13205,10 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
       syncScope: Value(syncScope),
       name: Value(name),
       kind: Value(kind),
-      cadenceUuid: Value(cadenceUuid),
+      timingMode: Value(timingMode),
+      cadenceUuid: cadenceUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cadenceUuid),
       providerUuid: providerUuid == null && nullToAbsent
           ? const Value.absent()
           : Value(providerUuid),
@@ -13212,7 +13241,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
       syncScope: serializer.fromJson<String>(json['syncScope']),
       name: serializer.fromJson<String>(json['name']),
       kind: serializer.fromJson<String>(json['kind']),
-      cadenceUuid: serializer.fromJson<String>(json['cadenceUuid']),
+      timingMode: serializer.fromJson<String>(json['timingMode']),
+      cadenceUuid: serializer.fromJson<String?>(json['cadenceUuid']),
       providerUuid: serializer.fromJson<String?>(json['providerUuid']),
       merchantUuid: serializer.fromJson<String?>(json['merchantUuid']),
       accountUuid: serializer.fromJson<String?>(json['accountUuid']),
@@ -13234,7 +13264,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
       'syncScope': serializer.toJson<String>(syncScope),
       'name': serializer.toJson<String>(name),
       'kind': serializer.toJson<String>(kind),
-      'cadenceUuid': serializer.toJson<String>(cadenceUuid),
+      'timingMode': serializer.toJson<String>(timingMode),
+      'cadenceUuid': serializer.toJson<String?>(cadenceUuid),
       'providerUuid': serializer.toJson<String?>(providerUuid),
       'merchantUuid': serializer.toJson<String?>(merchantUuid),
       'accountUuid': serializer.toJson<String?>(accountUuid),
@@ -13254,7 +13285,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
     String? syncScope,
     String? name,
     String? kind,
-    String? cadenceUuid,
+    String? timingMode,
+    Value<String?> cadenceUuid = const Value.absent(),
     Value<String?> providerUuid = const Value.absent(),
     Value<String?> merchantUuid = const Value.absent(),
     Value<String?> accountUuid = const Value.absent(),
@@ -13271,7 +13303,8 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
     syncScope: syncScope ?? this.syncScope,
     name: name ?? this.name,
     kind: kind ?? this.kind,
-    cadenceUuid: cadenceUuid ?? this.cadenceUuid,
+    timingMode: timingMode ?? this.timingMode,
+    cadenceUuid: cadenceUuid.present ? cadenceUuid.value : this.cadenceUuid,
     providerUuid: providerUuid.present ? providerUuid.value : this.providerUuid,
     merchantUuid: merchantUuid.present ? merchantUuid.value : this.merchantUuid,
     accountUuid: accountUuid.present ? accountUuid.value : this.accountUuid,
@@ -13292,6 +13325,9 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
       syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
       name: data.name.present ? data.name.value : this.name,
       kind: data.kind.present ? data.kind.value : this.kind,
+      timingMode: data.timingMode.present
+          ? data.timingMode.value
+          : this.timingMode,
       cadenceUuid: data.cadenceUuid.present
           ? data.cadenceUuid.value
           : this.cadenceUuid,
@@ -13328,6 +13364,7 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
           ..write('syncScope: $syncScope, ')
           ..write('name: $name, ')
           ..write('kind: $kind, ')
+          ..write('timingMode: $timingMode, ')
           ..write('cadenceUuid: $cadenceUuid, ')
           ..write('providerUuid: $providerUuid, ')
           ..write('merchantUuid: $merchantUuid, ')
@@ -13350,6 +13387,7 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
     syncScope,
     name,
     kind,
+    timingMode,
     cadenceUuid,
     providerUuid,
     merchantUuid,
@@ -13371,6 +13409,7 @@ class ScheduleRow extends DataClass implements Insertable<ScheduleRow> {
           other.syncScope == this.syncScope &&
           other.name == this.name &&
           other.kind == this.kind &&
+          other.timingMode == this.timingMode &&
           other.cadenceUuid == this.cadenceUuid &&
           other.providerUuid == this.providerUuid &&
           other.merchantUuid == this.merchantUuid &&
@@ -13390,7 +13429,8 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
   final Value<String> syncScope;
   final Value<String> name;
   final Value<String> kind;
-  final Value<String> cadenceUuid;
+  final Value<String> timingMode;
+  final Value<String?> cadenceUuid;
   final Value<String?> providerUuid;
   final Value<String?> merchantUuid;
   final Value<String?> accountUuid;
@@ -13408,6 +13448,7 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
     this.syncScope = const Value.absent(),
     this.name = const Value.absent(),
     this.kind = const Value.absent(),
+    this.timingMode = const Value.absent(),
     this.cadenceUuid = const Value.absent(),
     this.providerUuid = const Value.absent(),
     this.merchantUuid = const Value.absent(),
@@ -13427,7 +13468,8 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
     this.syncScope = const Value.absent(),
     required String name,
     required String kind,
-    required String cadenceUuid,
+    this.timingMode = const Value.absent(),
+    this.cadenceUuid = const Value.absent(),
     this.providerUuid = const Value.absent(),
     this.merchantUuid = const Value.absent(),
     this.accountUuid = const Value.absent(),
@@ -13440,7 +13482,6 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
        updatedAt = Value(updatedAt),
        name = Value(name),
        kind = Value(kind),
-       cadenceUuid = Value(cadenceUuid),
        nextRunDate = Value(nextRunDate),
        templateJson = Value(templateJson);
   static Insertable<ScheduleRow> custom({
@@ -13452,6 +13493,7 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
     Expression<String>? syncScope,
     Expression<String>? name,
     Expression<String>? kind,
+    Expression<String>? timingMode,
     Expression<String>? cadenceUuid,
     Expression<String>? providerUuid,
     Expression<String>? merchantUuid,
@@ -13471,6 +13513,7 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
       if (syncScope != null) 'sync_scope': syncScope,
       if (name != null) 'name': name,
       if (kind != null) 'kind': kind,
+      if (timingMode != null) 'timing_mode': timingMode,
       if (cadenceUuid != null) 'cadence_uuid': cadenceUuid,
       if (providerUuid != null) 'provider_uuid': providerUuid,
       if (merchantUuid != null) 'merchant_uuid': merchantUuid,
@@ -13492,7 +13535,8 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
     Value<String>? syncScope,
     Value<String>? name,
     Value<String>? kind,
-    Value<String>? cadenceUuid,
+    Value<String>? timingMode,
+    Value<String?>? cadenceUuid,
     Value<String?>? providerUuid,
     Value<String?>? merchantUuid,
     Value<String?>? accountUuid,
@@ -13511,6 +13555,7 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
       syncScope: syncScope ?? this.syncScope,
       name: name ?? this.name,
       kind: kind ?? this.kind,
+      timingMode: timingMode ?? this.timingMode,
       cadenceUuid: cadenceUuid ?? this.cadenceUuid,
       providerUuid: providerUuid ?? this.providerUuid,
       merchantUuid: merchantUuid ?? this.merchantUuid,
@@ -13549,6 +13594,9 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
     }
     if (kind.present) {
       map['kind'] = Variable<String>(kind.value);
+    }
+    if (timingMode.present) {
+      map['timing_mode'] = Variable<String>(timingMode.value);
     }
     if (cadenceUuid.present) {
       map['cadence_uuid'] = Variable<String>(cadenceUuid.value);
@@ -13591,6 +13639,7 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
           ..write('syncScope: $syncScope, ')
           ..write('name: $name, ')
           ..write('kind: $kind, ')
+          ..write('timingMode: $timingMode, ')
           ..write('cadenceUuid: $cadenceUuid, ')
           ..write('providerUuid: $providerUuid, ')
           ..write('merchantUuid: $merchantUuid, ')
@@ -13599,6 +13648,889 @@ class SchedulesCompanion extends UpdateCompanion<ScheduleRow> {
           ..write('remainingCycles: $remainingCycles, ')
           ..write('templateJson: $templateJson, ')
           ..write('active: $active, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ScheduleOccurrencesTable extends ScheduleOccurrences
+    with TableInfo<$ScheduleOccurrencesTable, ScheduleOccurrenceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ScheduleOccurrencesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _scheduleUuidMeta = const VerificationMeta(
+    'scheduleUuid',
+  );
+  @override
+  late final GeneratedColumn<String> scheduleUuid = GeneratedColumn<String>(
+    'schedule_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES schedules (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sequenceMeta = const VerificationMeta(
+    'sequence',
+  );
+  @override
+  late final GeneratedColumn<int> sequence = GeneratedColumn<int>(
+    'sequence',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _dueDateMeta = const VerificationMeta(
+    'dueDate',
+  );
+  @override
+  late final GeneratedColumn<String> dueDate = GeneratedColumn<String>(
+    'due_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES currencies (code) ON DELETE RESTRICT',
+    ),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('unpaid'),
+  );
+  static const VerificationMeta _paidDateMeta = const VerificationMeta(
+    'paidDate',
+  );
+  @override
+  late final GeneratedColumn<String> paidDate = GeneratedColumn<String>(
+    'paid_date',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _linkedEntryUuidMeta = const VerificationMeta(
+    'linkedEntryUuid',
+  );
+  @override
+  late final GeneratedColumn<String> linkedEntryUuid = GeneratedColumn<String>(
+    'linked_entry_uuid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES entries (uuid) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _memoMeta = const VerificationMeta('memo');
+  @override
+  late final GeneratedColumn<String> memo = GeneratedColumn<String>(
+    'memo',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    scheduleUuid,
+    sequence,
+    dueDate,
+    amountMinor,
+    currencyCode,
+    status,
+    paidDate,
+    linkedEntryUuid,
+    memo,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'schedule_occurrences';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ScheduleOccurrenceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('schedule_uuid')) {
+      context.handle(
+        _scheduleUuidMeta,
+        scheduleUuid.isAcceptableOrUnknown(
+          data['schedule_uuid']!,
+          _scheduleUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_scheduleUuidMeta);
+    }
+    if (data.containsKey('sequence')) {
+      context.handle(
+        _sequenceMeta,
+        sequence.isAcceptableOrUnknown(data['sequence']!, _sequenceMeta),
+      );
+    }
+    if (data.containsKey('due_date')) {
+      context.handle(
+        _dueDateMeta,
+        dueDate.isAcceptableOrUnknown(data['due_date']!, _dueDateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dueDateMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMinorMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('paid_date')) {
+      context.handle(
+        _paidDateMeta,
+        paidDate.isAcceptableOrUnknown(data['paid_date']!, _paidDateMeta),
+      );
+    }
+    if (data.containsKey('linked_entry_uuid')) {
+      context.handle(
+        _linkedEntryUuidMeta,
+        linkedEntryUuid.isAcceptableOrUnknown(
+          data['linked_entry_uuid']!,
+          _linkedEntryUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('memo')) {
+      context.handle(
+        _memoMeta,
+        memo.isAcceptableOrUnknown(data['memo']!, _memoMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  ScheduleOccurrenceRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ScheduleOccurrenceRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      scheduleUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}schedule_uuid'],
+      )!,
+      sequence: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sequence'],
+      )!,
+      dueDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}due_date'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      paidDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}paid_date'],
+      ),
+      linkedEntryUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}linked_entry_uuid'],
+      ),
+      memo: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}memo'],
+      ),
+    );
+  }
+
+  @override
+  $ScheduleOccurrencesTable createAlias(String alias) {
+    return $ScheduleOccurrencesTable(attachedDatabase, alias);
+  }
+}
+
+class ScheduleOccurrenceRow extends DataClass
+    implements Insertable<ScheduleOccurrenceRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String scheduleUuid;
+  final int sequence;
+  final String dueDate;
+  final int amountMinor;
+  final String currencyCode;
+  final String status;
+  final String? paidDate;
+  final String? linkedEntryUuid;
+  final String? memo;
+  const ScheduleOccurrenceRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.scheduleUuid,
+    required this.sequence,
+    required this.dueDate,
+    required this.amountMinor,
+    required this.currencyCode,
+    required this.status,
+    this.paidDate,
+    this.linkedEntryUuid,
+    this.memo,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['schedule_uuid'] = Variable<String>(scheduleUuid);
+    map['sequence'] = Variable<int>(sequence);
+    map['due_date'] = Variable<String>(dueDate);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || paidDate != null) {
+      map['paid_date'] = Variable<String>(paidDate);
+    }
+    if (!nullToAbsent || linkedEntryUuid != null) {
+      map['linked_entry_uuid'] = Variable<String>(linkedEntryUuid);
+    }
+    if (!nullToAbsent || memo != null) {
+      map['memo'] = Variable<String>(memo);
+    }
+    return map;
+  }
+
+  ScheduleOccurrencesCompanion toCompanion(bool nullToAbsent) {
+    return ScheduleOccurrencesCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      scheduleUuid: Value(scheduleUuid),
+      sequence: Value(sequence),
+      dueDate: Value(dueDate),
+      amountMinor: Value(amountMinor),
+      currencyCode: Value(currencyCode),
+      status: Value(status),
+      paidDate: paidDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paidDate),
+      linkedEntryUuid: linkedEntryUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(linkedEntryUuid),
+      memo: memo == null && nullToAbsent ? const Value.absent() : Value(memo),
+    );
+  }
+
+  factory ScheduleOccurrenceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ScheduleOccurrenceRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      scheduleUuid: serializer.fromJson<String>(json['scheduleUuid']),
+      sequence: serializer.fromJson<int>(json['sequence']),
+      dueDate: serializer.fromJson<String>(json['dueDate']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      status: serializer.fromJson<String>(json['status']),
+      paidDate: serializer.fromJson<String?>(json['paidDate']),
+      linkedEntryUuid: serializer.fromJson<String?>(json['linkedEntryUuid']),
+      memo: serializer.fromJson<String?>(json['memo']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'scheduleUuid': serializer.toJson<String>(scheduleUuid),
+      'sequence': serializer.toJson<int>(sequence),
+      'dueDate': serializer.toJson<String>(dueDate),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'status': serializer.toJson<String>(status),
+      'paidDate': serializer.toJson<String?>(paidDate),
+      'linkedEntryUuid': serializer.toJson<String?>(linkedEntryUuid),
+      'memo': serializer.toJson<String?>(memo),
+    };
+  }
+
+  ScheduleOccurrenceRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? scheduleUuid,
+    int? sequence,
+    String? dueDate,
+    int? amountMinor,
+    String? currencyCode,
+    String? status,
+    Value<String?> paidDate = const Value.absent(),
+    Value<String?> linkedEntryUuid = const Value.absent(),
+    Value<String?> memo = const Value.absent(),
+  }) => ScheduleOccurrenceRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    scheduleUuid: scheduleUuid ?? this.scheduleUuid,
+    sequence: sequence ?? this.sequence,
+    dueDate: dueDate ?? this.dueDate,
+    amountMinor: amountMinor ?? this.amountMinor,
+    currencyCode: currencyCode ?? this.currencyCode,
+    status: status ?? this.status,
+    paidDate: paidDate.present ? paidDate.value : this.paidDate,
+    linkedEntryUuid: linkedEntryUuid.present
+        ? linkedEntryUuid.value
+        : this.linkedEntryUuid,
+    memo: memo.present ? memo.value : this.memo,
+  );
+  ScheduleOccurrenceRow copyWithCompanion(ScheduleOccurrencesCompanion data) {
+    return ScheduleOccurrenceRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      scheduleUuid: data.scheduleUuid.present
+          ? data.scheduleUuid.value
+          : this.scheduleUuid,
+      sequence: data.sequence.present ? data.sequence.value : this.sequence,
+      dueDate: data.dueDate.present ? data.dueDate.value : this.dueDate,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      status: data.status.present ? data.status.value : this.status,
+      paidDate: data.paidDate.present ? data.paidDate.value : this.paidDate,
+      linkedEntryUuid: data.linkedEntryUuid.present
+          ? data.linkedEntryUuid.value
+          : this.linkedEntryUuid,
+      memo: data.memo.present ? data.memo.value : this.memo,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ScheduleOccurrenceRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('scheduleUuid: $scheduleUuid, ')
+          ..write('sequence: $sequence, ')
+          ..write('dueDate: $dueDate, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('status: $status, ')
+          ..write('paidDate: $paidDate, ')
+          ..write('linkedEntryUuid: $linkedEntryUuid, ')
+          ..write('memo: $memo')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    scheduleUuid,
+    sequence,
+    dueDate,
+    amountMinor,
+    currencyCode,
+    status,
+    paidDate,
+    linkedEntryUuid,
+    memo,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ScheduleOccurrenceRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.scheduleUuid == this.scheduleUuid &&
+          other.sequence == this.sequence &&
+          other.dueDate == this.dueDate &&
+          other.amountMinor == this.amountMinor &&
+          other.currencyCode == this.currencyCode &&
+          other.status == this.status &&
+          other.paidDate == this.paidDate &&
+          other.linkedEntryUuid == this.linkedEntryUuid &&
+          other.memo == this.memo);
+}
+
+class ScheduleOccurrencesCompanion
+    extends UpdateCompanion<ScheduleOccurrenceRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> scheduleUuid;
+  final Value<int> sequence;
+  final Value<String> dueDate;
+  final Value<int> amountMinor;
+  final Value<String> currencyCode;
+  final Value<String> status;
+  final Value<String?> paidDate;
+  final Value<String?> linkedEntryUuid;
+  final Value<String?> memo;
+  final Value<int> rowid;
+  const ScheduleOccurrencesCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.scheduleUuid = const Value.absent(),
+    this.sequence = const Value.absent(),
+    this.dueDate = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.status = const Value.absent(),
+    this.paidDate = const Value.absent(),
+    this.linkedEntryUuid = const Value.absent(),
+    this.memo = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ScheduleOccurrencesCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String scheduleUuid,
+    this.sequence = const Value.absent(),
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    this.status = const Value.absent(),
+    this.paidDate = const Value.absent(),
+    this.linkedEntryUuid = const Value.absent(),
+    this.memo = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       scheduleUuid = Value(scheduleUuid),
+       dueDate = Value(dueDate),
+       amountMinor = Value(amountMinor),
+       currencyCode = Value(currencyCode);
+  static Insertable<ScheduleOccurrenceRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? scheduleUuid,
+    Expression<int>? sequence,
+    Expression<String>? dueDate,
+    Expression<int>? amountMinor,
+    Expression<String>? currencyCode,
+    Expression<String>? status,
+    Expression<String>? paidDate,
+    Expression<String>? linkedEntryUuid,
+    Expression<String>? memo,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (scheduleUuid != null) 'schedule_uuid': scheduleUuid,
+      if (sequence != null) 'sequence': sequence,
+      if (dueDate != null) 'due_date': dueDate,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (status != null) 'status': status,
+      if (paidDate != null) 'paid_date': paidDate,
+      if (linkedEntryUuid != null) 'linked_entry_uuid': linkedEntryUuid,
+      if (memo != null) 'memo': memo,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ScheduleOccurrencesCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? scheduleUuid,
+    Value<int>? sequence,
+    Value<String>? dueDate,
+    Value<int>? amountMinor,
+    Value<String>? currencyCode,
+    Value<String>? status,
+    Value<String?>? paidDate,
+    Value<String?>? linkedEntryUuid,
+    Value<String?>? memo,
+    Value<int>? rowid,
+  }) {
+    return ScheduleOccurrencesCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      scheduleUuid: scheduleUuid ?? this.scheduleUuid,
+      sequence: sequence ?? this.sequence,
+      dueDate: dueDate ?? this.dueDate,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currencyCode: currencyCode ?? this.currencyCode,
+      status: status ?? this.status,
+      paidDate: paidDate ?? this.paidDate,
+      linkedEntryUuid: linkedEntryUuid ?? this.linkedEntryUuid,
+      memo: memo ?? this.memo,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (scheduleUuid.present) {
+      map['schedule_uuid'] = Variable<String>(scheduleUuid.value);
+    }
+    if (sequence.present) {
+      map['sequence'] = Variable<int>(sequence.value);
+    }
+    if (dueDate.present) {
+      map['due_date'] = Variable<String>(dueDate.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (paidDate.present) {
+      map['paid_date'] = Variable<String>(paidDate.value);
+    }
+    if (linkedEntryUuid.present) {
+      map['linked_entry_uuid'] = Variable<String>(linkedEntryUuid.value);
+    }
+    if (memo.present) {
+      map['memo'] = Variable<String>(memo.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ScheduleOccurrencesCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('scheduleUuid: $scheduleUuid, ')
+          ..write('sequence: $sequence, ')
+          ..write('dueDate: $dueDate, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('status: $status, ')
+          ..write('paidDate: $paidDate, ')
+          ..write('linkedEntryUuid: $linkedEntryUuid, ')
+          ..write('memo: $memo, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -14457,6 +15389,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $ReceiptItemAssigneesTable(this);
   late final $AttachmentsTable attachments = $AttachmentsTable(this);
   late final $SchedulesTable schedules = $SchedulesTable(this);
+  late final $ScheduleOccurrencesTable scheduleOccurrences =
+      $ScheduleOccurrencesTable(this);
   late final $StagedEventsTable stagedEvents = $StagedEventsTable(this);
   late final Index idxCurrenciesActiveDefault = Index(
     'idx_currencies_active_default',
@@ -14574,6 +15508,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_schedules_active_next_run',
     'CREATE INDEX idx_schedules_active_next_run ON schedules (active, next_run_date)',
   );
+  late final Index idxSchedOccScheduleSeq = Index(
+    'idx_sched_occ_schedule_seq',
+    'CREATE INDEX idx_sched_occ_schedule_seq ON schedule_occurrences (schedule_uuid, sequence)',
+  );
+  late final Index idxSchedOccDueStatus = Index(
+    'idx_sched_occ_due_status',
+    'CREATE INDEX idx_sched_occ_due_status ON schedule_occurrences (due_date, status)',
+  );
   late final Index idxStagedEventsStatusReceived = Index(
     'idx_staged_events_status_received',
     'CREATE INDEX idx_staged_events_status_received ON staged_events (status, received_at)',
@@ -14611,6 +15553,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     receiptItemAssignees,
     attachments,
     schedules,
+    scheduleOccurrences,
     stagedEvents,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
@@ -14641,6 +15584,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxAttachmentsEntry,
     idxAttachmentsSha256,
     idxSchedulesActiveNextRun,
+    idxSchedOccScheduleSeq,
+    idxSchedOccDueStatus,
     idxStagedEventsStatusReceived,
     idxStagedEventsDedupeHash,
     idxStagedEventsNotifKey,
@@ -14780,6 +15725,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       ),
       result: [TableUpdate('schedules', kind: UpdateKind.update)],
     ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'schedules',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('schedule_occurrences', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'entries',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('schedule_occurrences', kind: UpdateKind.update)],
+    ),
   ]);
 }
 
@@ -14845,6 +15804,33 @@ final class $$CurrenciesTableReferences
     );
 
     final cache = $_typedResult.readTableOrNull(_postingsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $ScheduleOccurrencesTable,
+    List<ScheduleOccurrenceRow>
+  >
+  _scheduleOccurrencesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.scheduleOccurrences,
+        aliasName: 'currencies__code__schedule_occurrences__currency_code',
+      );
+
+  $$ScheduleOccurrencesTableProcessedTableManager get scheduleOccurrencesRefs {
+    final manager =
+        $$ScheduleOccurrencesTableTableManager(
+          $_db,
+          $_db.scheduleOccurrences,
+        ).filter(
+          (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _scheduleOccurrencesRefsTable($_db),
+    );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -14956,6 +15942,31 @@ class $$CurrenciesTableFilterComposer
           }) => $$PostingsTableFilterComposer(
             $db: $db,
             $table: $db.postings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> scheduleOccurrencesRefs(
+    Expression<bool> Function($$ScheduleOccurrencesTableFilterComposer f) f,
+  ) {
+    final $$ScheduleOccurrencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.scheduleOccurrences,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ScheduleOccurrencesTableFilterComposer(
+            $db: $db,
+            $table: $db.scheduleOccurrences,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -15124,6 +16135,32 @@ class $$CurrenciesTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> scheduleOccurrencesRefs<T extends Object>(
+    Expression<T> Function($$ScheduleOccurrencesTableAnnotationComposer a) f,
+  ) {
+    final $$ScheduleOccurrencesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.code,
+          referencedTable: $db.scheduleOccurrences,
+          getReferencedColumn: (t) => t.currencyCode,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ScheduleOccurrencesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.scheduleOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$CurrenciesTableTableManager
@@ -15139,7 +16176,11 @@ class $$CurrenciesTableTableManager
           $$CurrenciesTableUpdateCompanionBuilder,
           (CurrencyRow, $$CurrenciesTableReferences),
           CurrencyRow,
-          PrefetchHooks Function({bool accountsRefs, bool postingsRefs})
+          PrefetchHooks Function({
+            bool accountsRefs,
+            bool postingsRefs,
+            bool scheduleOccurrencesRefs,
+          })
         > {
   $$CurrenciesTableTableManager(_$AppDatabase db, $CurrenciesTable table)
     : super(
@@ -15217,12 +16258,17 @@ class $$CurrenciesTableTableManager
               )
               .toList(),
           prefetchHooksCallback:
-              ({accountsRefs = false, postingsRefs = false}) {
+              ({
+                accountsRefs = false,
+                postingsRefs = false,
+                scheduleOccurrencesRefs = false,
+              }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (accountsRefs) db.accounts,
                     if (postingsRefs) db.postings,
+                    if (scheduleOccurrencesRefs) db.scheduleOccurrences,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -15267,6 +16313,26 @@ class $$CurrenciesTableTableManager
                           referencedColumn: 'currency_code',
                           typedResults: items,
                         ),
+                      if (scheduleOccurrencesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          CurrencyRow,
+                          $CurrenciesTable,
+                          ScheduleOccurrenceRow,
+                          $ScheduleOccurrencesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$CurrenciesTableReferences
+                              ._scheduleOccurrencesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$CurrenciesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).scheduleOccurrencesRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -15287,7 +16353,11 @@ typedef $$CurrenciesTableProcessedTableManager =
       $$CurrenciesTableUpdateCompanionBuilder,
       (CurrencyRow, $$CurrenciesTableReferences),
       CurrencyRow,
-      PrefetchHooks Function({bool accountsRefs, bool postingsRefs})
+      PrefetchHooks Function({
+        bool accountsRefs,
+        bool postingsRefs,
+        bool scheduleOccurrencesRefs,
+      })
     >;
 typedef $$AccountGroupsTableCreateCompanionBuilder =
     AccountGroupsCompanion Function({
@@ -19333,6 +20403,34 @@ final class $$EntriesTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<
+    $ScheduleOccurrencesTable,
+    List<ScheduleOccurrenceRow>
+  >
+  _scheduleOccurrencesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.scheduleOccurrences,
+        aliasName: 'entries__uuid__schedule_occurrences__linked_entry_uuid',
+      );
+
+  $$ScheduleOccurrencesTableProcessedTableManager get scheduleOccurrencesRefs {
+    final manager =
+        $$ScheduleOccurrencesTableTableManager(
+          $_db,
+          $_db.scheduleOccurrences,
+        ).filter(
+          (f) =>
+              f.linkedEntryUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _scheduleOccurrencesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$EntriesTableFilterComposer
@@ -19511,6 +20609,31 @@ class $$EntriesTableFilterComposer
           }) => $$AttachmentsTableFilterComposer(
             $db: $db,
             $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> scheduleOccurrencesRefs(
+    Expression<bool> Function($$ScheduleOccurrencesTableFilterComposer f) f,
+  ) {
+    final $$ScheduleOccurrencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.scheduleOccurrences,
+      getReferencedColumn: (t) => t.linkedEntryUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ScheduleOccurrencesTableFilterComposer(
+            $db: $db,
+            $table: $db.scheduleOccurrences,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -19796,6 +20919,32 @@ class $$EntriesTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> scheduleOccurrencesRefs<T extends Object>(
+    Expression<T> Function($$ScheduleOccurrencesTableAnnotationComposer a) f,
+  ) {
+    final $$ScheduleOccurrencesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.scheduleOccurrences,
+          getReferencedColumn: (t) => t.linkedEntryUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ScheduleOccurrencesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.scheduleOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$EntriesTableTableManager
@@ -19817,6 +20966,7 @@ class $$EntriesTableTableManager
             bool postingsRefs,
             bool receiptItemsRefs,
             bool attachmentsRefs,
+            bool scheduleOccurrencesRefs,
           })
         > {
   $$EntriesTableTableManager(_$AppDatabase db, $EntriesTable table)
@@ -19909,6 +21059,7 @@ class $$EntriesTableTableManager
                 postingsRefs = false,
                 receiptItemsRefs = false,
                 attachmentsRefs = false,
+                scheduleOccurrencesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -19916,6 +21067,7 @@ class $$EntriesTableTableManager
                     if (postingsRefs) db.postings,
                     if (receiptItemsRefs) db.receiptItems,
                     if (attachmentsRefs) db.attachments,
+                    if (scheduleOccurrencesRefs) db.scheduleOccurrences,
                   ],
                   addJoins:
                       <
@@ -20020,6 +21172,26 @@ class $$EntriesTableTableManager
                           referencedColumn: 'entry_uuid',
                           typedResults: items,
                         ),
+                      if (scheduleOccurrencesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          EntryRow,
+                          $EntriesTable,
+                          ScheduleOccurrenceRow,
+                          $ScheduleOccurrencesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$EntriesTableReferences
+                              ._scheduleOccurrencesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$EntriesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).scheduleOccurrencesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'linked_entry_uuid',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -20046,6 +21218,7 @@ typedef $$EntriesTableProcessedTableManager =
         bool postingsRefs,
         bool receiptItemsRefs,
         bool attachmentsRefs,
+        bool scheduleOccurrencesRefs,
       })
     >;
 typedef $$PeopleTableCreateCompanionBuilder = PeopleCompanion Function({
@@ -26387,7 +27560,8 @@ typedef $$SchedulesTableCreateCompanionBuilder = SchedulesCompanion Function({
   Value<String> syncScope,
   required String name,
   required String kind,
-  required String cadenceUuid,
+  Value<String> timingMode,
+  Value<String?> cadenceUuid,
   Value<String?> providerUuid,
   Value<String?> merchantUuid,
   Value<String?> accountUuid,
@@ -26406,7 +27580,8 @@ typedef $$SchedulesTableUpdateCompanionBuilder = SchedulesCompanion Function({
   Value<String> syncScope,
   Value<String> name,
   Value<String> kind,
-  Value<String> cadenceUuid,
+  Value<String> timingMode,
+  Value<String?> cadenceUuid,
   Value<String?> providerUuid,
   Value<String?> merchantUuid,
   Value<String?> accountUuid,
@@ -26425,9 +27600,9 @@ final class $$SchedulesTableReferences
       .scheduleCadences
       .createAlias('schedules__cadence_uuid__schedule_cadences__uuid');
 
-  $$ScheduleCadencesTableProcessedTableManager get cadenceUuid {
-    final $_column = $_itemColumn<String>('cadence_uuid')!;
-
+  $$ScheduleCadencesTableProcessedTableManager? get cadenceUuid {
+    final $_column = $_itemColumn<String>('cadence_uuid');
+    if ($_column == null) return null;
     final manager = $$ScheduleCadencesTableTableManager(
       $_db,
       $_db.scheduleCadences,
@@ -26489,6 +27664,33 @@ final class $$SchedulesTableReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<
+    $ScheduleOccurrencesTable,
+    List<ScheduleOccurrenceRow>
+  >
+  _scheduleOccurrencesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.scheduleOccurrences,
+        aliasName: 'schedules__uuid__schedule_occurrences__schedule_uuid',
+      );
+
+  $$ScheduleOccurrencesTableProcessedTableManager get scheduleOccurrencesRefs {
+    final manager =
+        $$ScheduleOccurrencesTableTableManager(
+          $_db,
+          $_db.scheduleOccurrences,
+        ).filter(
+          (f) => f.scheduleUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _scheduleOccurrencesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$SchedulesTableFilterComposer
@@ -26537,6 +27739,11 @@ class $$SchedulesTableFilterComposer
 
   ColumnFilters<String> get kind => $composableBuilder(
     column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timingMode => $composableBuilder(
+    column: $table.timingMode,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -26651,6 +27858,31 @@ class $$SchedulesTableFilterComposer
     );
     return composer;
   }
+
+  Expression<bool> scheduleOccurrencesRefs(
+    Expression<bool> Function($$ScheduleOccurrencesTableFilterComposer f) f,
+  ) {
+    final $$ScheduleOccurrencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.scheduleOccurrences,
+      getReferencedColumn: (t) => t.scheduleUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ScheduleOccurrencesTableFilterComposer(
+            $db: $db,
+            $table: $db.scheduleOccurrences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$SchedulesTableOrderingComposer
@@ -26699,6 +27931,11 @@ class $$SchedulesTableOrderingComposer
 
   ColumnOrderings<String> get kind => $composableBuilder(
     column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get timingMode => $composableBuilder(
+    column: $table.timingMode,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -26848,6 +28085,11 @@ class $$SchedulesTableAnnotationComposer
   GeneratedColumn<String> get kind =>
       $composableBuilder(column: $table.kind, builder: (column) => column);
 
+  GeneratedColumn<String> get timingMode => $composableBuilder(
+    column: $table.timingMode,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get nextRunDate => $composableBuilder(
     column: $table.nextRunDate,
     builder: (column) => column,
@@ -26957,6 +28199,32 @@ class $$SchedulesTableAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> scheduleOccurrencesRefs<T extends Object>(
+    Expression<T> Function($$ScheduleOccurrencesTableAnnotationComposer a) f,
+  ) {
+    final $$ScheduleOccurrencesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.scheduleOccurrences,
+          getReferencedColumn: (t) => t.scheduleUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ScheduleOccurrencesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.scheduleOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$SchedulesTableTableManager
@@ -26977,6 +28245,7 @@ class $$SchedulesTableTableManager
             bool providerUuid,
             bool merchantUuid,
             bool accountUuid,
+            bool scheduleOccurrencesRefs,
           })
         > {
   $$SchedulesTableTableManager(_$AppDatabase db, $SchedulesTable table)
@@ -27000,7 +28269,8 @@ class $$SchedulesTableTableManager
                 Value<String> syncScope = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> kind = const Value.absent(),
-                Value<String> cadenceUuid = const Value.absent(),
+                Value<String> timingMode = const Value.absent(),
+                Value<String?> cadenceUuid = const Value.absent(),
                 Value<String?> providerUuid = const Value.absent(),
                 Value<String?> merchantUuid = const Value.absent(),
                 Value<String?> accountUuid = const Value.absent(),
@@ -27018,6 +28288,7 @@ class $$SchedulesTableTableManager
                 syncScope: syncScope,
                 name: name,
                 kind: kind,
+                timingMode: timingMode,
                 cadenceUuid: cadenceUuid,
                 providerUuid: providerUuid,
                 merchantUuid: merchantUuid,
@@ -27038,7 +28309,8 @@ class $$SchedulesTableTableManager
                 Value<String> syncScope = const Value.absent(),
                 required String name,
                 required String kind,
-                required String cadenceUuid,
+                Value<String> timingMode = const Value.absent(),
+                Value<String?> cadenceUuid = const Value.absent(),
                 Value<String?> providerUuid = const Value.absent(),
                 Value<String?> merchantUuid = const Value.absent(),
                 Value<String?> accountUuid = const Value.absent(),
@@ -27056,6 +28328,7 @@ class $$SchedulesTableTableManager
                 syncScope: syncScope,
                 name: name,
                 kind: kind,
+                timingMode: timingMode,
                 cadenceUuid: cadenceUuid,
                 providerUuid: providerUuid,
                 merchantUuid: merchantUuid,
@@ -27080,10 +28353,13 @@ class $$SchedulesTableTableManager
                 providerUuid = false,
                 merchantUuid = false,
                 accountUuid = false,
+                scheduleOccurrencesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
-                  explicitlyWatchedTables: [],
+                  explicitlyWatchedTables: [
+                    if (scheduleOccurrencesRefs) db.scheduleOccurrences,
+                  ],
                   addJoins:
                       <
                         T extends TableManagerState<
@@ -27148,7 +28424,28 @@ class $$SchedulesTableTableManager
                         return state;
                       },
                   getPrefetchedDataCallback: (items) async {
-                    return [];
+                    return [
+                      if (scheduleOccurrencesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ScheduleRow,
+                          $SchedulesTable,
+                          ScheduleOccurrenceRow,
+                          $ScheduleOccurrencesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$SchedulesTableReferences
+                              ._scheduleOccurrencesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$SchedulesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).scheduleOccurrencesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'schedule_uuid',
+                          typedResults: items,
+                        ),
+                    ];
                   },
                 );
               },
@@ -27173,6 +28470,720 @@ typedef $$SchedulesTableProcessedTableManager =
         bool providerUuid,
         bool merchantUuid,
         bool accountUuid,
+        bool scheduleOccurrencesRefs,
+      })
+    >;
+typedef $$ScheduleOccurrencesTableCreateCompanionBuilder =
+    ScheduleOccurrencesCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String scheduleUuid,
+      Value<int> sequence,
+      required String dueDate,
+      required int amountMinor,
+      required String currencyCode,
+      Value<String> status,
+      Value<String?> paidDate,
+      Value<String?> linkedEntryUuid,
+      Value<String?> memo,
+      Value<int> rowid,
+    });
+typedef $$ScheduleOccurrencesTableUpdateCompanionBuilder =
+    ScheduleOccurrencesCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> scheduleUuid,
+      Value<int> sequence,
+      Value<String> dueDate,
+      Value<int> amountMinor,
+      Value<String> currencyCode,
+      Value<String> status,
+      Value<String?> paidDate,
+      Value<String?> linkedEntryUuid,
+      Value<String?> memo,
+      Value<int> rowid,
+    });
+
+final class $$ScheduleOccurrencesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $ScheduleOccurrencesTable,
+          ScheduleOccurrenceRow
+        > {
+  $$ScheduleOccurrencesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $SchedulesTable _scheduleUuidTable(_$AppDatabase db) => db.schedules
+      .createAlias('schedule_occurrences__schedule_uuid__schedules__uuid');
+
+  $$SchedulesTableProcessedTableManager get scheduleUuid {
+    final $_column = $_itemColumn<String>('schedule_uuid')!;
+
+    final manager = $$SchedulesTableTableManager(
+      $_db,
+      $_db.schedules,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_scheduleUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $CurrenciesTable _currencyCodeTable(_$AppDatabase db) => db.currencies
+      .createAlias('schedule_occurrences__currency_code__currencies__code');
+
+  $$CurrenciesTableProcessedTableManager get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code')!;
+
+    final manager = $$CurrenciesTableTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $EntriesTable _linkedEntryUuidTable(_$AppDatabase db) => db.entries
+      .createAlias('schedule_occurrences__linked_entry_uuid__entries__uuid');
+
+  $$EntriesTableProcessedTableManager? get linkedEntryUuid {
+    final $_column = $_itemColumn<String>('linked_entry_uuid');
+    if ($_column == null) return null;
+    final manager = $$EntriesTableTableManager(
+      $_db,
+      $_db.entries,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_linkedEntryUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ScheduleOccurrencesTableFilterComposer
+    extends Composer<_$AppDatabase, $ScheduleOccurrencesTable> {
+  $$ScheduleOccurrencesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dueDate => $composableBuilder(
+    column: $table.dueDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get paidDate => $composableBuilder(
+    column: $table.paidDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memo => $composableBuilder(
+    column: $table.memo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$SchedulesTableFilterComposer get scheduleUuid {
+    final $$SchedulesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleUuid,
+      referencedTable: $db.schedules,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SchedulesTableFilterComposer(
+            $db: $db,
+            $table: $db.schedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableFilterComposer get currencyCode {
+    final $$CurrenciesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableFilterComposer get linkedEntryUuid {
+    final $$EntriesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableFilterComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ScheduleOccurrencesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ScheduleOccurrencesTable> {
+  $$ScheduleOccurrencesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dueDate => $composableBuilder(
+    column: $table.dueDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get paidDate => $composableBuilder(
+    column: $table.paidDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memo => $composableBuilder(
+    column: $table.memo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$SchedulesTableOrderingComposer get scheduleUuid {
+    final $$SchedulesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleUuid,
+      referencedTable: $db.schedules,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SchedulesTableOrderingComposer(
+            $db: $db,
+            $table: $db.schedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableOrderingComposer get currencyCode {
+    final $$CurrenciesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableOrderingComposer get linkedEntryUuid {
+    final $$EntriesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableOrderingComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ScheduleOccurrencesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ScheduleOccurrencesTable> {
+  $$ScheduleOccurrencesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<int> get sequence =>
+      $composableBuilder(column: $table.sequence, builder: (column) => column);
+
+  GeneratedColumn<String> get dueDate =>
+      $composableBuilder(column: $table.dueDate, builder: (column) => column);
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get paidDate =>
+      $composableBuilder(column: $table.paidDate, builder: (column) => column);
+
+  GeneratedColumn<String> get memo =>
+      $composableBuilder(column: $table.memo, builder: (column) => column);
+
+  $$SchedulesTableAnnotationComposer get scheduleUuid {
+    final $$SchedulesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleUuid,
+      referencedTable: $db.schedules,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SchedulesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.schedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableAnnotationComposer get currencyCode {
+    final $$CurrenciesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableAnnotationComposer get linkedEntryUuid {
+    final $$EntriesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ScheduleOccurrencesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ScheduleOccurrencesTable,
+          ScheduleOccurrenceRow,
+          $$ScheduleOccurrencesTableFilterComposer,
+          $$ScheduleOccurrencesTableOrderingComposer,
+          $$ScheduleOccurrencesTableAnnotationComposer,
+          $$ScheduleOccurrencesTableCreateCompanionBuilder,
+          $$ScheduleOccurrencesTableUpdateCompanionBuilder,
+          (ScheduleOccurrenceRow, $$ScheduleOccurrencesTableReferences),
+          ScheduleOccurrenceRow,
+          PrefetchHooks Function({
+            bool scheduleUuid,
+            bool currencyCode,
+            bool linkedEntryUuid,
+          })
+        > {
+  $$ScheduleOccurrencesTableTableManager(
+    _$AppDatabase db,
+    $ScheduleOccurrencesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ScheduleOccurrencesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ScheduleOccurrencesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ScheduleOccurrencesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> scheduleUuid = const Value.absent(),
+                Value<int> sequence = const Value.absent(),
+                Value<String> dueDate = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> paidDate = const Value.absent(),
+                Value<String?> linkedEntryUuid = const Value.absent(),
+                Value<String?> memo = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ScheduleOccurrencesCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                scheduleUuid: scheduleUuid,
+                sequence: sequence,
+                dueDate: dueDate,
+                amountMinor: amountMinor,
+                currencyCode: currencyCode,
+                status: status,
+                paidDate: paidDate,
+                linkedEntryUuid: linkedEntryUuid,
+                memo: memo,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String scheduleUuid,
+                Value<int> sequence = const Value.absent(),
+                required String dueDate,
+                required int amountMinor,
+                required String currencyCode,
+                Value<String> status = const Value.absent(),
+                Value<String?> paidDate = const Value.absent(),
+                Value<String?> linkedEntryUuid = const Value.absent(),
+                Value<String?> memo = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ScheduleOccurrencesCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                scheduleUuid: scheduleUuid,
+                sequence: sequence,
+                dueDate: dueDate,
+                amountMinor: amountMinor,
+                currencyCode: currencyCode,
+                status: status,
+                paidDate: paidDate,
+                linkedEntryUuid: linkedEntryUuid,
+                memo: memo,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ScheduleOccurrencesTable, ScheduleOccurrenceRow>(
+                    table,
+                  ),
+                  $$ScheduleOccurrencesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                scheduleUuid = false,
+                currencyCode = false,
+                linkedEntryUuid = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (scheduleUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.scheduleUuid,
+                            referencedTable:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._scheduleUuidTable(db),
+                            referencedColumn:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._scheduleUuidTable(db)
+                                    .uuid,
+                          ) as T;
+                        }
+                        if (currencyCode) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.currencyCode,
+                            referencedTable:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._currencyCodeTable(db),
+                            referencedColumn:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._currencyCodeTable(db)
+                                    .code,
+                          ) as T;
+                        }
+                        if (linkedEntryUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.linkedEntryUuid,
+                            referencedTable:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._linkedEntryUuidTable(db),
+                            referencedColumn:
+                                $$ScheduleOccurrencesTableReferences
+                                    ._linkedEntryUuidTable(db)
+                                    .uuid,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$ScheduleOccurrencesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ScheduleOccurrencesTable,
+      ScheduleOccurrenceRow,
+      $$ScheduleOccurrencesTableFilterComposer,
+      $$ScheduleOccurrencesTableOrderingComposer,
+      $$ScheduleOccurrencesTableAnnotationComposer,
+      $$ScheduleOccurrencesTableCreateCompanionBuilder,
+      $$ScheduleOccurrencesTableUpdateCompanionBuilder,
+      (ScheduleOccurrenceRow, $$ScheduleOccurrencesTableReferences),
+      ScheduleOccurrenceRow,
+      PrefetchHooks Function({
+        bool scheduleUuid,
+        bool currencyCode,
+        bool linkedEntryUuid,
       })
     >;
 typedef $$StagedEventsTableCreateCompanionBuilder =
@@ -27598,6 +29609,8 @@ class $AppDatabaseManager {
       $$AttachmentsTableTableManager(_db, _db.attachments);
   $$SchedulesTableTableManager get schedules =>
       $$SchedulesTableTableManager(_db, _db.schedules);
+  $$ScheduleOccurrencesTableTableManager get scheduleOccurrences =>
+      $$ScheduleOccurrencesTableTableManager(_db, _db.scheduleOccurrences);
   $$StagedEventsTableTableManager get stagedEvents =>
       $$StagedEventsTableTableManager(_db, _db.stagedEvents);
 }

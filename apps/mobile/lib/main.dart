@@ -202,13 +202,13 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
         ref.read(compactTabProvider.notifier).selectTab(CompactTabs.home);
         break;
       case MobileHomeWidgetActions.openFinance:
-        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.ledger);
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.finance);
         break;
       case MobileHomeWidgetActions.scanReceipt:
-        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.receipts);
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.transactions);
         break;
       case MobileHomeWidgetActions.addTransaction:
-        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.ledger);
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.transactions);
         break;
     }
   }

@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var notificationsChannel: MethodChannel? = null
     private var widgetsChannel: MethodChannel? = null
+    private var aiCoreBridge: AiCoreBridge? = null
     private var isShareListenerReady: Boolean = false
     private var isWidgetListenerReady: Boolean = false
     private val testNotificationId = AtomicInteger(8500)
@@ -74,6 +75,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         NotificationCaptureBridge.setLiveListener(null)
+        aiCoreBridge?.close()
+        aiCoreBridge = null
         super.onDestroy()
     }
 
@@ -267,6 +270,13 @@ class MainActivity : FlutterActivity() {
                         else -> result.notImplemented()
                     }
                 }
+            }
+
+        aiCoreBridge?.close()
+        val aiBridge = AiCoreBridge().also { aiCoreBridge = it }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AICORE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                aiBridge.handleMethodCall(call, result)
             }
     }
 
@@ -655,6 +665,7 @@ class MainActivity : FlutterActivity() {
         private const val SHARE_CHANNEL = "com.angyorg.butterfly/share"
         private const val NOTIFICATIONS_CHANNEL = "com.angyorg.butterfly/notifications"
         private const val WIDGETS_CHANNEL = "com.angyorg.butterfly/widgets"
+        private const val AICORE_CHANNEL = "com.angyorg.butterfly/aicore"
         private const val REQUEST_INSTALL_PACKAGES = 4103
         private const val REQUEST_POST_NOTIFICATIONS = 4104
         private const val REQUEST_SAF_PICK_FILE = 4105

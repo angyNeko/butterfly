@@ -6,8 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Named tab indices for [CompactShell]'s floating HyperGlass dock.
 abstract final class CompactTabs {
   static const int home = 0;
-  static const int ledger = 1;
-  static const int receipts = 2;
+  static const int finance = 1;
+  static const int transactions = 2;
   static const int people = 3;
   static const int manage = 4;
 }

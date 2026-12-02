@@ -323,8 +323,11 @@ class Attachments extends Table with SyncableTable {
 class Schedules extends Table with SyncableTable {
   TextColumn get name => text()();
   TextColumn get kind => text()();
-  TextColumn get cadenceUuid =>
-      text().references(ScheduleCadences, #uuid, onDelete: KeyAction.restrict)();
+  TextColumn get timingMode =>
+      text().withDefault(const Constant('static'))();
+  TextColumn get cadenceUuid => text()
+      .nullable()
+      .references(ScheduleCadences, #uuid, onDelete: KeyAction.restrict)();
   TextColumn get providerUuid =>
       text().nullable().references(Providers, #uuid, onDelete: KeyAction.restrict)();
   TextColumn get merchantUuid =>
@@ -335,6 +338,35 @@ class Schedules extends Table with SyncableTable {
   IntColumn get remainingCycles => integer().nullable()();
   TextColumn get templateJson => text()();
   BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+/// Table 21: `schedule_occurrences` [Synced]
+///
+/// Child due lines belonging to a `schedules` header. Zero `entries`/`postings`
+/// exist until an occurrence is marked `paid`.
+@DataClassName('ScheduleOccurrenceRow')
+@TableIndex(
+  name: 'idx_sched_occ_schedule_seq',
+  columns: {#scheduleUuid, #sequence},
+)
+@TableIndex(
+  name: 'idx_sched_occ_due_status',
+  columns: {#dueDate, #status},
+)
+class ScheduleOccurrences extends Table with SyncableTable {
+  TextColumn get scheduleUuid =>
+      text().references(Schedules, #uuid, onDelete: KeyAction.cascade)();
+  IntColumn get sequence => integer().withDefault(const Constant(1))();
+  TextColumn get dueDate => text()();
+  IntColumn get amountMinor => integer()();
+  TextColumn get currencyCode => text()
+      .references(Currencies, #code, onDelete: KeyAction.restrict)();
+  TextColumn get status => text().withDefault(const Constant('unpaid'))();
+  TextColumn get paidDate => text().nullable()();
+  TextColumn get linkedEntryUuid => text()
+      .nullable()
+      .references(Entries, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get memo => text().nullable()();
 }
 
 /// Table 20: `staged_events` [Local-Only — No Sync Columns]

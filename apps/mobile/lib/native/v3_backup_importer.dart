@@ -171,6 +171,7 @@ class V3BackupImporter {
       await db.delete(db.receiptItems).go();
       await db.delete(db.attachments).go();
       await db.delete(db.postings).go();
+      await db.delete(db.scheduleOccurrences).go();
       await db.delete(db.entries).go();
       await db.delete(db.schedules).go();
       await db.delete(db.merchantAliases).go();
@@ -1483,16 +1484,20 @@ class V3BackupImporter {
         }
       }
 
-      // 8. Installment Plans -> `schedules` (`kind: 'installment'`).
+      // 8. Installment Plans -> `schedules` (`kind: 'installment'`) + `schedule_occurrences` child lines.
       for (final plan in rawInstallments) {
         final title = (plan['title']?.toString() ?? 'Installment Plan').trim();
-        final minis = _asMapList(plan['minis']);
-        final unpaidMinis = minis.where((m) => m['paid'] != true).toList()
+        final minis = _asMapList(plan['minis'])
           ..sort((a, b) {
             final da = _parseDateTime(a['dueDate']) ?? DateTime(2100);
             final dbDate = _parseDateTime(b['dueDate']) ?? DateTime(2100);
-            return da.compareTo(dbDate);
+            final cmp = da.compareTo(dbDate);
+            if (cmp != 0) return cmp;
+            final ia = (a['index'] as num?)?.toInt() ?? 0;
+            final ib = (b['index'] as num?)?.toInt() ?? 0;
+            return ia.compareTo(ib);
           });
+        final unpaidMinis = minis.where((m) => m['paid'] != true).toList();
         final isCompleted = minis.isNotEmpty && unpaidMinis.isEmpty;
 
         final legacyAccId = plan['accountId']?.toString();
@@ -1506,13 +1511,15 @@ class V3BackupImporter {
         final expUuid = resolveExpenseAccount(plan['categoryId']?.toString());
         final nextMini = unpaidMinis.firstOrNull ?? minis.firstOrNull;
         final nextDueDate = _parseDateTime(nextMini?['dueDate']) ?? DateTime.now();
-        final miniAmt = ((nextMini?['amount'] as num?)?.toDouble() ??
+        final fallbackMiniAmt =
             ((plan['totalAmount'] as num?)?.toDouble() ?? 0.0) /
-                ((plan['termMonths'] as num?)?.toInt().clamp(1, 120) ?? 1));
+                ((plan['termMonths'] as num?)?.toInt().clamp(1, 120) ?? 1);
+        final miniAmt = (nextMini?['amount'] as num?)?.toDouble() ?? fallbackMiniAmt;
         final amountMinor = (miniAmt * 100).round().abs();
         final remainingCycles = unpaidMinis.isEmpty
             ? (isCompleted ? 0 : ((plan['termMonths'] as num?)?.toInt() ?? 1))
             : unpaidMinis.length;
+        final hasChildLines = minis.isNotEmpty;
 
         final template = ScheduleTemplate(
           amountMinor: amountMinor > 0 ? amountMinor : 100,
@@ -1523,12 +1530,22 @@ class V3BackupImporter {
           memo: title,
         );
 
+        final scheduleUuid = newUuidV7();
         await db.into(db.schedules).insert(
               SchedulesCompanion.insert(
-                uuid: newUuidV7(),
+                uuid: scheduleUuid,
                 name: title,
                 kind: ScheduleKind.installment.dbValue,
-                cadenceUuid: cadenceUuidForLegacy(plan['frequency']?.toString()),
+                timingMode: Value(
+                  hasChildLines
+                      ? ScheduleTimingMode.manual.dbValue
+                      : ScheduleTimingMode.staticTiming.dbValue,
+                ),
+                cadenceUuid: Value(
+                  hasChildLines
+                      ? null
+                      : cadenceUuidForLegacy(plan['frequency']?.toString()),
+                ),
                 providerUuid: Value(providerUuid),
                 accountUuid: Value(driftAccUuid),
                 nextRunDate: _formatIsoDate(nextDueDate),
@@ -1538,6 +1555,41 @@ class V3BackupImporter {
                 updatedAt: now,
               ),
             );
+
+        if (hasChildLines) {
+          final occRows = <ScheduleOccurrencesCompanion>[];
+          for (var i = 0; i < minis.length; i++) {
+            final mini = minis[i];
+            final dueDt = _parseDateTime(mini['dueDate']) ?? nextDueDate;
+            final dueIso = _formatIsoDate(dueDt);
+            final rawAmt = (mini['amount'] as num?)?.toDouble() ?? fallbackMiniAmt;
+            final occMinor = (rawAmt * 100).round().abs();
+            final isPaid = mini['paid'] == true;
+            final paidDt = _parseDateTime(mini['paidDate']);
+            final paidIso = isPaid ? _formatIsoDate(paidDt ?? dueDt) : null;
+            final seq = (mini['index'] as num?)?.toInt() ?? (i + 1);
+            occRows.add(
+              ScheduleOccurrencesCompanion.insert(
+                uuid: newUuidV7(),
+                scheduleUuid: scheduleUuid,
+                sequence: Value(seq),
+                dueDate: dueIso,
+                amountMinor: occMinor > 0 ? occMinor : (amountMinor > 0 ? amountMinor : 100),
+                currencyCode: currencyCode,
+                status: Value(
+                  isPaid
+                      ? ScheduleOccurrenceStatus.paid.dbValue
+                      : ScheduleOccurrenceStatus.unpaid.dbValue,
+                ),
+                paidDate: Value(paidIso),
+                updatedAt: now,
+              ),
+            );
+          }
+          await db.batch((batch) {
+            batch.insertAll(db.scheduleOccurrences, occRows);
+          });
+        }
         installmentsImported++;
       }
 
@@ -1577,7 +1629,9 @@ class V3BackupImporter {
                 kind: isIncome
                     ? ScheduleKind.income.dbValue
                     : ScheduleKind.bill.dbValue,
-                cadenceUuid: cadenceUuidForLegacy(rule['frequency']?.toString()),
+                cadenceUuid: Value(
+                  cadenceUuidForLegacy(rule['frequency']?.toString()),
+                ),
                 accountUuid: Value(driftAccUuid),
                 nextRunDate: _formatIsoDate(nextDue),
                 templateJson: template.toJsonString(),

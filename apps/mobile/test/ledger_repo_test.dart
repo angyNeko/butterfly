@@ -768,5 +768,83 @@ void main() {
         ],
       );
     });
+
+    test('Manual BillEase schedule stores child occurrences with 0 ledger entries until paid', () async {
+      final schedId = newUuidV7();
+      await scheduleRepo.upsertWithOccurrences(
+        LedgerSchedule(
+          uuid: schedId,
+          name: 'BillEase Monitor',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          cadenceUuid: null,
+          nextRunDate: '2026-06-01',
+          remainingCycles: 2,
+          templateJson: ScheduleTemplate(
+            amountMinor: 150000,
+            currencyCode: 'PHP',
+            expenseOrIncomeAccountUuid: billsAccount.uuid,
+            paymentOrDepositAccountUuid: mayaWallet.uuid,
+          ).toJsonString(),
+        ),
+        const [
+          ScheduleOccurrenceDraft(
+            sequence: 1,
+            dueDate: '2026-06-01',
+            amountMinor: 150000,
+            currencyCode: 'PHP',
+          ),
+          ScheduleOccurrenceDraft(
+            sequence: 2,
+            dueDate: '2026-06-18',
+            amountMinor: 152500,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+
+      // Zero entries/postings should exist before paying any line.
+      final feedBefore = await ledger.watchActivityFeed(const ActivityFilter()).first;
+      final billEntriesBefore = feedBefore.where(
+        (e) => (e.entry.memo ?? '').contains('BillEase'),
+      );
+      expect(billEntriesBefore, isEmpty);
+
+      final juneDuesBefore = await ledger.watchMonthlyDues(2026, 6).first;
+      final billEaseDues = juneDuesBefore
+          .where((d) => d.scheduleUuid == schedId)
+          .toList();
+      expect(billEaseDues.length, 2);
+      expect(billEaseDues[0].isPaid, isFalse);
+      expect(billEaseDues[0].amountMinor, 150000);
+      expect(billEaseDues[1].amountMinor, 152500);
+
+      // Pay installment #1 -> posts balanced entry and marks occurrence #1 paid.
+      final entryUuid = await ledger.postExpense(
+        date: '2026-06-01',
+        expenseAccountUuid: billsAccount.uuid,
+        paymentAccountUuid: mayaWallet.uuid,
+        amountMinor: 150000,
+        currencyCode: 'PHP',
+        memo: 'BillEase Monitor (#1)',
+      );
+      await scheduleRepo.markOccurrencePaid(
+        billEaseDues[0].occurrenceUuid!,
+        paidDate: '2026-06-01',
+        linkedEntryUuid: entryUuid,
+      );
+
+      final updatedHeader = await scheduleRepo.getByUuid(schedId);
+      expect(updatedHeader?.nextRunDate, '2026-06-18');
+      expect(updatedHeader?.remainingCycles, 1);
+
+      final juneDuesAfter = await ledger.watchMonthlyDues(2026, 6).first;
+      final billEaseAfter = juneDuesAfter
+          .where((d) => d.scheduleUuid == schedId)
+          .toList();
+      expect(billEaseAfter[0].isPaid, isTrue);
+      expect(billEaseAfter[0].linkedEntryUuid, entryUuid);
+      expect(billEaseAfter[1].isPaid, isFalse);
+    });
   });
 }

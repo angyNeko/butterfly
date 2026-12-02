@@ -47,6 +47,7 @@ class SafBackupService implements BackupBridge {
     'receipt_item_assignees',
     'attachments',
     'schedules',
+    'schedule_occurrences',
   ];
 
   final AppDatabase db;

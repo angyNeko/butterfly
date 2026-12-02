@@ -460,6 +460,19 @@ void main() {
       expect(prefs.themeMode, AppThemePreference.dark);
       expect(prefs.dailySpendLimitMinor, 75000);
 
+      // Verify imported installment uses manual child occurrences preserving minis.
+      final schedRepo = DriftScheduleRepository(db);
+      final schedules = await schedRepo.watchAll().first;
+      final gloan = schedules.firstWhere((s) => s.name == 'GLoan Cash Loan');
+      expect(gloan.timingMode, ScheduleTimingMode.manual);
+      expect(gloan.cadenceUuid, isNull);
+      final gloanOccs = await schedRepo.watchOccurrences(gloan.uuid).first;
+      expect(gloanOccs.length, 2);
+      expect(gloanOccs[0].dueDate, '2026-03-01');
+      expect(gloanOccs[0].status, ScheduleOccurrenceStatus.paid);
+      expect(gloanOccs[1].dueDate, '2026-04-01');
+      expect(gloanOccs[1].status, ScheduleOccurrenceStatus.unpaid);
+
       // Verify re-import is idempotent (same counts & exact balances).
       final report2 = await importer.importJson(_buildRealisticV3BackupJson());
       expect(report2.isLedgerBalanced, isTrue);

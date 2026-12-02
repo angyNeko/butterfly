@@ -14,3 +14,4 @@ export 'people/compact_people_view.dart';
 export 'receipts/compact_receipts_view.dart';
 export 'schedules/compact_schedules_view.dart';
 export 'shell.dart';
+export 'transactions/compact_transactions_view.dart';

@@ -143,7 +143,7 @@ void main() {
   }
 
   testWidgets(
-      'Phase 5 Compact flows: Dashboard charts, Opening+Expense, Split Receipt AR, Partial Settlement, PH Payslip & Schedules',
+      'Phase 5 Compact flows: Home (Daily/Collect/Today), Finance (Wallets/Category/Bills/Activities), Transactions (Intake), People',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -165,40 +165,68 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Home Dashboard renders Gauge + Maya Wallet
+    // Home renders Daily Spending Gauge, Daily Category Donut, Items to Collect, and Today's Activity
     expect(find.byType(CompactDashboardView), findsOneWidget);
     expect(find.byType(DailySpendGaugeChart), findsOneWidget);
-    expect(find.text('Maya Wallet'), findsWidgets);
+    expect(find.byType(CategoryDonutChart), findsOneWidget);
+    expect(find.text('Food & Dining'), findsWidgets);
+    expect(find.text('ITEMS TO COLLECT'), findsOneWidget);
+    expect(find.text('₱260.00'), findsWidgets);
 
-    // Switch to Wallets tab & cycle Wallets -> History -> Bills
-    await tester.tap(find.text('Wallets'));
-    await tester.pumpAndSettle();
-    expect(find.byType(CompactLedgerView), findsOneWidget);
-    expect(find.text('Maya Wallet'), findsWidgets);
-
-    await tester.tap(find.text('History'));
+    // Switch to Finance tab: My Spending + Wallets & Cards + Bills + Category Donut
+    // (No Total Balance card and no redundant Activities shortcut on Finance)
+    await tester.tap(find.text('Finance'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Coffee & Lunch'), findsOneWidget);
-    expect(find.text('15th Payroll'), findsOneWidget);
+    expect(find.byType(CompactFinanceView), findsOneWidget);
+    expect(find.textContaining('Total Balance'), findsNothing);
+    expect(find.textContaining('My Spending'), findsOneWidget);
+    expect(find.text('Daily Avg'), findsOneWidget);
+    expect(find.text('Activities'), findsNothing);
+    expect(find.text('Maya Wallet'), findsWidgets);
+    expect(find.byType(CategoryDonutChart), findsOneWidget);
 
+    // Navigate from Finance → Bills and switch to Active Bills tab
+    expect(find.text('BILLS & PLANS'), findsOneWidget);
     await tester.tap(find.text('Bills'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
     await tester.pumpAndSettle();
     expect(find.text('Converge Fiber 1500'), findsWidgets);
+    await tester.tap(find.text('Active Bills'));
+    await tester.pumpAndSettle();
+    expect(find.text('Active'), findsWidgets);
+    expect(find.text('Converge Fiber 1500'), findsWidgets);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
-    // Switch to Receipts tab
-    await tester.tap(find.text('Receipts'));
+    // Switch to Transactions (intake data) tab & open Full Activities from Recent
+    await tester.tap(find.text('Transactions'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(CompactReceiptsView), findsOneWidget);
+    expect(find.byType(CompactTransactionsView), findsOneWidget);
     expect(find.text('Samgyup Dinner'), findsOneWidget);
+
+    await tester.tap(find.text('Recent'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Open Full Activities & Search'),
+      200,
+    );
+    await tester.tap(find.text('Open Full Activities & Search'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee & Lunch'), findsOneWidget);
+    expect(find.text('15th Payroll'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     // Switch to People tab and confirm AR totals (Alice ₱20, Bob ₱120, Carla ₱120 -> Total ₱260)
     await tester.tap(find.text('People'));
@@ -217,7 +245,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Phase 5 WideShell navigates cleanly across all 6 destinations',
+  testWidgets('Phase 5 WideShell navigates cleanly across all 5 destinations',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -241,23 +269,21 @@ void main() {
 
     expect(find.byType(WideShell), findsOneWidget);
     expect(find.byType(WideDashboardView), findsOneWidget);
+    expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    // Cycle all 6 rail tabs: Ledger, Receipts, People, Schedules, Manage, Home
+    // Cycle all 5 rail tabs: Finance, Transactions, People, Manage, Home
     await tester.tap(find.byIcon(Icons.account_balance_wallet_outlined));
     await tester.pumpAndSettle();
     expect(find.byType(WideLedgerView), findsOneWidget);
+    expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.receipt_long_outlined));
+    await tester.tap(find.byIcon(Icons.swap_vert_circle_outlined));
     await tester.pumpAndSettle();
     expect(find.byType(WideReceiptsView), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.people_outline_rounded));
     await tester.pumpAndSettle();
     expect(find.byType(WidePeopleView), findsOneWidget);
-
-    await tester.tap(find.byIcon(Icons.event_repeat_outlined));
-    await tester.pumpAndSettle();
-    expect(find.byType(WideSchedulesView), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.tune_outlined));
     await tester.pumpAndSettle();

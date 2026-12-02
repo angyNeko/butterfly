@@ -11,10 +11,10 @@ import 'ledger/wide_ledger_view.dart';
 import 'manage/wide_manage_hub.dart';
 import 'people/wide_people_view.dart';
 import 'receipts/wide_receipts_view.dart';
-import 'schedules/wide_schedules_view.dart';
 
 /// Wide (`>= 840dp`) Tablet & Web shell featuring a frosted-glass
-/// [NavigationRail] sidebar and multi-column master-detail workspace.
+/// [NavigationRail] sidebar and multi-column master-detail workspace aligned
+/// with the 5-tab IA: Home, Finance, Transactions, People, Manage.
 class WideShell extends ConsumerStatefulWidget {
   const WideShell({super.key});
 
@@ -37,10 +37,11 @@ class _WideShellState extends ConsumerState<WideShell> {
       WideDashboardView(
         onNavigateIndex: (i) => setState(() => _selectedIndex = i),
       ),
-      const WideLedgerView(),
+      WideLedgerView(
+        onManageWallets: () => setState(() => _selectedIndex = 4),
+      ),
       const WideReceiptsView(),
       const WidePeopleView(),
-      const WideSchedulesView(),
       const WideManageHub(),
     ];
 
@@ -133,22 +134,17 @@ class _WideShellState extends ConsumerState<WideShell> {
                     NavigationRailDestination(
                       icon: Icon(Icons.account_balance_wallet_outlined),
                       selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-                      label: Text('Wallets'),
+                      label: Text('Finance'),
                     ),
                     NavigationRailDestination(
-                      icon: Icon(Icons.receipt_long_outlined),
-                      selectedIcon: Icon(Icons.receipt_long_rounded),
-                      label: Text('Receipts'),
+                      icon: Icon(Icons.swap_vert_circle_outlined),
+                      selectedIcon: Icon(Icons.swap_vert_circle_rounded),
+                      label: Text('Transactions'),
                     ),
                     NavigationRailDestination(
                       icon: Icon(Icons.people_outline_rounded),
                       selectedIcon: Icon(Icons.people_rounded),
                       label: Text('People'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.event_repeat_outlined),
-                      selectedIcon: Icon(Icons.event_repeat_rounded),
-                      label: Text('Bills'),
                     ),
                     NavigationRailDestination(
                       icon: Icon(Icons.tune_outlined),

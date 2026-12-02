@@ -238,7 +238,8 @@ class _CompactNotificationsScreenState
                         _PendingAlertCard(
                           event: ev,
                           currencies: currencies,
-                          onConfirm: () => _openConfirmSheet(context, ev),
+                          onConfirm: () =>
+                              showStagedEventConfirmSheet(context, ref, ev),
                           onIgnore: () async {
                             await bridge.ignoreStagedEvent(ev.uuid);
                           },
@@ -254,11 +255,16 @@ class _CompactNotificationsScreenState
       ),
     );
   }
+}
 
-  Future<void> _openConfirmSheet(
-    BuildContext context,
-    StagedEvent event,
-  ) async {
+/// Reusable bottom sheet for confirming a captured bank/e-wallet alert,
+/// optionally linking it to an existing Split Receipt without creating a
+/// duplicate posting.
+Future<void> showStagedEventConfirmSheet(
+  BuildContext context,
+  WidgetRef ref,
+  StagedEvent event,
+) async {
     final accounts = ref.read(accountsProvider).asData?.value ?? const [];
     final bridge = ref.read(notificationCaptureBridgeProvider);
     final receiptMatches = await bridge.findReceiptMatches(event);
@@ -427,7 +433,7 @@ class _CompactNotificationsScreenState
         },
       ),
     );
-  }
+  merchantCtrl.dispose();
 }
 
 class _PendingAlertCard extends StatelessWidget {

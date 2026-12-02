@@ -16,6 +16,7 @@
 -keep class com.angyorg.butterfly.DailySpendingWidgetProvider { *; }
 -keep class com.angyorg.butterfly.WalletsWidgetProvider { *; }
 -keep class com.angyorg.butterfly.DailySpendMiniWidgetProvider { *; }
+-keep class com.angyorg.butterfly.AiCoreBridge { *; }
 
 # Keep Kotlin metadata & coroutines safety
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod

@@ -305,7 +305,8 @@ class LedgerSchedule {
   final String uuid;
   final String name;
   final ScheduleKind kind;
-  final String cadenceUuid;
+  final ScheduleTimingMode timingMode;
+  final String? cadenceUuid;
   final String? providerUuid;
   final String? merchantUuid;
   final String? accountUuid;
@@ -313,7 +314,7 @@ class LedgerSchedule {
   /// ISO `YYYY-MM-DD`.
   final String nextRunDate;
 
-  /// `null` for infinite recurring bills/payslips; integer for fixed-term installments.
+  /// `null` for infinite recurring bills/payslips; integer for fixed-term or manual bills.
   final int? remainingCycles;
   final String templateJson;
   final bool active;
@@ -323,7 +324,8 @@ class LedgerSchedule {
     required this.uuid,
     required this.name,
     required this.kind,
-    required this.cadenceUuid,
+    this.timingMode = ScheduleTimingMode.staticTiming,
+    this.cadenceUuid,
     this.providerUuid,
     this.merchantUuid,
     this.accountUuid,
@@ -338,7 +340,9 @@ class LedgerSchedule {
     String? uuid,
     String? name,
     ScheduleKind? kind,
+    ScheduleTimingMode? timingMode,
     String? cadenceUuid,
+    bool clearCadenceUuid = false,
     String? providerUuid,
     bool clearProviderUuid = false,
     String? merchantUuid,
@@ -356,7 +360,9 @@ class LedgerSchedule {
       uuid: uuid ?? this.uuid,
       name: name ?? this.name,
       kind: kind ?? this.kind,
-      cadenceUuid: cadenceUuid ?? this.cadenceUuid,
+      timingMode: timingMode ?? this.timingMode,
+      cadenceUuid:
+          clearCadenceUuid ? null : (cadenceUuid ?? this.cadenceUuid),
       providerUuid:
           clearProviderUuid ? null : (providerUuid ?? this.providerUuid),
       merchantUuid:
@@ -379,6 +385,7 @@ class LedgerSchedule {
           uuid == other.uuid &&
           name == other.name &&
           kind == other.kind &&
+          timingMode == other.timingMode &&
           cadenceUuid == other.cadenceUuid &&
           providerUuid == other.providerUuid &&
           merchantUuid == other.merchantUuid &&
@@ -394,6 +401,7 @@ class LedgerSchedule {
         uuid,
         name,
         kind,
+        timingMode,
         cadenceUuid,
         providerUuid,
         merchantUuid,
@@ -404,6 +412,171 @@ class LedgerSchedule {
         active,
         sync,
       );
+}
+
+/// Table 21: `schedule_occurrences` (child payment lines for a [LedgerSchedule]).
+///
+/// Unpaid/skipped lines do **not** touch `entries` or `postings`. Only when
+/// marked paid is a balanced [LedgerEntry] created and linked via [linkedEntryUuid].
+class ScheduleOccurrence {
+  final String uuid;
+  final String scheduleUuid;
+  final int sequence;
+
+  /// ISO `YYYY-MM-DD`.
+  final String dueDate;
+  final int amountMinor;
+  final String currencyCode;
+  final ScheduleOccurrenceStatus status;
+
+  /// ISO `YYYY-MM-DD` when marked paid.
+  final String? paidDate;
+  final String? linkedEntryUuid;
+  final String? memo;
+  final SyncMeta sync;
+
+  const ScheduleOccurrence({
+    required this.uuid,
+    required this.scheduleUuid,
+    required this.sequence,
+    required this.dueDate,
+    required this.amountMinor,
+    required this.currencyCode,
+    this.status = ScheduleOccurrenceStatus.unpaid,
+    this.paidDate,
+    this.linkedEntryUuid,
+    this.memo,
+    this.sync = const SyncMeta(),
+  });
+
+  bool get isPaid => status == ScheduleOccurrenceStatus.paid;
+  bool get isSkipped => status == ScheduleOccurrenceStatus.skipped;
+
+  ScheduleOccurrence copyWith({
+    String? uuid,
+    String? scheduleUuid,
+    int? sequence,
+    String? dueDate,
+    int? amountMinor,
+    String? currencyCode,
+    ScheduleOccurrenceStatus? status,
+    String? paidDate,
+    bool clearPaidDate = false,
+    String? linkedEntryUuid,
+    bool clearLinkedEntryUuid = false,
+    String? memo,
+    bool clearMemo = false,
+    SyncMeta? sync,
+  }) {
+    return ScheduleOccurrence(
+      uuid: uuid ?? this.uuid,
+      scheduleUuid: scheduleUuid ?? this.scheduleUuid,
+      sequence: sequence ?? this.sequence,
+      dueDate: dueDate ?? this.dueDate,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currencyCode: currencyCode ?? this.currencyCode,
+      status: status ?? this.status,
+      paidDate: clearPaidDate ? null : (paidDate ?? this.paidDate),
+      linkedEntryUuid: clearLinkedEntryUuid
+          ? null
+          : (linkedEntryUuid ?? this.linkedEntryUuid),
+      memo: clearMemo ? null : (memo ?? this.memo),
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScheduleOccurrence &&
+          uuid == other.uuid &&
+          scheduleUuid == other.scheduleUuid &&
+          sequence == other.sequence &&
+          dueDate == other.dueDate &&
+          amountMinor == other.amountMinor &&
+          currencyCode == other.currencyCode &&
+          status == other.status &&
+          paidDate == other.paidDate &&
+          linkedEntryUuid == other.linkedEntryUuid &&
+          memo == other.memo &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        uuid,
+        scheduleUuid,
+        sequence,
+        dueDate,
+        amountMinor,
+        currencyCode,
+        status,
+        paidDate,
+        linkedEntryUuid,
+        memo,
+        sync,
+      );
+}
+
+/// Unpersisted child occurrence line submitted via `ScheduleRepository.upsertWithOccurrences`.
+class ScheduleOccurrenceDraft {
+  final String? uuid;
+  final int sequence;
+  final String dueDate;
+  final int amountMinor;
+  final String currencyCode;
+  final ScheduleOccurrenceStatus status;
+  final String? paidDate;
+  final String? linkedEntryUuid;
+  final String? memo;
+
+  const ScheduleOccurrenceDraft({
+    this.uuid,
+    required this.sequence,
+    required this.dueDate,
+    required this.amountMinor,
+    required this.currencyCode,
+    this.status = ScheduleOccurrenceStatus.unpaid,
+    this.paidDate,
+    this.linkedEntryUuid,
+    this.memo,
+  });
+
+  factory ScheduleOccurrenceDraft.fromOccurrence(ScheduleOccurrence occ) =>
+      ScheduleOccurrenceDraft(
+        uuid: occ.uuid,
+        sequence: occ.sequence,
+        dueDate: occ.dueDate,
+        amountMinor: occ.amountMinor,
+        currencyCode: occ.currencyCode,
+        status: occ.status,
+        paidDate: occ.paidDate,
+        linkedEntryUuid: occ.linkedEntryUuid,
+        memo: occ.memo,
+      );
+
+  ScheduleOccurrenceDraft copyWith({
+    String? uuid,
+    int? sequence,
+    String? dueDate,
+    int? amountMinor,
+    String? currencyCode,
+    ScheduleOccurrenceStatus? status,
+    String? paidDate,
+    String? linkedEntryUuid,
+    String? memo,
+  }) {
+    return ScheduleOccurrenceDraft(
+      uuid: uuid ?? this.uuid,
+      sequence: sequence ?? this.sequence,
+      dueDate: dueDate ?? this.dueDate,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currencyCode: currencyCode ?? this.currencyCode,
+      status: status ?? this.status,
+      paidDate: paidDate ?? this.paidDate,
+      linkedEntryUuid: linkedEntryUuid ?? this.linkedEntryUuid,
+      memo: memo ?? this.memo,
+    );
+  }
 }
 
 /// Table 20: `staged_events` (local-only Android notification inbox).

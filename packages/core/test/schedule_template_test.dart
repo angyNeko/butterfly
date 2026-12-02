@@ -102,5 +102,32 @@ void main() {
       );
       expect(capped.map(formatIsoDate).toList(), ['2026-03-15']);
     });
+
+    test('detects weekends and shifts Saturday/Sunday to Monday without anchor drift', () {
+      // 2026-05-16 is Saturday -> Monday 2026-05-18
+      // 2026-05-17 is Sunday -> Monday 2026-05-18
+      expect(isWeekendIso('2026-05-16'), isTrue);
+      expect(isWeekendIso('2026-05-17'), isTrue);
+      expect(isWeekendIso('2026-05-18'), isFalse);
+
+      expect(shiftWeekendToMonday('2026-05-16'), '2026-05-18');
+      expect(shiftWeekendToMonday('2026-05-17'), '2026-05-18');
+      expect(shiftWeekendToMonday('2026-05-15'), '2026-05-15');
+
+      // 2x/month starting 2026-05-15 with 2nd day 30:
+      // 2026-05-15 (Fri), 2026-05-30 (Sat -> Mon 2026-06-01),
+      // 2026-06-15 (Mon), 2026-06-30 (Tue).
+      final dodged = generateManualDueDates(
+        startDate: '2026-05-15',
+        pattern: ManualSchedulePattern.twiceMonthly,
+        count: 4,
+        dodgeWeekends: true,
+        secondDayOfMonth: 30,
+      );
+      expect(
+        dodged,
+        ['2026-05-15', '2026-06-01', '2026-06-15', '2026-06-30'],
+      );
+    });
   });
 }

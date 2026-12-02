@@ -8,38 +8,81 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/compact_ledger_view.dart';
 import '../ledger/entry_composer_sheet.dart';
+import '../ledger/entry_detail_sheet.dart';
+import '../manage/compact_notifications_screen.dart';
 import '../navigation.dart';
+import '../people/compact_people_view.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../shared/ui_helpers.dart';
 
-/// Compact HyperOS 4 Bento Dashboard (Tab 0):
-/// Pure reactive projections over Drift / Mock `postings` streams — zero
-/// stored balances or legacy Sembast caches.
-class CompactDashboardView extends ConsumerWidget {
+/// Compact Home Dashboard (Tab 0):
+/// Focused strictly on today's operational loop:
+/// 1. **Daily Spending** (today's spending gauge + daily limit / left today / 7-day avg)
+/// 2. **Transaction Confirmation** (captured bank/e-wallet alerts waiting for review)
+/// 3. **Items to Collect** (friends who currently owe you money)
+/// 4. **Recent Activity** (today only, max 5 shown, with link to full Activities)
+class CompactDashboardView extends ConsumerStatefulWidget {
   const CompactDashboardView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CompactDashboardView> createState() =>
+      _CompactDashboardViewState();
+}
+
+const List<Color> _homeCategoryPalette = [
+  Color(0xFF3B82F6),
+  Color(0xFFF97316),
+  Color(0xFF10B981),
+  Color(0xFFEC4899),
+  Color(0xFF8B5CF6),
+  Color(0xFFF59E0B),
+  Color(0xFF06B6D4),
+  Color(0xFFEF4444),
+  Color(0xFF6366F1),
+  Color(0xFF14B8A6),
+];
+
+class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
+  bool _scanning = false;
+  late DateTime _categoryDay = _dateOnly(DateTime.now());
+
+  static DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+
+  void _shiftCategoryDay(int delta) {
+    final today = _dateOnly(DateTime.now());
+    final next = _categoryDay.add(Duration(days: delta));
+    if (next.isAfter(today)) return;
+    setState(() => _categoryDay = next);
+  }
+
+  Future<void> _scanStatusBar() async {
+    if (_scanning) return;
+    setState(() => _scanning = true);
+    try {
+      final bridge = ref.read(notificationCaptureBridgeProvider);
+      final found = await bridge.scanStatusBarNow();
+      if (!mounted) return;
+      final msg = found > 0
+          ? 'Found $found new notification(s)'
+          : 'No new notifications found in status bar';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = DateTime.now();
     final todayIso = formatIsoDate(now);
     final sevenDaysStart = formatIsoDate(now.subtract(const Duration(days: 6)));
-    final sixMonthStart =
-        formatIsoDate(DateTime(now.year, now.month - 5, 1));
-    final monthPrefix =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
 
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = resolveCurrencySpec(currencies, prefs.activeCurrencyCode);
-
-    final balances =
-        ref.watch(accountBalancesProvider).asData?.value ?? const [];
-    final homeAccounts =
-        ref.watch(homeAccountsProvider).asData?.value ?? const [];
-    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
-    final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
+    final capabilities = ref.watch(platformCapabilitiesProvider);
 
     final todaySpend = ref
         .watch(
@@ -55,152 +98,126 @@ class CompactDashboardView extends ConsumerWidget {
         )
         .asData
         ?.value;
+    final pendingAlerts = ref
+            .watch(stagedEventsProvider(StagedEventStatus.pending))
+            .asData
+            ?.value ??
+        const [];
     final peopleBalances =
         ref.watch(peopleBalancesProvider).asData?.value ?? const [];
-    final taxYtd = ref.watch(taxYtdProvider(now.year)).asData?.value;
-    final sixMonthFeed = ref
+    final todayDate = _dateOnly(now);
+    final selectedDayIso = formatIsoDate(_categoryDay);
+    final isSelectedDayToday = _categoryDay == todayDate;
+
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final todayFeedRaw = ref
             .watch(
               activityFeedProvider(
-                ActivityFilter(startDate: sixMonthStart, endDate: todayIso),
+                ActivityFilter(startDate: todayIso, endDate: todayIso),
               ),
             )
             .asData
             ?.value ??
         const [];
+    final selectedDayFeedRaw = isSelectedDayToday
+        ? todayFeedRaw
+        : (ref
+                .watch(
+                  activityFeedProvider(
+                    ActivityFilter(
+                      startDate: selectedDayIso,
+                      endDate: selectedDayIso,
+                    ),
+                  ),
+                )
+                .asData
+                ?.value ??
+            const []);
 
-    // Derived KPIs in active currency
-    final balByAccId = {for (final b in balances) b.account.uuid: b};
-    final accById = {for (final a in accounts) a.uuid: a};
-    final tagById = {for (final t in tags) t.uuid: t};
-
-    final liquidCash = balances
-        .where(
-          (b) =>
-              !b.account.isSystem &&
-              b.account.nature == AccountNature.asset &&
-              b.account.currencyCode == spec.code,
-        )
-        .fold<int>(0, (s, b) => s + b.balanceMinor);
-    final totalDebt = balances
-        .where(
-          (b) =>
-              !b.account.isSystem &&
-              b.account.nature == AccountNature.liability &&
-              b.account.currencyCode == spec.code,
-        )
-        .fold<int>(0, (s, b) => s + b.balanceMinor);
-    final netWorth = liquidCash - totalDebt;
-
-    final owesMe = peopleBalances.fold<int>(
-      0,
-      (s, b) => s + (b.receivableMinor > 0 ? b.receivableMinor : 0),
-    );
-    final iOwe = peopleBalances.fold<int>(
-      0,
-      (s, b) => s + (b.payableMinor > 0 ? b.payableMinor : 0),
-    );
-    final hasPayslipData = taxYtd != null &&
-        (taxYtd.taxableIncomeMinor > 0 ||
-            taxYtd.nonTaxableIncomeMinor > 0 ||
-            taxYtd.withholdingTaxMinor > 0 ||
-            taxYtd.statutoryDeductionsMinor > 0);
-
-    // 7-day bar points
-    final weekPoints = <DailyBarPoint>[];
-    var weekTotal = 0;
-    for (var offset = 6; offset >= 0; offset--) {
-      final dt = now.subtract(Duration(days: offset));
-      final iso = formatIsoDate(dt);
-      final amt = weekSpend?.byDateMinor[iso] ?? 0;
-      weekTotal += amt;
-      weekPoints.add(
-        DailyBarPoint(date: dt, amountMinor: amt, isToday: offset == 0),
-      );
-    }
+    // Daily spending derived stats
+    final spentTodayMinor = todaySpend?.totalMinor ?? 0;
+    final limitMinor = prefs.dailySpendLimitMinor;
+    final remainingMinor = limitMinor - spentTodayMinor;
+    final weekTotal = weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
     final weekAvg = (weekTotal / 7).round();
 
-    // Derive 6-month Cashflow & current-month Bills vs Daily strictly from postings
-    final monthSpend = <String, int>{};
-    final monthIncome = <String, int>{};
-    var thisMonthBillsMinor = 0;
-    var thisMonthDailyMinor = 0;
-    final billItemsByTitle = <String, ({int minor, int count, bool inst})>{};
-
-    for (final e in sixMonthFeed) {
+    // Spending per category for `_categoryDay`
+    final accById = {for (final a in accounts) a.uuid: a};
+    final daySpendByCatUuid = <String, int>{};
+    for (final e in selectedDayFeedRaw) {
       if (e.entry.status != EntryStatus.posted ||
           e.entry.reversedEntryUuid != null) {
         continue;
       }
-      final ym = e.entry.date.length >= 7 ? e.entry.date.substring(0, 7) : '';
       for (final p in e.postings) {
         if (p.currencyCode != spec.code) continue;
         final acc = accById[p.accountUuid];
         if (acc == null) continue;
-        if (acc.nature == AccountNature.income) {
-          final inc = p.creditMinor - p.debitMinor;
-          if (inc > 0) monthIncome[ym] = (monthIncome[ym] ?? 0) + inc;
-        } else if (acc.nature == AccountNature.expense &&
+        if (acc.nature == AccountNature.expense &&
             acc.taxTag == TaxTag.none &&
             acc.code != SystemAccountCodes.roundingVariance) {
           final exp = p.debitMinor - p.creditMinor;
-          if (exp <= 0) continue;
-          monthSpend[ym] = (monthSpend[ym] ?? 0) + exp;
-
-          if (ym == monthPrefix) {
-            final isExcluded = p.tagUuids.any(
-              (id) => tagById[id]?.excludeFromDailyGauge ?? false,
-            );
-            final isInst = p.tagUuids.any(
-              (id) =>
-                  (tagById[id]?.name.toLowerCase().contains('installment') ??
-                      false),
-            );
-            if (isExcluded) {
-              thisMonthBillsMinor += exp;
-              final title = e.entry.memo ?? e.merchantName ?? acc.name;
-              final prev = billItemsByTitle[title];
-              billItemsByTitle[title] = (
-                minor: (prev?.minor ?? 0) + exp,
-                count: (prev?.count ?? 0) + 1,
-                inst: (prev?.inst ?? false) || isInst,
-              );
-            } else {
-              thisMonthDailyMinor += exp;
-            }
+          if (exp > 0) {
+            daySpendByCatUuid[acc.uuid] =
+                (daySpendByCatUuid[acc.uuid] ?? 0) + exp;
           }
         }
       }
     }
-
-    final sixMonthPoints = <MonthlyFlowPoint>[];
-    for (var offset = 5; offset >= 0; offset--) {
-      final dt = DateTime(now.year, now.month - offset, 1);
-      final ym =
-          '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}';
-      sixMonthPoints.add(
-        MonthlyFlowPoint(
-          year: dt.year,
-          month: dt.month,
-          spendingMinor: monthSpend[ym] ?? 0,
-          incomeMinor: monthIncome[ym] ?? 0,
-          isSelected: offset == 0,
-        ),
-      );
-    }
-
-    final billBreakdown = billItemsByTitle.entries.map((entry) {
-      final share = thisMonthBillsMinor > 0
-          ? entry.value.minor / thisMonthBillsMinor
+    final selectedDayTotalMinor =
+        daySpendByCatUuid.values.fold<int>(0, (s, v) => s + v);
+    final sortedDayCats = daySpendByCatUuid.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final dayCategoryItems = <({String uuid, CategoryDonutItem item})>[];
+    for (var i = 0; i < sortedDayCats.length; i++) {
+      final entry = sortedDayCats[i];
+      final acc = accById[entry.key];
+      final fallbackColor =
+          _homeCategoryPalette[i % _homeCategoryPalette.length];
+      final color = colorFromHex(acc?.colorHex, fallback: fallbackColor);
+      final share = selectedDayTotalMinor > 0
+          ? entry.value / selectedDayTotalMinor
           : 0.0;
-      return BillBreakdownItem(
-        title: entry.key,
-        amountMinor: entry.value.minor,
-        count: entry.value.count,
-        isInstallment: entry.value.inst,
-        shareOfBills: share,
-      );
-    }).toList()
-      ..sort((a, b) => b.amountMinor.compareTo(a.amountMinor));
+      dayCategoryItems.add((
+        uuid: entry.key,
+        item: CategoryDonutItem(
+          label: acc?.name ?? 'Other',
+          color: color,
+          amountMinor: entry.value,
+          shareFraction: share,
+        ),
+      ));
+    }
+    final dayShortLabel =
+        '${shortMonthNames[_categoryDay.month - 1]} ${_categoryDay.day}';
+    final selectedDayLabel = isSelectedDayToday
+        ? 'Today · $dayShortLabel'
+        : (_categoryDay == todayDate.subtract(const Duration(days: 1))
+            ? 'Yesterday · $dayShortLabel'
+            : '$dayShortLabel, ${_categoryDay.year}');
+
+    // Items to collect (friends who owe me money, sorted highest first)
+    final toCollect = peopleBalances
+        .where((b) => b.netMinor > 0)
+        .toList()
+      ..sort((a, b) => b.netMinor.compareTo(a.netMinor));
+    final totalToCollect =
+        toCollect.fold<int>(0, (s, b) => s + b.netMinor);
+    final totalIOwe = peopleBalances
+        .where((b) => b.netMinor < 0)
+        .fold<int>(0, (s, b) => s + (-b.netMinor));
+
+    // Recent activity strictly for today, max 5 shown
+    final todayPosted = todayFeedRaw
+        .where(
+          (e) =>
+              e.entry.status == EntryStatus.posted &&
+              e.entry.reversedEntryUuid == null,
+        )
+        .toList();
+    final visibleTodayActivity = todayPosted.take(5).toList();
+
+    final notifBridge = ref.read(notificationCaptureBridgeProvider);
 
     return HyperAmbientCanvas(
       child: CustomScrollView(
@@ -232,7 +249,7 @@ class CompactDashboardView extends ConsumerWidget {
             ),
             sliver: SliverList.list(
               children: [
-                // 1. Dark HyperGlass Hero: Daily Spend Speedometer + Net Worth Strip
+                // 1. DAILY SPENDING HERO
                 Container(
                   padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
                   decoration: BoxDecoration(
@@ -260,7 +277,7 @@ class CompactDashboardView extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'TODAY\'S SPENDING',
+                              'DAILY SPENDING',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -307,8 +324,8 @@ class CompactDashboardView extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                       DailySpendGaugeChart(
-                        spentTodayMinor: todaySpend?.totalMinor ?? 0,
-                        dailyLimitMinor: prefs.dailySpendLimitMinor,
+                        spentTodayMinor: spentTodayMinor,
+                        dailyLimitMinor: limitMinor,
                         currency: spec,
                         onDarkHero: true,
                         onEditLimit: () =>
@@ -331,8 +348,13 @@ class CompactDashboardView extends ConsumerWidget {
                           children: [
                             Expanded(
                               child: _HeroStat(
-                                label: 'Total Balance',
-                                value: formatMinor(netWorth, spec),
+                                label: remainingMinor >= 0
+                                    ? 'Left Today'
+                                    : 'Over Limit',
+                                value: formatMinor(remainingMinor.abs(), spec),
+                                valueColor: remainingMinor >= 0
+                                    ? const Color(0xFF4ADE80)
+                                    : const Color(0xFFF87171),
                               ),
                             ),
                             Container(
@@ -342,9 +364,8 @@ class CompactDashboardView extends ConsumerWidget {
                             ),
                             Expanded(
                               child: _HeroStat(
-                                label: 'Cash & Banks',
-                                value: formatMinor(liquidCash, spec),
-                                valueColor: const Color(0xFF4ADE80),
+                                label: 'Daily Limit',
+                                value: formatMinor(limitMinor, spec),
                               ),
                             ),
                             Container(
@@ -354,9 +375,8 @@ class CompactDashboardView extends ConsumerWidget {
                             ),
                             Expanded(
                               child: _HeroStat(
-                                label: 'Cards & Debt',
-                                value: formatMinor(totalDebt, spec),
-                                valueColor: const Color(0xFFF87171),
+                                label: '7-Day Avg',
+                                value: formatMinor(weekAvg, spec),
                               ),
                             ),
                           ],
@@ -367,295 +387,567 @@ class CompactDashboardView extends ConsumerWidget {
                 ),
                 const SizedBox(height: 18),
 
-                // 2. Home Wallets Horizontal Strip
-                if (homeAccounts.isNotEmpty) ...[
-                  Row(
-                    children: [
-                      const Expanded(child: HyperSectionLabel('HOME WALLETS')),
-                      TextButton(
-                        onPressed: () => ref
-                            .read(compactTabProvider.notifier)
-                            .selectTab(CompactTabs.ledger),
-                        child: const Text('All'),
-                      ),
-                    ],
-                  ),
-                  SizedBox(
-                    height: 112,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: homeAccounts.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, idx) {
-                        final acc = homeAccounts[idx];
-                        final bal = balByAccId[acc.uuid] ??
-                            AccountBalance(account: acc, balanceMinor: 0);
-                        final accSpec =
-                            resolveCurrencySpec(currencies, acc.currencyCode);
-                        final accent = colorFromHex(
-                          acc.colorHex,
-                          fallback: theme.colorScheme.primary,
-                        );
-                        final avail = bal.availableCreditMinor;
-                        return SizedBox(
-                          width: 164,
-                          child: HyperGlassCard(
-                            tintColor: accent,
-                            borderRadius: HyperTokens.compactRadius,
-                            padding: const EdgeInsets.all(13),
-                            onTap: () =>
-                                showAccountLedgerSheet(context, ref, bal),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      iconForKey(acc.iconKey),
-                                      size: 18,
-                                      color: accent,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        acc.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.labelMedium
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const Spacer(),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    formatMinor(bal.balanceMinor, accSpec),
-                                    style:
-                                        theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w900,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  avail != null
-                                      ? 'Avail ${formatMinor(avail, accSpec)}'
-                                      : acc.currencyCode,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                    fontSize: 10.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                // 2. DAILY SPENDING BY CATEGORY (for selected day, defaults to Today)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: HyperSectionLabel('SPENDING BY CATEGORY'),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-
-                // 3. Friends & Splits Summary Card (collections at a glance)
-                HyperGlassCard(
-                  tintColor: const Color(0xFFEC4899),
-                  padding: const EdgeInsets.all(15),
-                  onTap: () => ref
-                      .read(compactTabProvider.notifier)
-                      .selectTab(CompactTabs.people),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor:
-                            const Color(0xFFEC4899).withValues(alpha: 0.16),
-                        foregroundColor: const Color(0xFFEC4899),
-                        child: const Icon(Icons.people_rounded, size: 20),
+                    Text(
+                      formatMinor(selectedDayTotalMinor, spec),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Friends & Splits',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              iOwe > 0
-                                  ? 'I owe ${formatMinor(iOwe, spec)}'
-                                  : owesMe > 0
-                                      ? 'Pending collections from splits'
-                                      : 'Everyone is all settled',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            'Owes Me',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          Text(
-                            formatMinor(owesMe, spec),
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: const Color(0xFF10B981),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-
-                // 4. 7-Day Daily Spending Bar Chart
-                const HyperSectionLabel('LAST 7 DAYS'),
                 HyperGlassCard(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'Previous day',
+                            icon: const Icon(
+                              Icons.chevron_left_rounded,
+                              size: 20,
+                            ),
+                            onPressed: () => _shiftCategoryDay(-1),
+                          ),
                           Expanded(
                             child: Text(
-                              '7-Day Total: ${formatMinor(weekTotal, spec)}',
+                              selectedDayLabel,
+                              textAlign: TextAlign.center,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
+                              style: theme.textTheme.labelLarge?.copyWith(
                                 fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'Next day',
+                            icon: const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                            ),
+                            onPressed: isSelectedDayToday
+                                ? null
+                                : () => _shiftCategoryDay(1),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (dayCategoryItems.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.pie_chart_outline_rounded,
+                                size: 34,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                isSelectedDayToday
+                                    ? 'No spending logged today yet'
+                                    : 'No spending logged on $dayShortLabel',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Expenses you log on this day will appear here by category.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        Center(
+                          child: CategoryDonutChart(
+                            categories: [
+                              for (final d in dayCategoryItems) d.item,
+                            ],
+                            centerAmountLabel:
+                                formatMinor(selectedDayTotalMinor, spec),
+                            centerSubtitle:
+                                isSelectedDayToday ? 'Today' : dayShortLabel,
+                            size: 164,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        for (var i = 0; i < dayCategoryItems.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CompactActivitiesScreen(
+                                  initialAccountUuid: dayCategoryItems[i].uuid,
+                                ),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                                horizontal: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 11,
+                                    height: 11,
+                                    decoration: BoxDecoration(
+                                      color: dayCategoryItems[i].item.color,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      dayCategoryItems[i].item.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${(dayCategoryItems[i].item.shareFraction * 100).round()}%',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    formatMinor(
+                                      dayCategoryItems[i].item.amountMinor,
+                                      spec,
+                                    ),
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // 3. TRANSACTION CONFIRMATION (captured alerts waiting review)
+                if (capabilities.supportsNotificationCapture ||
+                    pendingAlerts.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: HyperSectionLabel(
+                          pendingAlerts.isNotEmpty
+                              ? 'NEEDS CONFIRMATION (${pendingAlerts.length})'
+                              : 'TRANSACTION CONFIRMATION',
+                        ),
+                      ),
+                      if (capabilities.supportsNotificationCapture)
+                        TextButton.icon(
+                          onPressed: _scanning ? null : _scanStatusBar,
+                          icon: _scanning
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.radar_rounded, size: 16),
+                          label: const Text('Scan'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (pendingAlerts.isEmpty)
+                    HyperGlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      onTap: capabilities.supportsNotificationCapture
+                          ? () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      const CompactNotificationsScreen(),
+                                ),
+                              )
+                          : null,
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 18,
+                            backgroundColor: const Color(0xFF0EA5E9)
+                                .withValues(alpha: 0.14),
+                            foregroundColor: const Color(0xFF0EA5E9),
+                            child: const Icon(
+                              Icons.mark_email_read_rounded,
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'All alerts confirmed',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  'Tap Scan or open Alert Settings to check bank alerts.',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    HyperGlassCard(
+                      tintColor: const Color(0xFF0EA5E9),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        children: [
+                          for (var i = 0;
+                              i < pendingAlerts.take(3).length;
+                              i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            _HomePendingAlertTile(
+                              event: pendingAlerts[i],
+                              currencies: currencies,
+                              onConfirm: () => showStagedEventConfirmSheet(
+                                context,
+                                ref,
+                                pendingAlerts[i],
+                              ),
+                              onIgnore: () async {
+                                await notifBridge.ignoreStagedEvent(
+                                  pendingAlerts[i].uuid,
+                                );
+                              },
+                            ),
+                          ],
+                          if (pendingAlerts.length > 3) ...[
+                            const Divider(height: 1),
+                            ListTile(
+                              dense: true,
+                              title: Text(
+                                'Review all ${pendingAlerts.length} pending alerts',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      const CompactNotificationsScreen(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                ],
+
+                // 3. ITEMS TO COLLECT (friends who owe me money)
+                Row(
+                  children: [
+                    const Expanded(child: HyperSectionLabel('ITEMS TO COLLECT')),
+                    TextButton(
+                      onPressed: () => ref
+                          .read(compactTabProvider.notifier)
+                          .selectTab(CompactTabs.people),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('People'),
+                    ),
+                  ],
+                ),
+                HyperGlassCard(
+                  tintColor: const Color(0xFF10B981),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.16),
+                              foregroundColor: const Color(0xFF10B981),
+                              child: const Icon(
+                                Icons.payments_outlined,
+                                size: 19,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Total to Collect',
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    toCollect.isEmpty
+                                        ? 'Everyone is all settled'
+                                        : '${toCollect.length} ${toCollect.length == 1 ? 'person owes' : 'people owe'} you',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              formatMinor(totalToCollect, spec),
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                color: totalToCollect > 0
+                                    ? const Color(0xFF10B981)
+                                    : theme.colorScheme.onSurfaceVariant,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
                               ),
                             ),
+                          ],
+                        ),
+                      ),
+                      if (toCollect.isNotEmpty) ...[
+                        const Divider(height: 1),
+                        for (var i = 0; i < toCollect.take(5).length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          _HomeCollectRow(
+                            bal: toCollect[i],
+                            spec: resolveCurrencySpec(
+                              currencies,
+                              toCollect[i].currencyCode,
+                            ),
+                            onTap: () => showPersonArApDetailSheet(
+                              context,
+                              ref,
+                              toCollect[i],
+                            ),
+                            onCollect: () => showSettlementSheet(
+                              context,
+                              ref,
+                              personBalance: toCollect[i],
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            flex: 0,
-                            child: Text(
-                              'Avg ${formatMinor(weekAvg, spec)}/day',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                        ],
+                        if (toCollect.length > 5) ...[
+                          const Divider(height: 1),
+                          ListTile(
+                            dense: true,
+                            title: Text(
+                              '+${toCollect.length - 5} more in People',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onTap: () => ref
+                                .read(compactTabProvider.notifier)
+                                .selectTab(CompactTabs.people),
+                          ),
+                        ],
+                      ],
+                      if (totalIOwe > 0) ...[
+                        const Divider(height: 1),
+                        InkWell(
+                          onTap: () => ref
+                              .read(compactTabProvider.notifier)
+                              .selectTab(CompactTabs.people),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'You also owe friends',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  formatMinor(totalIOwe, spec),
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: const Color(0xFFEF4444),
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // 4. RECENT ACTIVITY (FOR TODAY, MAX 5 SHOWN)
+                Row(
+                  children: [
+                    const Expanded(child: HyperSectionLabel('TODAY\'S ACTIVITY')),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CompactActivitiesScreen(),
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('View all'),
+                    ),
+                  ],
+                ),
+                if (visibleTodayActivity.isEmpty)
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.today_rounded,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'No activity logged today yet.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: () => showEntryComposerSheet(context, ref),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text('Log'),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  HyperGlassCard(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < visibleTodayActivity.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          CompactActivityTile(
+                            details: visibleTodayActivity[i],
+                            currencies: currencies,
+                            onTap: () => showEntryDetailSheet(
+                              context,
+                              ref,
+                              visibleTodayActivity[i].entry.uuid,
+                              onEditReceipt: visibleTodayActivity[i].entry.kind ==
+                                      EntryKind.receipt
+                                  ? () => Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              CompactReceiptDetailScreen(
+                                            existingEntryUuid:
+                                                visibleTodayActivity[i]
+                                                    .entry
+                                                    .uuid,
+                                          ),
+                                        ),
+                                      )
+                                  : null,
+                            ),
+                          ),
+                        ],
+                        if (todayPosted.length > 5) ...[
+                          const Divider(height: 1),
+                          ListTile(
+                            dense: true,
+                            title: Text(
+                              'See all ${todayPosted.length} activities from today',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const CompactActivitiesScreen(),
                               ),
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 10),
-                      DailySpendingBarChart(
-                        points: weekPoints,
-                        currency: spec,
-                        averageMinor: weekAvg,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 5. Bills vs Everyday Spending
-                const HyperSectionLabel('BILLS VS. EVERYDAY SPENDING'),
-                HyperGlassCard(
-                  padding: const EdgeInsets.all(16),
-                  child: BillsVsDailyChart(
-                    data: BillsVsDailyData(
-                      billsMinor: thisMonthBillsMinor,
-                      dailyMinor: thisMonthDailyMinor,
-                      items: billBreakdown,
-                    ),
-                    currency: spec,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 6. 6-Month Income vs Spending
-                const HyperSectionLabel('INCOME VS. SPENDING (6 MOS)'),
-                HyperGlassCard(
-                  padding: const EdgeInsets.all(16),
-                  child: MonthlyCashflowChart(
-                    points: sixMonthPoints,
-                    currency: spec,
-                  ),
-                ),
-                if (hasPayslipData) ...[
-                  const SizedBox(height: 16),
-                  HyperSectionLabel('PAYSLIP DEDUCTIONS (${now.year})'),
-                  HyperGlassCard(
-                    tintColor: const Color(0xFF0EA5E9),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        _TaxRow(
-                          label: 'Taxable Pay',
-                          value: formatMinor(
-                            taxYtd.taxableIncomeMinor,
-                            spec,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        _TaxRow(
-                          label: 'Allowances / Tax-Free',
-                          value: formatMinor(
-                            taxYtd.nonTaxableIncomeMinor,
-                            spec,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        _TaxRow(
-                          label: 'Withholding Tax (BIR)',
-                          value: formatMinor(
-                            taxYtd.withholdingTaxMinor,
-                            spec,
-                          ),
-                          color: const Color(0xFFEF4444),
-                        ),
-                        const SizedBox(height: 6),
-                        _TaxRow(
-                          label: 'Gov\'t Contributions (SSS / PhilHealth / Pag-IBIG)',
-                          value: formatMinor(
-                            taxYtd.statutoryDeductionsMinor,
-                            spec,
-                          ),
-                          color: const Color(0xFFF59E0B),
-                        ),
-                        const Divider(height: 16),
-                        _TaxRow(
-                          label: 'Take-Home Pay',
-                          value: formatMinor(taxYtd.netTakeHomeMinor, spec),
-                          bold: true,
-                          color: const Color(0xFF10B981),
-                        ),
                       ],
                     ),
                   ),
-                ],
               ],
             ),
           ),
@@ -676,7 +968,7 @@ class CompactDashboardView extends ConsumerWidget {
     await showDialog<void>(
       context: context,
       builder: (dCtx) => AlertDialog(
-        title: const Text('Daily Spend Gauge Limit'),
+        title: const Text('Daily Spend Limit'),
         content: TextField(
           controller: ctrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -706,6 +998,147 @@ class CompactDashboardView extends ConsumerWidget {
       ),
     );
     ctrl.dispose();
+  }
+}
+
+class _HomePendingAlertTile extends StatelessWidget {
+  final StagedEvent event;
+  final List<CurrencyRecord> currencies;
+  final VoidCallback onConfirm;
+  final VoidCallback onIgnore;
+
+  const _HomePendingAlertTile({
+    required this.event,
+    required this.currencies,
+    required this.onConfirm,
+    required this.onIgnore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ccy = event.parsedCurrency ?? 'PHP';
+    final spec = resolveCurrencySpec(currencies, ccy);
+    final amountText = event.parsedAmountMinor != null
+        ? Money(event.parsedAmountMinor!, spec.code).format(spec)
+        : '—';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  event.rawTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                amountText,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: theme.colorScheme.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            event.rawBody,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: onIgnore,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Ignore'),
+              ),
+              const SizedBox(width: 6),
+              FilledButton.tonal(
+                onPressed: onConfirm,
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Confirm'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeCollectRow extends StatelessWidget {
+  final PersonBalance bal;
+  final CurrencySpec spec;
+  final VoidCallback onTap;
+  final VoidCallback onCollect;
+
+  const _HomeCollectRow({
+    required this.bal,
+    required this.spec,
+    required this.onTap,
+    required this.onCollect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = bal.person;
+    final avatarColor = colorFromHex(
+      p.avatarColor,
+      fallback: avatarColorForName(p.name),
+    );
+    return ListTile(
+      dense: true,
+      onTap: onTap,
+      leading: CircleAvatar(
+        radius: 17,
+        backgroundColor: avatarColor.withValues(alpha: 0.20),
+        foregroundColor: avatarColor,
+        child: Text(
+          p.name.isEmpty ? '?' : p.name[0].toUpperCase(),
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+        ),
+      ),
+      title: Text(
+        p.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        'Owes me ${formatMinor(bal.netMinor, spec)}',
+        style: const TextStyle(
+          color: Color(0xFF10B981),
+          fontWeight: FontWeight.w700,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+      trailing: FilledButton.tonal(
+        onPressed: onCollect,
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+        ),
+        child: const Text('Collect'),
+      ),
+    );
   }
 }
 
@@ -752,53 +1185,6 @@ class _HeroStat extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _TaxRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool bold;
-  final Color? color;
-
-  const _TaxRow({
-    required this.label,
-    required this.value,
-    this.bold = false,
-    this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: bold
-                ? theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  )
-                : theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-          ),
-        ),
-        Text(
-          value,
-          style: (bold
-                  ? theme.textTheme.titleSmall
-                  : theme.textTheme.bodyMedium)
-              ?.copyWith(
-            fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-            color: color,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
     );
   }
 }

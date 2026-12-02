@@ -1312,3 +1312,258 @@ class _BillBreakdownRow extends StatelessWidget {
     );
   }
 }
+
+/// Interactive horizontal category breakdown chart for a single day's spending:
+/// - Top segmented proportional composition bar (tap a segment to highlight).
+/// - Ranked horizontal category bars showing share %, exact amount, and
+///   relative bar length scaled to the top category for easy visual comparison.
+class DailyCategoryBarChart extends StatefulWidget {
+  final List<CategoryDonutItem> categories;
+  final CurrencySpec currency;
+  final String? emptyLabel;
+  final ValueChanged<int>? onCategoryTap;
+
+  const DailyCategoryBarChart({
+    super.key,
+    required this.categories,
+    required this.currency,
+    this.emptyLabel,
+    this.onCategoryTap,
+  });
+
+  @override
+  State<DailyCategoryBarChart> createState() => _DailyCategoryBarChartState();
+}
+
+class _DailyCategoryBarChartState extends State<DailyCategoryBarChart> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant DailyCategoryBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null &&
+        _selectedIndex! >= widget.categories.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = widget.categories;
+
+    if (items.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.bar_chart_rounded,
+              size: 32,
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.emptyLabel ?? 'No spending recorded for this day',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Expenses you log on this day will appear here by category.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final maxAmount = items.fold<int>(
+      1,
+      (m, item) => item.amountMinor > m ? item.amountMinor : m,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Segmented horizontal composition bar
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: SizedBox(
+            height: 14,
+            child: Row(
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2.5),
+                  Expanded(
+                    flex: (items[i].amountMinor).clamp(1, 1 << 30),
+                    child: GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          _selectedIndex = _selectedIndex == i ? null : i;
+                        });
+                      },
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 160),
+                        opacity: (_selectedIndex == null ||
+                                _selectedIndex == i)
+                            ? 1.0
+                            : 0.32,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: items[i].color,
+                            borderRadius: BorderRadius.horizontal(
+                              left: i == 0
+                                  ? const Radius.circular(99)
+                                  : Radius.zero,
+                              right: i == items.length - 1
+                                  ? const Radius.circular(99)
+                                  : Radius.zero,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 2. Ranked proportional category bar rows
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final item = items[i];
+              final isDimmed =
+                  _selectedIndex != null && _selectedIndex != i;
+              final pct = (item.shareFraction * 100).round();
+              final relWidth =
+                  (item.amountMinor / maxAmount).clamp(0.04, 1.0);
+
+              return AnimatedOpacity(
+                duration: const Duration(milliseconds: 160),
+                opacity: isDimmed ? 0.42 : 1.0,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    if (widget.onCategoryTap != null) {
+                      widget.onCategoryTap!(i);
+                    } else {
+                      setState(() {
+                        _selectedIndex = _selectedIndex == i ? null : i;
+                      });
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 2,
+                      horizontal: 2,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: item.color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: item.color.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                '$pct%',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: item.color,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 10.5,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _fmtMoney(item.amountMinor, widget.currency),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            return Stack(
+                              children: [
+                                Container(
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: theme
+                                        .colorScheme.surfaceContainerHighest
+                                        .withValues(alpha: 0.65),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 240),
+                                  curve: Curves.easeOutCubic,
+                                  height: 7,
+                                  width: constraints.maxWidth * relWidth,
+                                  decoration: BoxDecoration(
+                                    color: item.color,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}

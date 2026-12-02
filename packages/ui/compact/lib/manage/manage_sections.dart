@@ -31,13 +31,13 @@ class CompactAccountsManageScreen extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             HyperSliverAppBar(
-              title: 'Chart of Accounts',
+              title: 'Wallets & Categories',
               actions: [
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: HyperGlassIconButton(
                     icon: const Icon(Icons.add_rounded, size: 22),
-                    tooltip: 'Add Account',
+                    tooltip: 'Add Wallet or Category',
                     onPressed: () => showAccountEditorSheet(context, ref),
                   ),
                 ),
@@ -1077,12 +1077,12 @@ class CompactSettingsScreen extends ConsumerWidget {
                                 Icons.auto_awesome_rounded,
                                 color: Color(0xFF8B5CF6),
                               ),
-                              title: const Text('Receipt Scanner (Gemini Key)'),
+                              title: const Text('AI Engine & Receipt Scanner'),
                               subtitle: const Text(
-                                'Saved securely on this device only',
+                                'On-device AI Core first, then Gemini Cloud fallback',
                               ),
                               trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => _editGeminiKey(context, ref),
+                              onTap: () => _openAiEngineDialog(context, ref),
                             ),
                           if (capabilities.supportsGeminiOcr &&
                               capabilities.supportsOtaUpdates)
@@ -1202,58 +1202,15 @@ class CompactSettingsScreen extends ConsumerWidget {
     }
   }
 
-  Future<void> _editGeminiKey(BuildContext context, WidgetRef ref) async {
+  Future<void> _openAiEngineDialog(BuildContext context, WidgetRef ref) async {
     final ocr = ref.read(ocrBridgeProvider);
-    final hasKey = await ocr.hasApiKey();
+    final initialStatus = await ocr.checkEngineStatus();
     if (!context.mounted) return;
-    final ctrl = TextEditingController();
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Gemini Receipt Scanner Key'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              hasKey
-                  ? 'A Gemini API key is currently saved securely on this device. Enter a new key below to replace it.'
-                  : 'Paste your Gemini API key to enable camera & photo receipt scanning. It stays on this device and is never included in backups.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Gemini API Key',
-                hintText: 'AIza...',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (hasKey)
-            TextButton(
-              onPressed: () async {
-                await ocr.clearApiKey();
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Remove Key'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final clean = ctrl.text.trim();
-              if (clean.isEmpty) return;
-              await ocr.saveApiKey(clean);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (_) => _AiEngineDialog(
+        ocr: ocr,
+        initialStatus: initialStatus,
       ),
     );
   }
@@ -1481,6 +1438,239 @@ class _V3ImportReportDialog extends StatelessWidget {
         FilledButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AiEngineDialog extends StatefulWidget {
+  final OcrBridge ocr;
+  final AiEngineStatus initialStatus;
+
+  const _AiEngineDialog({
+    required this.ocr,
+    required this.initialStatus,
+  });
+
+  @override
+  State<_AiEngineDialog> createState() => _AiEngineDialogState();
+}
+
+class _AiEngineDialogState extends State<_AiEngineDialog> {
+  late final TextEditingController _ctrl = TextEditingController();
+  late AiEngineStatus _status = widget.initialStatus;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  String _badgeText(AiCoreAvailability availability) => switch (availability) {
+        AiCoreAvailability.available => 'Ready (On-Device)',
+        AiCoreAvailability.downloadable => 'Download Available',
+        AiCoreAvailability.downloading => 'Downloading...',
+        AiCoreAvailability.unavailable => 'Unavailable',
+        AiCoreAvailability.unsupported => 'Not Supported',
+      };
+
+  Color _badgeColor(AiCoreAvailability availability) => switch (availability) {
+        AiCoreAvailability.available => const Color(0xFF10B981),
+        AiCoreAvailability.downloadable => const Color(0xFF0EA5E9),
+        AiCoreAvailability.downloading => const Color(0xFFF59E0B),
+        _ => const Color(0xFF64748B),
+      };
+
+  Future<void> _refreshStatus() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await widget.ocr.checkEngineStatus();
+      if (!mounted) return;
+      setState(() {
+        _status = updated;
+        _busy = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadAiCore() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final updated = await widget.ocr.prepareAiCore();
+      if (!mounted) return;
+      setState(() {
+        _status = updated;
+        _busy = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final badgeColor = _badgeColor(_status.aiCore);
+
+    return AlertDialog(
+      title: const Text('AI Engine & Receipt Scanner'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: badgeColor.withValues(alpha: 0.30),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.memory_rounded,
+                        size: 18,
+                        color: badgeColor,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'On-Device AI Core',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badgeColor.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          _badgeText(_status.aiCore),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: badgeColor,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_status.aiCoreDetail != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _status.aiCoreDetail!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (_status.aiCore == AiCoreAvailability.downloadable)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : _downloadAiCore,
+                          icon: _busy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download_rounded, size: 18),
+                          label: Text(
+                            _busy ? 'Downloading...' : 'Download AI Core',
+                          ),
+                        ),
+                      TextButton.icon(
+                        onPressed: _busy ? null : _refreshStatus,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Recheck'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'FALLBACK ORDER',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text('1. On-Device AI Core (Gemini Nano) — First'),
+            const Text('2. Gemini 3.5 Flash-Lite — Fast Cloud Fallback'),
+            const Text('3. Gemini 4 Hydrogen — Last Cloud Fallback'),
+            const SizedBox(height: 14),
+            Text(
+              _status.hasCloudApiKey
+                  ? 'A Gemini API key is saved securely on this device for cloud fallback. Enter a new key below to replace it.'
+                  : _status.isAiCoreReady
+                      ? 'Optional: add a Gemini API key to enable Gemini 3.5 Flash-Lite and Gemini 4 Hydrogen fallback if on-device AI Core misses a complex receipt.'
+                      : 'Paste your Gemini API key for cloud receipt scanning. It stays on this device and is never included in backups.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _ctrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API Key (Cloud Fallback)',
+                hintText: 'AIza...',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (_status.hasCloudApiKey)
+          TextButton(
+            onPressed: () async {
+              FocusScope.of(context).unfocus();
+              await widget.ocr.clearApiKey();
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('Remove Key'),
+          ),
+        TextButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.pop(context);
+          },
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final clean = _ctrl.text.trim();
+            if (clean.isEmpty) return;
+            FocusScope.of(context).unfocus();
+            await widget.ocr.saveApiKey(clean);
+            if (context.mounted) Navigator.pop(context);
+          },
+          child: const Text('Save Key'),
         ),
       ],
     );

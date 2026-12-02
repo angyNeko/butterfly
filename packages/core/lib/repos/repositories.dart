@@ -68,6 +68,41 @@ abstract class MerchantRepository extends BaseCrudRepository<Merchant> {
 }
 
 abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
+  Stream<List<ScheduleOccurrence>> watchOccurrences(String scheduleUuid);
+  Stream<List<ScheduleOccurrence>> watchAllOccurrences();
+
+  /// Atomically saves a [LedgerSchedule] header together with its child
+  /// [ScheduleOccurrenceDraft] payment lines (zero ledger entries posted).
+  Future<void> upsertWithOccurrences(
+    LedgerSchedule schedule,
+    List<ScheduleOccurrenceDraft> occurrences,
+  );
+
+  /// Marks an existing child occurrence as paid and links its posted entry.
+  Future<void> markOccurrencePaid(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    int? paidAmountMinor,
+  });
+
+  /// Materializes a paid occurrence row for a static recurring schedule and
+  /// advances the parent header's `nextRunDate` / `remainingCycles`.
+  Future<void> markStaticOccurrencePaid({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    required String paidDate,
+    required String linkedEntryUuid,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  });
+
+  /// Marks an unpaid child occurrence as skipped without posting a ledger entry.
+  Future<void> skipOccurrence(String occurrenceUuid);
+
   Future<void> advanceSchedule(
     String scheduleUuid, {
     required String nextRunDate,

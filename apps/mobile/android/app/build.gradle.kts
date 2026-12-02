@@ -91,6 +91,15 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    // On-device AI Core (Gemini Nano) via ML Kit GenAI Prompt API (API 26+).
+    // Pinned to 1.0.0-beta2 (AICore feature 636) to avoid the beta3-beta5
+    // regression (googlesamples/mlkit#1061) that requests unprovisioned feature 648
+    // on shipping Qualcomm/nano-v3 production AICore builds.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+}
+
 subprojects {
     afterEvaluate {
         if (plugins.hasPlugin("com.android.library")) {

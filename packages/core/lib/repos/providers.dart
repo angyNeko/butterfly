@@ -173,6 +173,22 @@ final schedulesProvider = StreamProvider<List<LedgerSchedule>>(
   (ref) => ref.watch(scheduleRepositoryProvider).watchAll(),
 );
 
+final allSchedulesProvider = StreamProvider<List<LedgerSchedule>>(
+  (ref) =>
+      ref.watch(scheduleRepositoryProvider).watchAll(includeArchived: true),
+);
+
+final scheduleOccurrencesProvider =
+    StreamProvider.family<List<ScheduleOccurrence>, String>(
+  (ref, scheduleUuid) =>
+      ref.watch(scheduleRepositoryProvider).watchOccurrences(scheduleUuid),
+);
+
+final allScheduleOccurrencesProvider =
+    StreamProvider<List<ScheduleOccurrence>>(
+  (ref) => ref.watch(scheduleRepositoryProvider).watchAllOccurrences(),
+);
+
 final stagedEventsProvider =
     StreamProvider.family<List<StagedEvent>, StagedEventStatus?>(
   (ref, status) =>

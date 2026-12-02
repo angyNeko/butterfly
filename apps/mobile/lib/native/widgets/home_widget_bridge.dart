@@ -110,10 +110,12 @@ class MobileHomeWidgetBridge {
     }
 
     final totalOwedMinor = ccOwedMinor + youOweMinor;
-    final monthlyDueMinor = monthlyDues.fold<int>(
-      0,
-      (sum, item) => sum + item.amountMinor,
-    );
+    final monthlyDueMinor = monthlyDues
+        .where((item) => !item.isPaid && !item.isSkipped)
+        .fold<int>(
+          0,
+          (sum, item) => sum + item.amountMinor,
+        );
     final ccUtilPct = ccLimitMinor > 0
         ? ((ccOwedMinor / ccLimitMinor).clamp(0.0, 1.0) * 100).round()
         : 0;

@@ -6,20 +6,73 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../schedules/wide_schedules_view.dart';
 import '../shared/wide_helpers.dart';
 import 'wide_entry_dialogs.dart';
 
-/// Wide two-column Ledger workspace:
-/// - Left: Net Worth summary + Assets & Liabilities cards (click to drill down).
-/// - Right: Searchable, filterable Activity Feed + Debit/Credit detail dialog.
+enum _WideFinanceSection { overview, bills, activities }
+
+const List<String> _wideMonthNames = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const List<String> _wideShortMonthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const List<Color> _wideCategoryPalette = [
+  Color(0xFF3B82F6),
+  Color(0xFFF97316),
+  Color(0xFF10B981),
+  Color(0xFFEC4899),
+  Color(0xFF8B5CF6),
+  Color(0xFFF59E0B),
+  Color(0xFF06B6D4),
+  Color(0xFFEF4444),
+  Color(0xFF6366F1),
+  Color(0xFF14B8A6),
+];
+
+/// Wide Finance workspace (Tab 1):
+/// - **Overview**: Wallets & Cards (read-only; management lives in Manage),
+///   top Month Selector, **My Spending** summary, **Bills & Recurring**, and
+///   **Spending by Category** donut graph.
+/// - **Bills**: Embedded [WideSchedulesView].
+/// - **Drill-down Activities**: Shown when clicking a wallet or category slice.
 class WideLedgerView extends ConsumerStatefulWidget {
-  const WideLedgerView({super.key});
+  final VoidCallback? onManageWallets;
+  const WideLedgerView({super.key, this.onManageWallets});
 
   @override
   ConsumerState<WideLedgerView> createState() => _WideLedgerViewState();
 }
 
 class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
+  _WideFinanceSection _section = _WideFinanceSection.overview;
+  late DateTime _selectedMonth =
+      DateTime(DateTime.now().year, DateTime.now().month);
   final TextEditingController _searchCtrl = TextEditingController();
   String? _selectedAccountUuid;
   String? _selectedTagUuid;
@@ -32,33 +85,634 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
     super.dispose();
   }
 
+  void _shiftMonth(int delta) {
+    setState(() {
+      _selectedMonth =
+          DateTime(_selectedMonth.year, _selectedMonth.month + delta);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Finance',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: HyperSegmentedControl<_WideFinanceSection>(
+                  selected: _section == _WideFinanceSection.bills
+                      ? _WideFinanceSection.bills
+                      : _WideFinanceSection.overview,
+                  onChanged: (v) => setState(() => _section = v),
+                  segments: const [
+                    HyperSegment(
+                      value: _WideFinanceSection.overview,
+                      label: 'Overview',
+                    ),
+                    HyperSegment(
+                      value: _WideFinanceSection.bills,
+                      label: 'Bills',
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.onManageWallets != null) ...[
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: widget.onManageWallets,
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: const Text('Manage Wallets'),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 18),
+          Expanded(
+            child: switch (_section) {
+              _WideFinanceSection.overview => _buildOverview(context, theme),
+              _WideFinanceSection.bills => const WideSchedulesView(),
+              _WideFinanceSection.activities => _buildActivities(context, theme),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverview(BuildContext context, ThemeData theme) {
+    final now = DateTime.now();
+    final todayIso = formatIsoDate(now);
     final balances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
-    final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
 
+    final monthStart = DateTime(_selectedMonth.year, _selectedMonth.month, 1);
+    final monthEnd =
+        DateTime(_selectedMonth.year, _selectedMonth.month + 1, 0);
+    final monthFeed = ref
+            .watch(
+              activityFeedProvider(
+                ActivityFilter(
+                  startDate: formatIsoDate(monthStart),
+                  endDate: formatIsoDate(monthEnd),
+                ),
+              ),
+            )
+            .asData
+            ?.value ??
+        const [];
+    final currentMonthDues = ref
+            .watch(monthlyDuesProvider((year: now.year, month: now.month)))
+            .asData
+            ?.value ??
+        const [];
+    final unpaidBillsCount =
+        currentMonthDues.where((d) => !d.isPaid && !d.isSkipped).length;
+    final activeSchedules =
+        (ref.watch(schedulesProvider).asData?.value ?? const []).toList()
+          ..sort((a, b) => a.nextRunDate.compareTo(b.nextRunDate));
+    final allOccurrences =
+        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
+    final occsBySchedule = <String, List<ScheduleOccurrence>>{};
+    for (final o in allOccurrences) {
+      occsBySchedule.putIfAbsent(o.scheduleUuid, () => []).add(o);
+    }
+
     final assets = balances
-        .where((b) => !b.account.isSystem && b.account.nature == AccountNature.asset)
+        .where(
+          (b) => !b.account.isSystem && b.account.nature == AccountNature.asset,
+        )
         .toList();
     final liabilities = balances
         .where(
-          (b) => !b.account.isSystem && b.account.nature == AccountNature.liability,
+          (b) =>
+              !b.account.isSystem &&
+              b.account.nature == AccountNature.liability,
         )
         .toList();
-    final totalAssets = assets
-        .where((b) => b.account.currencyCode == spec.code)
-        .fold<int>(0, (s, b) => s + b.balanceMinor);
-    final totalDebt = liabilities
-        .where((b) => b.account.currencyCode == spec.code)
-        .fold<int>(0, (s, b) => s + b.balanceMinor);
-    final netWorth = totalAssets - totalDebt;
 
+    final isCurrentMonth =
+        _selectedMonth.year == now.year && _selectedMonth.month == now.month;
+
+    final accById = {for (final a in accounts) a.uuid: a};
+    final spendByCat = <String, int>{};
+    var postedCount = 0;
+    var todaySpendMinor = 0;
+    var totalIncomeMinor = 0;
+
+    for (final e in monthFeed) {
+      if (e.entry.status != EntryStatus.posted ||
+          e.entry.reversedEntryUuid != null) {
+        continue;
+      }
+      postedCount++;
+      for (final p in e.postings) {
+        if (p.currencyCode != spec.code) continue;
+        final acc = accById[p.accountUuid];
+        if (acc == null) continue;
+        if (acc.nature == AccountNature.expense &&
+            acc.taxTag == TaxTag.none &&
+            acc.code != SystemAccountCodes.roundingVariance) {
+          final exp = p.debitMinor - p.creditMinor;
+          if (exp > 0) {
+            spendByCat[acc.uuid] = (spendByCat[acc.uuid] ?? 0) + exp;
+            if (isCurrentMonth && e.entry.date == todayIso) {
+              todaySpendMinor += exp;
+            }
+          }
+        } else if (acc.nature == AccountNature.income) {
+          final inc = p.creditMinor - p.debitMinor;
+          if (inc > 0) {
+            totalIncomeMinor += inc;
+          }
+        }
+      }
+    }
+
+    final totalCatSpend = spendByCat.values.fold<int>(0, (s, v) => s + v);
+    final elapsedDays =
+        isCurrentMonth ? now.day.clamp(1, monthEnd.day) : monthEnd.day;
+    final dailyAvgMinor = (totalCatSpend / elapsedDays).round();
+    final netMinor = totalIncomeMinor - totalCatSpend;
+
+    final sortedCats = spendByCat.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final donutItems = <({String uuid, CategoryDonutItem item})>[];
+    for (var i = 0; i < sortedCats.length; i++) {
+      final entry = sortedCats[i];
+      final acc = accById[entry.key];
+      final color = colorFromHex(
+        acc?.colorHex,
+        fallback: _wideCategoryPalette[i % _wideCategoryPalette.length],
+      );
+      donutItems.add((
+        uuid: entry.key,
+        item: CategoryDonutItem(
+          label: acc?.name ?? 'Other',
+          color: color,
+          amountMinor: entry.value,
+          shareFraction: totalCatSpend > 0 ? entry.value / totalCatSpend : 0.0,
+        ),
+      ));
+    }
+
+    final monthLabel =
+        '${_wideMonthNames[_selectedMonth.month - 1]} ${_selectedMonth.year}';
+    final shortMonthLabel =
+        '${_wideShortMonthNames[_selectedMonth.month - 1]} ${_selectedMonth.year}';
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Left column: Wallets & Cards (no Total Balance card)
+        SizedBox(
+          width: 360,
+          child: ListView(
+            children: [
+              const HyperSectionLabel('WALLETS'),
+              HyperGlassCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: assets.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text('No wallets yet.'),
+                      )
+                    : Column(
+                        children: [
+                          for (var i = 0; i < assets.length; i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            _WideAccountRow(
+                              bal: assets[i],
+                              spec: wideResolveCurrency(
+                                currencies,
+                                assets[i].account.currencyCode,
+                              ),
+                              selected: false,
+                              onTap: () => setState(() {
+                                _selectedAccountUuid = assets[i].account.uuid;
+                                _section = _WideFinanceSection.activities;
+                              }),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+              const SizedBox(height: 14),
+              const HyperSectionLabel('CREDIT CARDS & DEBT'),
+              HyperGlassCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: liabilities.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text('No credit cards or debt accounts yet.'),
+                      )
+                    : Column(
+                        children: [
+                          for (var i = 0; i < liabilities.length; i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            _WideAccountRow(
+                              bal: liabilities[i],
+                              spec: wideResolveCurrency(
+                                currencies,
+                                liabilities[i].account.currencyCode,
+                              ),
+                              selected: false,
+                              onTap: () => setState(() {
+                                _selectedAccountUuid =
+                                    liabilities[i].account.uuid;
+                                _section = _WideFinanceSection.activities;
+                              }),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 18),
+
+        // Right column: Month Selector + My Spending + Bills + Spending by Category
+        Expanded(
+          child: ListView(
+            children: [
+              HyperGlassCard(
+                borderRadius: 99,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left_rounded),
+                      onPressed: () => _shiftMonth(-1),
+                    ),
+                    Expanded(
+                      child: Text(
+                        monthLabel,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right_rounded),
+                      onPressed: isCurrentMonth ? null : () => _shiftMonth(1),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              HyperGlassCard(
+                tintColor: theme.colorScheme.primary,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.auto_graph_rounded,
+                          size: 18,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'My Spending • $shortMonthLabel',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            isCurrentMonth
+                                ? 'Today ${wideFormatMinor(todaySpendMinor, spec)}'
+                                : '$postedCount txn${postedCount == 1 ? '' : 's'}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      wideFormatMinor(totalCatSpend, spec),
+                      style: theme.textTheme.headlineLarge?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.8,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _WideSpendingStat(
+                            icon: Icons.calendar_today_rounded,
+                            iconColor: theme.colorScheme.primary,
+                            label: 'Daily Avg',
+                            value: wideFormatMinor(dailyAvgMinor, spec),
+                          ),
+                        ),
+                        Expanded(
+                          child: _WideSpendingStat(
+                            icon: Icons.arrow_downward_rounded,
+                            iconColor: const Color(0xFF10B981),
+                            label: 'Income',
+                            value: wideFormatMinor(totalIncomeMinor, spec),
+                          ),
+                        ),
+                        Expanded(
+                          child: _WideSpendingStat(
+                            icon: Icons.balance_rounded,
+                            iconColor: const Color(0xFFF59E0B),
+                            label: 'Net',
+                            value: wideFormatMinor(
+                              netMinor,
+                              spec,
+                              showSign: true,
+                            ),
+                            valueColor: netMinor > 0
+                                ? const Color(0xFF10B981)
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              HyperGlassCard(
+                tintColor: const Color(0xFF6366F1),
+                padding: const EdgeInsets.all(16),
+                onTap: () =>
+                    setState(() => _section = _WideFinanceSection.bills),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          backgroundColor: Color(0x286366F1),
+                          foregroundColor: Color(0xFF6366F1),
+                          child: Icon(Icons.event_repeat_rounded),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Bills & Recurring',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              Text(
+                                [
+                                  if (activeSchedules.isNotEmpty)
+                                    '${activeSchedules.length} active',
+                                  if (unpaidBillsCount > 0)
+                                    '$unpaidBillsCount due this month'
+                                  else if (activeSchedules.isEmpty)
+                                    'View recurring bills & installment dues'
+                                  else
+                                    'All paid this month',
+                                ].join(' · '),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    if (activeSchedules.isNotEmpty) ...[
+                      const Divider(height: 18),
+                      for (var i = 0;
+                          i < activeSchedules.length && i < 4;
+                          i++) ...[
+                        if (i > 0) const SizedBox(height: 8),
+                        Builder(
+                          builder: (context) {
+                            final s = activeSchedules[i];
+                            final tpl =
+                                ScheduleTemplate.fromJsonString(s.templateJson);
+                            final sSpec = wideResolveCurrency(
+                              currencies,
+                              tpl.currencyCode,
+                            );
+                            final occs = occsBySchedule[s.uuid] ?? const [];
+                            final paidCount = occs
+                                .where(
+                                  (o) =>
+                                      o.status == ScheduleOccurrenceStatus.paid,
+                                )
+                                .length;
+                            return Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF10B981),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    s.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (occs.isNotEmpty) ...[
+                                  Text(
+                                    '$paidCount/${occs.length}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Text(
+                                  wideFormatMinor(tpl.amountMinor, sSpec),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                      if (activeSchedules.length > 4) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          '+${activeSchedules.length - 4} more active bills',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              HyperGlassCard(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'SPENDING BY CATEGORY',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          shortMonthLabel,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (donutItems.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No category spending in $monthLabel.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          CategoryDonutChart(
+                            categories: [for (final d in donutItems) d.item],
+                            centerAmountLabel: wideFormatMinor(
+                              totalCatSpend,
+                              spec,
+                            ),
+                            centerSubtitle: 'Spent',
+                            size: 180,
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < donutItems.length; i++) ...[
+                                  if (i > 0) const Divider(height: 1),
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    onTap: () => setState(() {
+                                      _selectedAccountUuid = donutItems[i].uuid;
+                                      _section = _WideFinanceSection.activities;
+                                    }),
+                                    leading: Container(
+                                      width: 12,
+                                      height: 12,
+                                      decoration: BoxDecoration(
+                                        color: donutItems[i].item.color,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    title: Text(
+                                      donutItems[i].item.label,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    trailing: Text(
+                                      '${(donutItems[i].item.shareFraction * 100).round()}%  ·  ${wideFormatMinor(donutItems[i].item.amountMinor, spec)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActivities(BuildContext context, ThemeData theme) {
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final feed = ref
             .watch(
               activityFeedProvider(
@@ -77,371 +731,176 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
             ?.value ??
         const [];
 
-    final selectedAcc = _selectedAccountUuid == null
-        ? null
-        : balances
-            .where((b) => b.account.uuid == _selectedAccountUuid)
-            .firstOrNull;
-
-    return Padding(
-      padding: const EdgeInsets.all(24),
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _selectedAccountUuid = null;
+                  _section = _WideFinanceSection.overview;
+                }),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('Back to Overview'),
+              ),
+              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  'Wallets & History',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
+                flex: 2,
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Search activities...',
+                    prefixIcon: Icon(Icons.search_rounded),
+                    isDense: true,
                   ),
                 ),
               ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => showWideEntryDialog(
-                      context,
-                      ref,
-                      initialMode: WideEntryMode.expense,
-                      preselectedAccountUuid: _selectedAccountUuid,
-                    ),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Expense'),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 210,
+                child: DropdownButtonFormField<String?>(
+                  isExpanded: true,
+                  initialValue: _selectedAccountUuid,
+                  decoration: const InputDecoration(
+                    labelText: 'Wallet / Category',
+                    isDense: true,
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => showWideEntryDialog(
-                      context,
-                      ref,
-                      initialMode: WideEntryMode.payslip,
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All'),
                     ),
-                    icon: const Icon(Icons.payments_rounded, size: 18),
-                    label: const Text('Payslip'),
+                    for (final a in accounts.where((x) => !x.isSystem))
+                      DropdownMenuItem<String?>(
+                        value: a.uuid,
+                        child: Text(a.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _selectedAccountUuid = v),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 170,
+                child: DropdownButtonFormField<String?>(
+                  isExpanded: true,
+                  initialValue: _selectedTagUuid,
+                  decoration: const InputDecoration(
+                    labelText: 'Tag',
+                    isDense: true,
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => showWideEntryDialog(
-                      context,
-                      ref,
-                      initialMode: WideEntryMode.transfer,
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All tags'),
                     ),
-                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                    label: const Text('Transfer'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => showWideEntryDialog(
-                      context,
-                      ref,
-                      initialMode: WideEntryMode.opening,
-                      preselectedAccountUuid: _selectedAccountUuid,
-                    ),
-                    icon: const Icon(Icons.flag_rounded, size: 18),
-                    label: const Text('Starting Bal.'),
-                  ),
-                ],
+                    for (final t in tags)
+                      DropdownMenuItem<String?>(
+                        value: t.uuid,
+                        child: Text(t.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _selectedTagUuid = v),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              FilterChip(
+                label: const Text('Show Cancelled'),
+                selected: _includeVoid,
+                onSelected: (v) => setState(() => _includeVoid = v),
+              ),
+              for (final k in [
+                EntryKind.expense,
+                EntryKind.receipt,
+                EntryKind.income,
+                EntryKind.transfer,
+                EntryKind.payment,
+                EntryKind.refund,
+              ])
+                ChoiceChip(
+                  label: Text(wideEntryLabel(k)),
+                  selected: _selectedKind == k,
+                  onSelected: (sel) =>
+                      setState(() => _selectedKind = sel ? k : null),
+                ),
+            ],
+          ),
+          const Divider(height: 18),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Left column: Account Balances
-                SizedBox(
-                  width: 340,
-                  child: ListView(
-                    children: [
-                      HyperGlassCard(
-                        tintColor: theme.colorScheme.primary,
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Total Balance (${spec.code})',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              wideFormatMinor(netWorth, spec),
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 12,
-                              runSpacing: 4,
-                              children: [
-                                Text(
-                                  'Cash ${wideFormatMinor(totalAssets, spec)}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: const Color(0xFF10B981),
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  'Debt ${wideFormatMinor(totalDebt, spec)}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: const Color(0xFFEF4444),
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+            child: feed.isEmpty
+                ? Center(
+                    child: Text(
+                      'No activities match your filters.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: HyperSectionLabel('CASH & WALLETS'),
-                          ),
-                          if (_selectedAccountUuid != null)
-                            TextButton(
-                              onPressed: () =>
-                                  setState(() => _selectedAccountUuid = null),
-                              child: const Text('All'),
-                            ),
-                        ],
-                      ),
-                      HyperGlassCard(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < assets.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              _WideAccountRow(
-                                bal: assets[i],
-                                spec: wideResolveCurrency(
-                                  currencies,
-                                  assets[i].account.currencyCode,
-                                ),
-                                selected: _selectedAccountUuid ==
-                                    assets[i].account.uuid,
-                                onTap: () => setState(() {
-                                  _selectedAccountUuid =
-                                      _selectedAccountUuid ==
-                                              assets[i].account.uuid
-                                          ? null
-                                          : assets[i].account.uuid;
-                                }),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      const HyperSectionLabel('CREDIT CARDS & DEBT'),
-                      HyperGlassCard(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < liabilities.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              _WideAccountRow(
-                                bal: liabilities[i],
-                                spec: wideResolveCurrency(
-                                  currencies,
-                                  liabilities[i].account.currencyCode,
-                                ),
-                                selected: _selectedAccountUuid ==
-                                    liabilities[i].account.uuid,
-                                onTap: () => setState(() {
-                                  _selectedAccountUuid =
-                                      _selectedAccountUuid ==
-                                              liabilities[i].account.uuid
-                                          ? null
-                                          : liabilities[i].account.uuid;
-                                }),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 18),
-
-                // Right column: Searchable Activity Feed
-                Expanded(
-                  child: HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: TextField(
-                                controller: _searchCtrl,
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  hintText: selectedAcc == null
-                                      ? 'Search activity feed...'
-                                      : 'Search in ${selectedAcc.account.name}...',
-                                  prefixIcon: const Icon(Icons.search_rounded),
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            SizedBox(
-                              width: 170,
-                              child: DropdownButtonFormField<String?>(
-                                isExpanded: true,
-                                initialValue: _selectedTagUuid,
-                                decoration: const InputDecoration(
-                                  labelText: 'Tag',
-                                  isDense: true,
-                                ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Text('All tags'),
-                                  ),
-                                  for (final t in tags)
-                                    DropdownMenuItem<String?>(
-                                      value: t.uuid,
-                                      child: Text(t.name),
-                                    ),
-                                ],
-                                onChanged: (v) =>
-                                    setState(() => _selectedTagUuid = v),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            FilterChip(
-                              label: const Text('Show Cancelled'),
-                              selected: _includeVoid,
-                              onSelected: (v) =>
-                                  setState(() => _includeVoid = v),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            ChoiceChip(
-                              label: const Text('All Types'),
-                              selected: _selectedKind == null,
-                              onSelected: (_) =>
-                                  setState(() => _selectedKind = null),
-                            ),
-                            for (final k in [
-                              EntryKind.expense,
-                              EntryKind.receipt,
-                              EntryKind.income,
-                              EntryKind.transfer,
-                              EntryKind.payment,
-                              EntryKind.refund,
-                            ])
-                              ChoiceChip(
-                                label: Text(wideEntryLabel(k)),
-                                selected: _selectedKind == k,
-                                onSelected: (sel) => setState(
-                                  () => _selectedKind = sel ? k : null,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        const Divider(height: 1),
-                        Expanded(
-                          child: feed.isEmpty
-                              ? Center(
-                                  child: Text(
-                                    'No transactions match your filters.',
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                )
-                              : ListView.separated(
-                                  itemCount: feed.length,
-                                  separatorBuilder: (_, _) =>
-                                      const Divider(height: 1),
-                                  itemBuilder: (context, idx) {
-                                    final item = feed[idx];
-                                    final e = item.entry;
-                                    final ccy = item.postings.firstOrNull
-                                            ?.currencyCode ??
-                                        'PHP';
-                                    final eSpec =
-                                        wideResolveCurrency(currencies, ccy);
-                                    final isVoid =
-                                        e.status == EntryStatus.voided;
-                                    return ListTile(
-                                      onTap: () => showWideEntryDetailDialog(
-                                        context,
-                                        ref,
-                                        e.uuid,
-                                      ),
-                                      leading: CircleAvatar(
-                                        backgroundColor: wideEntryColor(e.kind)
-                                            .withValues(alpha: 0.16),
-                                        foregroundColor: wideEntryColor(e.kind),
-                                        child:
-                                            Icon(wideEntryIcon(e.kind), size: 18),
-                                      ),
-                                      title: Text(
-                                        e.memo ??
-                                            item.merchantName ??
-                                            wideEntryLabel(e.kind),
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          decoration: isVoid
-                                              ? TextDecoration.lineThrough
-                                              : null,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        [
-                                          e.date,
-                                          wideEntryLabel(e.kind),
-                                          if (item.merchantName != null)
-                                            item.merchantName!,
-                                          '${item.postings.length} lines',
-                                          if (isVoid) 'VOID',
-                                        ].join(' · '),
-                                      ),
-                                      trailing: Text(
-                                        wideFormatMinor(
-                                          item.totalDebitMinor,
-                                          eSpec,
-                                        ),
-                                        style:
-                                            theme.textTheme.titleSmall?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
                     ),
+                  )
+                : ListView.separated(
+                    itemCount: feed.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, idx) {
+                      final item = feed[idx];
+                      final e = item.entry;
+                      final isVoid = e.status == EntryStatus.voided;
+                      final itemSpec = wideResolveCurrency(
+                        currencies,
+                        item.postings.firstOrNull?.currencyCode,
+                      );
+                      final color = wideEntryColor(e.kind);
+                      return ListTile(
+                        onTap: () => showWideEntryDetailDialog(
+                          context,
+                          ref,
+                          e.uuid,
+                        ),
+                        leading: CircleAvatar(
+                          backgroundColor:
+                              color.withValues(alpha: isVoid ? 0.08 : 0.16),
+                          foregroundColor:
+                              isVoid ? theme.colorScheme.outline : color,
+                          child: Icon(wideEntryIcon(e.kind), size: 18),
+                        ),
+                        title: Text(
+                          e.memo ??
+                              item.merchantName ??
+                              wideEntryLabel(e.kind),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            decoration:
+                                isVoid ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                        subtitle: Text(
+                          [
+                            e.date,
+                            wideEntryLabel(e.kind),
+                            if (item.merchantName != null) item.merchantName!,
+                            if (isVoid) 'CANCELLED',
+                          ].join(' · '),
+                        ),
+                        trailing: Text(
+                          wideFormatMinor(item.totalDebitMinor, itemSpec),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -469,70 +928,86 @@ class _WideAccountRow extends StatelessWidget {
     final color =
         colorFromHex(acc.colorHex, fallback: theme.colorScheme.primary);
     final avail = bal.availableCreditMinor;
-    final limit = acc.creditLimitMinor;
-
-    return InkWell(
+    return ListTile(
+      dense: true,
+      selected: selected,
       onTap: onTap,
-      child: Container(
-        color: selected
-            ? theme.colorScheme.primary.withValues(alpha: 0.10)
-            : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: color.withValues(alpha: 0.16),
-                  foregroundColor: color,
-                  child: Icon(iconForKey(acc.iconKey), size: 16),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        acc.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      if (avail != null)
-                        Text(
-                          'Avail ${wideFormatMinor(avail, spec)}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Text(
-                  wideFormatMinor(bal.balanceMinor, spec),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            if (limit != null && limit > 0) ...[
-              const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: (bal.balanceMinor / limit).clamp(0.0, 1.0),
-                  minHeight: 4,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  color: color,
-                ),
-              ),
-            ],
-          ],
+      leading: CircleAvatar(
+        radius: 16,
+        backgroundColor: color.withValues(alpha: 0.16),
+        foregroundColor: color,
+        child: Icon(iconForKey(acc.iconKey), size: 16),
+      ),
+      title: Text(
+        acc.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        avail != null
+            ? '${acc.currencyCode} · Avail ${wideFormatMinor(avail, spec)}'
+            : acc.currencyCode,
+        style: theme.textTheme.labelSmall,
+      ),
+      trailing: Text(
+        wideFormatMinor(bal.balanceMinor, spec),
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w800,
+          color: acc.nature == AccountNature.liability && bal.balanceMinor > 0
+              ? const Color(0xFFEF4444)
+              : null,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
+    );
+  }
+}
+
+class _WideSpendingStat extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  const _WideSpendingStat({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 14, color: iconColor),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: valueColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
     );
   }
 }

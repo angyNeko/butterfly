@@ -204,11 +204,16 @@ class MonthlyDueItem {
   final String currencyCode;
   final MonthlyDueSource source;
   final String? scheduleUuid;
+  final String? occurrenceUuid;
+  final String? linkedEntryUuid;
+  final int? sequence;
+  final ScheduleTimingMode? timingMode;
   final String? postingUuid;
   final String? providerUuid;
   final String? merchantUuid;
   final String? accountUuid;
   final bool isPaid;
+  final bool isSkipped;
   final int? remainingCycles;
 
   const MonthlyDueItem({
@@ -219,11 +224,16 @@ class MonthlyDueItem {
     required this.currencyCode,
     required this.source,
     this.scheduleUuid,
+    this.occurrenceUuid,
+    this.linkedEntryUuid,
+    this.sequence,
+    this.timingMode,
     this.postingUuid,
     this.providerUuid,
     this.merchantUuid,
     this.accountUuid,
     this.isPaid = false,
+    this.isSkipped = false,
     this.remainingCycles,
   });
 
@@ -238,11 +248,16 @@ class MonthlyDueItem {
           currencyCode == other.currencyCode &&
           source == other.source &&
           scheduleUuid == other.scheduleUuid &&
+          occurrenceUuid == other.occurrenceUuid &&
+          linkedEntryUuid == other.linkedEntryUuid &&
+          sequence == other.sequence &&
+          timingMode == other.timingMode &&
           postingUuid == other.postingUuid &&
           providerUuid == other.providerUuid &&
           merchantUuid == other.merchantUuid &&
           accountUuid == other.accountUuid &&
           isPaid == other.isPaid &&
+          isSkipped == other.isSkipped &&
           remainingCycles == other.remainingCycles;
 
   @override
@@ -254,11 +269,16 @@ class MonthlyDueItem {
         currencyCode,
         source,
         scheduleUuid,
+        occurrenceUuid,
+        linkedEntryUuid,
+        sequence,
+        timingMode,
         postingUuid,
         providerUuid,
         merchantUuid,
         accountUuid,
         isPaid,
+        isSkipped,
         remainingCycles,
       );
 }

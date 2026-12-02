@@ -429,21 +429,65 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
             children: [
-              Expanded(
-                child: Text(
-                  'Split Receipts',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
+              Text(
+                'Transactions',
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
                 ),
               ),
-              FilledButton.icon(
-                onPressed: () => _startNew(people, accounts),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('New Split Receipt'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => showWideEntryDialog(
+                      context,
+                      ref,
+                      initialMode: WideEntryMode.expense,
+                    ),
+                    icon: const Icon(Icons.shopping_bag_rounded, size: 18),
+                    label: const Text('Expense'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _startNew(people, accounts),
+                    icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                    label: const Text('New Split Receipt'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => showWideEntryDialog(
+                      context,
+                      ref,
+                      initialMode: WideEntryMode.payslip,
+                    ),
+                    icon: const Icon(Icons.payments_rounded, size: 18),
+                    label: const Text('Payslip'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => showWideEntryDialog(
+                      context,
+                      ref,
+                      initialMode: WideEntryMode.transfer,
+                    ),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Transfer'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => showWideEntryDialog(
+                      context,
+                      ref,
+                      initialMode: WideEntryMode.opening,
+                    ),
+                    icon: const Icon(Icons.flag_rounded, size: 18),
+                    label: const Text('Starting Bal.'),
+                  ),
+                ],
               ),
             ],
           ),

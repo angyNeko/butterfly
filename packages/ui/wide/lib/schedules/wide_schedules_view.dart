@@ -6,11 +6,14 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ledger/wide_entry_dialogs.dart';
 import '../shared/wide_helpers.dart';
 
-/// Wide two-column Unified Schedules & Monthly Dues workspace:
-/// - Left: Monthly Dues (`watchMonthlyDues`) with month stepper + one-tap "Post / Pay Due".
-/// - Right: Active Schedules (Recurring Bills, Installments w/ provider & cycles, Income).
+enum _WideScheduleStatusFilter { active, inactive, all }
+
+/// Wide two-column Bills & Recurring workspace:
+/// - Left: Monthly Bills (`watchMonthlyDues`) with month stepper + one-tap "Pay".
+/// - Right: Active Bills & Plans (Active / Finished filter, progress, remaining).
 class WideSchedulesView extends ConsumerStatefulWidget {
   const WideSchedulesView({super.key});
 
@@ -20,6 +23,7 @@ class WideSchedulesView extends ConsumerStatefulWidget {
 
 class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
   late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  _WideScheduleStatusFilter _statusFilter = _WideScheduleStatusFilter.active;
   ScheduleKind? _kindFilter;
 
   @override
@@ -32,7 +36,10 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
             .asData
             ?.value ??
         const [];
-    final schedules = ref.watch(schedulesProvider).asData?.value ?? const [];
+    final allSchedules =
+        ref.watch(allSchedulesProvider).asData?.value ?? const [];
+    final allOccurrences =
+        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
     final providers =
@@ -44,14 +51,44 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
     final cadenceById = {for (final c in cadences) c.uuid: c};
     final provById = {for (final p in providers) p.uuid: p};
 
-    final filtered = schedules
+    final occsBySchedule = <String, List<ScheduleOccurrence>>{};
+    for (final o in allOccurrences) {
+      occsBySchedule.putIfAbsent(o.scheduleUuid, () => []).add(o);
+    }
+
+    final activeSchedules = allSchedules.where((s) => s.active).toList();
+    final inactiveSchedules = allSchedules.where((s) => !s.active).toList();
+
+    var totalActiveRemainingMinor = 0;
+    for (final s in activeSchedules) {
+      final tpl = ScheduleTemplate.fromJsonString(s.templateJson);
+      if (tpl.currencyCode.toUpperCase() != spec.code.toUpperCase()) continue;
+      final occs = occsBySchedule[s.uuid] ?? const [];
+      if (occs.isNotEmpty) {
+        totalActiveRemainingMinor += occs
+            .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
+            .fold<int>(0, (sum, o) => sum + o.amountMinor);
+      } else if (s.remainingCycles != null) {
+        totalActiveRemainingMinor += s.remainingCycles! * tpl.amountMinor;
+      }
+    }
+
+    final statusFiltered = switch (_statusFilter) {
+      _WideScheduleStatusFilter.active => activeSchedules,
+      _WideScheduleStatusFilter.inactive => inactiveSchedules,
+      _WideScheduleStatusFilter.all => allSchedules,
+    };
+
+    final filtered = statusFiltered
         .where((s) => _kindFilter == null || s.kind == _kindFilter)
         .toList()
-      ..sort((a, b) => a.nextRunDate.compareTo(b.nextRunDate));
+      ..sort((a, b) {
+        if (a.active != b.active) return a.active ? -1 : 1;
+        return a.nextRunDate.compareTo(b.nextRunDate);
+      });
 
-    final unpaidTotal = dues
-        .where((d) => !d.isPaid)
-        .fold<int>(0, (s, d) => s + d.amountMinor);
+    final openDues = dues.where((d) => !d.isPaid && !d.isSkipped);
+    final unpaidTotal = openDues.fold<int>(0, (s, d) => s + d.amountMinor);
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -62,7 +99,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
             children: [
               Expanded(
                 child: Text(
-                  'Schedules & Monthly Dues',
+                  'Bills & Recurring',
                   style: theme.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.5,
@@ -72,7 +109,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
               FilledButton.icon(
                 onPressed: () => showWideScheduleDialog(context, ref),
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('New Schedule'),
+                label: const Text('Add Bill'),
               ),
             ],
           ),
@@ -81,7 +118,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Left: Monthly Dues Calendar/List
+                // Left: Monthly Bills List
                 Expanded(
                   child: HyperGlassCard(
                     padding: const EdgeInsets.all(18),
@@ -109,7 +146,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                     ),
                                   ),
                                   Text(
-                                    '${dues.where((d) => !d.isPaid).length} open · ${wideFormatMinor(unpaidTotal, spec)}',
+                                    '${openDues.length} left to pay · ${wideFormatMinor(unpaidTotal, spec)}',
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
@@ -132,7 +169,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                         Expanded(
                           child: dues.isEmpty
                               ? const Center(
-                                  child: Text('No dues projected for this month.'),
+                                  child: Text('No bills due this month.'),
                                 )
                               : ListView.separated(
                                   itemCount: dues.length,
@@ -146,32 +183,50 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                     );
                                     final sched = d.scheduleUuid == null
                                         ? null
-                                        : schedules
+                                        : allSchedules
                                             .where(
                                               (s) => s.uuid == d.scheduleUuid,
                                             )
                                             .firstOrNull;
                                     return ListTile(
+                                      onTap: (d.isPaid &&
+                                              d.linkedEntryUuid != null)
+                                          ? () => showWideEntryDetailDialog(
+                                                context,
+                                                ref,
+                                                d.linkedEntryUuid!,
+                                              )
+                                          : null,
                                       title: Text(
                                         d.title,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontWeight: FontWeight.w700,
+                                          decoration: d.isSkipped
+                                              ? TextDecoration.lineThrough
+                                              : null,
                                         ),
                                       ),
                                       subtitle: Text(
                                         [
                                           d.dueDate,
-                                          if (d.remainingCycles != null)
-                                            '${d.remainingCycles} cycles left',
+                                          if (d.sequence != null)
+                                            '#${d.sequence}',
+                                          if (d.remainingCycles != null &&
+                                              !d.isPaid)
+                                            '${d.remainingCycles} left',
                                           if (d.providerUuid != null)
-                                            provById[d.providerUuid]?.name ?? '',
+                                            provById[d.providerUuid]?.name ??
+                                                '',
                                         ].where((x) => x.isNotEmpty).join(' · '),
                                       ),
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Text(
-                                            wideFormatMinor(d.amountMinor, dSpec),
+                                            wideFormatMinor(
+                                              d.amountMinor,
+                                              dSpec,
+                                            ),
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w800,
                                               fontFeatures: [
@@ -185,6 +240,15 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                               Icons.check_circle_rounded,
                                               color: Color(0xFF10B981),
                                             )
+                                          else if (d.isSkipped)
+                                            Text(
+                                              'Skipped',
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color:
+                                                    theme.colorScheme.outline,
+                                              ),
+                                            )
                                           else
                                             FilledButton.tonal(
                                               onPressed: () =>
@@ -194,7 +258,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                                 due: d,
                                                 schedule: sched,
                                               ),
-                                              child: const Text('Post / Pay'),
+                                              child: const Text('Pay'),
                                             ),
                                         ],
                                       ),
@@ -208,18 +272,84 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                 ),
                 const SizedBox(width: 18),
 
-                // Right: Active Schedules
+                // Right: Active Bills & Plans
                 Expanded(
                   child: HyperGlassCard(
                     padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Active Bills & Plans (${activeSchedules.length})',
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  if (totalActiveRemainingMinor > 0)
+                                    Text(
+                                      '${wideFormatMinor(totalActiveRemainingMinor, spec)} total remaining',
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
+                          runSpacing: 6,
                           children: [
                             ChoiceChip(
-                              label: const Text('All'),
+                              label: Text('Active (${activeSchedules.length})'),
+                              selected: _statusFilter ==
+                                  _WideScheduleStatusFilter.active,
+                              onSelected: (_) => setState(
+                                () => _statusFilter =
+                                    _WideScheduleStatusFilter.active,
+                              ),
+                            ),
+                            ChoiceChip(
+                              label: Text(
+                                'Finished / Paused (${inactiveSchedules.length})',
+                              ),
+                              selected: _statusFilter ==
+                                  _WideScheduleStatusFilter.inactive,
+                              onSelected: (_) => setState(
+                                () => _statusFilter =
+                                    _WideScheduleStatusFilter.inactive,
+                              ),
+                            ),
+                            ChoiceChip(
+                              label: Text('All (${allSchedules.length})'),
+                              selected: _statusFilter ==
+                                  _WideScheduleStatusFilter.all,
+                              onSelected: (_) => setState(
+                                () => _statusFilter =
+                                    _WideScheduleStatusFilter.all,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('All Types'),
                               selected: _kindFilter == null,
                               onSelected: (_) =>
                                   setState(() => _kindFilter = null),
@@ -237,7 +367,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                         Expanded(
                           child: filtered.isEmpty
                               ? const Center(
-                                  child: Text('No active schedules found.'),
+                                  child: Text('No bills or plans match.'),
                                 )
                               : ListView.separated(
                                   itemCount: filtered.length,
@@ -253,48 +383,280 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                       tpl.currencyCode,
                                     );
                                     final color = wideScheduleKindColor(s.kind);
-                                    return ListTile(
+                                    final timingLabel = s.timingMode ==
+                                            ScheduleTimingMode.manual
+                                        ? 'Custom dates'
+                                        : (s.cadenceUuid == null
+                                            ? 'Fixed'
+                                            : (cadenceById[s.cadenceUuid]
+                                                    ?.name ??
+                                                'Fixed'));
+                                    final occs =
+                                        occsBySchedule[s.uuid] ?? const [];
+                                    final paidCount = occs
+                                        .where(
+                                          (o) =>
+                                              o.status ==
+                                              ScheduleOccurrenceStatus.paid,
+                                        )
+                                        .length;
+                                    final unpaid = occs
+                                        .where(
+                                          (o) =>
+                                              o.status ==
+                                              ScheduleOccurrenceStatus.unpaid,
+                                        )
+                                        .toList()
+                                      ..sort(
+                                        (a, b) =>
+                                            a.dueDate.compareTo(b.dueDate),
+                                      );
+                                    final remMinor = occs.isNotEmpty
+                                        ? unpaid.fold<int>(
+                                            0,
+                                            (sum, o) => sum + o.amountMinor,
+                                          )
+                                        : (s.remainingCycles != null
+                                            ? s.remainingCycles! *
+                                                tpl.amountMinor
+                                            : null);
+                                    final nextDue = unpaid.firstOrNull?.dueDate ??
+                                        s.nextRunDate;
+                                    final isPaidOff = !s.active &&
+                                        ((occs.isNotEmpty && unpaid.isEmpty) ||
+                                            s.remainingCycles == 0);
+                                    final statusLabel = s.active
+                                        ? 'Active'
+                                        : (isPaidOff ? 'Paid Off' : 'Paused');
+                                    final statusColor = s.active
+                                        ? const Color(0xFF10B981)
+                                        : (isPaidOff
+                                            ? const Color(0xFF3B82F6)
+                                            : theme.colorScheme.outline);
+
+                                    return InkWell(
+                                      borderRadius: BorderRadius.circular(12),
                                       onTap: () => showWideScheduleDialog(
                                         context,
                                         ref,
                                         existing: s,
                                       ),
-                                      leading: CircleAvatar(
-                                        backgroundColor:
-                                            color.withValues(alpha: 0.16),
-                                        foregroundColor: color,
-                                        child: Icon(
-                                          s.kind == ScheduleKind.installment
-                                              ? Icons.credit_score_rounded
-                                              : s.kind == ScheduleKind.income
-                                                  ? Icons.payments_rounded
-                                                  : Icons.event_repeat_rounded,
-                                          size: 18,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                          horizontal: 6,
                                         ),
-                                      ),
-                                      title: Text(
-                                        s.name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        [
-                                          cadenceById[s.cadenceUuid]?.name ??
-                                              'Recurring',
-                                          'Next ${s.nextRunDate}',
-                                          if (s.remainingCycles != null)
-                                            '${s.remainingCycles} left',
-                                          if (s.providerUuid != null)
-                                            provById[s.providerUuid]?.name ?? '',
-                                        ].where((x) => x.isNotEmpty).join(' · '),
-                                      ),
-                                      trailing: Text(
-                                        wideFormatMinor(tpl.amountMinor, sSpec),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontFeatures: [
-                                            FontFeature.tabularFigures(),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                CircleAvatar(
+                                                  radius: 16,
+                                                  backgroundColor: color
+                                                      .withValues(alpha: 0.16),
+                                                  foregroundColor: color,
+                                                  child: Icon(
+                                                    s.kind ==
+                                                            ScheduleKind
+                                                                .installment
+                                                        ? Icons
+                                                            .credit_score_rounded
+                                                        : s.kind ==
+                                                                ScheduleKind
+                                                                    .income
+                                                            ? Icons
+                                                                .payments_rounded
+                                                            : Icons
+                                                                .event_repeat_rounded,
+                                                    size: 16,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Row(
+                                                        children: [
+                                                          Expanded(
+                                                            child: Text(
+                                                              s.name,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 8,
+                                                          ),
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                              horizontal: 7,
+                                                              vertical: 2,
+                                                            ),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: statusColor
+                                                                  .withValues(
+                                                                alpha: 0.16,
+                                                              ),
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                99,
+                                                              ),
+                                                            ),
+                                                            child: Text(
+                                                              statusLabel,
+                                                              style: theme
+                                                                  .textTheme
+                                                                  .labelSmall
+                                                                  ?.copyWith(
+                                                                color:
+                                                                    statusColor,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                      Text(
+                                                        [
+                                                          timingLabel,
+                                                          if (s.active)
+                                                            'Next $nextDue',
+                                                          if (s.providerUuid !=
+                                                              null)
+                                                            provById[s
+                                                                        .providerUuid]
+                                                                    ?.name ??
+                                                                '',
+                                                        ]
+                                                            .where(
+                                                              (x) =>
+                                                                  x.isNotEmpty,
+                                                            )
+                                                            .join(' · '),
+                                                        style: theme
+                                                            .textTheme
+                                                            .labelSmall
+                                                            ?.copyWith(
+                                                          color: theme
+                                                              .colorScheme
+                                                              .onSurfaceVariant,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.end,
+                                                  children: [
+                                                    Text(
+                                                      wideFormatMinor(
+                                                        tpl.amountMinor,
+                                                        sSpec,
+                                                      ),
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        fontFeatures: [
+                                                          FontFeature
+                                                              .tabularFigures(),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    if (remMinor != null)
+                                                      Text(
+                                                        '${wideFormatMinor(remMinor, sSpec)} left',
+                                                        style: theme
+                                                            .textTheme
+                                                            .labelSmall
+                                                            ?.copyWith(
+                                                          color: remMinor > 0
+                                                              ? const Color(
+                                                                  0xFFF59E0B,
+                                                                )
+                                                              : const Color(
+                                                                  0xFF10B981,
+                                                                ),
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontFeatures: const [
+                                                            FontFeature
+                                                                .tabularFigures(),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                            if (occs.isNotEmpty) ...[
+                                              const SizedBox(height: 8),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        99,
+                                                      ),
+                                                      child:
+                                                          LinearProgressIndicator(
+                                                        value: (paidCount /
+                                                                occs.length)
+                                                            .clamp(0.0, 1.0),
+                                                        minHeight: 5,
+                                                        backgroundColor: theme
+                                                            .colorScheme
+                                                            .surfaceContainerHighest
+                                                            .withValues(
+                                                          alpha: 0.7,
+                                                        ),
+                                                        valueColor:
+                                                            AlwaysStoppedAnimation<
+                                                                Color>(
+                                                          unpaid.isEmpty
+                                                              ? const Color(
+                                                                  0xFF10B981,
+                                                                )
+                                                              : color,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 10),
+                                                  Text(
+                                                    '$paidCount/${occs.length} paid',
+                                                    style: theme
+                                                        .textTheme.labelSmall
+                                                        ?.copyWith(
+                                                      color: theme.colorScheme
+                                                          .onSurfaceVariant,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
                                           ],
                                         ),
                                       ),
@@ -402,12 +764,18 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            isIncome ? 'Post Scheduled Income' : 'Post / Pay Due',
+            isIncome ? 'Record Payday / Income' : 'Mark Bill as Paid',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
           ),
-          Text(widget.due.title),
+          Text(
+            [
+              widget.due.title,
+              if (widget.due.sequence != null) 'Payment #${widget.due.sequence}',
+              'Due ${widget.due.dueDate}',
+            ].join(' · '),
+          ),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -437,7 +805,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                 ? _paymentAccountUuid
                 : null,
             decoration: InputDecoration(
-              labelText: isIncome ? 'Deposit Account' : 'Pay From Account',
+              labelText: isIncome ? 'Deposit To' : 'Pay From',
             ),
             items: [
               for (final a in liquid)
@@ -451,7 +819,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                 ? _catAccountUuid
                 : null,
             decoration: InputDecoration(
-              labelText: isIncome ? 'Income Account' : 'Expense Category',
+              labelText: isIncome ? 'Income Type' : 'Category',
             ),
             items: [
               for (final a in cats)
@@ -463,6 +831,21 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (widget.due.occurrenceUuid != null) ...[
+                OutlinedButton(
+                  onPressed: _saving
+                      ? null
+                      : () async {
+                          setState(() => _saving = true);
+                          await ref
+                              .read(scheduleRepositoryProvider)
+                              .skipOccurrence(widget.due.occurrenceUuid!);
+                          if (context.mounted) Navigator.pop(context);
+                        },
+                  child: const Text('Skip'),
+                ),
+                const Spacer(),
+              ],
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Cancel'),
@@ -481,31 +864,41 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                         }
                         setState(() => _saving = true);
                         final ledger = ref.read(ledgerRepositoryProvider);
-                        if (isIncome) {
-                          await ledger.postPayslip(
-                            date: _date,
-                            depositAccountUuid: _paymentAccountUuid!,
-                            netDepositMinor: minor,
-                            currencyCode: spec.code,
-                            incomeByAccountUuid: {_catAccountUuid!: minor},
-                            deductionsByAccountUuid: const {},
-                            merchantUuid: widget.due.merchantUuid,
-                            memo: widget.due.title,
+                        final memo = widget.due.sequence != null
+                            ? '${widget.due.title} (#${widget.due.sequence})'
+                            : widget.due.title;
+                        final entryUuid = isIncome
+                            ? await ledger.postPayslip(
+                                date: _date,
+                                depositAccountUuid: _paymentAccountUuid!,
+                                netDepositMinor: minor,
+                                currencyCode: spec.code,
+                                incomeByAccountUuid: {_catAccountUuid!: minor},
+                                deductionsByAccountUuid: const {},
+                                merchantUuid: widget.due.merchantUuid,
+                                memo: memo,
+                              )
+                            : await ledger.postExpense(
+                                date: _date,
+                                expenseAccountUuid: _catAccountUuid!,
+                                paymentAccountUuid: _paymentAccountUuid!,
+                                amountMinor: minor,
+                                currencyCode: spec.code,
+                                merchantUuid: widget.due.merchantUuid,
+                                memo: memo,
+                                tagUuids: tpl?.tagUuids ?? const [],
+                              );
+
+                        final schedRepo = ref.read(scheduleRepositoryProvider);
+                        if (widget.due.occurrenceUuid != null) {
+                          await schedRepo.markOccurrencePaid(
+                            widget.due.occurrenceUuid!,
+                            paidDate: _date,
+                            linkedEntryUuid: entryUuid,
+                            paidAmountMinor: minor,
                           );
-                        } else {
-                          await ledger.postExpense(
-                            date: _date,
-                            expenseAccountUuid: _catAccountUuid!,
-                            paymentAccountUuid: _paymentAccountUuid!,
-                            amountMinor: minor,
-                            currencyCode: spec.code,
-                            merchantUuid: widget.due.merchantUuid,
-                            memo: widget.due.title,
-                            tagUuids: tpl?.tagUuids ?? const [],
-                          );
-                        }
-                        final sched = widget.schedule;
-                        if (sched != null) {
+                        } else if (widget.schedule != null) {
+                          final sched = widget.schedule!;
                           final cadence = cadences
                               .where((c) => c.uuid == sched.cadenceUuid)
                               .firstOrNull;
@@ -518,18 +911,22 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                           final nextRem = sched.remainingCycles == null
                               ? null
                               : (sched.remainingCycles! - 1).clamp(0, 9999);
-                          await ref
-                              .read(scheduleRepositoryProvider)
-                              .advanceSchedule(
-                                sched.uuid,
-                                nextRunDate: nextDate,
-                                remainingCycles: nextRem,
-                              );
+                          await schedRepo.markStaticOccurrencePaid(
+                            scheduleUuid: sched.uuid,
+                            dueDate: widget.due.dueDate,
+                            amountMinor: minor,
+                            currencyCode: spec.code,
+                            paidDate: _date,
+                            linkedEntryUuid: entryUuid,
+                            nextRunDate: nextDate,
+                            remainingCycles: nextRem,
+                            memo: widget.due.title,
+                          );
                         }
                         if (context.mounted) Navigator.pop(context);
                       },
                 icon: const Icon(Icons.check_rounded),
-                label: const Text('Post & Advance'),
+                label: const Text('Save Payment'),
               ),
             ],
           ),
@@ -551,11 +948,35 @@ Future<void> showWideScheduleDialog(
         borderRadius: BorderRadius.circular(HyperTokens.sheetRadius),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 700),
+        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
         child: _WideScheduleEditorBody(existing: existing),
       ),
     ),
   );
+}
+
+class _WideEditableLine {
+  final String? uuid;
+  String dueDate;
+  final TextEditingController amountCtrl;
+  final ScheduleOccurrenceStatus status;
+  final String? paidDate;
+  final String? linkedEntryUuid;
+  final String? memo;
+
+  _WideEditableLine({
+    this.uuid,
+    required this.dueDate,
+    required String initialAmountText,
+    this.status = ScheduleOccurrenceStatus.unpaid,
+    this.paidDate,
+    this.linkedEntryUuid,
+    this.memo,
+  }) : amountCtrl = TextEditingController(text: initialAmountText);
+
+  bool get isPaid => status == ScheduleOccurrenceStatus.paid;
+
+  void dispose() => amountCtrl.dispose();
 }
 
 class _WideScheduleEditorBody extends ConsumerStatefulWidget {
@@ -575,8 +996,19 @@ class _WideScheduleEditorBodyState
   late final TextEditingController _cyclesCtrl = TextEditingController(
     text: widget.existing?.remainingCycles?.toString() ?? '',
   );
+  final TextEditingController _genCountCtrl = TextEditingController(text: '4');
+  final TextEditingController _secondDayCtrl =
+      TextEditingController(text: '30');
+
   late ScheduleKind _kind = widget.existing?.kind ?? ScheduleKind.bill;
+  late ScheduleTimingMode _timingMode =
+      widget.existing?.timingMode ?? ScheduleTimingMode.staticTiming;
   late String _nextRunDate = widget.existing?.nextRunDate ?? todayIsoDate();
+  ManualSchedulePattern _genPattern = ManualSchedulePattern.twiceMonthly;
+  bool _dodgeWeekends = true;
+  final List<_WideEditableLine> _lines = [];
+  bool _loadedExistingOccurrences = false;
+
   String? _cadenceUuid;
   String? _providerUuid;
   String? _merchantUuid;
@@ -584,17 +1016,77 @@ class _WideScheduleEditorBodyState
   String? _catAccountUuid;
   final Set<String> _tagUuids = {};
   bool _init = false;
+  bool _saving = false;
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _amountCtrl.dispose();
     _cyclesCtrl.dispose();
+    _genCountCtrl.dispose();
+    _secondDayCtrl.dispose();
+    for (final line in _lines) {
+      line.dispose();
+    }
     super.dispose();
+  }
+
+  void _addBlankLine(CurrencySpec spec) {
+    final lastDate = _lines.isNotEmpty ? _lines.last.dueDate : _nextRunDate;
+    final parsedLast = parseIsoDate(lastDate) ?? DateTime.now();
+    final suggested = formatIsoDate(
+      clampCalendarDate(parsedLast.year, parsedLast.month + 1, parsedLast.day),
+    );
+    final fallbackAmt = _amountCtrl.text.trim().isNotEmpty
+        ? _amountCtrl.text.trim()
+        : wideEditableMajor(100000, spec);
+    setState(() {
+      _lines.add(
+        _WideEditableLine(
+          dueDate: _lines.isEmpty ? _nextRunDate : suggested,
+          initialAmountText: fallbackAmt,
+        ),
+      );
+    });
+  }
+
+  void _generateLines(CurrencySpec spec) {
+    final count = (int.tryParse(_genCountCtrl.text.trim()) ?? 4).clamp(1, 60);
+    final secondDay =
+        (int.tryParse(_secondDayCtrl.text.trim()) ?? 30).clamp(1, 31);
+    final amtText = _amountCtrl.text.trim().isNotEmpty
+        ? _amountCtrl.text.trim()
+        : wideEditableMajor(100000, spec);
+    final dates = generateManualDueDates(
+      startDate: _nextRunDate,
+      pattern: _genPattern,
+      count: count,
+      dodgeWeekends: _dodgeWeekends,
+      secondDayOfMonth: secondDay,
+    );
+    setState(() {
+      final paidLines = _lines.where((l) => l.isPaid).toList();
+      for (final line in _lines) {
+        if (!line.isPaid) line.dispose();
+      }
+      _lines
+        ..clear()
+        ..addAll(paidLines);
+      for (final iso in dates) {
+        _lines.add(
+          _WideEditableLine(
+            dueDate: iso,
+            initialAmountText: amtText,
+          ),
+        );
+      }
+      _lines.sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
     final providers =
@@ -629,7 +1121,7 @@ class _WideScheduleEditorBodyState
       if (existing != null) {
         final tpl = ScheduleTemplate.fromJsonString(existing.templateJson);
         _amountCtrl.text = wideEditableMajor(tpl.amountMinor, spec);
-        _cadenceUuid = existing.cadenceUuid;
+        _cadenceUuid = existing.cadenceUuid ?? cadences.first.uuid;
         _providerUuid = existing.providerUuid;
         _merchantUuid = existing.merchantUuid;
         _paymentAccountUuid =
@@ -643,16 +1135,45 @@ class _WideScheduleEditorBodyState
       }
     }
 
+    if (widget.existing != null && !_loadedExistingOccurrences) {
+      final occAsync = ref.watch(
+        scheduleOccurrencesProvider(widget.existing!.uuid),
+      );
+      final existingOccs = occAsync.asData?.value;
+      if (existingOccs != null) {
+        _loadedExistingOccurrences = true;
+        for (final occ in existingOccs) {
+          _lines.add(
+            _WideEditableLine(
+              uuid: occ.uuid,
+              dueDate: occ.dueDate,
+              initialAmountText: wideEditableMajor(occ.amountMinor, spec),
+              status: occ.status,
+              paidDate: occ.paidDate,
+              linkedEntryUuid: occ.linkedEntryUuid,
+              memo: occ.memo,
+            ),
+          );
+        }
+      }
+    }
+
     return Padding(
       padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            widget.existing == null ? 'New Schedule' : 'Edit Schedule',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
+            widget.existing == null ? 'Add Bill' : 'Edit Bill',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          Text(
+            'Bills stay separate from your wallet balances until you mark a line paid.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -675,80 +1196,294 @@ class _WideScheduleEditorBodyState
                 const SizedBox(height: 12),
                 TextField(
                   controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Schedule Name'),
+                  decoration: const InputDecoration(labelText: 'Bill Name'),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _amountCtrl,
-                        decoration: InputDecoration(
-                          labelText: 'Amount (${spec.code})',
-                          prefixText: '${spec.symbol} ',
-                        ),
-                      ),
+                SegmentedButton<ScheduleTimingMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: ScheduleTimingMode.staticTiming,
+                      icon: Icon(Icons.event_repeat_rounded, size: 17),
+                      label: Text('Fixed schedule'),
                     ),
-                    const SizedBox(width: 10),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await widePickDate(context, _nextRunDate);
-                        if (picked != null) {
-                          setState(() => _nextRunDate = picked);
-                        }
-                      },
-                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                      label: Text(_nextRunDate),
+                    ButtonSegment(
+                      value: ScheduleTimingMode.manual,
+                      icon: Icon(Icons.edit_calendar_rounded, size: 17),
+                      label: Text('Custom dates'),
                     ),
                   ],
+                  selected: {_timingMode},
+                  onSelectionChanged: (sel) =>
+                      setState(() => _timingMode = sel.first),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: cadences.any((c) => c.uuid == _cadenceUuid)
-                      ? _cadenceUuid
-                      : null,
-                  decoration: const InputDecoration(labelText: 'Cadence'),
-                  items: [
-                    for (final c in cadences)
-                      DropdownMenuItem(value: c.uuid, child: Text(c.name)),
-                  ],
-                  onChanged: (v) => setState(() => _cadenceUuid = v),
-                ),
-                if (_kind == ScheduleKind.installment) ...[
-                  const SizedBox(height: 12),
+                if (_timingMode == ScheduleTimingMode.staticTiming) ...[
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
-                          controller: _cyclesCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Remaining Cycles',
+                          controller: _amountCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Amount (${spec.code})',
+                            prefixText: '${spec.symbol} ',
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<String?>(
-                          initialValue: _providerUuid,
-                          decoration: const InputDecoration(
-                            labelText: 'Provider (no dummy account)',
-                          ),
-                          items: [
-                            const DropdownMenuItem<String?>(
-                              value: null,
-                              child: Text('None'),
-                            ),
-                            for (final p in providers)
-                              DropdownMenuItem<String?>(
-                                value: p.uuid,
-                                child: Text(p.name),
-                              ),
-                          ],
-                          onChanged: (v) => setState(() => _providerUuid = v),
-                        ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked =
+                              await widePickDate(context, _nextRunDate);
+                          if (picked != null) {
+                            setState(() => _nextRunDate = picked);
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.calendar_today_rounded, size: 15),
+                        label: Text(_nextRunDate),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: cadences.any((c) => c.uuid == _cadenceUuid)
+                        ? _cadenceUuid
+                        : null,
+                    decoration: const InputDecoration(labelText: 'How often'),
+                    items: [
+                      for (final c in cadences)
+                        DropdownMenuItem(value: c.uuid, child: Text(c.name)),
+                    ],
+                    onChanged: (v) => setState(() => _cadenceUuid = v),
+                  ),
+                  if (_kind == ScheduleKind.installment) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _cyclesCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Payments Left',
+                      ),
+                    ),
+                  ],
+                ] else ...[
+                  HyperGlassCard(
+                    tintColor: const Color(0xFF0EA5E9),
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Quick-fill dates (optional)',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final p in ManualSchedulePattern.values)
+                              ChoiceChip(
+                                label: Text(p.label),
+                                selected: _genPattern == p,
+                                onSelected: (_) =>
+                                    setState(() => _genPattern = p),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _amountCtrl,
+                                decoration: InputDecoration(
+                                  labelText: 'Per payment (${spec.code})',
+                                  prefixText: '${spec.symbol} ',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 96,
+                              child: TextField(
+                                controller: _genCountCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Payments',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picked =
+                                    await widePickDate(context, _nextRunDate);
+                                if (picked != null) {
+                                  setState(() => _nextRunDate = picked);
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.calendar_today_rounded,
+                                size: 15,
+                              ),
+                              label: Text(_nextRunDate),
+                            ),
+                            if (_genPattern ==
+                                ManualSchedulePattern.twiceMonthly) ...[
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 92,
+                                child: TextField(
+                                  controller: _secondDayCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: '2nd day',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                title:
+                                    const Text('Move weekend dates to Monday'),
+                                value: _dodgeWeekends,
+                                onChanged: (v) => setState(
+                                  () => _dodgeWeekends = v ?? true,
+                                ),
+                              ),
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: () => _generateLines(spec),
+                              icon: const Icon(
+                                Icons.auto_fix_high_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Fill dates'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'PAYMENT LINES (${_lines.length})',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _addBlankLine(spec),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Add date'),
+                      ),
+                    ],
+                  ),
+                  for (var i = 0; i < _lines.length; i++) ...[
+                    Builder(
+                      builder: (context) {
+                        final line = _lines[i];
+                        final weekend = !line.isPaid && isWeekendIso(line.dueDate);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 28,
+                                child: Text('#${i + 1}'),
+                              ),
+                              OutlinedButton(
+                                onPressed: line.isPaid
+                                    ? null
+                                    : () async {
+                                        final picked = await widePickDate(
+                                          context,
+                                          line.dueDate,
+                                        );
+                                        if (picked != null) {
+                                          setState(() => line.dueDate = picked);
+                                        }
+                                      },
+                                child: Text(line.dueDate),
+                              ),
+                              if (weekend)
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    line.dueDate =
+                                        shiftWeekendToMonday(line.dueDate);
+                                  }),
+                                  child: const Text('→ Mon'),
+                                ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: line.amountCtrl,
+                                  enabled: !line.isPaid,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    prefixText: '${spec.symbol} ',
+                                  ),
+                                ),
+                              ),
+                              if (line.isPaid)
+                                const Padding(
+                                  padding: EdgeInsets.only(left: 8),
+                                  child: Icon(
+                                    Icons.check_circle_rounded,
+                                    color: Color(0xFF10B981),
+                                    size: 20,
+                                  ),
+                                )
+                              else
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                  ),
+                                  onPressed: () => setState(() {
+                                    _lines.removeAt(i).dispose();
+                                  }),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+                if (_kind == ScheduleKind.installment) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    initialValue: _providerUuid,
+                    decoration: const InputDecoration(
+                      labelText: 'Loan / BNPL App (optional)',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final p in providers)
+                        DropdownMenuItem<String?>(
+                          value: p.uuid,
+                          child: Text(p.name),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _providerUuid = v),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -762,8 +1497,8 @@ class _WideScheduleEditorBodyState
                             : null,
                         decoration: InputDecoration(
                           labelText: _kind == ScheduleKind.income
-                              ? 'Income Account'
-                              : 'Expense Category',
+                              ? 'Income Type'
+                              : 'Category',
                         ),
                         items: [
                           for (final a in cats)
@@ -784,7 +1519,7 @@ class _WideScheduleEditorBodyState
                                 ? _paymentAccountUuid
                                 : null,
                         decoration: const InputDecoration(
-                          labelText: 'Default Account',
+                          labelText: 'Default Wallet / Card',
                         ),
                         items: [
                           const DropdownMenuItem<String?>(
@@ -806,7 +1541,7 @@ class _WideScheduleEditorBodyState
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
                   initialValue: _merchantUuid,
-                  decoration: const InputDecoration(labelText: 'Merchant'),
+                  decoration: const InputDecoration(labelText: 'Biller / Store'),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
@@ -849,15 +1584,17 @@ class _WideScheduleEditorBodyState
               if (widget.existing != null) ...[
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error,
+                    foregroundColor: theme.colorScheme.error,
                   ),
-                  onPressed: () async {
-                    await ref
-                        .read(scheduleRepositoryProvider)
-                        .softDelete(widget.existing!.uuid);
-                    if (context.mounted) Navigator.pop(context);
-                  },
-                  child: const Text('Archive'),
+                  onPressed: _saving
+                      ? null
+                      : () async {
+                          await ref
+                              .read(scheduleRepositoryProvider)
+                              .softDelete(widget.existing!.uuid);
+                          if (context.mounted) Navigator.pop(context);
+                        },
+                  child: const Text('Remove'),
                 ),
                 const Spacer(),
               ],
@@ -867,43 +1604,116 @@ class _WideScheduleEditorBodyState
               ),
               const SizedBox(width: 10),
               FilledButton(
-                onPressed: () async {
-                  final name = _nameCtrl.text.trim();
-                  final minor = wideParseMinor(_amountCtrl.text, spec);
-                  if (name.isEmpty ||
-                      minor == null ||
-                      minor <= 0 ||
-                      _cadenceUuid == null) {
-                    return;
-                  }
-                  final cycles = _kind == ScheduleKind.installment
-                      ? int.tryParse(_cyclesCtrl.text.trim())
-                      : null;
-                  final tpl = ScheduleTemplate(
-                    amountMinor: minor,
-                    currencyCode: spec.code,
-                    expenseOrIncomeAccountUuid: _catAccountUuid,
-                    paymentOrDepositAccountUuid: _paymentAccountUuid,
-                    tagUuids: _tagUuids.toList(),
-                    memo: name,
-                  );
-                  await ref.read(scheduleRepositoryProvider).upsert(
-                        LedgerSchedule(
-                          uuid: widget.existing?.uuid ?? newUuidV7(),
-                          name: name,
-                          kind: _kind,
-                          cadenceUuid: _cadenceUuid!,
-                          providerUuid: _providerUuid,
-                          merchantUuid: _merchantUuid,
-                          accountUuid: _paymentAccountUuid,
-                          nextRunDate: _nextRunDate,
-                          remainingCycles: cycles,
-                          templateJson: tpl.toJsonString(),
-                        ),
-                      );
-                  if (context.mounted) Navigator.pop(context);
-                },
-                child: const Text('Save Schedule'),
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        final name = _nameCtrl.text.trim();
+                        if (name.isEmpty) return;
+
+                        final schedRepo = ref.read(scheduleRepositoryProvider);
+                        final scheduleUuid =
+                            widget.existing?.uuid ?? newUuidV7();
+
+                        if (_timingMode == ScheduleTimingMode.manual) {
+                          if (_lines.isEmpty) return;
+                          final drafts = <ScheduleOccurrenceDraft>[];
+                          for (var i = 0; i < _lines.length; i++) {
+                            final line = _lines[i];
+                            final minor =
+                                wideParseMinor(line.amountCtrl.text, spec);
+                            if (minor == null || minor <= 0) return;
+                            drafts.add(
+                              ScheduleOccurrenceDraft(
+                                uuid: line.uuid,
+                                sequence: i + 1,
+                                dueDate: line.dueDate,
+                                amountMinor: minor,
+                                currencyCode: spec.code,
+                                status: line.status,
+                                paidDate: line.paidDate,
+                                linkedEntryUuid: line.linkedEntryUuid,
+                                memo: line.memo,
+                              ),
+                            );
+                          }
+                          final firstUnpaid = drafts
+                              .where(
+                                (d) =>
+                                    d.status == ScheduleOccurrenceStatus.unpaid,
+                              )
+                              .firstOrNull;
+                          setState(() => _saving = true);
+                          final tpl = ScheduleTemplate(
+                            amountMinor: firstUnpaid?.amountMinor ??
+                                drafts.first.amountMinor,
+                            currencyCode: spec.code,
+                            expenseOrIncomeAccountUuid: _catAccountUuid,
+                            paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            tagUuids: _tagUuids.toList(),
+                            memo: name,
+                          );
+                          await schedRepo.upsertWithOccurrences(
+                            LedgerSchedule(
+                              uuid: scheduleUuid,
+                              name: name,
+                              kind: _kind,
+                              timingMode: ScheduleTimingMode.manual,
+                              cadenceUuid: null,
+                              providerUuid: _providerUuid,
+                              merchantUuid: _merchantUuid,
+                              accountUuid: _paymentAccountUuid,
+                              nextRunDate: firstUnpaid?.dueDate ??
+                                  drafts.last.dueDate,
+                              remainingCycles: drafts
+                                  .where(
+                                    (d) =>
+                                        d.status ==
+                                        ScheduleOccurrenceStatus.unpaid,
+                                  )
+                                  .length,
+                              templateJson: tpl.toJsonString(),
+                            ),
+                            drafts,
+                          );
+                        } else {
+                          final minor = wideParseMinor(_amountCtrl.text, spec);
+                          if (minor == null ||
+                              minor <= 0 ||
+                              _cadenceUuid == null) {
+                            return;
+                          }
+                          setState(() => _saving = true);
+                          final cycles = _kind == ScheduleKind.installment
+                              ? int.tryParse(_cyclesCtrl.text.trim())
+                              : null;
+                          final tpl = ScheduleTemplate(
+                            amountMinor: minor,
+                            currencyCode: spec.code,
+                            expenseOrIncomeAccountUuid: _catAccountUuid,
+                            paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            tagUuids: _tagUuids.toList(),
+                            memo: name,
+                          );
+                          await schedRepo.upsertWithOccurrences(
+                            LedgerSchedule(
+                              uuid: scheduleUuid,
+                              name: name,
+                              kind: _kind,
+                              timingMode: ScheduleTimingMode.staticTiming,
+                              cadenceUuid: _cadenceUuid,
+                              providerUuid: _providerUuid,
+                              merchantUuid: _merchantUuid,
+                              accountUuid: _paymentAccountUuid,
+                              nextRunDate: _nextRunDate,
+                              remainingCycles: cycles,
+                              templateJson: tpl.toJsonString(),
+                            ),
+                            const [],
+                          );
+                        }
+                        if (context.mounted) Navigator.pop(context);
+                      },
+                child: const Text('Save Bill'),
               ),
             ],
           ),

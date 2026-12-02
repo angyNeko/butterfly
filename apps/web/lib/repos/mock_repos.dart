@@ -40,6 +40,7 @@ class MockButterflyBackend {
   final Map<String, Merchant> merchants = {};
   final Map<String, MerchantAlias> merchantAliases = {};
   final Map<String, LedgerSchedule> schedules = {};
+  final Map<String, ScheduleOccurrence> scheduleOccurrences = {};
   final Map<String, StagedEvent> stagedEvents = {};
   final Map<String, Attachment> attachments = {};
 
@@ -158,6 +159,7 @@ class MockButterflyBackend {
     final gcash = addProvider('GCash', '#007DFE', 'com.globe.gcash.android');
     final bpi = addProvider('BPI', '#B11116', 'com.bpi.ng.mobilebanking');
     final atome = addProvider('Atome', '#F3F847', 'ph.atome.paylater');
+    final billease = addProvider('BillEase', '#1D4ED8', 'com.billease.app');
     addProvider('SeaBank / MariBank', '#FF6A00', 'ph.seabank.seabank');
     addProvider(
       'Google Wallet',
@@ -707,6 +709,43 @@ class MockButterflyBackend {
     );
     schedules[schedBill.uuid] = schedBill;
     schedules[schedInstallment.uuid] = schedInstallment;
+
+    // Sample Manual BillEase Installment (weekend-dodged child due lines)
+    final billEaseDates = generateManualDueDates(
+      startDate: dueDay15,
+      pattern: ManualSchedulePattern.twiceMonthly,
+      count: 4,
+      dodgeWeekends: true,
+    );
+    final billEaseId = newUuidV7();
+    schedules[billEaseId] = LedgerSchedule(
+      uuid: billEaseId,
+      name: 'BillEase Monitor',
+      kind: ScheduleKind.installment,
+      timingMode: ScheduleTimingMode.manual,
+      providerUuid: billease.uuid,
+      nextRunDate: billEaseDates.first,
+      remainingCycles: billEaseDates.length,
+      templateJson: ScheduleTemplate(
+        amountMinor: 185000,
+        currencyCode: 'PHP',
+        expenseOrIncomeAccountUuid: billsAcc.uuid,
+        paymentOrDepositAccountUuid: gotymeBank.uuid,
+        tagUuids: [installmentTag.uuid],
+        memo: 'BillEase Monitor',
+      ).toJsonString(),
+    );
+    for (var i = 0; i < billEaseDates.length; i++) {
+      final occId = newUuidV7();
+      scheduleOccurrences[occId] = ScheduleOccurrence(
+        uuid: occId,
+        scheduleUuid: billEaseId,
+        sequence: i + 1,
+        dueDate: billEaseDates[i],
+        amountMinor: 185000,
+        currencyCode: 'PHP',
+      );
+    }
   }
 
   static String _todayIso() => todayIsoDate();
@@ -1191,6 +1230,162 @@ class _MockScheduleRepo implements ScheduleRepository {
       _db.schedules[uuid] = existing.copyWith(active: false);
       _db._signal.notify();
     }
+  }
+
+  @override
+  Stream<List<ScheduleOccurrence>> watchOccurrences(String scheduleUuid) =>
+      _db._signal.watch(
+        () => _db.scheduleOccurrences.values
+            .where((o) => o.scheduleUuid == scheduleUuid)
+            .toList()
+          ..sort((a, b) {
+            final cmp = a.sequence.compareTo(b.sequence);
+            return cmp != 0 ? cmp : a.dueDate.compareTo(b.dueDate);
+          }),
+      );
+
+  @override
+  Stream<List<ScheduleOccurrence>> watchAllOccurrences() => _db._signal.watch(
+        () => _db.scheduleOccurrences.values.toList()
+          ..sort((a, b) {
+            final cmp = a.dueDate.compareTo(b.dueDate);
+            return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
+          }),
+      );
+
+  @override
+  Future<void> upsertWithOccurrences(
+    LedgerSchedule schedule,
+    List<ScheduleOccurrenceDraft> occurrences,
+  ) async {
+    final sorted = [...occurrences]..sort((a, b) {
+        final cmp = a.dueDate.compareTo(b.dueDate);
+        return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
+      });
+
+    var header = schedule;
+    if (schedule.timingMode == ScheduleTimingMode.manual) {
+      final unpaid = sorted
+          .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
+          .toList(growable: false);
+      header = schedule.copyWith(
+        clearCadenceUuid: true,
+        nextRunDate: unpaid.firstOrNull?.dueDate ??
+            sorted.lastOrNull?.dueDate ??
+            schedule.nextRunDate,
+        remainingCycles: unpaid.length,
+        active: schedule.active && (sorted.isEmpty || unpaid.isNotEmpty),
+      );
+    }
+
+    _db.schedules[header.uuid] = header;
+    _db.scheduleOccurrences
+        .removeWhere((_, o) => o.scheduleUuid == header.uuid);
+    for (var i = 0; i < sorted.length; i++) {
+      final d = sorted[i];
+      final id = d.uuid ?? newUuidV7();
+      _db.scheduleOccurrences[id] = ScheduleOccurrence(
+        uuid: id,
+        scheduleUuid: header.uuid,
+        sequence: i + 1,
+        dueDate: d.dueDate,
+        amountMinor: d.amountMinor,
+        currencyCode: d.currencyCode,
+        status: d.status,
+        paidDate: d.paidDate,
+        linkedEntryUuid: d.linkedEntryUuid,
+        memo: d.memo,
+      );
+    }
+    _db._signal.notify();
+  }
+
+  void _syncManualHeader(String scheduleUuid) {
+    final sched = _db.schedules[scheduleUuid];
+    if (sched == null || sched.timingMode != ScheduleTimingMode.manual) return;
+    final unpaid = _db.scheduleOccurrences.values
+        .where(
+          (o) =>
+              o.scheduleUuid == scheduleUuid &&
+              o.status == ScheduleOccurrenceStatus.unpaid,
+        )
+        .toList()
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    _db.schedules[scheduleUuid] = sched.copyWith(
+      nextRunDate: unpaid.firstOrNull?.dueDate ?? sched.nextRunDate,
+      remainingCycles: unpaid.length,
+      active: unpaid.isNotEmpty,
+    );
+  }
+
+  @override
+  Future<void> markOccurrencePaid(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    int? paidAmountMinor,
+  }) async {
+    final occ = _db.scheduleOccurrences[occurrenceUuid];
+    if (occ == null) return;
+    _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
+      status: ScheduleOccurrenceStatus.paid,
+      paidDate: paidDate,
+      linkedEntryUuid: linkedEntryUuid,
+      amountMinor: paidAmountMinor != null && paidAmountMinor > 0
+          ? paidAmountMinor
+          : occ.amountMinor,
+    );
+    _syncManualHeader(occ.scheduleUuid);
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> markStaticOccurrencePaid({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    required String paidDate,
+    required String linkedEntryUuid,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  }) async {
+    final id = newUuidV7();
+    _db.scheduleOccurrences[id] = ScheduleOccurrence(
+      uuid: id,
+      scheduleUuid: scheduleUuid,
+      sequence: 1,
+      dueDate: dueDate,
+      amountMinor: amountMinor,
+      currencyCode: currencyCode,
+      status: ScheduleOccurrenceStatus.paid,
+      paidDate: paidDate,
+      linkedEntryUuid: linkedEntryUuid,
+      memo: memo,
+    );
+    if (nextRunDate != null) {
+      final existing = _db.schedules[scheduleUuid];
+      if (existing != null) {
+        _db.schedules[scheduleUuid] = existing.copyWith(
+          nextRunDate: nextRunDate,
+          remainingCycles: remainingCycles,
+          active: remainingCycles == null || remainingCycles > 0,
+        );
+      }
+    }
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> skipOccurrence(String occurrenceUuid) async {
+    final occ = _db.scheduleOccurrences[occurrenceUuid];
+    if (occ == null) return;
+    _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
+      status: ScheduleOccurrenceStatus.skipped,
+    );
+    _syncManualHeader(occ.scheduleUuid);
+    _db._signal.notify();
   }
 
   @override
@@ -2132,9 +2327,49 @@ class _MockLedgerRepo implements LedgerRepository {
           );
         }
 
+        final materializedDatesBySchedule = <String, Set<String>>{};
+        for (final o in _db.scheduleOccurrences.values) {
+          if (o.dueDate.compareTo(monthStart) < 0 ||
+              o.dueDate.compareTo(monthEnd) > 0) {
+            continue;
+          }
+          final s = _db.schedules[o.scheduleUuid];
+          if (s == null) continue;
+          if (!s.active && !o.isPaid) continue;
+          materializedDatesBySchedule
+              .putIfAbsent(s.uuid, () => <String>{})
+              .add(o.dueDate);
+          items.add(
+            MonthlyDueItem(
+              id: 'occ:${o.uuid}',
+              title: (o.memo != null && o.memo!.trim().isNotEmpty)
+                  ? o.memo!.trim()
+                  : s.name,
+              dueDate: o.dueDate,
+              amountMinor: o.amountMinor,
+              currencyCode: o.currencyCode,
+              source: MonthlyDueSource.schedule,
+              scheduleUuid: s.uuid,
+              occurrenceUuid: o.uuid,
+              linkedEntryUuid: o.linkedEntryUuid,
+              sequence: o.sequence,
+              timingMode: s.timingMode,
+              providerUuid: s.providerUuid,
+              merchantUuid: s.merchantUuid,
+              accountUuid: s.accountUuid,
+              isPaid: o.isPaid,
+              isSkipped: o.isSkipped,
+              remainingCycles: s.remainingCycles,
+            ),
+          );
+        }
+
         for (final s in _db.schedules.values) {
-          if (!s.active) continue;
-          final cadence = _db.cadences[s.cadenceUuid];
+          if (!s.active || s.timingMode != ScheduleTimingMode.staticTiming) {
+            continue;
+          }
+          final cadence =
+              s.cadenceUuid == null ? null : _db.cadences[s.cadenceUuid];
           final anchor = parseIsoDate(s.nextRunDate);
           if (cadence == null || anchor == null) continue;
           final occurrences = projectScheduleOccurrencesInMonth(
@@ -2145,8 +2380,10 @@ class _MockLedgerRepo implements LedgerRepository {
             remainingCycles: s.remainingCycles,
           );
           final tpl = ScheduleTemplate.fromJsonString(s.templateJson);
+          final materialized = materializedDatesBySchedule[s.uuid];
           for (final dt in occurrences) {
             final iso = formatIsoDate(dt);
+            if (materialized != null && materialized.contains(iso)) continue;
             items.add(
               MonthlyDueItem(
                 id: 'schedule:${s.uuid}:$iso',
@@ -2156,6 +2393,7 @@ class _MockLedgerRepo implements LedgerRepository {
                 currencyCode: tpl.currencyCode,
                 source: MonthlyDueSource.schedule,
                 scheduleUuid: s.uuid,
+                timingMode: ScheduleTimingMode.staticTiming,
                 providerUuid: s.providerUuid,
                 merchantUuid: s.merchantUuid,
                 accountUuid: s.accountUuid,

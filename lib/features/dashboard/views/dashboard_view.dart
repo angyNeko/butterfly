@@ -26,6 +26,7 @@ import '../../finance/views/widgets/add_edit_transaction_sheet.dart';
 import '../../finance/views/widgets/spending_charts.dart';
 import '../../installments/controllers/installments_controller.dart';
 import '../../installments/models/installment_plan_model.dart';
+import '../../notifications/controllers/notification_inbox_controller.dart';
 import '../../notifications/views/widgets/pending_notifications_banner.dart';
 import '../../people/views/people_view.dart';
 import '../../people/views/widgets/add_person_dialog.dart';
@@ -188,10 +189,33 @@ class DashboardView extends ConsumerWidget {
             ],
           ),
           data: (summary) => RefreshIndicator(
-            onRefresh: () => Future.wait([
-              ref.read(dashboardControllerProvider.notifier).refresh(),
-              ref.read(accountsControllerProvider.notifier).refresh(),
-            ]),
+            onRefresh: () async {
+              final newlyCaptured = await ref
+                  .read(notificationInboxControllerProvider.notifier)
+                  .syncFromDeviceNotifications();
+              await ref
+                  .read(recurringControllerProvider.notifier)
+                  .processAutoLogDueRules();
+              await Future.wait([
+                ref.read(dashboardControllerProvider.notifier).refresh(),
+                ref.read(accountsControllerProvider.notifier).refresh(),
+              ]);
+              if (context.mounted) {
+                final messenger = ScaffoldMessenger.of(context);
+                messenger.hideCurrentSnackBar();
+                messenger.showSnackBar(
+                  SnackBar(
+                    duration: const Duration(seconds: 2),
+                    content: Text(
+                      newlyCaptured > 0
+                          ? 'Found $newlyCaptured new notification'
+                                '${newlyCaptured == 1 ? '' : 's'} in status bar'
+                          : 'No new notifications found in status bar',
+                    ),
+                  ),
+                );
+              }
+            },
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [

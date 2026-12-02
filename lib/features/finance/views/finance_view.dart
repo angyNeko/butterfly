@@ -133,9 +133,9 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
 
             return RefreshIndicator(
               onRefresh: () async {
-                await ref
+                final newlyCaptured = await ref
                     .read(notificationInboxControllerProvider.notifier)
-                    .drainNativeInbox();
+                    .syncFromDeviceNotifications();
                 await ref
                     .read(recurringControllerProvider.notifier)
                     .processAutoLogDueRules();
@@ -143,6 +143,21 @@ class _FinanceViewState extends ConsumerState<FinanceView> {
                   ref.read(financeControllerProvider.notifier).refresh(),
                   ref.read(accountsControllerProvider.notifier).refresh(),
                 ]);
+                if (context.mounted) {
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.hideCurrentSnackBar();
+                  messenger.showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        newlyCaptured > 0
+                            ? 'Found $newlyCaptured new notification'
+                                  '${newlyCaptured == 1 ? '' : 's'} in status bar'
+                            : 'No new notifications found in status bar',
+                      ),
+                    ),
+                  );
+                }
               },
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),

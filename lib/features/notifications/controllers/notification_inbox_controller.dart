@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -48,6 +50,12 @@ final merchantRulesProvider = FutureProvider<List<MerchantRule>>((ref) async {
 
 class NotificationInboxController
     extends AsyncNotifier<List<FinanceTransaction>> {
+  /// Per-database FIFO serialization tail shared across provider rebuilds so
+  /// live listener callbacks, native inbox drains, and status-bar rescans can
+  /// never race past deduplication checks (even when `dataRevisionProvider`
+  /// rebuilds this `AsyncNotifier` mid-batch).
+  static final Map<SembastService, Future<void>> _ingestQueues = {};
+
   @override
   Future<List<FinanceTransaction>> build() async {
     ref.watch(dataRevisionProvider);
@@ -55,22 +63,134 @@ class NotificationInboxController
     return db.getPendingTransactions();
   }
 
+  /// Serializes all notification ingestion for [db] so concurrent calls for
+  /// the same alert execute strictly one at a time.
+  static Future<T> _serializedIngest<T>(
+    SembastService db,
+    Future<T> Function() action,
+  ) {
+    final previous = _ingestQueues[db] ?? Future<void>.value();
+    final completer = Completer<T>();
+    late final Future<void> next;
+    next = previous.then((_) async {
+      try {
+        final result = await action();
+        completer.complete(result);
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      } finally {
+        if (identical(_ingestQueues[db], next)) {
+          _ingestQueues.remove(db);
+        }
+      }
+    });
+    _ingestQueues[db] = next;
+    return completer.future;
+  }
+
   /// Drains any background-queued notifications from native Android storage and
   /// ingests them into Sembast. Returns the number of newly saved transactions.
   Future<int> drainNativeInbox() async {
+    final db = ref.read(dbProvider);
+    final defaultCurrency = ref.read(currencyProvider);
+    final revision = ref.read(dataRevisionProvider.notifier);
+    final lastCaptured = ref.read(lastCapturedNotificationProvider.notifier);
+
     final lines = await NotificationPlatformService.drainInbox();
+    if (lines.isEmpty) return 0;
+    return _ingestRawLinesBatch(
+      lines: lines,
+      db: db,
+      defaultCurrency: defaultCurrency,
+      revision: revision,
+      lastCaptured: lastCaptured,
+    );
+  }
+
+  /// Actively rescans financial notifications currently sitting in the Android
+  /// status bar and ingests any that have not yet been captured. Returns the
+  /// number of newly saved transactions (upgrades/merges of existing rows are
+  /// not double-counted).
+  Future<int> rescanActiveNotifications() async {
+    final db = ref.read(dbProvider);
+    final defaultCurrency = ref.read(currencyProvider);
+    final revision = ref.read(dataRevisionProvider.notifier);
+    final lastCaptured = ref.read(lastCapturedNotificationProvider.notifier);
+
+    final lines = await NotificationPlatformService.scanActiveNotifications();
+    if (lines.isEmpty) return 0;
+    return _ingestRawLinesBatch(
+      lines: lines,
+      db: db,
+      defaultCurrency: defaultCurrency,
+      revision: revision,
+      lastCaptured: lastCaptured,
+    );
+  }
+
+  /// Drains queued background captures first, then rescans live status-bar
+  /// notifications so pull-to-refresh picks up any missed movements without
+  /// duplicating existing or newly arriving alerts.
+  Future<int> syncFromDeviceNotifications() async {
+    final db = ref.read(dbProvider);
+    final defaultCurrency = ref.read(currencyProvider);
+    final revision = ref.read(dataRevisionProvider.notifier);
+    final lastCaptured = ref.read(lastCapturedNotificationProvider.notifier);
+
+    final drainedLines = await NotificationPlatformService.drainInbox();
+    final drained = await _ingestRawLinesBatch(
+      lines: drainedLines,
+      db: db,
+      defaultCurrency: defaultCurrency,
+      revision: revision,
+      lastCaptured: lastCaptured,
+    );
+    final activeLines =
+        await NotificationPlatformService.scanActiveNotifications();
+    final rescanned = await _ingestRawLinesBatch(
+      lines: activeLines,
+      db: db,
+      defaultCurrency: defaultCurrency,
+      revision: revision,
+      lastCaptured: lastCaptured,
+    );
+    return drained + rescanned;
+  }
+
+  Future<int> _ingestRawLinesBatch({
+    required List<String> lines,
+    required SembastService db,
+    required String defaultCurrency,
+    required DataRevisionNotifier revision,
+    required LastCapturedNotificationNotifier lastCaptured,
+  }) async {
     if (lines.isEmpty) return 0;
     var ingested = 0;
     for (final line in lines) {
-      final tx = await ingestRawJsonLine(line);
-      if (tx != null) ingested++;
+      CapturedNotification captured;
+      try {
+        captured = CapturedNotification.fromJsonString(line);
+      } catch (_) {
+        continue;
+      }
+      final result = await _serializedIngest(
+        db,
+        () => _ingestCapturedNotificationLocked(
+          captured: captured,
+          db: db,
+          defaultCurrency: defaultCurrency,
+          revision: revision,
+          lastCaptured: lastCaptured,
+        ),
+      );
+      if (result.isNew) ingested++;
     }
     return ingested;
   }
 
   /// Parses and ingests a single raw JSON notification payload.
-  /// Returns the newly created [FinanceTransaction], or `null` if it was noise,
-  /// unparseable, or already deduplicated.
+  /// Returns the newly created (or merged/upgraded) [FinanceTransaction], or
+  /// `null` if it was noise, unparseable, or already deduplicated.
   Future<FinanceTransaction?> ingestRawJsonLine(String jsonLine) async {
     try {
       final captured = CapturedNotification.fromJsonString(jsonLine);
@@ -87,12 +207,35 @@ class NotificationInboxController
   ) async {
     final db = ref.read(dbProvider);
     final defaultCurrency = ref.read(currencyProvider);
+    final revision = ref.read(dataRevisionProvider.notifier);
+    final lastCaptured = ref.read(lastCapturedNotificationProvider.notifier);
 
+    final result = await _serializedIngest(
+      db,
+      () => _ingestCapturedNotificationLocked(
+        captured: captured,
+        db: db,
+        defaultCurrency: defaultCurrency,
+        revision: revision,
+        lastCaptured: lastCaptured,
+      ),
+    );
+    return result.tx;
+  }
+
+  Future<({FinanceTransaction? tx, bool isNew})>
+  _ingestCapturedNotificationLocked({
+    required CapturedNotification captured,
+    required SembastService db,
+    required String defaultCurrency,
+    required DataRevisionNotifier revision,
+    required LastCapturedNotificationNotifier lastCaptured,
+  }) async {
     final parsed = NotificationParser.parse(
       captured,
       defaultCurrency: defaultCurrency,
     );
-    if (parsed == null) return null;
+    if (parsed == null) return (tx: null, isNew: false);
 
     final accounts = await db.getActiveAccounts();
     final existingRule =
@@ -154,14 +297,15 @@ class NotificationInboxController
         notificationPackage: parsed.packageName,
         rawNotificationText: parsed.rawText,
         dedupeKey: '${parsed.dedupeKey}|test|${captured.postTimeMillis}',
+        notificationKey: parsed.notificationKey,
       );
-      ref.read(lastCapturedNotificationProvider.notifier).record(previewTx);
-      return previewTx;
+      lastCaptured.record(previewTx);
+      return (tx: previewTx, isNew: false);
     }
 
     final dedupeKey = parsed.dedupeKey;
     final existing = await db.getTransactionByDedupeKey(dedupeKey);
-    if (existing != null) return null;
+    if (existing != null) return (tx: null, isNew: false);
 
     // Optional Tier C: Gemini merchant cleanup for unknown cryptic merchant names.
     // Suggestions only pre-fill the pending notification; MerchantRules are
@@ -219,6 +363,21 @@ class NotificationInboxController
 
     final allTxs = await db.getAllTransactions();
 
+    // Same-slot status-bar update guard: if Android/app refreshed the exact
+    // same status-bar notification in place (`sbn.key` + identical raw text +
+    // identical amount within 30 min) with a bumped `postTime`, fold its new
+    // dedupeKey onto the existing transaction instead of creating a duplicate.
+    final slotDup = _findSameNotificationSlotDuplicate(
+      existingTransactions: allTxs,
+      parsed: parsed,
+    );
+    if (slotDup != null) {
+      if (_recordMergedDedupeKey(slotDup, dedupeKey)) {
+        await db.saveTransaction(slotDup);
+      }
+      return (tx: null, isNew: false);
+    }
+
     // Cross-app duplicate guard for card/BNPL repayments:
     // If GCash fired "Paid ₱1,000 to Atome" and Atome fires "Payment of ₱1,000
     // received" seconds later (or vice versa), merge into the existing transfer
@@ -231,6 +390,7 @@ class NotificationInboxController
         timestamp: parsed.timestamp,
       );
       if (recentDup != null) {
+        var changed = _recordMergedDedupeKey(recentDup, dedupeKey);
         // Backfill the paying wallet if the BNPL app's notification arrived first
         // without a source wallet and the wallet app's notification arrived second.
         if ((recentDup.accountId == null || recentDup.accountId!.isEmpty) &&
@@ -238,11 +398,14 @@ class NotificationInboxController
             accountId.isNotEmpty &&
             accountId != toAccountId) {
           recentDup.accountId = accountId;
-          await db.saveTransaction(recentDup);
-          ref.read(dataRevisionProvider.notifier).bump();
+          changed = true;
         }
-        ref.read(lastCapturedNotificationProvider.notifier).record(recentDup);
-        return recentDup;
+        if (changed) {
+          await db.saveTransaction(recentDup);
+          revision.bump();
+        }
+        lastCaptured.record(recentDup);
+        return (tx: recentDup, isNew: false);
       }
     }
 
@@ -262,7 +425,16 @@ class NotificationInboxController
       );
       if (incomingPriority > existingPriority && crossDup.isPending) {
         // Upgrade lower-priority pending notification (e.g. Google Wallet) in
-        // place with the higher-priority native bank/e-wallet notification.
+        // place with the higher-priority native bank/e-wallet notification,
+        // preserving the prior dedupe key(s) so future status-bar rescans
+        // never re-import the lower-priority alert.
+        final combinedMergedKeys = <String>{
+          ...crossDup.mergedDedupeKeys,
+          if (crossDup.dedupeKey != null &&
+              crossDup.dedupeKey!.isNotEmpty &&
+              crossDup.dedupeKey != dedupeKey)
+            crossDup.dedupeKey!,
+        }.toList();
         final upgraded = FinanceTransaction(
           txId: crossDup.txId,
           type: parsed.type,
@@ -288,23 +460,30 @@ class NotificationInboxController
           notificationPackage: parsed.packageName,
           rawNotificationText: parsed.rawText,
           dedupeKey: dedupeKey,
+          notificationKey: parsed.notificationKey ?? crossDup.notificationKey,
+          mergedDedupeKeys: combinedMergedKeys,
         );
         await db.saveTransaction(upgraded);
-        ref.read(dataRevisionProvider.notifier).bump();
-        ref.read(lastCapturedNotificationProvider.notifier).record(upgraded);
-        return upgraded;
+        revision.bump();
+        lastCaptured.record(upgraded);
+        return (tx: upgraded, isNew: false);
       }
       // Existing notification already has equal/higher priority (or is already
-      // confirmed/ignored): drop incoming duplicate.
+      // confirmed/ignored): fold the duplicate's dedupeKey so future rescans
+      // skip it in O(1), and drop the incoming duplicate.
+      var changed = _recordMergedDedupeKey(crossDup, dedupeKey);
       if (crossDup.isPending &&
           (crossDup.accountId == null || crossDup.accountId!.isEmpty) &&
           accountId != null &&
           accountId.isNotEmpty) {
         crossDup.accountId = accountId;
-        await db.saveTransaction(crossDup);
-        ref.read(dataRevisionProvider.notifier).bump();
+        changed = true;
       }
-      return null;
+      if (changed) {
+        await db.saveTransaction(crossDup);
+        revision.bump();
+      }
+      return (tx: null, isNew: false);
     }
 
     // Check if this transfer matches one or more unpaid installment minis on
@@ -367,18 +546,82 @@ class NotificationInboxController
       notificationPackage: parsed.packageName,
       rawNotificationText: parsed.rawText,
       dedupeKey: dedupeKey,
+      notificationKey: parsed.notificationKey,
     );
 
     await db.saveTransaction(tx);
 
-    ref.read(dataRevisionProvider.notifier).bump();
-    ref.read(lastCapturedNotificationProvider.notifier).record(tx);
-    return tx;
+    revision.bump();
+    lastCaptured.record(tx);
+    return (tx: tx, isNew: true);
+  }
+
+  static bool _recordMergedDedupeKey(FinanceTransaction tx, String key) {
+    if (key.isEmpty ||
+        tx.dedupeKey == key ||
+        tx.mergedDedupeKeys.contains(key)) {
+      return false;
+    }
+    tx.mergedDedupeKeys.add(key);
+    return true;
+  }
+
+  static bool _areTypesCompatibleForDedupe(
+    TransactionType existingType,
+    TransactionType incomingType,
+  ) {
+    if (existingType == incomingType) return true;
+    const inflows = {TransactionType.income, TransactionType.collection};
+    if (inflows.contains(existingType) && inflows.contains(incomingType)) {
+      return true;
+    }
+    const outflows = {TransactionType.expense, TransactionType.transfer};
+    if (outflows.contains(existingType) && outflows.contains(incomingType)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Detects an in-place status-bar refresh of an already captured
+  /// notification (`sbn.key` + identical body + matching amount within 30 min)
+  /// whose `postTime` shifted across a 2-minute dedupe bucket.
+  static FinanceTransaction? _findSameNotificationSlotDuplicate({
+    required List<FinanceTransaction> existingTransactions,
+    required ParsedNotification parsed,
+  }) {
+    final incomingKey = parsed.notificationKey?.trim();
+    if (incomingKey == null || incomingKey.isEmpty) return null;
+    const maxSlotShiftMs = 30 * 60 * 1000;
+    final incomingRaw = parsed.rawText.trim();
+
+    for (final existing in existingTransactions) {
+      if (existing.source != TransactionSource.notification) continue;
+      if (existing.notificationKey?.trim() != incomingKey) continue;
+      if ((existing.amount - parsed.amount).abs() > 0.01) continue;
+      if (existing.currency.trim().isNotEmpty &&
+          parsed.currency.trim().isNotEmpty &&
+          existing.currency.trim() != parsed.currency.trim()) {
+        continue;
+      }
+      final diffMs = existing.date
+          .difference(parsed.timestamp)
+          .inMilliseconds
+          .abs();
+      if (diffMs > maxSlotShiftMs) continue;
+
+      final existingRaw = existing.rawNotificationText?.trim() ?? '';
+      if (existingRaw.isNotEmpty && existingRaw == incomingRaw) {
+        return existing;
+      }
+    }
+    return null;
   }
 
   /// Finds a recent notification transaction within ±2 minutes matching the
   /// exact amount (±0.01) and similar merchant across packages so Google Wallet
-  /// pass-through alerts never duplicate native bank/e-wallet alerts.
+  /// pass-through alerts never duplicate native bank/e-wallet alerts — even if
+  /// the existing entry was already confirmed, renamed, converted to a
+  /// collection, or applied to an installment plan.
   static FinanceTransaction? _findCrossPackageDuplicate({
     required List<FinanceTransaction> existingTransactions,
     required ParsedNotification parsed,
@@ -387,7 +630,7 @@ class NotificationInboxController
     const windowMs = 2 * 60 * 1000;
     for (final existing in existingTransactions) {
       if (existing.source != TransactionSource.notification) continue;
-      if (existing.type != parsed.type) continue;
+      if (!_areTypesCompatibleForDedupe(existing.type, parsed.type)) continue;
       if (existing.currency.trim().isNotEmpty &&
           parsed.currency.trim().isNotEmpty &&
           existing.currency.trim() != parsed.currency.trim()) {
@@ -401,6 +644,12 @@ class NotificationInboxController
       if (diffMs > windowMs) continue;
 
       final existingMerchant = existing.merchant ?? existing.title;
+      final existingRawNorm = existing.rawNotificationText != null
+          ? NotificationParser.normalizeMerchant(existing.rawNotificationText!)
+          : '';
+      final rawContainsMerchant =
+          parsed.normalizedMerchant.length >= 4 &&
+          existingRawNorm.contains(parsed.normalizedMerchant);
       final merchantMatch =
           NotificationParser.areMerchantsSimilar(
             existingMerchant,
@@ -417,7 +666,8 @@ class NotificationInboxController
           NotificationParser.areMerchantsSimilar(
             existingMerchant,
             resolvedTitle,
-          );
+          ) ||
+          rawContainsMerchant;
       if (merchantMatch) return existing;
     }
     return null;
@@ -525,6 +775,8 @@ class NotificationInboxController
       notificationPackage: tx.notificationPackage,
       rawNotificationText: tx.rawNotificationText,
       dedupeKey: tx.dedupeKey,
+      notificationKey: tx.notificationKey,
+      mergedDedupeKeys: tx.mergedDedupeKeys,
     );
 
     await db.saveTransaction(updated);
@@ -608,6 +860,8 @@ class NotificationInboxController
       notificationPackage: tx.notificationPackage,
       rawNotificationText: tx.rawNotificationText,
       dedupeKey: tx.dedupeKey,
+      notificationKey: tx.notificationKey,
+      mergedDedupeKeys: tx.mergedDedupeKeys,
     );
 
     if (coversRemaining) {

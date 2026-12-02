@@ -5157,7 +5157,7 @@ void main() {
       expect(backupJson.contains('SOURCE_SECRET_KEY'), isFalse);
 
       final summary = DataTransferService.inspectBackupJson(backupJson);
-      expect(summary.schemaVersion, 2);
+      expect(summary.schemaVersion, 3);
       expect(summary.hasFinanceData, isTrue);
       expect(summary.accountsCount, greaterThanOrEqualTo(2));
       expect(summary.transactionsCount, 1);

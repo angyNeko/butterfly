@@ -129,6 +129,13 @@ class FinanceTransaction {
   String? rawNotificationText;
   String? dedupeKey;
 
+  /// Android `StatusBarNotification.key` for in-place status-bar update dedupe.
+  String? notificationKey;
+
+  /// Secondary dedupe keys folded into this transaction when a cross-package
+  /// or updated status-bar duplicate was merged/upgraded into it.
+  List<String> mergedDedupeKeys;
+
   FinanceTransaction({
     required this.txId,
     required this.type,
@@ -152,9 +159,12 @@ class FinanceTransaction {
     this.notificationPackage,
     this.rawNotificationText,
     this.dedupeKey,
+    this.notificationKey,
+    List<String>? mergedDedupeKeys,
   }) : linkedInstallmentIndices = List<int>.from(
          linkedInstallmentIndices ?? const [],
-       );
+       ),
+       mergedDedupeKeys = List<String>.from(mergedDedupeKeys ?? const []);
 
   bool get isConfirmed => status == TransactionStatus.confirmed;
 
@@ -186,6 +196,8 @@ class FinanceTransaction {
     if (notificationPackage != null) 'notificationPackage': notificationPackage,
     if (rawNotificationText != null) 'rawNotificationText': rawNotificationText,
     if (dedupeKey != null) 'dedupeKey': dedupeKey,
+    if (notificationKey != null) 'notificationKey': notificationKey,
+    if (mergedDedupeKeys.isNotEmpty) 'mergedDedupeKeys': mergedDedupeKeys,
   };
 
   factory FinanceTransaction.fromMap(Map<String, dynamic> map) {
@@ -223,6 +235,12 @@ class FinanceTransaction {
       notificationPackage: map['notificationPackage'] as String?,
       rawNotificationText: map['rawNotificationText'] as String?,
       dedupeKey: map['dedupeKey'] as String?,
+      notificationKey: map['notificationKey'] as String?,
+      mergedDedupeKeys:
+          (map['mergedDedupeKeys'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
     );
   }
 }

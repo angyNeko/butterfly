@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:convert';
+
 import 'package:butterfly/core/database/database_provider.dart';
 import 'package:butterfly/core/database/sembast_service.dart';
 import 'package:butterfly/core/services/data_transfer_service.dart';
@@ -256,8 +258,29 @@ void main() {
         expect(planRemainingSum, closeTo(miniRemainingSum, 0.01));
         expect(planRemainingSum, closeTo(8000.0 + 40754.0, 0.01));
 
-        // 2. Schema v2 Backup Export / Restore round-trip preserves all 12 stores + new fields
+        // 2. Schema v3 Backup Export / Restore round-trip preserves all 12 stores + v3 fields
         final backupJson = await DataTransferService.exportBackupJson(service);
+        final decoded = jsonDecode(backupJson) as Map<String, dynamic>;
+        expect(decoded['schemaVersion'], 3);
+        expect(decoded['dbVersion'], SembastService.currentDbVersion);
+        expect(
+          decoded.keys,
+          containsAll([
+            'people',
+            'receipts',
+            'items',
+            'settlements',
+            'categories',
+            'accounts',
+            'transactions',
+            'installmentPlans',
+            'merchantRules',
+            'budgets',
+            'recurringRules',
+            'settings',
+          ]),
+        );
+
         final db2 = await databaseFactoryMemory.openDatabase(
           'ws4_restore_${DateTime.now().microsecondsSinceEpoch}.db',
         );
@@ -267,7 +290,7 @@ void main() {
           service2,
           backupJson,
         );
-        expect(summary.schemaVersion, 2);
+        expect(summary.schemaVersion, 3);
         expect(summary.installmentPlansCount, 2);
         expect(summary.receiptsCount, 1);
 
@@ -290,6 +313,180 @@ void main() {
           ),
           'true',
         );
+      },
+    );
+
+    test(
+      'Schema v3 backup exports & restores ALL v3 fields (collection, notificationKey, mergedDedupeKeys, archived/ignored/inactive) and migrates legacy v2 backups on restore',
+      () async {
+        final db = await databaseFactoryMemory.openDatabase(
+          'backup_v3_full_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        addTearDown(db.close);
+        final src = await SembastService.createForTesting(db);
+
+        // Archived account with openingBalanceAt
+        await src.saveAccount(
+          Account(
+            accountId: 'acc-archived',
+            name: 'Old Wallet',
+            type: AccountType.ewallet,
+            currency: '₱',
+            openingBalance: 100.0,
+            openingBalanceAt: DateTime(2026, 11, 20, 8, 30),
+            archived: true,
+            showOnHome: false,
+            sortOrder: 9,
+          ),
+        );
+        // Inactive person
+        await src.savePerson(
+          Person(personId: 'p-inactive', name: 'Former Colleague', active: false),
+        );
+        // Confirmed Collection + Pending + Ignored notification transactions with v3 fields
+        await src.saveTransaction(
+          FinanceTransaction(
+            txId: 'tx-collection',
+            type: TransactionType.collection,
+            amount: 461.0,
+            currency: '₱',
+            accountId: 'acc-archived',
+            title: 'Split Payback',
+            merchant: 'Alex Cruz',
+            date: DateTime(2026, 12, 1, 10, 0),
+            source: TransactionSource.notification,
+            status: TransactionStatus.confirmed,
+            linkedSettlementId: 'settle-v3',
+            notificationPackage: 'com.paymaya',
+            rawNotificationText: 'Maya · Received PHP 461.00 from Alex Cruz',
+            dedupeKey: 'com.paymaya|₱|46100|alex cruz|100',
+            notificationKey: '0|com.paymaya|501|null|1000',
+            mergedDedupeKeys: const [
+              'com.google.android.apps.messaging|₱|46100|alex cruz|100',
+            ],
+          ),
+        );
+        await src.saveTransaction(
+          FinanceTransaction(
+            txId: 'tx-ignored',
+            type: TransactionType.expense,
+            amount: 50.0,
+            currency: '₱',
+            title: 'Ignored Alert',
+            date: DateTime(2026, 12, 1, 11, 0),
+            source: TransactionSource.notification,
+            status: TransactionStatus.ignored,
+          ),
+        );
+        await src.saveTransaction(
+          FinanceTransaction(
+            txId: 'tx-pending',
+            type: TransactionType.expense,
+            amount: 149.0,
+            currency: '₱',
+            title: '7-Eleven',
+            date: DateTime(2026, 12, 1, 12, 0),
+            source: TransactionSource.notification,
+            status: TransactionStatus.pending,
+          ),
+        );
+        await src.saveSetting('gemini_api_key', 'SECRET_DO_NOT_EXPORT');
+
+        final v3Json = await DataTransferService.exportBackupJson(src);
+        expect(v3Json, isNot(contains('SECRET_DO_NOT_EXPORT')));
+
+        final dbDst = await databaseFactoryMemory.openDatabase(
+          'backup_v3_dst_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        addTearDown(dbDst.close);
+        final dst = await SembastService.createForTesting(dbDst);
+        final restoredSummary = await DataTransferService.restoreFromBackupJson(
+          dst,
+          v3Json,
+        );
+        expect(restoredSummary.schemaVersion, 3);
+        expect(restoredSummary.transactionsCount, 3);
+
+        final dstAccounts = await dst.getAllAccounts();
+        final restoredArchived = dstAccounts.firstWhere(
+          (a) => a.accountId == 'acc-archived',
+        );
+        expect(restoredArchived.archived, isTrue);
+        expect(restoredArchived.openingBalanceAt, DateTime(2026, 11, 20, 8, 30));
+
+        final dstPeople = await dst.getAllPeople();
+        expect(
+          dstPeople.any((p) => p.personId == 'p-inactive' && !p.active),
+          isTrue,
+        );
+
+        final dstTxs = await dst.getAllTransactions();
+        final restoredCol = dstTxs.firstWhere((t) => t.txId == 'tx-collection');
+        expect(restoredCol.type, TransactionType.collection);
+        expect(restoredCol.notificationKey, '0|com.paymaya|501|null|1000');
+        expect(
+          restoredCol.mergedDedupeKeys,
+          ['com.google.android.apps.messaging|₱|46100|alex cruz|100'],
+        );
+        expect(
+          dstTxs.any(
+            (t) =>
+                t.txId == 'tx-ignored' && t.status == TransactionStatus.ignored,
+          ),
+          isTrue,
+        );
+        expect(
+          dstTxs.any(
+            (t) =>
+                t.txId == 'tx-pending' && t.status == TransactionStatus.pending,
+          ),
+          isTrue,
+        );
+
+        // Legacy Schema v2 backup still restores cleanly and backfills openingBalanceAt.
+        final legacyV2 = jsonEncode({
+          'app': 'butterfly',
+          'schemaVersion': 2,
+          'exportedAt': '2026-11-30T00:00:00.000',
+          'people': [
+            {'personId': 'self', 'name': 'Me', 'active': true, 'isSelf': true},
+          ],
+          'receipts': const [],
+          'items': const [],
+          'settlements': const [],
+          'accounts': [
+            {
+              'accountId': 'acc-v2-maya',
+              'name': 'Maya Wallet',
+              'type': 'ewallet',
+              'currency': '₱',
+              'openingBalance': 0.0,
+            },
+          ],
+          'transactions': [
+            {
+              'txId': 'tx-v2-open',
+              'type': 'adjustment',
+              'amount': 334.04,
+              'currency': '₱',
+              'accountId': 'acc-v2-maya',
+              'title': 'Opening Balance',
+              'date': '2026-11-29T00:00:00.000',
+              'source': 'manual',
+              'status': 'confirmed',
+            },
+          ],
+          'settings': const {'default_currency': '₱'},
+        });
+        final v2Summary = await DataTransferService.restoreFromBackupJson(
+          dst,
+          legacyV2,
+        );
+        expect(v2Summary.schemaVersion, 2);
+        final v2Maya = (await dst.getAllAccounts()).firstWhere(
+          (a) => a.accountId == 'acc-v2-maya',
+        );
+        expect(v2Maya.openingBalanceAt, DateTime(2026, 11, 29));
       },
     );
 

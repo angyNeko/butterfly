@@ -111,10 +111,10 @@ class _ParsedBackup {
   });
 }
 
-/// Handles versioned JSON backups (Schema v1 & v2), atomic restores, and
-/// RFC-4180 CSV exports for both receipt items and the unified finance ledger.
+/// Handles versioned JSON backups (Schema v1, v2 & v3), atomic restores, and
+/// RFC-4180 CSV exports for receipt items, the finance ledger, and all data.
 class DataTransferService {
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   /// Sensitive settings that are deliberately omitted from exported backups
   /// and preserved on-device during restore.
@@ -158,6 +158,7 @@ class DataTransferService {
     final payload = <String, dynamic>{
       'app': 'butterfly',
       'schemaVersion': currentSchemaVersion,
+      'dbVersion': SembastService.currentDbVersion,
       'exportedAt': DateTime.now().toIso8601String(),
       'people': people.map((p) => p.toMap()).toList(),
       'receipts': receipts.map((r) => r.toMap()).toList(),
@@ -250,7 +251,7 @@ class DataTransferService {
       'settlements',
     ).map((e) => Settlement.fromMap(_requireMap(e, 'settlement'))).toList();
 
-    // Schema v2 finance stores (optional so v1 backups restore cleanly).
+    // Schema v2/v3 finance stores (optional so v1 backups restore cleanly).
     final categoriesList = _optionalList(
       decoded,
       'categories',
@@ -276,6 +277,33 @@ class DataTransferService {
     final recurringRulesList = _optionalList(decoded, 'recurringRules')
         .map((e) => RecurringRule.fromMap(_requireMap(e, 'recurringRule')))
         .toList();
+
+    // Mirror Sembast v2 -> v3 migration when restoring a pre-v3 backup:
+    // backfill `openingBalanceAt` from confirmed "Opening Balance" adjustment
+    // entries on accounts that do not yet carry an explicit anchor.
+    if (schemaVersion < 3 && accountsList.isNotEmpty) {
+      final latestOpeningByAccount = <String, DateTime>{};
+      for (final tx in transactionsList) {
+        if (!tx.isConfirmed) continue;
+        if (tx.type != TransactionType.adjustment) continue;
+        if (tx.txId.startsWith('opening_')) continue;
+        if (tx.title.trim().toLowerCase() != 'opening balance') continue;
+        final accId = tx.accountId;
+        if (accId == null || accId.isEmpty) continue;
+        final prev = latestOpeningByAccount[accId];
+        if (prev == null || tx.date.isAfter(prev)) {
+          latestOpeningByAccount[accId] = tx.date;
+        }
+      }
+      for (final acc in accountsList) {
+        if (acc.openingBalanceAt == null) {
+          final anchor = latestOpeningByAccount[acc.accountId];
+          if (anchor != null) {
+            acc.openingBalanceAt = anchor;
+          }
+        }
+      }
+    }
 
     final settingsRaw = decoded['settings'];
     final settingsMap = <String, String>{};

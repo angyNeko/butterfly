@@ -3,6 +3,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Platform bridge to Android's `TransactionNotificationListener`,
@@ -36,7 +37,10 @@ class NotificationPlatformService {
     }
   }
 
-  static bool get _isAndroid => Platform.isAndroid;
+  @visibleForTesting
+  static bool? debugOverrideIsAndroid;
+
+  static bool get _isAndroid => debugOverrideIsAndroid ?? Platform.isAndroid;
 
   static Future<bool> isNotificationAccessGranted() async {
     if (!_isAndroid) return false;
@@ -174,6 +178,22 @@ class NotificationPlatformService {
     if (!_isAndroid) return const [];
     try {
       final list = await channel.invokeListMethod<String>('drainInbox');
+      return list ?? const [];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  /// Actively reads relevant financial notifications currently present in the
+  /// Android status bar via `TransactionNotificationListener.activeNotifications`.
+  static Future<List<String>> scanActiveNotifications() async {
+    if (!_isAndroid) return const [];
+    try {
+      final list = await channel.invokeListMethod<String>(
+        'scanActiveNotifications',
+      );
       return list ?? const [];
     } on MissingPluginException {
       return const [];

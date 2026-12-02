@@ -37,6 +37,9 @@ object NotificationCaptureBridge {
     @Volatile
     private var liveListener: ((String) -> Unit)? = null
 
+    @Volatile
+    private var activeService: TransactionNotificationListener? = null
+
     val smsPackages: Set<String> = setOf(
         "com.google.android.apps.messaging",    // Google Messages (Bank/Card SMS only)
         "com.android.mms",                      // System / Xiaomi Messages (Bank/Card SMS only)
@@ -80,6 +83,39 @@ object NotificationCaptureBridge {
 
     fun setLiveListener(listener: ((String) -> Unit)?) {
         liveListener = listener
+    }
+
+    fun setActiveService(service: TransactionNotificationListener) {
+        activeService = service
+    }
+
+    fun clearActiveService(service: TransactionNotificationListener) {
+        if (activeService === service) {
+            activeService = null
+        }
+    }
+
+    /**
+     * Actively scans notifications currently sitting in the Android status bar
+     * through the bound [TransactionNotificationListener] without mutating
+     * `notif_inbox.jsonl`. If the service is currently unbound, requests a
+     * system rebind and returns an empty list.
+     */
+    fun scanActiveNotifications(context: Context): List<String> {
+        val service = activeService
+        if (service == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    NotificationListenerService.requestRebind(
+                        ComponentName(context, TransactionNotificationListener::class.java)
+                    )
+                } catch (e: Exception) {
+                    Log.w("ButterflyNotif", "requestRebind during scan failed", e)
+                }
+            }
+            return emptyList()
+        }
+        return service.collectActiveNotificationPayloads()
     }
 
     fun getEnabledPackages(context: Context): Set<String> {
@@ -182,10 +218,12 @@ class TransactionNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        NotificationCaptureBridge.setActiveService(this)
         Log.i(TAG, "NotificationListener connected")
     }
 
     override fun onListenerDisconnected() {
+        NotificationCaptureBridge.clearActiveService(this)
         super.onListenerDisconnected()
         Log.w(TAG, "NotificationListener disconnected; requesting rebind")
         try {
@@ -195,26 +233,60 @@ class TransactionNotificationListener : NotificationListenerService() {
         }
     }
 
+    override fun onDestroy() {
+        NotificationCaptureBridge.clearActiveService(this)
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val notification = sbn.notification ?: return
+        val payload = extractPayloadIfRelevant(sbn, allowTestTriggers = true) ?: return
+        NotificationCaptureBridge.appendEvent(applicationContext, payload)
+    }
+
+    /**
+     * Collects relevant financial notification payloads currently present in
+     * the Android status bar, ordered oldest-first so cross-package dedupe
+     * behaves deterministically. Excludes simulated dev test triggers.
+     */
+    fun collectActiveNotificationPayloads(): List<String> {
+        val active = try {
+            activeNotifications
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read activeNotifications", e)
+            return emptyList()
+        } ?: return emptyList()
+
+        return active
+            .sortedBy { it.postTime }
+            .mapNotNull { sbn ->
+                extractPayloadIfRelevant(sbn, allowTestTriggers = false)
+            }
+    }
+
+    private fun extractPayloadIfRelevant(
+        sbn: StatusBarNotification,
+        allowTestTriggers: Boolean,
+    ): String? {
+        val notification = sbn.notification ?: return null
 
         // Ignore ongoing notifications (e.g. our own keep-alive notification, music players)
         // and Android group summaries (which duplicate individual notification alerts).
-        if (sbn.isOngoing) return
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (sbn.isOngoing) return null
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
 
         val channelId = notification.channelId ?: ""
-        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return
+        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return null
 
         val isTestTrigger = isTrustedDevTestTrigger(sbn, channelId)
+        if (isTestTrigger && !allowTestTriggers) return null
 
         val enabledPackages = NotificationCaptureBridge.getEnabledPackages(applicationContext)
         if (!isTestTrigger && !enabledPackages.contains(sbn.packageName)) {
-            return
+            return null
         }
 
-        val extras = notification.extras ?: return
+        val extras = notification.extras ?: return null
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
             .takeUnless { it.isNullOrEmpty() }
             ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
@@ -250,19 +322,19 @@ class TransactionNotificationListener : NotificationListenerService() {
         if (effectivePackage in NotificationCaptureBridge.smsPackages &&
             !isFinancialSmsSender(title)
         ) {
-            return
+            return null
         }
 
         val combined = listOf(title, text, bigText, subText)
             .filter { it.isNotEmpty() }
             .joinToString(" ")
-        if (combined.isBlank()) return
+        if (combined.isBlank()) return null
 
         if (!isTestTrigger && isNoiseNotification(combined)) {
-            return
+            return null
         }
 
-        val payload = JSONObject().apply {
+        return JSONObject().apply {
             put("packageName", effectivePackage)
             put("title", title)
             put("text", text)
@@ -270,9 +342,8 @@ class TransactionNotificationListener : NotificationListenerService() {
             put("subText", subText)
             put("postTime", sbn.postTime)
             put("isTestTrigger", isTestTrigger)
+            put("notificationKey", sbn.key)
         }.toString()
-
-        NotificationCaptureBridge.appendEvent(applicationContext, payload)
     }
 
     /**

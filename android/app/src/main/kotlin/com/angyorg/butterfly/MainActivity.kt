@@ -174,6 +174,10 @@ class MainActivity : FlutterActivity() {
                             }
                             "drainInbox" ->
                                 result.success(NotificationCaptureBridge.drainInbox(this))
+                            "scanActiveNotifications" ->
+                                result.success(
+                                    NotificationCaptureBridge.scanActiveNotifications(this)
+                                )
                             "clearInbox" -> {
                                 NotificationCaptureBridge.clearInbox(this)
                                 result.success(true)

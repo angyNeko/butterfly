@@ -274,6 +274,7 @@ class CapturedNotification {
   final String subText;
   final int postTimeMillis;
   final bool isTestTrigger;
+  final String? notificationKey;
 
   const CapturedNotification({
     required this.packageName,
@@ -283,6 +284,7 @@ class CapturedNotification {
     this.subText = '',
     required this.postTimeMillis,
     this.isTestTrigger = false,
+    this.notificationKey,
   });
 
   DateTime get timestamp => DateTime.fromMillisecondsSinceEpoch(postTimeMillis);
@@ -304,6 +306,7 @@ class CapturedNotification {
 
   factory CapturedNotification.fromJsonString(String jsonLine) {
     final map = jsonDecode(jsonLine) as Map<String, dynamic>;
+    final rawKey = (map['notificationKey'] as String?)?.trim();
     return CapturedNotification(
       packageName: map['packageName'] as String? ?? '',
       title: map['title'] as String? ?? '',
@@ -314,6 +317,7 @@ class CapturedNotification {
           (map['postTime'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch,
       isTestTrigger: map['isTestTrigger'] as bool? ?? false,
+      notificationKey: (rawKey != null && rawKey.isNotEmpty) ? rawKey : null,
     );
   }
 }
@@ -335,6 +339,7 @@ class ParsedNotification {
   final DateTime timestamp;
   final String rawText;
   final String dedupeKey;
+  final String? notificationKey;
   final bool isTestTrigger;
 
   const ParsedNotification({
@@ -353,6 +358,7 @@ class ParsedNotification {
     required this.timestamp,
     required this.rawText,
     required this.dedupeKey,
+    this.notificationKey,
     this.isTestTrigger = false,
   });
 }

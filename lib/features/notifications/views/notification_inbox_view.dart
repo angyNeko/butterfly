@@ -265,33 +265,60 @@ class NotificationInboxView extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Error loading inbox: $err')),
         data: (pending) {
+          Future<void> onRefreshInbox() async {
+            final newlyCaptured = await ref
+                .read(notificationInboxControllerProvider.notifier)
+                .syncFromDeviceNotifications();
+            await ref
+                .read(notificationInboxControllerProvider.notifier)
+                .refresh();
+            if (context.mounted) {
+              final messenger = ScaffoldMessenger.of(context);
+              messenger.hideCurrentSnackBar();
+              messenger.showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 2),
+                  content: Text(
+                    newlyCaptured > 0
+                        ? 'Found $newlyCaptured new notification'
+                              '${newlyCaptured == 1 ? '' : 's'} in status bar'
+                        : 'No new notifications found in status bar',
+                  ),
+                ),
+              );
+            }
+          }
+
           if (pending.isEmpty) {
-            return Center(
-              child: Padding(
+            return RefreshIndicator(
+              onRefresh: onRefreshInbox,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.notifications_none_outlined,
-                      size: 64,
-                      color: theme.colorScheme.outline,
+                children: [
+                  const SizedBox(height: 80),
+                  Icon(
+                    Icons.notifications_none_outlined,
+                    size: 64,
+                    color: theme.colorScheme.outline,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'No pending notifications',
+                    style: theme.textTheme.titleMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Captured Google Wallet, GCash, Maya, and bank alerts will appear here for one-tap review. Pull down to rescan your status bar.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'No pending notifications',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Captured Google Wallet, GCash, Maya, and bank alerts will appear here for one-tap review.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 18),
-                    FilledButton.icon(
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  Center(
+                    child: FilledButton.icon(
                       onPressed: () {
                         Navigator.push(
                           context,
@@ -303,22 +330,16 @@ class NotificationInboxView extends ConsumerWidget {
                       icon: const Icon(Icons.notifications_active_outlined),
                       label: const Text('Setup & Test Trigger'),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             );
           }
 
           return RefreshIndicator(
-            onRefresh: () async {
-              await ref
-                  .read(notificationInboxControllerProvider.notifier)
-                  .drainNativeInbox();
-              await ref
-                  .read(notificationInboxControllerProvider.notifier)
-                  .refresh();
-            },
+            onRefresh: onRefreshInbox,
             child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               itemCount: pending.length,
               separatorBuilder: (_, _) => const SizedBox(height: 12),

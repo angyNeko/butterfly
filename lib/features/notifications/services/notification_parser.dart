@@ -197,6 +197,7 @@ class NotificationParser {
         subText: notif.subText,
         postTimeMillis: notif.postTimeMillis,
         isTestTrigger: notif.isTestTrigger,
+        notificationKey: notif.notificationKey,
       );
     }
 
@@ -779,6 +780,7 @@ class NotificationParser {
       timestamp: notif.timestamp,
       rawText: notif.combinedText,
       dedupeKey: dedupeKey,
+      notificationKey: notif.notificationKey,
       isTestTrigger: notif.isTestTrigger,
     );
   }

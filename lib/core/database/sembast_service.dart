@@ -448,7 +448,12 @@ class SembastService {
   Future<FinanceTransaction?> getTransactionByDedupeKey(
     String dedupeKey,
   ) async {
-    final finder = Finder(filter: Filter.equals('dedupeKey', dedupeKey));
+    final finder = Finder(
+      filter: Filter.or([
+        Filter.equals('dedupeKey', dedupeKey),
+        Filter.equals('mergedDedupeKeys', dedupeKey, anyInList: true),
+      ]),
+    );
     final snapshot = await _transactionsStore.findFirst(_db, finder: finder);
     if (snapshot == null) return null;
     return FinanceTransaction.fromMap(snapshot.value);

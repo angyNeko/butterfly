@@ -1,0 +1,558 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:drift/drift.dart';
+
+import 'app_db.dart';
+import 'syncable.dart';
+
+/// Seeds all non-hardcoded PH masterdata on initial database creation inside
+/// a single atomic transaction.
+Future<void> seedInitialMasterdata(AppDatabase db) async {
+  final now = nowEpochMs();
+
+  await db.transaction(() async {
+    // 1. Currencies
+    await db.batch((batch) {
+      batch.insertAll(db.currencies, [
+        CurrenciesCompanion.insert(
+          uuid: newUuidV7(),
+          code: 'PHP',
+          symbol: '₱',
+          minorUnitFactor: const Value(100),
+          isDefault: const Value(true),
+          active: const Value(true),
+          updatedAt: now,
+        ),
+        CurrenciesCompanion.insert(
+          uuid: newUuidV7(),
+          code: 'USD',
+          symbol: r'$',
+          minorUnitFactor: const Value(100),
+          isDefault: const Value(false),
+          active: const Value(true),
+          updatedAt: now,
+        ),
+      ]);
+    });
+
+    // 2. Self Person ("Me")
+    await db.into(db.people).insert(
+          PeopleCompanion.insert(
+            uuid: newUuidV7(),
+            name: 'Me',
+            isSelf: const Value(true),
+            avatarColor: const Value('#2F7CF6'),
+            updatedAt: now,
+          ),
+        );
+
+    // 3. Account Groups
+    final groupIds = <String, String>{};
+    final groupSpecs = <({String key, String name, AccountNature nature, int sort})>[
+      (key: 'cash', name: 'Cash', nature: AccountNature.asset, sort: 10),
+      (key: 'ewallet', name: 'E-Wallet', nature: AccountNature.asset, sort: 20),
+      (key: 'bank', name: 'Bank', nature: AccountNature.asset, sort: 30),
+      (key: 'receivable', name: 'Receivable', nature: AccountNature.asset, sort: 40),
+      (key: 'credit_card', name: 'Credit Card', nature: AccountNature.liability, sort: 50),
+      (key: 'bnpl', name: 'BNPL & Loans', nature: AccountNature.liability, sort: 60),
+      (key: 'payable', name: 'Payable', nature: AccountNature.liability, sort: 70),
+      (key: 'equity', name: 'Equity', nature: AccountNature.equity, sort: 80),
+      (key: 'income', name: 'Salary & Income', nature: AccountNature.income, sort: 90),
+      (key: 'expense', name: 'Operating Expense', nature: AccountNature.expense, sort: 100),
+      (key: 'bills', name: 'Bills & Subscriptions', nature: AccountNature.expense, sort: 110),
+      (key: 'statutory', name: 'Statutory Deduction', nature: AccountNature.expense, sort: 120),
+      (key: 'taxes', name: 'Taxes', nature: AccountNature.expense, sort: 130),
+      (key: 'adjustments', name: 'Adjustments', nature: AccountNature.expense, sort: 140),
+    ];
+
+    await db.batch((batch) {
+      batch.insertAll(db.accountGroups, [
+        for (final g in groupSpecs)
+          () {
+            final id = newUuidV7();
+            groupIds[g.key] = id;
+            return AccountGroupsCompanion.insert(
+              uuid: id,
+              name: g.name,
+              nature: g.nature.dbValue,
+              sortOrder: Value(g.sort),
+              updatedAt: now,
+            );
+          }(),
+      ]);
+    });
+
+    // 4. Protected System Accounts + Starter User Accounts + PH Tax/Statutory
+    await db.batch((batch) {
+      batch.insertAll(db.accounts, [
+        // Protected system accounts (`is_system = true`)
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['receivable']!,
+          currencyCode: 'PHP',
+          code: const Value(SystemAccountCodes.accountsReceivable),
+          name: 'Accounts Receivable (Friends)',
+          nature: AccountNature.asset.dbValue,
+          showOnHome: const Value(false),
+          isSystem: const Value(true),
+          sortOrder: const Value(900),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['payable']!,
+          currencyCode: 'PHP',
+          code: const Value(SystemAccountCodes.accountsPayable),
+          name: 'Accounts Payable (Friends & Bills)',
+          nature: AccountNature.liability.dbValue,
+          showOnHome: const Value(false),
+          isSystem: const Value(true),
+          sortOrder: const Value(910),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['equity']!,
+          currencyCode: 'PHP',
+          code: const Value(SystemAccountCodes.openingBalanceEquity),
+          name: 'Opening Balance Equity',
+          nature: AccountNature.equity.dbValue,
+          showOnHome: const Value(false),
+          isSystem: const Value(true),
+          sortOrder: const Value(920),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['adjustments']!,
+          currencyCode: 'PHP',
+          code: const Value(SystemAccountCodes.roundingVariance),
+          name: 'Rounding & Truth Variance',
+          nature: AccountNature.expense.dbValue,
+          showOnHome: const Value(false),
+          isSystem: const Value(true),
+          sortOrder: const Value(930),
+          updatedAt: now,
+        ),
+
+        // Starter Wallet
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['cash']!,
+          currencyCode: 'PHP',
+          code: const Value('1000'),
+          name: 'Cash on Hand',
+          nature: AccountNature.asset.dbValue,
+          iconKey: const Value('payments'),
+          colorHex: const Value('#10B981'),
+          showOnHome: const Value(true),
+          sortOrder: const Value(10),
+          updatedAt: now,
+        ),
+
+        // Starter Income Accounts
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['income']!,
+          currencyCode: 'PHP',
+          code: const Value('4000'),
+          name: 'Gross Salary',
+          nature: AccountNature.income.dbValue,
+          taxTag: Value(TaxTag.taxableIncome.dbValue),
+          iconKey: const Value('work'),
+          colorHex: const Value('#22C55E'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(10),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['income']!,
+          currencyCode: 'PHP',
+          code: const Value('4100'),
+          name: 'De Minimis & Allowances',
+          nature: AccountNature.income.dbValue,
+          taxTag: Value(TaxTag.nonTaxableIncome.dbValue),
+          iconKey: const Value('card_giftcard'),
+          colorHex: const Value('#14B8A6'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(20),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['income']!,
+          currencyCode: 'PHP',
+          code: const Value('4900'),
+          name: 'Other Income',
+          nature: AccountNature.income.dbValue,
+          iconKey: const Value('savings'),
+          colorHex: const Value('#06B6D4'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(30),
+          updatedAt: now,
+        ),
+
+        // Starter Operating Expense Categories
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Food & Dining',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('restaurant'),
+          colorHex: const Value('#F97316'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(10),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Groceries',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('shopping_cart'),
+          colorHex: const Value('#84CC16'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(20),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Transport',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('directions_car'),
+          colorHex: const Value('#3B82F6'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(30),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Shopping',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('shopping_bag'),
+          colorHex: const Value('#EC4899'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(40),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['bills']!,
+          currencyCode: 'PHP',
+          name: 'Bills & Utilities',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('receipt_long'),
+          colorHex: const Value('#6366F1'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(50),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Entertainment',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('movie'),
+          colorHex: const Value('#A855F7'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(60),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Health & Wellness',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('medical_services'),
+          colorHex: const Value('#EF4444'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(70),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Personal Care',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('spa'),
+          colorHex: const Value('#14B8A6'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(80),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
+          name: 'Other',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('category'),
+          colorHex: const Value('#64748B'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(90),
+          updatedAt: now,
+        ),
+
+        // PH Tax & Statutory Accounts
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['taxes']!,
+          currencyCode: 'PHP',
+          code: const Value('5900'),
+          name: 'BIR Withholding Tax',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.withholdingTax.dbValue),
+          iconKey: const Value('account_balance'),
+          colorHex: const Value('#DC2626'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(200),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['statutory']!,
+          currencyCode: 'PHP',
+          code: const Value('5910'),
+          name: 'SSS Contribution',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.statutory.dbValue),
+          iconKey: const Value('shield'),
+          colorHex: const Value('#2563EB'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(210),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['statutory']!,
+          currencyCode: 'PHP',
+          code: const Value('5920'),
+          name: 'PhilHealth Contribution',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.statutory.dbValue),
+          iconKey: const Value('health_and_safety'),
+          colorHex: const Value('#16A34A'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(220),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['statutory']!,
+          currencyCode: 'PHP',
+          code: const Value('5930'),
+          name: 'Pag-IBIG Contribution',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.statutory.dbValue),
+          iconKey: const Value('home_work'),
+          colorHex: const Value('#EAB308'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(230),
+          updatedAt: now,
+        ),
+      ]);
+    });
+
+    // 5. Ledger Tags
+    await db.batch((batch) {
+      batch.insertAll(db.ledgerTags, [
+        LedgerTagsCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Fixed Bill',
+          colorHex: const Value('#6366F1'),
+          excludeFromDailyGauge: const Value(true),
+          isTaxDeductible: const Value(false),
+          updatedAt: now,
+        ),
+        LedgerTagsCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Installment',
+          colorHex: const Value('#8B5CF6'),
+          excludeFromDailyGauge: const Value(true),
+          isTaxDeductible: const Value(false),
+          updatedAt: now,
+        ),
+        LedgerTagsCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Statutory',
+          colorHex: const Value('#0EA5E9'),
+          excludeFromDailyGauge: const Value(true),
+          isTaxDeductible: const Value(true),
+          updatedAt: now,
+        ),
+        LedgerTagsCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Reimbursable',
+          colorHex: const Value('#F59E0B'),
+          excludeFromDailyGauge: const Value(true),
+          isTaxDeductible: const Value(false),
+          updatedAt: now,
+        ),
+      ]);
+    });
+
+    // 6. Schedule Cadences
+    await db.batch((batch) {
+      batch.insertAll(db.scheduleCadences, [
+        ScheduleCadencesCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Monthly',
+          intervalUnit: CadenceIntervalUnit.month.dbValue,
+          intervalCount: const Value(1),
+          updatedAt: now,
+        ),
+        ScheduleCadencesCompanion.insert(
+          uuid: newUuidV7(),
+          name: '15th & 30th',
+          intervalUnit: CadenceIntervalUnit.month.dbValue,
+          intervalCount: const Value(1),
+          dayOfMonthSpec: const Value('15,30'),
+          updatedAt: now,
+        ),
+        ScheduleCadencesCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Biweekly',
+          intervalUnit: CadenceIntervalUnit.week.dbValue,
+          intervalCount: const Value(2),
+          updatedAt: now,
+        ),
+        ScheduleCadencesCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Weekly',
+          intervalUnit: CadenceIntervalUnit.week.dbValue,
+          intervalCount: const Value(1),
+          updatedAt: now,
+        ),
+        ScheduleCadencesCompanion.insert(
+          uuid: newUuidV7(),
+          name: 'Annual',
+          intervalUnit: CadenceIntervalUnit.year.dbValue,
+          intervalCount: const Value(1),
+          updatedAt: now,
+        ),
+      ]);
+    });
+
+    // 7. Starter PH Financial Providers & Android Notification Package Routing
+    final providerSpecs = <({
+      String name,
+      String colorHex,
+      String androidPackage,
+      int priority,
+    })>[
+      (
+        name: 'Maya',
+        colorHex: '#00B14F',
+        androidPackage: 'com.paymaya',
+        priority: 100,
+      ),
+      (
+        name: 'GoTyme Bank',
+        colorHex: '#00D4C8',
+        androidPackage: 'ph.com.gotyme',
+        priority: 100,
+      ),
+      (
+        name: 'GCash',
+        colorHex: '#007DFE',
+        androidPackage: 'com.globe.gcash.android',
+        priority: 100,
+      ),
+      (
+        name: 'Atome',
+        colorHex: '#F3F847',
+        androidPackage: 'ph.atome.paylater',
+        priority: 100,
+      ),
+      (
+        name: 'Luvit',
+        colorHex: '#FF4B8B',
+        androidPackage: 'com.wefund.luvit.app',
+        priority: 100,
+      ),
+      (
+        name: 'SeaBank / MariBank',
+        colorHex: '#FF6A00',
+        androidPackage: 'ph.seabank.seabank',
+        priority: 100,
+      ),
+      (
+        name: 'BPI',
+        colorHex: '#B11116',
+        androidPackage: 'com.bpi.ng.mobilebanking',
+        priority: 100,
+      ),
+      (
+        name: 'BDO',
+        colorHex: '#0038A8',
+        androidPackage: 'ph.bdo.retail',
+        priority: 100,
+      ),
+      (
+        name: 'Security Bank',
+        colorHex: '#0055A5',
+        androidPackage: 'com.securitybank.sbol',
+        priority: 100,
+      ),
+      (
+        name: 'BillEase',
+        colorHex: '#1D4ED8',
+        androidPackage: 'com.billease.app',
+        priority: 100,
+      ),
+      (
+        name: 'Home Credit',
+        colorHex: '#E11931',
+        androidPackage: 'ph.homecredit.myhomecredit',
+        priority: 100,
+      ),
+      (
+        name: 'Google Wallet',
+        colorHex: '#4285F4',
+        androidPackage: 'com.google.android.apps.walletnfcrel',
+        priority: 10,
+      ),
+    ];
+
+    final providerRows = <ProvidersCompanion>[];
+    final packageRows = <ProviderPackagesCompanion>[];
+    for (final spec in providerSpecs) {
+      final providerId = newUuidV7();
+      providerRows.add(
+        ProvidersCompanion.insert(
+          uuid: providerId,
+          name: spec.name,
+          colorHex: Value(spec.colorHex),
+          updatedAt: now,
+        ),
+      );
+      packageRows.add(
+        ProviderPackagesCompanion.insert(
+          uuid: newUuidV7(),
+          providerUuid: providerId,
+          androidPackage: spec.androidPackage,
+          priority: Value(spec.priority),
+          active: const Value(true),
+          updatedAt: now,
+        ),
+      );
+    }
+
+    await db.batch((batch) {
+      batch.insertAll(db.providers, providerRows);
+      batch.insertAll(db.providerPackages, packageRows);
+    });
+  });
+}

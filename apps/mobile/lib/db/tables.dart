@@ -1,0 +1,367 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:drift/drift.dart';
+
+import 'syncable.dart';
+
+// ===========================================================================
+// A. Masterdata Tables (Non-Hardcoded, Seeded on First Launch)
+// ===========================================================================
+
+/// Table 1: `currencies` [Synced]
+@DataClassName('CurrencyRow')
+@TableIndex(name: 'idx_currencies_active_default', columns: {#active, #isDefault})
+class Currencies extends Table with SyncableTable {
+  TextColumn get code => text().unique()();
+  TextColumn get symbol => text()();
+  IntColumn get minorUnitFactor => integer().withDefault(const Constant(100))();
+  BoolColumn get isDefault => boolean().withDefault(const Constant(false))();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+/// Table 2: `account_groups` [Synced]
+@DataClassName('AccountGroupRow')
+@TableIndex(name: 'idx_account_groups_nature_sort', columns: {#nature, #sortOrder})
+class AccountGroups extends Table with SyncableTable {
+  TextColumn get name => text()();
+  TextColumn get nature => text()();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+}
+
+/// Table 3: `accounts` [Synced] — Unified Chart of Accounts.
+@DataClassName('AccountRow')
+@TableIndex(
+  name: 'idx_accounts_nature_archived_sort',
+  columns: {#nature, #archived, #sortOrder},
+)
+@TableIndex(name: 'idx_accounts_provider', columns: {#providerUuid})
+@TableIndex(name: 'idx_accounts_code', columns: {#code})
+class Accounts extends Table with SyncableTable {
+  @ReferenceName('childAccounts')
+  TextColumn get parentUuid =>
+      text().nullable().references(Accounts, #uuid, onDelete: KeyAction.setNull)();
+
+  TextColumn get providerUuid =>
+      text().nullable().references(Providers, #uuid, onDelete: KeyAction.restrict)();
+
+  TextColumn get accountGroupUuid =>
+      text().references(AccountGroups, #uuid, onDelete: KeyAction.restrict)();
+
+  TextColumn get currencyCode =>
+      text().references(Currencies, #code, onDelete: KeyAction.restrict)();
+
+  TextColumn get code => text().nullable()();
+  TextColumn get name => text()();
+  TextColumn get nature => text()();
+  TextColumn get taxTag => text().withDefault(const Constant('none'))();
+  IntColumn get creditLimitMinor => integer().nullable()();
+  IntColumn get statementDay => integer().nullable()();
+  IntColumn get dueDay => integer().nullable()();
+  TextColumn get iconKey => text().nullable()();
+  TextColumn get colorHex => text().nullable()();
+
+  // Preserved v1.0.3 card matching & Home/Widget presentation metadata.
+  TextColumn get lastFourDigits => text().nullable()();
+  TextColumn get matchKeywordsJson => text().nullable()();
+  BoolColumn get showOnHome => boolean().withDefault(const Constant(true))();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+
+  BoolColumn get isSystem => boolean().withDefault(const Constant(false))();
+  BoolColumn get archived => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 4: `ledger_tags` [Synced]
+@DataClassName('LedgerTagRow')
+@TableIndex(name: 'idx_ledger_tags_scope_active', columns: {#scope, #active})
+class LedgerTags extends Table with SyncableTable {
+  TextColumn get name => text()();
+  TextColumn get scope => text().withDefault(const Constant('posting'))();
+  TextColumn get colorHex => text().nullable()();
+  BoolColumn get excludeFromDailyGauge =>
+      boolean().withDefault(const Constant(false))();
+  BoolColumn get isTaxDeductible =>
+      boolean().withDefault(const Constant(false))();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+/// Table 5: `posting_tags` [Join Table]
+@DataClassName('PostingTagRow')
+class PostingTags extends Table {
+  TextColumn get postingUuid =>
+      text().references(Postings, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get tagUuid =>
+      text().references(LedgerTags, #uuid, onDelete: KeyAction.cascade)();
+
+  @override
+  Set<Column> get primaryKey => {postingUuid, tagUuid};
+}
+
+/// Table 6: `schedule_cadences` [Synced]
+@DataClassName('ScheduleCadenceRow')
+@TableIndex(name: 'idx_schedule_cadences_active', columns: {#active})
+class ScheduleCadences extends Table with SyncableTable {
+  TextColumn get name => text()();
+  TextColumn get intervalUnit => text()();
+  IntColumn get intervalCount => integer().withDefault(const Constant(1))();
+  TextColumn get dayOfMonthSpec => text().nullable()();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+// ===========================================================================
+// B. Segregated Entity Tables (Humans vs. Institutions vs. Merchants)
+// ===========================================================================
+
+/// Table 7: `people` [Synced]
+@DataClassName('PersonRow')
+@TableIndex(name: 'idx_people_self_archived', columns: {#isSelf, #archived})
+class People extends Table with SyncableTable {
+  TextColumn get name => text()();
+  BoolColumn get isSelf => boolean().withDefault(const Constant(false))();
+  TextColumn get avatarColor => text().nullable()();
+  BoolColumn get archived => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 8: `person_contacts` [Synced]
+@DataClassName('PersonContactRow')
+@TableIndex(name: 'idx_person_contacts_person', columns: {#personUuid})
+class PersonContacts extends Table with SyncableTable {
+  TextColumn get personUuid =>
+      text().references(People, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get label => text()();
+  TextColumn get phone => text().nullable()();
+  TextColumn get email => text().nullable()();
+  BoolColumn get isPrimary => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 9: `person_channels` [Synced]
+@DataClassName('PersonChannelRow')
+@TableIndex(name: 'idx_person_channels_person', columns: {#personUuid})
+@TableIndex(name: 'idx_person_channels_sender_alias', columns: {#senderAlias})
+class PersonChannels extends Table with SyncableTable {
+  TextColumn get personUuid =>
+      text().references(People, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get providerUuid =>
+      text().references(Providers, #uuid, onDelete: KeyAction.restrict)();
+  TextColumn get accountNumber => text()();
+  TextColumn get accountName => text().nullable()();
+  TextColumn get senderAlias => text().nullable()();
+}
+
+/// Table 10: `providers` [Synced]
+@DataClassName('ProviderRow')
+@TableIndex(name: 'idx_providers_archived_name', columns: {#archived, #name})
+class Providers extends Table with SyncableTable {
+  TextColumn get name => text()();
+  TextColumn get iconKey => text().nullable()();
+  TextColumn get colorHex => text().nullable()();
+  BoolColumn get archived => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 11: `provider_packages` [Synced]
+@DataClassName('ProviderPackageRow')
+@TableIndex(
+  name: 'idx_provider_packages_active_priority',
+  columns: {#active, #priority},
+)
+class ProviderPackages extends Table with SyncableTable {
+  TextColumn get providerUuid =>
+      text().references(Providers, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get androidPackage => text().unique()();
+  IntColumn get priority => integer().withDefault(const Constant(10))();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+/// Table 12: `merchants` [Synced]
+@DataClassName('MerchantRow')
+@TableIndex(name: 'idx_merchants_archived_name', columns: {#archived, #name})
+class Merchants extends Table with SyncableTable {
+  @ReferenceName('branchMerchants')
+  TextColumn get parentUuid =>
+      text().nullable().references(Merchants, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get name => text()();
+  TextColumn get defaultExpenseAccountUuid =>
+      text().nullable().references(Accounts, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get defaultTagUuid =>
+      text().nullable().references(LedgerTags, #uuid, onDelete: KeyAction.setNull)();
+  BoolColumn get archived => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 13: `merchant_aliases` [Synced]
+@DataClassName('MerchantAliasRow')
+@TableIndex(name: 'idx_merchant_aliases_pattern', columns: {#rawPattern})
+@TableIndex(name: 'idx_merchant_aliases_merchant', columns: {#merchantUuid})
+class MerchantAliases extends Table with SyncableTable {
+  TextColumn get merchantUuid =>
+      text().references(Merchants, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get rawPattern => text()();
+  TextColumn get defaultAccountUuid =>
+      text().nullable().references(Accounts, #uuid, onDelete: KeyAction.setNull)();
+}
+
+// ===========================================================================
+// C. Double-Entry Ledger Core (Odoo `account.move` Pattern)
+// ===========================================================================
+
+/// Table 14: `entries` [Synced]
+@DataClassName('EntryRow')
+@TableIndex(name: 'idx_entries_date_status', columns: {#date, #status})
+@TableIndex(name: 'idx_entries_kind_date', columns: {#kind, #date})
+@TableIndex(name: 'idx_entries_external_ref', columns: {#externalRef})
+class Entries extends Table with SyncableTable {
+  TextColumn get date => text()();
+  TextColumn get kind => text()();
+  TextColumn get status => text().withDefault(const Constant('draft'))();
+  TextColumn get merchantUuid =>
+      text().nullable().references(Merchants, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get memo => text().nullable()();
+  TextColumn get externalRef => text().nullable()();
+
+  @ReferenceName('reversingEntries')
+  TextColumn get reversedEntryUuid =>
+      text().nullable().references(Entries, #uuid, onDelete: KeyAction.setNull)();
+}
+
+/// Table 15: `postings` [Synced]
+@DataClassName('PostingRow')
+@TableIndex(name: 'idx_postings_entry', columns: {#entryUuid})
+@TableIndex(name: 'idx_postings_account_currency', columns: {#accountUuid, #currencyCode})
+@TableIndex(name: 'idx_postings_person_account', columns: {#personUuid, #accountUuid})
+@TableIndex(name: 'idx_postings_due_date', columns: {#dueDate})
+class Postings extends Table with SyncableTable {
+  TextColumn get entryUuid =>
+      text().references(Entries, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get accountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.restrict)();
+  TextColumn get personUuid =>
+      text().nullable().references(People, #uuid, onDelete: KeyAction.restrict)();
+  IntColumn get debitMinor => integer().withDefault(const Constant(0))();
+  IntColumn get creditMinor => integer().withDefault(const Constant(0))();
+  TextColumn get currencyCode =>
+      text().references(Currencies, #code, onDelete: KeyAction.restrict)();
+  TextColumn get dueDate => text().nullable()();
+
+  @override
+  List<String> get customConstraints => const [
+        'CHECK (debit_minor >= 0)',
+        'CHECK (credit_minor >= 0)',
+        'CHECK (NOT (debit_minor > 0 AND credit_minor > 0))',
+      ];
+}
+
+/// Table 16: `reconciliations` [Synced]
+@DataClassName('ReconciliationRow')
+@TableIndex(name: 'idx_reconciliations_debit', columns: {#debitPostingUuid})
+@TableIndex(name: 'idx_reconciliations_credit', columns: {#creditPostingUuid})
+class Reconciliations extends Table with SyncableTable {
+  @ReferenceName('debitReconciliations')
+  TextColumn get debitPostingUuid =>
+      text().references(Postings, #uuid, onDelete: KeyAction.restrict)();
+
+  @ReferenceName('creditReconciliations')
+  TextColumn get creditPostingUuid =>
+      text().references(Postings, #uuid, onDelete: KeyAction.restrict)();
+
+  IntColumn get amountMinor => integer()();
+  IntColumn get reconciledAt => integer()();
+
+  @override
+  List<String> get customConstraints => const [
+        'CHECK (amount_minor > 0)',
+      ];
+}
+
+/// Table 17: `receipt_items` [Synced]
+@DataClassName('ReceiptItemRow')
+@TableIndex(name: 'idx_receipt_items_entry', columns: {#entryUuid})
+class ReceiptItems extends Table with SyncableTable {
+  TextColumn get entryUuid =>
+      text().references(Entries, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get name => text()();
+  RealColumn get qty => real().withDefault(const Constant(1.0))();
+  IntColumn get unitPriceMinor => integer()();
+  IntColumn get lineTotalMinor => integer()();
+  TextColumn get expenseAccountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.restrict)();
+
+  /// JSON array of bundle sub-item labels (e.g. `["MC PLAIN RICE", "PEPSI"]`).
+  TextColumn get componentsJson => text().nullable()();
+}
+
+/// Table 17b: `receipt_item_assignees` [Join Table — Decision 2]
+/// Preserves multi-person splitting of a single receipt item cleanly.
+@DataClassName('ReceiptItemAssigneeRow')
+class ReceiptItemAssignees extends Table {
+  TextColumn get receiptItemUuid =>
+      text().references(ReceiptItems, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get personUuid =>
+      text().references(People, #uuid, onDelete: KeyAction.restrict)();
+
+  @override
+  Set<Column> get primaryKey => {receiptItemUuid, personUuid};
+}
+
+// ===========================================================================
+// D. Supporting & Local-Only Tables
+// ===========================================================================
+
+/// Table 18: `attachments` [Synced]
+@DataClassName('AttachmentRow')
+@TableIndex(name: 'idx_attachments_entry', columns: {#entryUuid})
+@TableIndex(name: 'idx_attachments_sha256', columns: {#sha256})
+class Attachments extends Table with SyncableTable {
+  TextColumn get entryUuid =>
+      text().references(Entries, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get mimeType => text()();
+  TextColumn get relativePath => text()();
+  TextColumn get sha256 => text()();
+}
+
+/// Table 19: `schedules` [Synced]
+@DataClassName('ScheduleRow')
+@TableIndex(name: 'idx_schedules_active_next_run', columns: {#active, #nextRunDate})
+class Schedules extends Table with SyncableTable {
+  TextColumn get name => text()();
+  TextColumn get kind => text()();
+  TextColumn get cadenceUuid =>
+      text().references(ScheduleCadences, #uuid, onDelete: KeyAction.restrict)();
+  TextColumn get providerUuid =>
+      text().nullable().references(Providers, #uuid, onDelete: KeyAction.restrict)();
+  TextColumn get merchantUuid =>
+      text().nullable().references(Merchants, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get accountUuid =>
+      text().nullable().references(Accounts, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get nextRunDate => text()();
+  IntColumn get remainingCycles => integer().nullable()();
+  TextColumn get templateJson => text()();
+  BoolColumn get active => boolean().withDefault(const Constant(true))();
+}
+
+/// Table 20: `staged_events` [Local-Only — No Sync Columns]
+@DataClassName('StagedEventRow')
+@TableIndex(
+  name: 'idx_staged_events_status_received',
+  columns: {#status, #receivedAt},
+)
+@TableIndex(name: 'idx_staged_events_dedupe_hash', columns: {#dedupeHash})
+@TableIndex(name: 'idx_staged_events_notif_key', columns: {#notificationKey})
+class StagedEvents extends Table {
+  TextColumn get uuid => text()();
+  IntColumn get receivedAt => integer()();
+  TextColumn get androidPackage => text()();
+  TextColumn get rawTitle => text()();
+  TextColumn get rawBody => text()();
+  IntColumn get parsedAmountMinor => integer().nullable()();
+  TextColumn get parsedCurrency => text().nullable()();
+  TextColumn get resolvedProviderUuid => text().nullable()();
+  TextColumn get resolvedMerchantUuid => text().nullable()();
+  TextColumn get dedupeHash => text()();
+
+  /// Android `StatusBarNotification.key` for idempotent status-bar rescan dedupe.
+  TextColumn get notificationKey => text().nullable()();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  TextColumn get linkedEntryUuid => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+}

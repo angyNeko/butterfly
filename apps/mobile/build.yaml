@@ -1,0 +1,14 @@
+targets:
+  $default:
+    sources:
+      - $package$
+      - lib/$lib$
+      - lib/db/**
+      - lib/repos/**
+      - lib/native/**
+      - lib/main.dart
+      - pubspec.yaml
+    builders:
+      drift_dev:
+        generate_for:
+          - lib/db/**

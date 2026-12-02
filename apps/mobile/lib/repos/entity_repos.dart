@@ -1,0 +1,1359 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:butterfly_core/core.dart';
+import 'package:drift/drift.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../db/app_db.dart';
+import '../db/syncable.dart';
+import '../db/tables.dart';
+import 'base_crud.dart';
+
+// ---------------------------------------------------------------------------
+// 1. Currencies
+// ---------------------------------------------------------------------------
+
+class DriftCurrencyRepository
+    extends DriftBaseCrudRepository<Currencies, CurrencyRow, CurrencyRecord>
+    implements CurrencyRepository {
+  const DriftCurrencyRepository(super.db);
+
+  @override
+  TableInfo<Currencies, CurrencyRow> get table => db.currencies;
+
+  @override
+  Expression<bool>? activeFilter(Currencies tbl) => tbl.active.equals(true);
+
+  @override
+  List<OrderingTerm Function(Currencies tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.desc(t.isDefault),
+        (t) => OrderingTerm.asc(t.code),
+      ];
+
+  @override
+  CurrencyRecord fromRow(CurrencyRow row) => CurrencyRecord(
+        uuid: row.uuid,
+        code: row.code,
+        symbol: row.symbol,
+        minorUnitFactor: row.minorUnitFactor,
+        isDefault: row.isDefault,
+        active: row.active,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<CurrencyRow> toCompanion(CurrencyRecord item, int updatedAtMs) =>
+      CurrenciesCompanion(
+        uuid: Value(item.uuid),
+        code: Value(item.code.toUpperCase()),
+        symbol: Value(item.symbol),
+        minorUnitFactor: Value(item.minorUnitFactor),
+        isDefault: Value(item.isDefault),
+        active: Value(item.active),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<CurrencyRow> softDeleteCompanion(int nowMs) => CurrenciesCompanion(
+        active: const Value(false),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  @override
+  Future<void> assertCanSoftDelete(CurrencyRow row) async {
+    if (row.isDefault) {
+      throw SystemRecordProtectedException(
+        'Cannot delete default currency ${row.code}.',
+      );
+    }
+  }
+
+  @override
+  Stream<CurrencyRecord?> watchDefault() {
+    return (db.select(db.currencies)
+          ..where(
+            (t) =>
+                t.isDefault.equals(true) &
+                t.active.equals(true) &
+                t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .watchSingleOrNull()
+        .map((row) => row == null ? null : fromRow(row));
+  }
+
+  @override
+  Future<CurrencyRecord?> getByCode(String code) async {
+    final row = await (db.select(db.currencies)
+          ..where(
+            (t) =>
+                t.code.equals(code.toUpperCase()) & t.deletedAt.isNull(),
+          ))
+        .getSingleOrNull();
+    return row == null ? null : fromRow(row);
+  }
+
+  @override
+  Future<void> setDefault(String code) async {
+    final upper = code.toUpperCase();
+    final now = nowEpochMs();
+    await db.transaction(() async {
+      await (db.update(db.currencies)..where((t) => t.deletedAt.isNull()))
+          .write(CurrenciesCompanion(
+        isDefault: const Value(false),
+        updatedAt: Value(now),
+      ));
+      await (db.update(db.currencies)
+            ..where((t) => t.code.equals(upper) & t.deletedAt.isNull()))
+          .write(CurrenciesCompanion(
+        isDefault: const Value(true),
+        active: const Value(true),
+        updatedAt: Value(now),
+      ));
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Account Groups
+// ---------------------------------------------------------------------------
+
+class DriftAccountGroupRepository
+    extends DriftBaseCrudRepository<AccountGroups, AccountGroupRow, AccountGroup>
+    implements AccountGroupRepository {
+  const DriftAccountGroupRepository(super.db);
+
+  @override
+  TableInfo<AccountGroups, AccountGroupRow> get table => db.accountGroups;
+
+  @override
+  List<OrderingTerm Function(AccountGroups tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.sortOrder),
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  AccountGroup fromRow(AccountGroupRow row) => AccountGroup(
+        uuid: row.uuid,
+        name: row.name,
+        nature: AccountNature.fromDbValue(row.nature),
+        sortOrder: row.sortOrder,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<AccountGroupRow> toCompanion(AccountGroup item, int updatedAtMs) =>
+      AccountGroupsCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        nature: Value(item.nature.dbValue),
+        sortOrder: Value(item.sortOrder),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<AccountGroupRow> softDeleteCompanion(int nowMs) =>
+      AccountGroupsCompanion(
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 3. Accounts (Unified Chart of Accounts)
+// ---------------------------------------------------------------------------
+
+class DriftAccountRepository
+    extends DriftBaseCrudRepository<Accounts, AccountRow, LedgerAccount>
+    implements AccountRepository {
+  const DriftAccountRepository(super.db);
+
+  @override
+  TableInfo<Accounts, AccountRow> get table => db.accounts;
+
+  @override
+  Expression<bool>? activeFilter(Accounts tbl) => tbl.archived.equals(false);
+
+  @override
+  List<OrderingTerm Function(Accounts tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.sortOrder),
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  static List<String> _decodeKeywords(String? jsonStr) {
+    if (jsonStr == null || jsonStr.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is List) {
+        return decoded.map((e) => e.toString()).toList(growable: false);
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static String? _encodeKeywords(List<String> keywords) {
+    if (keywords.isEmpty) return null;
+    return jsonEncode(keywords);
+  }
+
+  @override
+  LedgerAccount fromRow(AccountRow row) => LedgerAccount(
+        uuid: row.uuid,
+        parentUuid: row.parentUuid,
+        providerUuid: row.providerUuid,
+        accountGroupUuid: row.accountGroupUuid,
+        currencyCode: row.currencyCode,
+        code: row.code,
+        name: row.name,
+        nature: AccountNature.fromDbValue(row.nature),
+        taxTag: TaxTag.fromDbValue(row.taxTag),
+        creditLimitMinor: row.creditLimitMinor,
+        statementDay: row.statementDay,
+        dueDay: row.dueDay,
+        iconKey: row.iconKey,
+        colorHex: row.colorHex,
+        lastFourDigits: row.lastFourDigits,
+        matchKeywords: _decodeKeywords(row.matchKeywordsJson),
+        showOnHome: row.showOnHome,
+        sortOrder: row.sortOrder,
+        isSystem: row.isSystem,
+        archived: row.archived,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<AccountRow> toCompanion(LedgerAccount item, int updatedAtMs) =>
+      AccountsCompanion(
+        uuid: Value(item.uuid),
+        parentUuid: Value(item.parentUuid),
+        providerUuid: Value(item.providerUuid),
+        accountGroupUuid: Value(item.accountGroupUuid),
+        currencyCode: Value(item.currencyCode),
+        code: Value(item.code),
+        name: Value(item.name),
+        nature: Value(item.nature.dbValue),
+        taxTag: Value(item.taxTag.dbValue),
+        creditLimitMinor: Value(item.creditLimitMinor),
+        statementDay: Value(item.statementDay),
+        dueDay: Value(item.dueDay),
+        iconKey: Value(item.iconKey),
+        colorHex: Value(item.colorHex),
+        lastFourDigits: Value(item.lastFourDigits),
+        matchKeywordsJson: Value(_encodeKeywords(item.matchKeywords)),
+        showOnHome: Value(item.showOnHome),
+        sortOrder: Value(item.sortOrder),
+        isSystem: Value(item.isSystem),
+        archived: Value(item.archived),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<AccountRow> softDeleteCompanion(int nowMs) => AccountsCompanion(
+        archived: const Value(true),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  @override
+  Future<void> assertCanSoftDelete(AccountRow row) async {
+    if (row.isSystem) {
+      throw SystemRecordProtectedException(
+        'System account "${row.name}" (${row.code}) cannot be deleted.',
+      );
+    }
+  }
+
+  @override
+  Future<LedgerAccount?> getByCode(String code) async {
+    final row = await (db.select(db.accounts)
+          ..where((t) => t.code.equals(code) & t.deletedAt.isNull())
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null ? null : fromRow(row);
+  }
+
+  @override
+  Stream<List<LedgerAccount>> watchByNature(
+    AccountNature nature, {
+    bool includeArchived = false,
+  }) {
+    final query = db.select(db.accounts)
+      ..where((t) {
+        Expression<bool> pred =
+            t.nature.equals(nature.dbValue) & t.deletedAt.isNull();
+        if (!includeArchived) {
+          pred = pred & t.archived.equals(false);
+        }
+        return pred;
+      })
+      ..orderBy(defaultOrderBy);
+    return query.watch().map((rows) => rows.map(fromRow).toList(growable: false));
+  }
+
+  @override
+  Stream<List<LedgerAccount>> watchHomeAccounts() {
+    final query = db.select(db.accounts)
+      ..where(
+        (t) =>
+            t.deletedAt.isNull() &
+            t.archived.equals(false) &
+            t.isSystem.equals(false) &
+            t.showOnHome.equals(true) &
+            t.nature.isIn([
+              AccountNature.asset.dbValue,
+              AccountNature.liability.dbValue,
+            ]),
+      )
+      ..orderBy(defaultOrderBy);
+    return query.watch().map((rows) => rows.map(fromRow).toList(growable: false));
+  }
+
+  @override
+  Future<void> reorder(List<String> orderedUuids) async {
+    final now = nowEpochMs();
+    await db.transaction(() async {
+      for (var i = 0; i < orderedUuids.length; i++) {
+        await (db.update(db.accounts)
+              ..where((t) => t.uuid.equals(orderedUuids[i])))
+            .write(AccountsCompanion(
+          sortOrder: Value(i * 10),
+          updatedAt: Value(now),
+        ));
+      }
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Ledger Tags
+// ---------------------------------------------------------------------------
+
+class DriftLedgerTagRepository
+    extends DriftBaseCrudRepository<LedgerTags, LedgerTagRow, LedgerTag>
+    implements LedgerTagRepository {
+  const DriftLedgerTagRepository(super.db);
+
+  @override
+  TableInfo<LedgerTags, LedgerTagRow> get table => db.ledgerTags;
+
+  @override
+  Expression<bool>? activeFilter(LedgerTags tbl) => tbl.active.equals(true);
+
+  @override
+  List<OrderingTerm Function(LedgerTags tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  LedgerTag fromRow(LedgerTagRow row) => LedgerTag(
+        uuid: row.uuid,
+        name: row.name,
+        scope: TagScope.fromDbValue(row.scope),
+        colorHex: row.colorHex,
+        excludeFromDailyGauge: row.excludeFromDailyGauge,
+        isTaxDeductible: row.isTaxDeductible,
+        active: row.active,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<LedgerTagRow> toCompanion(LedgerTag item, int updatedAtMs) =>
+      LedgerTagsCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        scope: Value(item.scope.dbValue),
+        colorHex: Value(item.colorHex),
+        excludeFromDailyGauge: Value(item.excludeFromDailyGauge),
+        isTaxDeductible: Value(item.isTaxDeductible),
+        active: Value(item.active),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<LedgerTagRow> softDeleteCompanion(int nowMs) =>
+      LedgerTagsCompanion(
+        active: const Value(false),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Schedule Cadences
+// ---------------------------------------------------------------------------
+
+class DriftScheduleCadenceRepository extends DriftBaseCrudRepository<
+    ScheduleCadences, ScheduleCadenceRow, ScheduleCadence>
+    implements ScheduleCadenceRepository {
+  const DriftScheduleCadenceRepository(super.db);
+
+  @override
+  TableInfo<ScheduleCadences, ScheduleCadenceRow> get table =>
+      db.scheduleCadences;
+
+  @override
+  Expression<bool>? activeFilter(ScheduleCadences tbl) =>
+      tbl.active.equals(true);
+
+  @override
+  List<OrderingTerm Function(ScheduleCadences tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  ScheduleCadence fromRow(ScheduleCadenceRow row) => ScheduleCadence(
+        uuid: row.uuid,
+        name: row.name,
+        intervalUnit: CadenceIntervalUnit.fromDbValue(row.intervalUnit),
+        intervalCount: row.intervalCount,
+        dayOfMonthSpec: row.dayOfMonthSpec,
+        active: row.active,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<ScheduleCadenceRow> toCompanion(
+    ScheduleCadence item,
+    int updatedAtMs,
+  ) =>
+      ScheduleCadencesCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        intervalUnit: Value(item.intervalUnit.dbValue),
+        intervalCount: Value(item.intervalCount),
+        dayOfMonthSpec: Value(item.dayOfMonthSpec),
+        active: Value(item.active),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<ScheduleCadenceRow> softDeleteCompanion(int nowMs) =>
+      ScheduleCadencesCompanion(
+        active: const Value(false),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 6. People (+ Contacts & Channels)
+// ---------------------------------------------------------------------------
+
+class DriftPersonRepository
+    extends DriftBaseCrudRepository<People, PersonRow, Person>
+    implements PersonRepository {
+  const DriftPersonRepository(super.db);
+
+  @override
+  TableInfo<People, PersonRow> get table => db.people;
+
+  @override
+  Expression<bool>? activeFilter(People tbl) => tbl.archived.equals(false);
+
+  @override
+  List<OrderingTerm Function(People tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.desc(t.isSelf),
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  Person fromRow(PersonRow row) => Person(
+        uuid: row.uuid,
+        name: row.name,
+        isSelf: row.isSelf,
+        avatarColor: row.avatarColor,
+        archived: row.archived,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<PersonRow> toCompanion(Person item, int updatedAtMs) =>
+      PeopleCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        isSelf: Value(item.isSelf),
+        avatarColor: Value(item.avatarColor),
+        archived: Value(item.archived),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<PersonRow> softDeleteCompanion(int nowMs) => PeopleCompanion(
+        archived: const Value(true),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  @override
+  Future<void> assertCanSoftDelete(PersonRow row) async {
+    if (row.isSelf) {
+      throw const SystemRecordProtectedException(
+        'The primary "Me" person record cannot be deleted.',
+      );
+    }
+  }
+
+  PersonContact _contactFromRow(PersonContactRow row) => PersonContact(
+        uuid: row.uuid,
+        personUuid: row.personUuid,
+        label: row.label,
+        phone: row.phone,
+        email: row.email,
+        isPrimary: row.isPrimary,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  PersonChannel _channelFromRow(PersonChannelRow row) => PersonChannel(
+        uuid: row.uuid,
+        personUuid: row.personUuid,
+        providerUuid: row.providerUuid,
+        accountNumber: row.accountNumber,
+        accountName: row.accountName,
+        senderAlias: row.senderAlias,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Future<Person> getSelf() async {
+    final row = await (db.select(db.people)
+          ..where((t) => t.isSelf.equals(true) & t.deletedAt.isNull())
+          ..limit(1))
+        .getSingle();
+    return fromRow(row);
+  }
+
+  @override
+  Stream<List<PersonWithDetails>> watchWithDetails({
+    bool includeArchived = false,
+  }) {
+    // Watch all three underlying tables via a single Drift table-updates trigger
+    // so adding a contact or channel immediately refreshes the combined list.
+    final trigger = db.tableUpdates(
+      TableUpdateQuery.onAllTables([
+        db.people,
+        db.personContacts,
+        db.personChannels,
+      ]),
+    );
+
+    Future<List<PersonWithDetails>> load() async {
+      final peopleRows = await (db.select(db.people)
+            ..where((t) {
+              Expression<bool> pred = t.deletedAt.isNull();
+              if (!includeArchived) {
+                pred = pred & t.archived.equals(false);
+              }
+              return pred;
+            })
+            ..orderBy(defaultOrderBy))
+          .get();
+
+      final contacts = await (db.select(db.personContacts)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final channels = await (db.select(db.personChannels)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+
+      final contactsByPerson = <String, List<PersonContact>>{};
+      for (final c in contacts) {
+        contactsByPerson
+            .putIfAbsent(c.personUuid, () => [])
+            .add(_contactFromRow(c));
+      }
+      final channelsByPerson = <String, List<PersonChannel>>{};
+      for (final ch in channels) {
+        channelsByPerson
+            .putIfAbsent(ch.personUuid, () => [])
+            .add(_channelFromRow(ch));
+      }
+
+      return peopleRows
+          .map(
+            (p) => PersonWithDetails(
+              person: fromRow(p),
+              contacts: List.unmodifiable(contactsByPerson[p.uuid] ?? const []),
+              channels: List.unmodifiable(channelsByPerson[p.uuid] ?? const []),
+            ),
+          )
+          .toList(growable: false);
+    }
+
+    late final StreamController<List<PersonWithDetails>> controller;
+    StreamSubscription<Set<TableUpdate>>? sub;
+    controller = StreamController<List<PersonWithDetails>>(
+      onListen: () async {
+        controller.add(await load());
+        sub = trigger.listen((_) async {
+          if (!controller.isClosed) {
+            controller.add(await load());
+          }
+        });
+      },
+      onCancel: () async {
+        await sub?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
+  Future<void> upsertContact(PersonContact contact) async {
+    final now = nowEpochMs();
+    await db.into(db.personContacts).insertOnConflictUpdate(
+          PersonContactsCompanion(
+            uuid: Value(contact.uuid),
+            personUuid: Value(contact.personUuid),
+            label: Value(contact.label),
+            phone: Value(contact.phone),
+            email: Value(contact.email),
+            isPrimary: Value(contact.isPrimary),
+            ownerId: Value(contact.sync.ownerId),
+            syncSeq: Value(contact.sync.syncSeq),
+            updatedAt: Value(now),
+            deletedAt: Value(contact.sync.deletedAt),
+            syncScope: Value(contact.sync.syncScope.dbValue),
+          ),
+        );
+  }
+
+  @override
+  Future<void> softDeleteContact(String contactUuid) async {
+    final now = nowEpochMs();
+    await (db.update(db.personContacts)
+          ..where((t) => t.uuid.equals(contactUuid)))
+        .write(PersonContactsCompanion(
+      deletedAt: Value(now),
+      updatedAt: Value(now),
+    ));
+  }
+
+  @override
+  Future<void> upsertChannel(PersonChannel channel) async {
+    final now = nowEpochMs();
+    await db.into(db.personChannels).insertOnConflictUpdate(
+          PersonChannelsCompanion(
+            uuid: Value(channel.uuid),
+            personUuid: Value(channel.personUuid),
+            providerUuid: Value(channel.providerUuid),
+            accountNumber: Value(channel.accountNumber),
+            accountName: Value(channel.accountName),
+            senderAlias: Value(channel.senderAlias),
+            ownerId: Value(channel.sync.ownerId),
+            syncSeq: Value(channel.sync.syncSeq),
+            updatedAt: Value(now),
+            deletedAt: Value(channel.sync.deletedAt),
+            syncScope: Value(channel.sync.syncScope.dbValue),
+          ),
+        );
+  }
+
+  @override
+  Future<void> softDeleteChannel(String channelUuid) async {
+    final now = nowEpochMs();
+    await (db.update(db.personChannels)
+          ..where((t) => t.uuid.equals(channelUuid)))
+        .write(PersonChannelsCompanion(
+      deletedAt: Value(now),
+      updatedAt: Value(now),
+    ));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Providers (+ Android Package Routing)
+// ---------------------------------------------------------------------------
+
+class DriftProviderRepository
+    extends DriftBaseCrudRepository<Providers, ProviderRow, FinancialProvider>
+    implements ProviderRepository {
+  const DriftProviderRepository(super.db);
+
+  @override
+  TableInfo<Providers, ProviderRow> get table => db.providers;
+
+  @override
+  Expression<bool>? activeFilter(Providers tbl) => tbl.archived.equals(false);
+
+  @override
+  List<OrderingTerm Function(Providers tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  FinancialProvider fromRow(ProviderRow row) => FinancialProvider(
+        uuid: row.uuid,
+        name: row.name,
+        iconKey: row.iconKey,
+        colorHex: row.colorHex,
+        archived: row.archived,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<ProviderRow> toCompanion(
+    FinancialProvider item,
+    int updatedAtMs,
+  ) =>
+      ProvidersCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        iconKey: Value(item.iconKey),
+        colorHex: Value(item.colorHex),
+        archived: Value(item.archived),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<ProviderRow> softDeleteCompanion(int nowMs) => ProvidersCompanion(
+        archived: const Value(true),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  ProviderPackage _packageFromRow(ProviderPackageRow row) => ProviderPackage(
+        uuid: row.uuid,
+        providerUuid: row.providerUuid,
+        androidPackage: row.androidPackage,
+        priority: row.priority,
+        active: row.active,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Stream<List<ProviderPackage>> watchPackages({String? providerUuid}) {
+    final query = db.select(db.providerPackages)
+      ..where((t) {
+        Expression<bool> pred = t.deletedAt.isNull() & t.active.equals(true);
+        if (providerUuid != null) {
+          pred = pred & t.providerUuid.equals(providerUuid);
+        }
+        return pred;
+      })
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.priority),
+        (t) => OrderingTerm.asc(t.androidPackage),
+      ]);
+    return query
+        .watch()
+        .map((rows) => rows.map(_packageFromRow).toList(growable: false));
+  }
+
+  @override
+  Future<void> upsertPackage(ProviderPackage package) async {
+    final now = nowEpochMs();
+    await db.into(db.providerPackages).insertOnConflictUpdate(
+          ProviderPackagesCompanion(
+            uuid: Value(package.uuid),
+            providerUuid: Value(package.providerUuid),
+            androidPackage: Value(package.androidPackage),
+            priority: Value(package.priority),
+            active: Value(package.active),
+            ownerId: Value(package.sync.ownerId),
+            syncSeq: Value(package.sync.syncSeq),
+            updatedAt: Value(now),
+            deletedAt: Value(package.sync.deletedAt),
+            syncScope: Value(package.sync.syncScope.dbValue),
+          ),
+        );
+  }
+
+  @override
+  Future<void> softDeletePackage(String packageUuid) async {
+    final now = nowEpochMs();
+    await (db.update(db.providerPackages)
+          ..where((t) => t.uuid.equals(packageUuid)))
+        .write(ProviderPackagesCompanion(
+      active: const Value(false),
+      deletedAt: Value(now),
+      updatedAt: Value(now),
+    ));
+  }
+
+  @override
+  Future<ProviderPackage?> resolveByAndroidPackage(
+    String androidPackage,
+  ) async {
+    final row = await (db.select(db.providerPackages)
+          ..where(
+            (t) =>
+                t.androidPackage.equals(androidPackage) &
+                t.active.equals(true) &
+                t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null ? null : _packageFromRow(row);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Merchants (+ Aliases)
+// ---------------------------------------------------------------------------
+
+class DriftMerchantRepository
+    extends DriftBaseCrudRepository<Merchants, MerchantRow, Merchant>
+    implements MerchantRepository {
+  const DriftMerchantRepository(super.db);
+
+  @override
+  TableInfo<Merchants, MerchantRow> get table => db.merchants;
+
+  @override
+  Expression<bool>? activeFilter(Merchants tbl) => tbl.archived.equals(false);
+
+  @override
+  List<OrderingTerm Function(Merchants tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  Merchant fromRow(MerchantRow row) => Merchant(
+        uuid: row.uuid,
+        parentUuid: row.parentUuid,
+        name: row.name,
+        defaultExpenseAccountUuid: row.defaultExpenseAccountUuid,
+        defaultTagUuid: row.defaultTagUuid,
+        archived: row.archived,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<MerchantRow> toCompanion(Merchant item, int updatedAtMs) =>
+      MerchantsCompanion(
+        uuid: Value(item.uuid),
+        parentUuid: Value(item.parentUuid),
+        name: Value(item.name),
+        defaultExpenseAccountUuid: Value(item.defaultExpenseAccountUuid),
+        defaultTagUuid: Value(item.defaultTagUuid),
+        archived: Value(item.archived),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<MerchantRow> softDeleteCompanion(int nowMs) => MerchantsCompanion(
+        archived: const Value(true),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  MerchantAlias _aliasFromRow(MerchantAliasRow row) => MerchantAlias(
+        uuid: row.uuid,
+        merchantUuid: row.merchantUuid,
+        rawPattern: row.rawPattern,
+        defaultAccountUuid: row.defaultAccountUuid,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Stream<List<MerchantAlias>> watchAliases({String? merchantUuid}) {
+    final query = db.select(db.merchantAliases)
+      ..where((t) {
+        Expression<bool> pred = t.deletedAt.isNull();
+        if (merchantUuid != null) {
+          pred = pred & t.merchantUuid.equals(merchantUuid);
+        }
+        return pred;
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.rawPattern)]);
+    return query
+        .watch()
+        .map((rows) => rows.map(_aliasFromRow).toList(growable: false));
+  }
+
+  @override
+  Future<void> upsertAlias(MerchantAlias alias) async {
+    final now = nowEpochMs();
+    await db.into(db.merchantAliases).insertOnConflictUpdate(
+          MerchantAliasesCompanion(
+            uuid: Value(alias.uuid),
+            merchantUuid: Value(alias.merchantUuid),
+            rawPattern: Value(alias.rawPattern.trim().toLowerCase()),
+            defaultAccountUuid: Value(alias.defaultAccountUuid),
+            ownerId: Value(alias.sync.ownerId),
+            syncSeq: Value(alias.sync.syncSeq),
+            updatedAt: Value(now),
+            deletedAt: Value(alias.sync.deletedAt),
+            syncScope: Value(alias.sync.syncScope.dbValue),
+          ),
+        );
+  }
+
+  @override
+  Future<void> softDeleteAlias(String aliasUuid) async {
+    final now = nowEpochMs();
+    await (db.update(db.merchantAliases)
+          ..where((t) => t.uuid.equals(aliasUuid)))
+        .write(MerchantAliasesCompanion(
+      deletedAt: Value(now),
+      updatedAt: Value(now),
+    ));
+  }
+
+  @override
+  Future<MerchantAlias?> resolveByRawPattern(String rawPattern) async {
+    final normalized = rawPattern.trim().toLowerCase();
+    final row = await (db.select(db.merchantAliases)
+          ..where(
+            (t) => t.rawPattern.equals(normalized) & t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null ? null : _aliasFromRow(row);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Schedules
+// ---------------------------------------------------------------------------
+
+class DriftScheduleRepository
+    extends DriftBaseCrudRepository<Schedules, ScheduleRow, LedgerSchedule>
+    implements ScheduleRepository {
+  const DriftScheduleRepository(super.db);
+
+  @override
+  TableInfo<Schedules, ScheduleRow> get table => db.schedules;
+
+  @override
+  Expression<bool>? activeFilter(Schedules tbl) => tbl.active.equals(true);
+
+  @override
+  List<OrderingTerm Function(Schedules tbl)> get defaultOrderBy => [
+        (t) => OrderingTerm.asc(t.nextRunDate),
+        (t) => OrderingTerm.asc(t.name),
+      ];
+
+  @override
+  LedgerSchedule fromRow(ScheduleRow row) => LedgerSchedule(
+        uuid: row.uuid,
+        name: row.name,
+        kind: ScheduleKind.fromDbValue(row.kind),
+        cadenceUuid: row.cadenceUuid,
+        providerUuid: row.providerUuid,
+        merchantUuid: row.merchantUuid,
+        accountUuid: row.accountUuid,
+        nextRunDate: row.nextRunDate,
+        remainingCycles: row.remainingCycles,
+        templateJson: row.templateJson,
+        active: row.active,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Insertable<ScheduleRow> toCompanion(LedgerSchedule item, int updatedAtMs) =>
+      SchedulesCompanion(
+        uuid: Value(item.uuid),
+        name: Value(item.name),
+        kind: Value(item.kind.dbValue),
+        cadenceUuid: Value(item.cadenceUuid),
+        providerUuid: Value(item.providerUuid),
+        merchantUuid: Value(item.merchantUuid),
+        accountUuid: Value(item.accountUuid),
+        nextRunDate: Value(item.nextRunDate),
+        remainingCycles: Value(item.remainingCycles),
+        templateJson: Value(item.templateJson),
+        active: Value(item.active),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Insertable<ScheduleRow> softDeleteCompanion(int nowMs) => SchedulesCompanion(
+        active: const Value(false),
+        deletedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      );
+
+  @override
+  Future<void> advanceSchedule(
+    String scheduleUuid, {
+    required String nextRunDate,
+    int? remainingCycles,
+  }) async {
+    final now = nowEpochMs();
+    final stillActive = remainingCycles == null || remainingCycles > 0;
+    await (db.update(db.schedules)..where((t) => t.uuid.equals(scheduleUuid)))
+        .write(SchedulesCompanion(
+      nextRunDate: Value(nextRunDate),
+      remainingCycles: Value(remainingCycles),
+      active: Value(stillActive),
+      updatedAt: Value(now),
+    ));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 10. Staged Events (Local-Only Notification Inbox)
+// ---------------------------------------------------------------------------
+
+class DriftStagedEventRepository implements StagedEventRepository {
+  final AppDatabase db;
+
+  const DriftStagedEventRepository(this.db);
+
+  StagedEvent _fromRow(StagedEventRow row) => StagedEvent(
+        uuid: row.uuid,
+        receivedAt: row.receivedAt,
+        androidPackage: row.androidPackage,
+        rawTitle: row.rawTitle,
+        rawBody: row.rawBody,
+        parsedAmountMinor: row.parsedAmountMinor,
+        parsedCurrency: row.parsedCurrency,
+        resolvedProviderUuid: row.resolvedProviderUuid,
+        resolvedMerchantUuid: row.resolvedMerchantUuid,
+        dedupeHash: row.dedupeHash,
+        notificationKey: row.notificationKey,
+        status: StagedEventStatus.fromDbValue(row.status),
+        linkedEntryUuid: row.linkedEntryUuid,
+      );
+
+  @override
+  Stream<List<StagedEvent>> watchAll({StagedEventStatus? status}) {
+    final query = db.select(db.stagedEvents);
+    if (status != null) {
+      query.where((t) => t.status.equals(status.dbValue));
+    }
+    query.orderBy([(t) => OrderingTerm.desc(t.receivedAt)]);
+    return query.watch().map((rows) => rows.map(_fromRow).toList(growable: false));
+  }
+
+  @override
+  Stream<int> watchPendingCount() {
+    final countExp = db.stagedEvents.uuid.count();
+    final query = db.selectOnly(db.stagedEvents)
+      ..addColumns([countExp])
+      ..where(
+        db.stagedEvents.status.equals(StagedEventStatus.pending.dbValue),
+      );
+    return query.watchSingle().map((row) => row.read(countExp) ?? 0);
+  }
+
+  @override
+  Future<StagedEvent?> getByUuid(String uuid) async {
+    final row = await (db.select(db.stagedEvents)
+          ..where((t) => t.uuid.equals(uuid)))
+        .getSingleOrNull();
+    return row == null ? null : _fromRow(row);
+  }
+
+  @override
+  Future<bool> existsByNotificationKey(String notificationKey) async {
+    final row = await (db.select(db.stagedEvents)
+          ..where((t) => t.notificationKey.equals(notificationKey))
+          ..limit(1))
+        .getSingleOrNull();
+    return row != null;
+  }
+
+  @override
+  Future<bool> existsByDedupeHash(
+    String dedupeHash, {
+    required int sinceEpochMs,
+  }) async {
+    final row = await (db.select(db.stagedEvents)
+          ..where(
+            (t) =>
+                t.dedupeHash.equals(dedupeHash) &
+                t.receivedAt.isBiggerOrEqualValue(sinceEpochMs),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    return row != null;
+  }
+
+  @override
+  Future<bool> insertIfNew(
+    StagedEvent event, {
+    int dedupeWindowMs = 120000,
+  }) async {
+    return db.transaction(() async {
+      if (event.notificationKey != null &&
+          event.notificationKey!.isNotEmpty &&
+          await existsByNotificationKey(event.notificationKey!)) {
+        return false;
+      }
+      final since = event.receivedAt - dedupeWindowMs;
+      if (await existsByDedupeHash(event.dedupeHash, sinceEpochMs: since)) {
+        return false;
+      }
+      await db.into(db.stagedEvents).insert(
+            StagedEventsCompanion.insert(
+              uuid: event.uuid,
+              receivedAt: event.receivedAt,
+              androidPackage: event.androidPackage,
+              rawTitle: event.rawTitle,
+              rawBody: event.rawBody,
+              parsedAmountMinor: Value(event.parsedAmountMinor),
+              parsedCurrency: Value(event.parsedCurrency),
+              resolvedProviderUuid: Value(event.resolvedProviderUuid),
+              resolvedMerchantUuid: Value(event.resolvedMerchantUuid),
+              dedupeHash: event.dedupeHash,
+              notificationKey: Value(event.notificationKey),
+              status: Value(event.status.dbValue),
+              linkedEntryUuid: Value(event.linkedEntryUuid),
+            ),
+          );
+      return true;
+    });
+  }
+
+  @override
+  Future<void> updateStatus(
+    String uuid,
+    StagedEventStatus status, {
+    String? linkedEntryUuid,
+  }) async {
+    await (db.update(db.stagedEvents)..where((t) => t.uuid.equals(uuid)))
+        .write(StagedEventsCompanion(
+      status: Value(status.dbValue),
+      linkedEntryUuid: Value(linkedEntryUuid),
+    ));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Attachments
+// ---------------------------------------------------------------------------
+
+class DriftAttachmentRepository implements AttachmentRepository {
+  final AppDatabase db;
+
+  const DriftAttachmentRepository(this.db);
+
+  Attachment _fromRow(AttachmentRow row) => Attachment(
+        uuid: row.uuid,
+        entryUuid: row.entryUuid,
+        mimeType: row.mimeType,
+        relativePath: row.relativePath,
+        sha256: row.sha256,
+        sync: syncMetaFromColumns(
+          ownerId: row.ownerId,
+          syncSeq: row.syncSeq,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt,
+          syncScope: row.syncScope,
+        ),
+      );
+
+  @override
+  Stream<List<Attachment>> watchForEntry(String entryUuid) {
+    return (db.select(db.attachments)
+          ..where(
+            (t) => t.entryUuid.equals(entryUuid) & t.deletedAt.isNull(),
+          ))
+        .watch()
+        .map((rows) => rows.map(_fromRow).toList(growable: false));
+  }
+
+  @override
+  Future<void> upsert(Attachment attachment) async {
+    final now = nowEpochMs();
+    await db.into(db.attachments).insertOnConflictUpdate(
+          AttachmentsCompanion(
+            uuid: Value(attachment.uuid),
+            entryUuid: Value(attachment.entryUuid),
+            mimeType: Value(attachment.mimeType),
+            relativePath: Value(attachment.relativePath),
+            sha256: Value(attachment.sha256),
+            ownerId: Value(attachment.sync.ownerId),
+            syncSeq: Value(attachment.sync.syncSeq),
+            updatedAt: Value(now),
+            deletedAt: Value(attachment.sync.deletedAt),
+            syncScope: Value(attachment.sync.syncScope.dbValue),
+          ),
+        );
+  }
+
+  @override
+  Future<void> softDelete(String uuid) async {
+    final now = nowEpochMs();
+    await (db.update(db.attachments)..where((t) => t.uuid.equals(uuid)))
+        .write(AttachmentsCompanion(
+      deletedAt: Value(now),
+      updatedAt: Value(now),
+    ));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 12. App Preferences (SharedPreferences — outside the 20 Drift tables)
+// ---------------------------------------------------------------------------
+
+class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
+  static const _kThemeMode = 'butterfly.pref.theme_mode';
+  static const _kDailySpendLimitMinor = 'butterfly.pref.daily_spend_limit_minor';
+  static const _kAppDisplayName = 'butterfly.pref.app_display_name';
+  static const _kActiveCurrencyCode = 'butterfly.pref.active_currency_code';
+  static const _kNotifCaptureEnabled = 'butterfly.pref.notif_capture_enabled';
+  static const _kLastStatusBarScan = 'butterfly.pref.last_status_bar_scan_ms';
+
+  final SharedPreferences _prefs;
+  final StreamController<AppPreferences> _controller =
+      StreamController<AppPreferences>.broadcast();
+
+  SharedPrefsAppPreferencesRepository(this._prefs);
+
+  AppPreferences _readCurrent() {
+    return AppPreferences(
+      themeMode: AppThemePreference.fromStorageValue(
+        _prefs.getString(_kThemeMode),
+      ),
+      dailySpendLimitMinor: _prefs.getInt(_kDailySpendLimitMinor) ?? 50000,
+      appDisplayName: _prefs.getString(_kAppDisplayName) ?? 'Red Cracker',
+      activeCurrencyCode: _prefs.getString(_kActiveCurrencyCode) ?? 'PHP',
+      notificationCaptureEnabled: _prefs.getBool(_kNotifCaptureEnabled) ?? true,
+      lastStatusBarScanEpochMs: _prefs.getInt(_kLastStatusBarScan),
+    );
+  }
+
+  @override
+  Future<AppPreferences> load() async => _readCurrent();
+
+  @override
+  Stream<AppPreferences> watch() async* {
+    yield _readCurrent();
+    yield* _controller.stream;
+  }
+
+  @override
+  Future<AppPreferences> update(
+    AppPreferences Function(AppPreferences current) transform,
+  ) async {
+    final next = transform(_readCurrent());
+    await _prefs.setString(_kThemeMode, next.themeMode.storageValue);
+    await _prefs.setInt(_kDailySpendLimitMinor, next.dailySpendLimitMinor);
+    await _prefs.setString(_kAppDisplayName, next.appDisplayName);
+    await _prefs.setString(_kActiveCurrencyCode, next.activeCurrencyCode);
+    await _prefs.setBool(_kNotifCaptureEnabled, next.notificationCaptureEnabled);
+    if (next.lastStatusBarScanEpochMs == null) {
+      await _prefs.remove(_kLastStatusBarScan);
+    } else {
+      await _prefs.setInt(_kLastStatusBarScan, next.lastStatusBarScanEpochMs!);
+    }
+    if (!_controller.isClosed) {
+      _controller.add(next);
+    }
+    return next;
+  }
+
+  Future<void> dispose() => _controller.close();
+}

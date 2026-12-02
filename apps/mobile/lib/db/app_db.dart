@@ -1,0 +1,71 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'seeder.dart';
+import 'tables.dart';
+
+part 'app_db.g.dart';
+
+/// Local-first Drift SQLite database storing Butterfly's 20-table (+ shared
+/// receipt-item assignees) double-entry ledger inside app-private storage.
+@DriftDatabase(
+  tables: [
+    Currencies,
+    AccountGroups,
+    Accounts,
+    LedgerTags,
+    PostingTags,
+    ScheduleCadences,
+    People,
+    PersonContacts,
+    PersonChannels,
+    Providers,
+    ProviderPackages,
+    Merchants,
+    MerchantAliases,
+    Entries,
+    Postings,
+    Reconciliations,
+    ReceiptItems,
+    ReceiptItemAssignees,
+    Attachments,
+    Schedules,
+    StagedEvents,
+  ],
+)
+class AppDatabase extends _$AppDatabase {
+  AppDatabase([QueryExecutor? executor])
+      : super(executor ?? _openAppPrivateDatabase());
+
+  /// Opens an isolated in-memory SQLite database for unit & accounting tests.
+  factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        beforeOpen: (details) async {
+          await customStatement('PRAGMA foreign_keys = ON;');
+          await customStatement('PRAGMA journal_mode = WAL;');
+        },
+        onCreate: (m) async {
+          await m.createAll();
+          await seedInitialMasterdata(this);
+        },
+      );
+
+  static QueryExecutor _openAppPrivateDatabase() {
+    return driftDatabase(
+      name: 'butterfly',
+      native: const DriftNativeOptions(
+        databaseDirectory: getApplicationSupportDirectory,
+      ),
+    );
+  }
+}

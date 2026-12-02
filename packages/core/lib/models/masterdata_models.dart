@@ -1,0 +1,427 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import '../money/money.dart';
+import 'enums.dart';
+import 'sync_meta.dart';
+
+bool _stringListEquals(List<String> a, List<String> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Table 1: `currencies`.
+class CurrencyRecord {
+  final String uuid;
+  final String code;
+  final String symbol;
+  final int minorUnitFactor;
+  final bool isDefault;
+  final bool active;
+  final SyncMeta sync;
+
+  const CurrencyRecord({
+    required this.uuid,
+    required this.code,
+    required this.symbol,
+    this.minorUnitFactor = 100,
+    this.isDefault = false,
+    this.active = true,
+    this.sync = const SyncMeta(),
+  });
+
+  CurrencySpec toSpec() => CurrencySpec(
+        code: code,
+        symbol: symbol,
+        minorUnitFactor: minorUnitFactor,
+      );
+
+  CurrencyRecord copyWith({
+    String? uuid,
+    String? code,
+    String? symbol,
+    int? minorUnitFactor,
+    bool? isDefault,
+    bool? active,
+    SyncMeta? sync,
+  }) {
+    return CurrencyRecord(
+      uuid: uuid ?? this.uuid,
+      code: code ?? this.code,
+      symbol: symbol ?? this.symbol,
+      minorUnitFactor: minorUnitFactor ?? this.minorUnitFactor,
+      isDefault: isDefault ?? this.isDefault,
+      active: active ?? this.active,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurrencyRecord &&
+          uuid == other.uuid &&
+          code == other.code &&
+          symbol == other.symbol &&
+          minorUnitFactor == other.minorUnitFactor &&
+          isDefault == other.isDefault &&
+          active == other.active &&
+          sync == other.sync;
+
+  @override
+  int get hashCode =>
+      Object.hash(uuid, code, symbol, minorUnitFactor, isDefault, active, sync);
+}
+
+/// Table 2: `account_groups`.
+class AccountGroup {
+  final String uuid;
+  final String name;
+  final AccountNature nature;
+  final int sortOrder;
+  final SyncMeta sync;
+
+  const AccountGroup({
+    required this.uuid,
+    required this.name,
+    required this.nature,
+    this.sortOrder = 0,
+    this.sync = const SyncMeta(),
+  });
+
+  AccountGroup copyWith({
+    String? uuid,
+    String? name,
+    AccountNature? nature,
+    int? sortOrder,
+    SyncMeta? sync,
+  }) {
+    return AccountGroup(
+      uuid: uuid ?? this.uuid,
+      name: name ?? this.name,
+      nature: nature ?? this.nature,
+      sortOrder: sortOrder ?? this.sortOrder,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountGroup &&
+          uuid == other.uuid &&
+          name == other.name &&
+          nature == other.nature &&
+          sortOrder == other.sortOrder &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(uuid, name, nature, sortOrder, sync);
+}
+
+/// Table 3: `accounts` (unified Chart of Accounts).
+class LedgerAccount {
+  final String uuid;
+  final String? parentUuid;
+  final String? providerUuid;
+  final String accountGroupUuid;
+  final String currencyCode;
+  final String? code;
+  final String name;
+  final AccountNature nature;
+  final TaxTag taxTag;
+  final int? creditLimitMinor;
+  final int? statementDay;
+  final int? dueDay;
+  final String? iconKey;
+  final String? colorHex;
+  final String? lastFourDigits;
+  final List<String> matchKeywords;
+  final bool showOnHome;
+  final int sortOrder;
+  final bool isSystem;
+  final bool archived;
+  final SyncMeta sync;
+
+  const LedgerAccount({
+    required this.uuid,
+    this.parentUuid,
+    this.providerUuid,
+    required this.accountGroupUuid,
+    required this.currencyCode,
+    this.code,
+    required this.name,
+    required this.nature,
+    this.taxTag = TaxTag.none,
+    this.creditLimitMinor,
+    this.statementDay,
+    this.dueDay,
+    this.iconKey,
+    this.colorHex,
+    this.lastFourDigits,
+    this.matchKeywords = const [],
+    this.showOnHome = true,
+    this.sortOrder = 0,
+    this.isSystem = false,
+    this.archived = false,
+    this.sync = const SyncMeta(),
+  });
+
+  bool get isCreditCard =>
+      nature == AccountNature.liability && creditLimitMinor != null;
+
+  LedgerAccount copyWith({
+    String? uuid,
+    String? parentUuid,
+    bool clearParentUuid = false,
+    String? providerUuid,
+    bool clearProviderUuid = false,
+    String? accountGroupUuid,
+    String? currencyCode,
+    String? code,
+    bool clearCode = false,
+    String? name,
+    AccountNature? nature,
+    TaxTag? taxTag,
+    int? creditLimitMinor,
+    bool clearCreditLimitMinor = false,
+    int? statementDay,
+    bool clearStatementDay = false,
+    int? dueDay,
+    bool clearDueDay = false,
+    String? iconKey,
+    bool clearIconKey = false,
+    String? colorHex,
+    bool clearColorHex = false,
+    String? lastFourDigits,
+    bool clearLastFourDigits = false,
+    List<String>? matchKeywords,
+    bool? showOnHome,
+    int? sortOrder,
+    bool? isSystem,
+    bool? archived,
+    SyncMeta? sync,
+  }) {
+    return LedgerAccount(
+      uuid: uuid ?? this.uuid,
+      parentUuid: clearParentUuid ? null : (parentUuid ?? this.parentUuid),
+      providerUuid:
+          clearProviderUuid ? null : (providerUuid ?? this.providerUuid),
+      accountGroupUuid: accountGroupUuid ?? this.accountGroupUuid,
+      currencyCode: currencyCode ?? this.currencyCode,
+      code: clearCode ? null : (code ?? this.code),
+      name: name ?? this.name,
+      nature: nature ?? this.nature,
+      taxTag: taxTag ?? this.taxTag,
+      creditLimitMinor: clearCreditLimitMinor
+          ? null
+          : (creditLimitMinor ?? this.creditLimitMinor),
+      statementDay:
+          clearStatementDay ? null : (statementDay ?? this.statementDay),
+      dueDay: clearDueDay ? null : (dueDay ?? this.dueDay),
+      iconKey: clearIconKey ? null : (iconKey ?? this.iconKey),
+      colorHex: clearColorHex ? null : (colorHex ?? this.colorHex),
+      lastFourDigits:
+          clearLastFourDigits ? null : (lastFourDigits ?? this.lastFourDigits),
+      matchKeywords: matchKeywords ?? this.matchKeywords,
+      showOnHome: showOnHome ?? this.showOnHome,
+      sortOrder: sortOrder ?? this.sortOrder,
+      isSystem: isSystem ?? this.isSystem,
+      archived: archived ?? this.archived,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerAccount &&
+          uuid == other.uuid &&
+          parentUuid == other.parentUuid &&
+          providerUuid == other.providerUuid &&
+          accountGroupUuid == other.accountGroupUuid &&
+          currencyCode == other.currencyCode &&
+          code == other.code &&
+          name == other.name &&
+          nature == other.nature &&
+          taxTag == other.taxTag &&
+          creditLimitMinor == other.creditLimitMinor &&
+          statementDay == other.statementDay &&
+          dueDay == other.dueDay &&
+          iconKey == other.iconKey &&
+          colorHex == other.colorHex &&
+          lastFourDigits == other.lastFourDigits &&
+          _stringListEquals(matchKeywords, other.matchKeywords) &&
+          showOnHome == other.showOnHome &&
+          sortOrder == other.sortOrder &&
+          isSystem == other.isSystem &&
+          archived == other.archived &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hashAll([
+        uuid,
+        parentUuid,
+        providerUuid,
+        accountGroupUuid,
+        currencyCode,
+        code,
+        name,
+        nature,
+        taxTag,
+        creditLimitMinor,
+        statementDay,
+        dueDay,
+        iconKey,
+        colorHex,
+        lastFourDigits,
+        ...matchKeywords,
+        showOnHome,
+        sortOrder,
+        isSystem,
+        archived,
+        sync,
+      ]);
+}
+
+/// Table 4: `ledger_tags`.
+class LedgerTag {
+  final String uuid;
+  final String name;
+  final TagScope scope;
+  final String? colorHex;
+  final bool excludeFromDailyGauge;
+  final bool isTaxDeductible;
+  final bool active;
+  final SyncMeta sync;
+
+  const LedgerTag({
+    required this.uuid,
+    required this.name,
+    this.scope = TagScope.posting,
+    this.colorHex,
+    this.excludeFromDailyGauge = false,
+    this.isTaxDeductible = false,
+    this.active = true,
+    this.sync = const SyncMeta(),
+  });
+
+  LedgerTag copyWith({
+    String? uuid,
+    String? name,
+    TagScope? scope,
+    String? colorHex,
+    bool clearColorHex = false,
+    bool? excludeFromDailyGauge,
+    bool? isTaxDeductible,
+    bool? active,
+    SyncMeta? sync,
+  }) {
+    return LedgerTag(
+      uuid: uuid ?? this.uuid,
+      name: name ?? this.name,
+      scope: scope ?? this.scope,
+      colorHex: clearColorHex ? null : (colorHex ?? this.colorHex),
+      excludeFromDailyGauge:
+          excludeFromDailyGauge ?? this.excludeFromDailyGauge,
+      isTaxDeductible: isTaxDeductible ?? this.isTaxDeductible,
+      active: active ?? this.active,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerTag &&
+          uuid == other.uuid &&
+          name == other.name &&
+          scope == other.scope &&
+          colorHex == other.colorHex &&
+          excludeFromDailyGauge == other.excludeFromDailyGauge &&
+          isTaxDeductible == other.isTaxDeductible &&
+          active == other.active &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        uuid,
+        name,
+        scope,
+        colorHex,
+        excludeFromDailyGauge,
+        isTaxDeductible,
+        active,
+        sync,
+      );
+}
+
+/// Table 6: `schedule_cadences`.
+class ScheduleCadence {
+  final String uuid;
+  final String name;
+  final CadenceIntervalUnit intervalUnit;
+  final int intervalCount;
+  final String? dayOfMonthSpec;
+  final bool active;
+  final SyncMeta sync;
+
+  const ScheduleCadence({
+    required this.uuid,
+    required this.name,
+    required this.intervalUnit,
+    this.intervalCount = 1,
+    this.dayOfMonthSpec,
+    this.active = true,
+    this.sync = const SyncMeta(),
+  });
+
+  ScheduleCadence copyWith({
+    String? uuid,
+    String? name,
+    CadenceIntervalUnit? intervalUnit,
+    int? intervalCount,
+    String? dayOfMonthSpec,
+    bool clearDayOfMonthSpec = false,
+    bool? active,
+    SyncMeta? sync,
+  }) {
+    return ScheduleCadence(
+      uuid: uuid ?? this.uuid,
+      name: name ?? this.name,
+      intervalUnit: intervalUnit ?? this.intervalUnit,
+      intervalCount: intervalCount ?? this.intervalCount,
+      dayOfMonthSpec:
+          clearDayOfMonthSpec ? null : (dayOfMonthSpec ?? this.dayOfMonthSpec),
+      active: active ?? this.active,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScheduleCadence &&
+          uuid == other.uuid &&
+          name == other.name &&
+          intervalUnit == other.intervalUnit &&
+          intervalCount == other.intervalCount &&
+          dayOfMonthSpec == other.dayOfMonthSpec &&
+          active == other.active &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        uuid,
+        name,
+        intervalUnit,
+        intervalCount,
+        dayOfMonthSpec,
+        active,
+        sync,
+      );
+}

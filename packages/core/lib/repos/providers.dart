@@ -1,0 +1,211 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:riverpod/riverpod.dart';
+
+import '../models/derived_models.dart';
+import '../models/entity_models.dart';
+import '../models/enums.dart';
+import '../models/ledger_models.dart';
+import '../models/masterdata_models.dart';
+import '../sync/capabilities.dart';
+import '../sync/sync_driver.dart';
+import 'repositories.dart';
+
+Never _unimplemented(String providerName) => throw UnimplementedError(
+      '$providerName must be overridden in ProviderScope by the host app.',
+    );
+
+// ---------------------------------------------------------------------------
+// Platform & Sync Providers
+// ---------------------------------------------------------------------------
+
+final platformCapabilitiesProvider = Provider<PlatformCapabilities>(
+  (ref) => _unimplemented('platformCapabilitiesProvider'),
+);
+
+final syncDriverProvider = Provider<SyncDriver>(
+  (ref) => const NoopSyncDriver(),
+);
+
+final syncSnapshotProvider = StreamProvider<SyncSnapshot>(
+  (ref) => ref.watch(syncDriverProvider).watchStatus(),
+);
+
+// ---------------------------------------------------------------------------
+// Repository Contract Providers (overridden by apps/mobile or apps/web)
+// ---------------------------------------------------------------------------
+
+final currencyRepositoryProvider = Provider<CurrencyRepository>(
+  (ref) => _unimplemented('currencyRepositoryProvider'),
+);
+
+final accountGroupRepositoryProvider = Provider<AccountGroupRepository>(
+  (ref) => _unimplemented('accountGroupRepositoryProvider'),
+);
+
+final accountRepositoryProvider = Provider<AccountRepository>(
+  (ref) => _unimplemented('accountRepositoryProvider'),
+);
+
+final ledgerTagRepositoryProvider = Provider<LedgerTagRepository>(
+  (ref) => _unimplemented('ledgerTagRepositoryProvider'),
+);
+
+final scheduleCadenceRepositoryProvider = Provider<ScheduleCadenceRepository>(
+  (ref) => _unimplemented('scheduleCadenceRepositoryProvider'),
+);
+
+final personRepositoryProvider = Provider<PersonRepository>(
+  (ref) => _unimplemented('personRepositoryProvider'),
+);
+
+final providerRepositoryProvider = Provider<ProviderRepository>(
+  (ref) => _unimplemented('providerRepositoryProvider'),
+);
+
+final merchantRepositoryProvider = Provider<MerchantRepository>(
+  (ref) => _unimplemented('merchantRepositoryProvider'),
+);
+
+final scheduleRepositoryProvider = Provider<ScheduleRepository>(
+  (ref) => _unimplemented('scheduleRepositoryProvider'),
+);
+
+final stagedEventRepositoryProvider = Provider<StagedEventRepository>(
+  (ref) => _unimplemented('stagedEventRepositoryProvider'),
+);
+
+final attachmentRepositoryProvider = Provider<AttachmentRepository>(
+  (ref) => _unimplemented('attachmentRepositoryProvider'),
+);
+
+final appPreferencesRepositoryProvider = Provider<AppPreferencesRepository>(
+  (ref) => _unimplemented('appPreferencesRepositoryProvider'),
+);
+
+final ledgerRepositoryProvider = Provider<LedgerRepository>(
+  (ref) => _unimplemented('ledgerRepositoryProvider'),
+);
+
+// ---------------------------------------------------------------------------
+// Reactive Stream Providers (shared by Compact & Wide UI packages)
+// ---------------------------------------------------------------------------
+
+final appPreferencesProvider = StreamProvider<AppPreferences>(
+  (ref) => ref.watch(appPreferencesRepositoryProvider).watch(),
+);
+
+final currenciesProvider = StreamProvider<List<CurrencyRecord>>(
+  (ref) => ref.watch(currencyRepositoryProvider).watchAll(),
+);
+
+final defaultCurrencyProvider = StreamProvider<CurrencyRecord?>(
+  (ref) => ref.watch(currencyRepositoryProvider).watchDefault(),
+);
+
+final accountGroupsProvider = StreamProvider<List<AccountGroup>>(
+  (ref) => ref.watch(accountGroupRepositoryProvider).watchAll(),
+);
+
+final accountsProvider = StreamProvider<List<LedgerAccount>>(
+  (ref) => ref.watch(accountRepositoryProvider).watchAll(),
+);
+
+final homeAccountsProvider = StreamProvider<List<LedgerAccount>>(
+  (ref) => ref.watch(accountRepositoryProvider).watchHomeAccounts(),
+);
+
+final accountBalancesProvider = StreamProvider<List<AccountBalance>>(
+  (ref) => ref.watch(ledgerRepositoryProvider).watchAccountBalances(),
+);
+
+final ledgerTagsProvider = StreamProvider<List<LedgerTag>>(
+  (ref) => ref.watch(ledgerTagRepositoryProvider).watchAll(),
+);
+
+final scheduleCadencesProvider = StreamProvider<List<ScheduleCadence>>(
+  (ref) => ref.watch(scheduleCadenceRepositoryProvider).watchAll(),
+);
+
+final peopleProvider = StreamProvider<List<Person>>(
+  (ref) => ref.watch(personRepositoryProvider).watchAll(),
+);
+
+final peopleWithDetailsProvider = StreamProvider<List<PersonWithDetails>>(
+  (ref) => ref.watch(personRepositoryProvider).watchWithDetails(),
+);
+
+final peopleBalancesProvider = StreamProvider<List<PersonBalance>>(
+  (ref) => ref.watch(ledgerRepositoryProvider).watchPeopleBalances(),
+);
+
+final openReceivablesProvider =
+    StreamProvider.family<List<OpenReceivablePosting>, String>(
+  (ref, personUuid) => ref
+      .watch(ledgerRepositoryProvider)
+      .watchOpenReceivablesForPerson(personUuid),
+);
+
+final providersListProvider = StreamProvider<List<FinancialProvider>>(
+  (ref) => ref.watch(providerRepositoryProvider).watchAll(),
+);
+
+final providerPackagesProvider =
+    StreamProvider.family<List<ProviderPackage>, String?>(
+  (ref, providerUuid) => ref
+      .watch(providerRepositoryProvider)
+      .watchPackages(providerUuid: providerUuid),
+);
+
+final merchantsProvider = StreamProvider<List<Merchant>>(
+  (ref) => ref.watch(merchantRepositoryProvider).watchAll(),
+);
+
+final merchantAliasesProvider =
+    StreamProvider.family<List<MerchantAlias>, String?>(
+  (ref, merchantUuid) => ref
+      .watch(merchantRepositoryProvider)
+      .watchAliases(merchantUuid: merchantUuid),
+);
+
+final schedulesProvider = StreamProvider<List<LedgerSchedule>>(
+  (ref) => ref.watch(scheduleRepositoryProvider).watchAll(),
+);
+
+final stagedEventsProvider =
+    StreamProvider.family<List<StagedEvent>, StagedEventStatus?>(
+  (ref, status) =>
+      ref.watch(stagedEventRepositoryProvider).watchAll(status: status),
+);
+
+final pendingStagedCountProvider = StreamProvider<int>(
+  (ref) => ref.watch(stagedEventRepositoryProvider).watchPendingCount(),
+);
+
+final dailySpendProvider =
+    StreamProvider.family<DailySpendSummary, DateRange>(
+  (ref, range) => ref.watch(ledgerRepositoryProvider).watchDailySpend(range),
+);
+
+final monthlyDuesProvider =
+    StreamProvider.family<List<MonthlyDueItem>, ({int year, int month})>(
+  (ref, ym) =>
+      ref.watch(ledgerRepositoryProvider).watchMonthlyDues(ym.year, ym.month),
+);
+
+final taxYtdProvider = StreamProvider.family<TaxYtdSummary, int>(
+  (ref, year) => ref.watch(ledgerRepositoryProvider).watchTaxYtd(year),
+);
+
+final activityFeedProvider =
+    StreamProvider.family<List<EntryWithDetails>, ActivityFilter>(
+  (ref, filter) =>
+      ref.watch(ledgerRepositoryProvider).watchActivityFeed(filter),
+);
+
+final entryDetailsProvider =
+    StreamProvider.family<EntryWithDetails?, String>(
+  (ref, entryUuid) =>
+      ref.watch(ledgerRepositoryProvider).watchEntryDetails(entryUuid),
+);

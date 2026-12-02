@@ -1,0 +1,249 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import '../models/derived_models.dart';
+import '../models/entity_models.dart';
+import '../models/enums.dart';
+import '../models/ledger_models.dart';
+import '../models/masterdata_models.dart';
+
+/// Odoo-style generic CRUD contract for masterdata and segregated entity tables.
+///
+/// **Never** used for `entries`, `postings`, or `reconciliations`, which MUST
+/// go through [LedgerRepository].
+abstract class BaseCrudRepository<T> {
+  Stream<List<T>> watchAll({bool includeArchived = false});
+  Future<T?> getByUuid(String uuid);
+  Future<void> upsert(T item);
+  Future<void> softDelete(String uuid);
+}
+
+abstract class CurrencyRepository extends BaseCrudRepository<CurrencyRecord> {
+  Stream<CurrencyRecord?> watchDefault();
+  Future<CurrencyRecord?> getByCode(String code);
+  Future<void> setDefault(String code);
+}
+
+abstract class AccountGroupRepository extends BaseCrudRepository<AccountGroup> {}
+
+abstract class AccountRepository extends BaseCrudRepository<LedgerAccount> {
+  Future<LedgerAccount?> getByCode(String code);
+  Stream<List<LedgerAccount>> watchByNature(
+    AccountNature nature, {
+    bool includeArchived = false,
+  });
+  Stream<List<LedgerAccount>> watchHomeAccounts();
+  Future<void> reorder(List<String> orderedUuids);
+}
+
+abstract class LedgerTagRepository extends BaseCrudRepository<LedgerTag> {}
+
+abstract class ScheduleCadenceRepository
+    extends BaseCrudRepository<ScheduleCadence> {}
+
+abstract class PersonRepository extends BaseCrudRepository<Person> {
+  Future<Person> getSelf();
+  Stream<List<PersonWithDetails>> watchWithDetails({
+    bool includeArchived = false,
+  });
+  Future<void> upsertContact(PersonContact contact);
+  Future<void> softDeleteContact(String contactUuid);
+  Future<void> upsertChannel(PersonChannel channel);
+  Future<void> softDeleteChannel(String channelUuid);
+}
+
+abstract class ProviderRepository
+    extends BaseCrudRepository<FinancialProvider> {
+  Stream<List<ProviderPackage>> watchPackages({String? providerUuid});
+  Future<void> upsertPackage(ProviderPackage package);
+  Future<void> softDeletePackage(String packageUuid);
+  Future<ProviderPackage?> resolveByAndroidPackage(String androidPackage);
+}
+
+abstract class MerchantRepository extends BaseCrudRepository<Merchant> {
+  Stream<List<MerchantAlias>> watchAliases({String? merchantUuid});
+  Future<void> upsertAlias(MerchantAlias alias);
+  Future<void> softDeleteAlias(String aliasUuid);
+  Future<MerchantAlias?> resolveByRawPattern(String rawPattern);
+}
+
+abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
+  Future<void> advanceSchedule(
+    String scheduleUuid, {
+    required String nextRunDate,
+    int? remainingCycles,
+  });
+}
+
+/// Local-only Android notification inbox repository (never synced).
+abstract class StagedEventRepository {
+  Stream<List<StagedEvent>> watchAll({StagedEventStatus? status});
+  Stream<int> watchPendingCount();
+  Future<StagedEvent?> getByUuid(String uuid);
+
+  /// Inserts [event] only if neither its `notificationKey` nor recent
+  /// `dedupeHash` already exists. Returns `true` if inserted.
+  Future<bool> insertIfNew(
+    StagedEvent event, {
+    int dedupeWindowMs = 120000,
+  });
+
+  Future<void> updateStatus(
+    String uuid,
+    StagedEventStatus status, {
+    String? linkedEntryUuid,
+  });
+
+  Future<bool> existsByNotificationKey(String notificationKey);
+
+  Future<bool> existsByDedupeHash(
+    String dedupeHash, {
+    required int sinceEpochMs,
+  });
+}
+
+abstract class AttachmentRepository {
+  Stream<List<Attachment>> watchForEntry(String entryUuid);
+  Future<void> upsert(Attachment attachment);
+  Future<void> softDelete(String uuid);
+}
+
+abstract class AppPreferencesRepository {
+  Stream<AppPreferences> watch();
+  Future<AppPreferences> load();
+  Future<AppPreferences> update(
+    AppPreferences Function(AppPreferences current) transform,
+  );
+}
+
+/// Single double-entry gatekeeper for all accounting writes and derived queries.
+abstract class LedgerRepository {
+  /// Atomically validates double-entry balance per currency and posts [draft].
+  /// Returns the persisted entry UUID.
+  Future<String> postEntry(EntryDraft draft);
+
+  /// Saves an unposted draft entry (does not affect derived balances).
+  Future<String> saveDraft(EntryDraft draft);
+
+  /// Deletes a draft entry. Throws [ImmutablePostedEntryException] if posted.
+  Future<void> deleteDraft(String entryUuid);
+
+  /// Atomically marks [originalEntryUuid] as `void`, creates an exact counter
+  /// entry linked via `reversed_entry_uuid`, and optionally posts [replacement].
+  /// Returns the replacement UUID if supplied, otherwise the counter-entry UUID.
+  Future<String> voidAndRepost(
+    String originalEntryUuid, {
+    EntryDraft? replacement,
+  });
+
+  /// Links an open debit posting and credit posting in `reconciliations`
+  /// (supports partial and full settlements).
+  Future<String> reconcile(ReconciliationRequest request);
+
+  /// Convenience builder: posts an `opening` entry against `SYS_OPENING_EQUITY`.
+  Future<String> postOpeningBalance({
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required String date,
+    String? memo,
+  });
+
+  /// Convenience builder: posts a direct `expense` entry (`DR` expense, `CR` source).
+  Future<String> postExpense({
+    required String date,
+    required String expenseAccountUuid,
+    required String paymentAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  });
+
+  /// Convenience builder: posts a `transfer` / credit-card payment (`DR` to, `CR` from).
+  Future<String> postTransfer({
+    required String date,
+    required String fromAccountUuid,
+    required String toAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  });
+
+  /// Convenience builder: converts [items] into balanced double-entry postings
+  /// (Me's shares → expense accounts; others' shares → `SYS_AR`; or `SYS_AP`
+  /// when paid by someone else) and posts `kind: 'receipt'` atomically.
+  Future<String> postReceipt({
+    required String date,
+    required String payerPersonUuid,
+    String? paymentAccountUuid,
+    required String currencyCode,
+    required List<ReceiptItemDraft> items,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+  });
+
+  /// Convenience builder: records a friend payment/settlement (`kind: 'payment'`)
+  /// and reconciles against open AR/AP postings (FIFO if [targetPostingUuid] is null).
+  Future<String> postFriendPayment({
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceivingFromFriend,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+    String? externalRef,
+  });
+
+  /// Convenience builder: posts a multi-line PH payslip (`kind: 'income'`).
+  Future<String> postPayslip({
+    required String date,
+    required String depositAccountUuid,
+    required int netDepositMinor,
+    required String currencyCode,
+    required Map<String, int> incomeByAccountUuid,
+    required Map<String, int> deductionsByAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    List<String> deductionTagUuids = const [],
+  });
+
+  /// Reactive stream of derived account balances (assets, liabilities, etc.).
+  Stream<List<AccountBalance>> watchAccountBalances({
+    bool includeArchived = false,
+  });
+
+  /// Reactive stream of discretionary spend over [range], excluding postings
+  /// tagged `exclude_from_daily_gauge`, tax/statutory accounts, and `SYS_ROUNDING`.
+  Stream<DailySpendSummary> watchDailySpend(
+    DateRange range, {
+    String? currencyCode,
+  });
+
+  /// Reactive stream of derived AR/AP balances per person.
+  Stream<List<PersonBalance>> watchPeopleBalances({String? currencyCode});
+
+  /// Reactive stream of open unreconciled AR/AP postings for [personUuid].
+  Stream<List<OpenReceivablePosting>> watchOpenReceivablesForPerson(
+    String personUuid,
+  );
+
+  /// Reactive stream of monthly dues (open dated postings + active schedule items).
+  Stream<List<MonthlyDueItem>> watchMonthlyDues(int year, int month);
+
+  /// Reactive stream of Philippine tax & statutory totals for [year].
+  Stream<TaxYtdSummary> watchTaxYtd(int year, {String? currencyCode});
+
+  /// Reactive stream of hydrated journal entries matching [filter].
+  Stream<List<EntryWithDetails>> watchActivityFeed(ActivityFilter filter);
+
+  /// Reactive stream of a single hydrated journal entry.
+  Stream<EntryWithDetails?> watchEntryDetails(String entryUuid);
+}

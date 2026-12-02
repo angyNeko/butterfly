@@ -1,0 +1,411 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'entity_models.dart';
+import 'enums.dart';
+import 'ledger_models.dart';
+import 'masterdata_models.dart';
+
+bool _mapEquals<K, V>(Map<K, V> a, Map<K, V> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Derived balance for an account computed strictly from posted `postings`.
+class AccountBalance {
+  final LedgerAccount account;
+
+  /// Normal balance in integer minor units:
+  /// - `asset` / `expense`: `SUM(debit - credit)`
+  /// - `liability` / `equity` / `income`: `SUM(credit - debit)` (positive = owed)
+  final int balanceMinor;
+
+  const AccountBalance({
+    required this.account,
+    required this.balanceMinor,
+  });
+
+  /// Remaining credit limit for credit cards (`creditLimitMinor - balanceMinor`).
+  int? get availableCreditMinor {
+    final limit = account.creditLimitMinor;
+    if (limit == null || account.nature != AccountNature.liability) {
+      return null;
+    }
+    return limit - balanceMinor;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountBalance &&
+          account == other.account &&
+          balanceMinor == other.balanceMinor;
+
+  @override
+  int get hashCode => Object.hash(account, balanceMinor);
+}
+
+/// Derived AR/AP totals for a person computed strictly from `SYS_AR` / `SYS_AP` postings.
+class PersonBalance {
+  final Person person;
+  final String currencyCode;
+
+  /// Amount this person owes Me (`SYS_AR`: `SUM(debit - credit)`).
+  final int receivableMinor;
+
+  /// Amount I owe this person (`SYS_AP`: `SUM(credit - debit)`).
+  final int payableMinor;
+
+  const PersonBalance({
+    required this.person,
+    required this.currencyCode,
+    required this.receivableMinor,
+    required this.payableMinor,
+  });
+
+  /// Positive means they owe Me net; negative means I owe them net.
+  int get netMinor => receivableMinor - payableMinor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonBalance &&
+          person == other.person &&
+          currencyCode == other.currencyCode &&
+          receivableMinor == other.receivableMinor &&
+          payableMinor == other.payableMinor;
+
+  @override
+  int get hashCode =>
+      Object.hash(person, currencyCode, receivableMinor, payableMinor);
+}
+
+/// An open, partially or fully unreconciled AR/AP posting for settlement UI.
+class OpenReceivablePosting {
+  final String postingUuid;
+  final String entryUuid;
+  final String entryDate;
+  final String? memo;
+  final String? merchantName;
+  final String personUuid;
+  final String accountUuid;
+  final bool isReceivable;
+  final int originalMinor;
+  final int reconciledMinor;
+  final String currencyCode;
+  final String? dueDate;
+
+  const OpenReceivablePosting({
+    required this.postingUuid,
+    required this.entryUuid,
+    required this.entryDate,
+    this.memo,
+    this.merchantName,
+    required this.personUuid,
+    required this.accountUuid,
+    required this.isReceivable,
+    required this.originalMinor,
+    required this.reconciledMinor,
+    required this.currencyCode,
+    this.dueDate,
+  });
+
+  int get remainingMinor => originalMinor - reconciledMinor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenReceivablePosting &&
+          postingUuid == other.postingUuid &&
+          entryUuid == other.entryUuid &&
+          entryDate == other.entryDate &&
+          memo == other.memo &&
+          merchantName == other.merchantName &&
+          personUuid == other.personUuid &&
+          accountUuid == other.accountUuid &&
+          isReceivable == other.isReceivable &&
+          originalMinor == other.originalMinor &&
+          reconciledMinor == other.reconciledMinor &&
+          currencyCode == other.currencyCode &&
+          dueDate == other.dueDate;
+
+  @override
+  int get hashCode => Object.hash(
+        postingUuid,
+        entryUuid,
+        entryDate,
+        memo,
+        merchantName,
+        personUuid,
+        accountUuid,
+        isReceivable,
+        originalMinor,
+        reconciledMinor,
+        currencyCode,
+        dueDate,
+      );
+}
+
+/// Derived discretionary spend summary excluding `exclude_from_daily_gauge` tags,
+/// tax/statutory accounts, and `SYS_ROUNDING`.
+class DailySpendSummary {
+  final String startDate;
+  final String endDate;
+  final String currencyCode;
+  final int totalMinor;
+  final Map<String, int> byDateMinor;
+  final Map<String, int> byAccountUuidMinor;
+
+  const DailySpendSummary({
+    required this.startDate,
+    required this.endDate,
+    required this.currencyCode,
+    required this.totalMinor,
+    this.byDateMinor = const {},
+    this.byAccountUuidMinor = const {},
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DailySpendSummary &&
+          startDate == other.startDate &&
+          endDate == other.endDate &&
+          currencyCode == other.currencyCode &&
+          totalMinor == other.totalMinor &&
+          _mapEquals(byDateMinor, other.byDateMinor) &&
+          _mapEquals(byAccountUuidMinor, other.byAccountUuidMinor);
+
+  @override
+  int get hashCode => Object.hash(
+        startDate,
+        endDate,
+        currencyCode,
+        totalMinor,
+        Object.hashAll(byDateMinor.entries),
+        Object.hashAll(byAccountUuidMinor.entries),
+      );
+}
+
+enum MonthlyDueSource { posting, schedule }
+
+/// Unified due item for a given month (from open dated postings or active schedules).
+class MonthlyDueItem {
+  final String id;
+  final String title;
+  final String dueDate;
+  final int amountMinor;
+  final String currencyCode;
+  final MonthlyDueSource source;
+  final String? scheduleUuid;
+  final String? postingUuid;
+  final String? providerUuid;
+  final String? merchantUuid;
+  final String? accountUuid;
+  final bool isPaid;
+  final int? remainingCycles;
+
+  const MonthlyDueItem({
+    required this.id,
+    required this.title,
+    required this.dueDate,
+    required this.amountMinor,
+    required this.currencyCode,
+    required this.source,
+    this.scheduleUuid,
+    this.postingUuid,
+    this.providerUuid,
+    this.merchantUuid,
+    this.accountUuid,
+    this.isPaid = false,
+    this.remainingCycles,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MonthlyDueItem &&
+          id == other.id &&
+          title == other.title &&
+          dueDate == other.dueDate &&
+          amountMinor == other.amountMinor &&
+          currencyCode == other.currencyCode &&
+          source == other.source &&
+          scheduleUuid == other.scheduleUuid &&
+          postingUuid == other.postingUuid &&
+          providerUuid == other.providerUuid &&
+          merchantUuid == other.merchantUuid &&
+          accountUuid == other.accountUuid &&
+          isPaid == other.isPaid &&
+          remainingCycles == other.remainingCycles;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        title,
+        dueDate,
+        amountMinor,
+        currencyCode,
+        source,
+        scheduleUuid,
+        postingUuid,
+        providerUuid,
+        merchantUuid,
+        accountUuid,
+        isPaid,
+        remainingCycles,
+      );
+}
+
+/// Philippine Tax & Statutory year-to-date rollup derived from `accounts.tax_tag`.
+class TaxYtdSummary {
+  final int year;
+  final String currencyCode;
+  final int taxableIncomeMinor;
+  final int nonTaxableIncomeMinor;
+  final int withholdingTaxMinor;
+  final int statutoryDeductionsMinor;
+
+  const TaxYtdSummary({
+    required this.year,
+    required this.currencyCode,
+    this.taxableIncomeMinor = 0,
+    this.nonTaxableIncomeMinor = 0,
+    this.withholdingTaxMinor = 0,
+    this.statutoryDeductionsMinor = 0,
+  });
+
+  int get grossIncomeMinor => taxableIncomeMinor + nonTaxableIncomeMinor;
+  int get totalDeductionsMinor => withholdingTaxMinor + statutoryDeductionsMinor;
+  int get netTakeHomeMinor => grossIncomeMinor - totalDeductionsMinor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TaxYtdSummary &&
+          year == other.year &&
+          currencyCode == other.currencyCode &&
+          taxableIncomeMinor == other.taxableIncomeMinor &&
+          nonTaxableIncomeMinor == other.nonTaxableIncomeMinor &&
+          withholdingTaxMinor == other.withholdingTaxMinor &&
+          statutoryDeductionsMinor == other.statutoryDeductionsMinor;
+
+  @override
+  int get hashCode => Object.hash(
+        year,
+        currencyCode,
+        taxableIncomeMinor,
+        nonTaxableIncomeMinor,
+        withholdingTaxMinor,
+        statutoryDeductionsMinor,
+      );
+}
+
+/// Full journal entry hydration for detail sheets and activity feeds.
+class EntryWithDetails {
+  final LedgerEntry entry;
+  final List<LedgerPosting> postings;
+  final List<ReceiptItem> receiptItems;
+  final List<Attachment> attachments;
+  final String? merchantName;
+
+  const EntryWithDetails({
+    required this.entry,
+    required this.postings,
+    this.receiptItems = const [],
+    this.attachments = const [],
+    this.merchantName,
+  });
+
+  int get totalDebitMinor =>
+      postings.fold(0, (sum, p) => sum + p.debitMinor);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EntryWithDetails &&
+          entry == other.entry &&
+          merchantName == other.merchantName &&
+          postings.length == other.postings.length &&
+          receiptItems.length == other.receiptItems.length &&
+          attachments.length == other.attachments.length;
+
+  @override
+  int get hashCode => Object.hash(
+        entry,
+        merchantName,
+        Object.hashAll(postings),
+        Object.hashAll(receiptItems),
+        Object.hashAll(attachments),
+      );
+}
+
+/// Non-ledger local app preferences stored outside the 20 Drift tables.
+class AppPreferences {
+  final AppThemePreference themeMode;
+
+  /// Daily discretionary spend gauge target in minor units (default ₱500.00).
+  final int dailySpendLimitMinor;
+  final String appDisplayName;
+  final String activeCurrencyCode;
+  final bool notificationCaptureEnabled;
+  final int? lastStatusBarScanEpochMs;
+
+  const AppPreferences({
+    this.themeMode = AppThemePreference.system,
+    this.dailySpendLimitMinor = 50000,
+    this.appDisplayName = 'Red Cracker',
+    this.activeCurrencyCode = 'PHP',
+    this.notificationCaptureEnabled = true,
+    this.lastStatusBarScanEpochMs,
+  });
+
+  AppPreferences copyWith({
+    AppThemePreference? themeMode,
+    int? dailySpendLimitMinor,
+    String? appDisplayName,
+    String? activeCurrencyCode,
+    bool? notificationCaptureEnabled,
+    int? lastStatusBarScanEpochMs,
+    bool clearLastStatusBarScanEpochMs = false,
+  }) {
+    return AppPreferences(
+      themeMode: themeMode ?? this.themeMode,
+      dailySpendLimitMinor: dailySpendLimitMinor ?? this.dailySpendLimitMinor,
+      appDisplayName: appDisplayName ?? this.appDisplayName,
+      activeCurrencyCode: activeCurrencyCode ?? this.activeCurrencyCode,
+      notificationCaptureEnabled:
+          notificationCaptureEnabled ?? this.notificationCaptureEnabled,
+      lastStatusBarScanEpochMs: clearLastStatusBarScanEpochMs
+          ? null
+          : (lastStatusBarScanEpochMs ?? this.lastStatusBarScanEpochMs),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppPreferences &&
+          themeMode == other.themeMode &&
+          dailySpendLimitMinor == other.dailySpendLimitMinor &&
+          appDisplayName == other.appDisplayName &&
+          activeCurrencyCode == other.activeCurrencyCode &&
+          notificationCaptureEnabled == other.notificationCaptureEnabled &&
+          lastStatusBarScanEpochMs == other.lastStatusBarScanEpochMs;
+
+  @override
+  int get hashCode => Object.hash(
+        themeMode,
+        dailySpendLimitMinor,
+        appDisplayName,
+        activeCurrencyCode,
+        notificationCaptureEnabled,
+        lastStatusBarScanEpochMs,
+      );
+}

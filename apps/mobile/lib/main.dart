@@ -98,7 +98,11 @@ List<Override> buildMobileRepositoryOverrides({
           ? notifBridge
           : const UnsupportedNotificationCaptureBridge(),
     ),
-    otaUpdateBridgeProvider.overrideWithValue(const MobileOtaUpdateService()),
+    otaUpdateBridgeProvider.overrideWithValue(
+      MobileOtaUpdateService(
+        preferAutoFlavor: capabilities.supportsNotificationCapture,
+      ),
+    ),
   ];
 }
 

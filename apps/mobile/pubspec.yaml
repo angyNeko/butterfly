@@ -1,7 +1,7 @@
 name: butterfly_mobile
 description: "Offline-first personal finance tracker, daily spend monitor, and AI receipt splitter."
 publish_to: 'none'
-version: 2.0.0-dev.0+5
+version: 2.0.0+5
 resolution: workspace
 
 environment:

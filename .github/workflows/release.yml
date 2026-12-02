@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.1)'
+        description: 'Release tag (e.g. v2.0.0)'
         required: true
         type: string
 
@@ -39,8 +39,9 @@ jobs:
 
       - name: Analyze & test
         run: |
-          flutter analyze --fatal-infos --fatal-warnings
-          flutter test
+          dart analyze --fatal-infos --fatal-warnings
+          dart test packages/core/test
+          (cd apps/mobile && flutter test)
 
       - name: Configure Android release signing
         env:
@@ -50,21 +51,24 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > apps/mobile/android/app/upload-keystore.jks
             STORE_PASS="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
             KEY_PASS="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')"
             ALIAS_CLEAN="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')"
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
-              "$STORE_PASS" "$KEY_PASS" "$ALIAS_CLEAN" > android/key.properties
-            echo "Decoded keystore size: $(wc -c < android/app/upload-keystore.jks) bytes"
-            keytool -list -keystore android/app/upload-keystore.jks -alias "$ALIAS_CLEAN" -storepass "$STORE_PASS" > /dev/null
+              "$STORE_PASS" "$KEY_PASS" "$ALIAS_CLEAN" > apps/mobile/android/key.properties
+            echo "Decoded keystore size: $(wc -c < apps/mobile/android/app/upload-keystore.jks) bytes"
+            keytool -list -keystore apps/mobile/android/app/upload-keystore.jks -alias "$ALIAS_CLEAN" -storepass "$STORE_PASS" > /dev/null
             echo "Verified Android release signing keystore."
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; falling back to debug signing."
           fi
 
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Build release APKs (auto & standard flavors)
+        working-directory: apps/mobile
+        run: |
+          flutter build apk --release --flavor auto
+          flutter build apk --release --flavor standard
 
       - name: Prepare release artifacts
         id: artifacts
@@ -72,17 +76,22 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          APK_NAME="red-cracker-${TAG}-release.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAME"
-          sha256sum "$APK_NAME" > SHA256SUMS.txt
+          AUTO_APK="red-cracker-${TAG}-auto-release.apk"
+          STANDARD_APK="red-cracker-${TAG}-standard-release.apk"
+          cp apps/mobile/build/app/outputs/flutter-apk/app-auto-release.apk "$AUTO_APK"
+          cp apps/mobile/build/app/outputs/flutter-apk/app-standard-release.apk "$STANDARD_APK"
+          sha256sum "$AUTO_APK" "$STANDARD_APK" > SHA256SUMS.txt
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "auto_apk=$AUTO_APK" >> "$GITHUB_OUTPUT"
+          echo "standard_apk=$STANDARD_APK" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.artifacts.outputs.tag }}
+          prerelease: false
           generate_release_notes: true
           files: |
-            ${{ steps.artifacts.outputs.apk_name }}
+            ${{ steps.artifacts.outputs.auto_apk }}
+            ${{ steps.artifacts.outputs.standard_apk }}
             SHA256SUMS.txt

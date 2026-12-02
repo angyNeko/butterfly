@@ -19,7 +19,9 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
   static const _channel = MethodChannel('com.angyorg.butterfly/updater');
 
-  const MobileOtaUpdateService();
+  final bool preferAutoFlavor;
+
+  const MobileOtaUpdateService({this.preferAutoFlavor = true});
 
   @override
   Future<OtaCheckSummary> checkForUpdate() async {
@@ -58,14 +60,20 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       final latestVersion = tag.replaceFirst(RegExp(r'^v'), '');
       final notes = decoded['body']?.toString() ?? '';
       final assets = (decoded['assets'] as List?) ?? const [];
+      final flavorMarker = preferAutoFlavor ? '-auto-' : '-standard-';
       Map<String, dynamic>? apkAsset;
+      Map<String, dynamic>? fallbackApkAsset;
       for (final a in assets) {
-        if (a is Map<String, dynamic> &&
-            (a['name']?.toString().toLowerCase().endsWith('.apk') ?? false)) {
+        if (a is! Map<String, dynamic>) continue;
+        final name = a['name']?.toString().toLowerCase() ?? '';
+        if (!name.endsWith('.apk')) continue;
+        fallbackApkAsset ??= a;
+        if (name.contains(flavorMarker)) {
           apkAsset = a;
           break;
         }
       }
+      apkAsset ??= fallbackApkAsset;
 
       final hasUpdate = latestVersion.isNotEmpty &&
           apkAsset != null &&

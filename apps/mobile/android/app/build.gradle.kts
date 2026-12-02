@@ -13,6 +13,21 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+fun computeVersionCode(versionName: String?, explicitVersionCode: Int): Int {
+    val parts = versionName
+        ?.substringBefore('+')
+        ?.substringBefore('-')
+        ?.split('.')
+        ?.mapNotNull { it.toIntOrNull() }
+        .orEmpty()
+    val semverCode = when {
+        parts.size >= 3 -> parts[0] * 10000 + parts[1] * 100 + parts[2]
+        parts.size == 2 -> parts[0] * 10000 + parts[1] * 100
+        else -> 1
+    }
+    return maxOf(explicitVersionCode, semverCode)
+}
+
 android {
     namespace = "com.angyorg.butterfly"
     compileSdk = flutter.compileSdkVersion
@@ -32,7 +47,7 @@ android {
         applicationId = "com.angyorg.butterfly"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
+        versionCode = computeVersionCode(flutter.versionName, flutter.versionCode)
         versionName = flutter.versionName
     }
 

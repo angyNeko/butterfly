@@ -1,7 +1,7 @@
 name: butterfly_core
 description: "Pure-Dart domain models, integer minor-unit Money math, repository contracts, and sync abstractions for Butterfly."
 publish_to: 'none'
-version: 2.0.0
+version: 2.0.1
 resolution: workspace
 
 environment:

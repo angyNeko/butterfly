@@ -43,7 +43,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
 
       if (resp.statusCode != HttpStatus.ok) {
         return OtaCheckSummary(
-          currentVersion: '${info.version}+${info.buildNumber}',
+          currentVersion: info.version,
           updateAvailable: false,
         );
       }
@@ -51,7 +51,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) {
         return OtaCheckSummary(
-          currentVersion: '${info.version}+${info.buildNumber}',
+          currentVersion: info.version,
           updateAvailable: false,
         );
       }
@@ -80,7 +80,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
           _isNewerVersion(latestVersion, info.version);
 
       return OtaCheckSummary(
-        currentVersion: '${info.version}+${info.buildNumber}',
+        currentVersion: info.version,
         latestVersion: latestVersion.isEmpty ? null : latestVersion,
         releaseNotes: notes,
         downloadUrl: apkAsset?['browser_download_url']?.toString(),

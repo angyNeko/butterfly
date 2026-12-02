@@ -92,13 +92,15 @@ class AiCoreBridge {
                 Log.i(TAG, "AI Core checkStatus => ${statusLabel(status)} ($status)")
                 postSuccess(result, statusMap(status))
             } catch (e: Throwable) {
-                Log.w(TAG, "AI Core checkStatus failed: ${e.message}", e)
+                val detail = e.message?.takeIf { it.isNotBlank() }
+                    ?: "AI Core check failed (${e::class.java.simpleName})."
+                Log.w(TAG, "AI Core checkStatus failed: $detail", e)
                 postSuccess(
                     result,
                     mapOf(
                         "status" to "unavailable",
                         "statusCode" to FeatureStatus.UNAVAILABLE,
-                        "message" to (e.message ?: "AI Core is not available on this device."),
+                        "message" to detail,
                     ),
                 )
             }

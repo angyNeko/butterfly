@@ -21,3 +21,10 @@
 # Keep Kotlin metadata & coroutines safety
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
 -dontwarn javax.annotation.**
+
+# ML Kit / Firebase Components (firebase-components 16.x omits <init>() under
+# R8 full mode, causing ComponentDiscovery to fail to instantiate
+# CommonComponentRegistrar and leaving MlKitContext unpopulated).
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+}

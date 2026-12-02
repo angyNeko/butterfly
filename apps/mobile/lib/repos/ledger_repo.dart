@@ -1,0 +1,1135 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:convert';
+
+import 'package:butterfly_core/core.dart';
+import 'package:drift/drift.dart';
+
+import '../db/app_db.dart';
+import '../db/syncable.dart';
+import 'ledger_queries.dart';
+
+/// Single atomic double-entry gatekeeper for all accounting mutations and
+/// derived ledger streams in `apps/mobile`.
+class DriftLedgerRepository implements LedgerRepository {
+  final AppDatabase db;
+  final DriftLedgerQueries _queries;
+
+  DriftLedgerRepository(this.db) : _queries = DriftLedgerQueries(db);
+
+  // -------------------------------------------------------------------------
+  // Core Double-Entry Gatekeeper Operations
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<String> postEntry(EntryDraft draft) {
+    return db.transaction(() => _postEntryInTx(draft));
+  }
+
+  @override
+  Future<String> saveDraft(EntryDraft draft) {
+    return db.transaction(() => _saveDraftInTx(draft));
+  }
+
+  @override
+  Future<void> deleteDraft(String entryUuid) {
+    return db.transaction(() async {
+      final existing = await (db.select(db.entries)
+            ..where((t) => t.uuid.equals(entryUuid)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      if (existing.status != EntryStatus.draft.dbValue) {
+        throw ImmutablePostedEntryException(entryUuid);
+      }
+      await (db.delete(db.entries)..where((t) => t.uuid.equals(entryUuid)))
+          .go();
+    });
+  }
+
+  @override
+  Future<String> voidAndRepost(
+    String originalEntryUuid, {
+    EntryDraft? replacement,
+  }) {
+    return db.transaction(() async {
+      final now = nowEpochMs();
+      final original = await (db.select(db.entries)
+            ..where(
+              (t) => t.uuid.equals(originalEntryUuid) & t.deletedAt.isNull(),
+            ))
+          .getSingleOrNull();
+
+      if (original == null) {
+        throw InvalidPostingException(
+          'Entry $originalEntryUuid does not exist.',
+        );
+      }
+      if (original.status != EntryStatus.posted.dbValue) {
+        throw ImmutablePostedEntryException(originalEntryUuid);
+      }
+
+      final originalPostings = await (db.select(db.postings)
+            ..where(
+              (t) =>
+                  t.entryUuid.equals(originalEntryUuid) & t.deletedAt.isNull(),
+            ))
+          .get();
+
+      final originalPostingIds =
+          originalPostings.map((p) => p.uuid).toList(growable: false);
+
+      // Soft-delete any reconciliation links attached to the voided entry's
+      // postings so paired open AR/AP items revert cleanly.
+      if (originalPostingIds.isNotEmpty) {
+        await (db.update(db.reconciliations)
+              ..where(
+                (t) =>
+                    t.deletedAt.isNull() &
+                    (t.debitPostingUuid.isIn(originalPostingIds) |
+                        t.creditPostingUuid.isIn(originalPostingIds)),
+              ))
+            .write(
+          ReconciliationsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+
+      // 1. Mark original entry as `void` (never hard-delete).
+      await (db.update(db.entries)
+            ..where((t) => t.uuid.equals(originalEntryUuid)))
+          .write(
+        EntriesCompanion(
+          status: Value(EntryStatus.voided.dbValue),
+          updatedAt: Value(now),
+        ),
+      );
+
+      // 2. Post exact counter-entry linked via `reversed_entry_uuid`.
+      final reversalUuid = newUuidV7();
+      await db.into(db.entries).insert(
+            EntriesCompanion.insert(
+              uuid: reversalUuid,
+              date: original.date,
+              kind: original.kind,
+              status: Value(EntryStatus.posted.dbValue),
+              merchantUuid: Value(original.merchantUuid),
+              memo: Value(
+                original.memo == null
+                    ? 'Reversal'
+                    : 'Reversal: ${original.memo}',
+              ),
+              externalRef: Value(original.externalRef),
+              reversedEntryUuid: Value(originalEntryUuid),
+              updatedAt: now,
+            ),
+          );
+
+      final tagsByPosting = <String, List<String>>{};
+      if (originalPostingIds.isNotEmpty) {
+        final ptRows = await (db.select(db.postingTags)
+              ..where((t) => t.postingUuid.isIn(originalPostingIds)))
+            .get();
+        for (final pt in ptRows) {
+          tagsByPosting.putIfAbsent(pt.postingUuid, () => []).add(pt.tagUuid);
+        }
+      }
+
+      for (final p in originalPostings) {
+        final revPostingUuid = newUuidV7();
+        await db.into(db.postings).insert(
+              PostingsCompanion.insert(
+                uuid: revPostingUuid,
+                entryUuid: reversalUuid,
+                accountUuid: p.accountUuid,
+                personUuid: Value(p.personUuid),
+                debitMinor: Value(p.creditMinor),
+                creditMinor: Value(p.debitMinor),
+                currencyCode: p.currencyCode,
+                dueDate: Value(p.dueDate),
+                updatedAt: now,
+              ),
+            );
+        final tags = tagsByPosting[p.uuid];
+        if (tags != null && tags.isNotEmpty) {
+          for (final tagUuid in tags) {
+            await db.into(db.postingTags).insert(
+                  PostingTagsCompanion.insert(
+                    postingUuid: revPostingUuid,
+                    tagUuid: tagUuid,
+                  ),
+                );
+          }
+        }
+      }
+
+      // 3. Optionally post replacement entry inside the same transaction.
+      if (replacement != null) {
+        return _postEntryInTx(replacement);
+      }
+      return reversalUuid;
+    });
+  }
+
+  @override
+  Future<String> reconcile(ReconciliationRequest request) {
+    return db.transaction(() => _reconcileInTx(request));
+  }
+
+  // -------------------------------------------------------------------------
+  // High-Level Accounting Template Helpers (Section 5.2)
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<String> postOpeningBalance({
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required String date,
+    String? memo,
+  }) {
+    return db.transaction(() async {
+      if (amountMinor == 0) {
+        throw const InvalidPostingException(
+          'Opening balance amount must be non-zero.',
+        );
+      }
+
+      final account = await _requireAccountByUuid(accountUuid);
+      final equity = await _requireSystemAccount(
+        SystemAccountCodes.openingBalanceEquity,
+      );
+      final nature = AccountNature.fromDbValue(account.nature);
+      final absAmount = amountMinor.abs();
+      final currency = currencyCode.toUpperCase();
+
+      // Debit-normal positive -> DR account / CR equity.
+      // Credit-normal positive (e.g., CC balance owed) -> DR equity / CR account.
+      final debitTargetAccount =
+          (nature.isDebitNormal && amountMinor > 0) ||
+              (!nature.isDebitNormal && amountMinor < 0);
+
+      final postings = debitTargetAccount
+          ? [
+              PostingDraft.debit(
+                accountUuid: accountUuid,
+                amountMinor: absAmount,
+                currencyCode: currency,
+              ),
+              PostingDraft.credit(
+                accountUuid: equity.uuid,
+                amountMinor: absAmount,
+                currencyCode: currency,
+              ),
+            ]
+          : [
+              PostingDraft.debit(
+                accountUuid: equity.uuid,
+                amountMinor: absAmount,
+                currencyCode: currency,
+              ),
+              PostingDraft.credit(
+                accountUuid: accountUuid,
+                amountMinor: absAmount,
+                currencyCode: currency,
+              ),
+            ];
+
+      return _postEntryInTx(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.opening,
+          memo: memo ?? 'Opening Balance (${account.name})',
+          postings: postings,
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<String> postExpense({
+    required String date,
+    required String expenseAccountUuid,
+    required String paymentAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  }) {
+    if (amountMinor <= 0) {
+      return Future.error(
+        const InvalidPostingException('Expense amount must be positive.'),
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    return postEntry(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.expense,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: expenseAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+            tagUuids: tagUuids,
+          ),
+          PostingDraft.credit(
+            accountUuid: paymentAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<String> postTransfer({
+    required String date,
+    required String fromAccountUuid,
+    required String toAccountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  }) {
+    if (amountMinor <= 0) {
+      return Future.error(
+        const InvalidPostingException('Transfer amount must be positive.'),
+      );
+    }
+    if (fromAccountUuid == toAccountUuid) {
+      return Future.error(
+        const InvalidPostingException(
+          'Transfer source and destination accounts must differ.',
+        ),
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    return postEntry(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.transfer,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: toAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+          ),
+          PostingDraft.credit(
+            accountUuid: fromAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<String> postReceipt({
+    required String date,
+    required String payerPersonUuid,
+    String? paymentAccountUuid,
+    required String currencyCode,
+    required List<ReceiptItemDraft> items,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+  }) {
+    return db.transaction(() async {
+      if (items.isEmpty) {
+        throw const InvalidPostingException(
+          'Receipt must contain at least one item.',
+        );
+      }
+
+      final self = await _requireSelfPerson();
+      final sysAr = await _requireSystemAccount(
+        SystemAccountCodes.accountsReceivable,
+      );
+      final sysAp = await _requireSystemAccount(
+        SystemAccountCodes.accountsPayable,
+      );
+      final currency = currencyCode.toUpperCase();
+
+      final myExpenseByAccount = <String, int>{};
+      final arByPerson = <String, int>{};
+      var grandTotal = 0;
+
+      for (final item in items) {
+        if (item.lineTotalMinor <= 0) {
+          throw InvalidPostingException(
+            'Receipt item "${item.name}" must have a positive lineTotalMinor.',
+          );
+        }
+        if (item.assigneePersonUuids.isEmpty) {
+          throw InvalidPostingException(
+            'Receipt item "${item.name}" must have at least one assignee.',
+          );
+        }
+
+        // Deterministic ordering: self first (if present), then sorted UUIDs
+        // so odd-centavo remainders are assigned consistently.
+        final orderedAssignees = List<String>.from(item.assigneePersonUuids)
+          ..sort((a, b) {
+            if (a == self.uuid && b != self.uuid) return -1;
+            if (b == self.uuid && a != self.uuid) return 1;
+            return a.compareTo(b);
+          });
+
+        final shares = Money.splitEvenly(
+          item.lineTotalMinor,
+          orderedAssignees.length,
+        );
+        grandTotal += item.lineTotalMinor;
+
+        for (var i = 0; i < orderedAssignees.length; i++) {
+          final assigneeUuid = orderedAssignees[i];
+          final share = shares[i];
+          if (share == 0) continue;
+          if (assigneeUuid == self.uuid) {
+            myExpenseByAccount[item.expenseAccountUuid] =
+                (myExpenseByAccount[item.expenseAccountUuid] ?? 0) + share;
+          } else {
+            arByPerson[assigneeUuid] = (arByPerson[assigneeUuid] ?? 0) + share;
+          }
+        }
+      }
+
+      final postings = <PostingDraft>[];
+      if (payerPersonUuid == self.uuid) {
+        if (paymentAccountUuid == null || paymentAccountUuid.isEmpty) {
+          throw const InvalidPostingException(
+            'paymentAccountUuid is required when paid by Me.',
+          );
+        }
+        for (final entry in myExpenseByAccount.entries) {
+          postings.add(
+            PostingDraft.debit(
+              accountUuid: entry.key,
+              amountMinor: entry.value,
+              currencyCode: currency,
+            ),
+          );
+        }
+        for (final entry in arByPerson.entries) {
+          postings.add(
+            PostingDraft.debit(
+              accountUuid: sysAr.uuid,
+              personUuid: entry.key,
+              amountMinor: entry.value,
+              currencyCode: currency,
+            ),
+          );
+        }
+        postings.add(
+          PostingDraft.credit(
+            accountUuid: paymentAccountUuid,
+            amountMinor: grandTotal,
+            currencyCode: currency,
+          ),
+        );
+      } else {
+        // Paid by someone else: record Me's own expense share against SYS_AP.
+        final myTotal =
+            myExpenseByAccount.values.fold<int>(0, (sum, v) => sum + v);
+        if (myTotal <= 0) {
+          throw const InvalidPostingException(
+            'A receipt paid by someone else must assign at least one share to Me.',
+          );
+        }
+        for (final entry in myExpenseByAccount.entries) {
+          postings.add(
+            PostingDraft.debit(
+              accountUuid: entry.key,
+              amountMinor: entry.value,
+              currencyCode: currency,
+            ),
+          );
+        }
+        postings.add(
+          PostingDraft.credit(
+            accountUuid: sysAp.uuid,
+            personUuid: payerPersonUuid,
+            amountMinor: myTotal,
+            currencyCode: currency,
+          ),
+        );
+      }
+
+      return _postEntryInTx(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.receipt,
+          merchantUuid: merchantUuid,
+          memo: memo,
+          externalRef: externalRef,
+          postings: postings,
+          receiptItems: items,
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<String> postFriendPayment({
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceivingFromFriend,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+    String? externalRef,
+  }) {
+    return db.transaction(() async {
+      if (amountMinor <= 0) {
+        throw const InvalidPostingException(
+          'Payment amount must be positive.',
+        );
+      }
+      if (roundingWriteOffMinor < 0) {
+        throw const InvalidPostingException(
+          'Rounding write-off cannot be negative.',
+        );
+      }
+
+      final currency = currencyCode.toUpperCase();
+      final totalSettled = amountMinor + roundingWriteOffMinor;
+      final sysAr = await _requireSystemAccount(
+        SystemAccountCodes.accountsReceivable,
+      );
+      final sysAp = await _requireSystemAccount(
+        SystemAccountCodes.accountsPayable,
+      );
+      final sysRounding = roundingWriteOffMinor > 0
+          ? await _requireSystemAccount(SystemAccountCodes.roundingVariance)
+          : null;
+
+      final postings = <PostingDraft>[];
+      if (isReceivingFromFriend) {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: accountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+          ),
+        );
+        if (roundingWriteOffMinor > 0) {
+          postings.add(
+            PostingDraft.debit(
+              accountUuid: sysRounding!.uuid,
+              amountMinor: roundingWriteOffMinor,
+              currencyCode: currency,
+            ),
+          );
+        }
+        postings.add(
+          PostingDraft.credit(
+            accountUuid: sysAr.uuid,
+            personUuid: personUuid,
+            amountMinor: totalSettled,
+            currencyCode: currency,
+          ),
+        );
+      } else {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: sysAp.uuid,
+            personUuid: personUuid,
+            amountMinor: totalSettled,
+            currencyCode: currency,
+          ),
+        );
+        postings.add(
+          PostingDraft.credit(
+            accountUuid: accountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currency,
+          ),
+        );
+        if (roundingWriteOffMinor > 0) {
+          postings.add(
+            PostingDraft.credit(
+              accountUuid: sysRounding!.uuid,
+              amountMinor: roundingWriteOffMinor,
+              currencyCode: currency,
+            ),
+          );
+        }
+      }
+
+      final entryUuid = await _postEntryInTx(
+        EntryDraft(
+          date: date,
+          kind: EntryKind.payment,
+          memo: memo,
+          externalRef: externalRef,
+          postings: postings,
+        ),
+      );
+
+      // Locate the newly created AR/AP settlement posting.
+      final targetAccountUuid = isReceivingFromFriend ? sysAr.uuid : sysAp.uuid;
+      final settlementPosting = await (db.select(db.postings)
+            ..where(
+              (t) =>
+                  t.entryUuid.equals(entryUuid) &
+                  t.accountUuid.equals(targetAccountUuid) &
+                  t.personUuid.equals(personUuid),
+            )
+            ..limit(1))
+          .getSingle();
+
+      if (targetPostingUuid != null) {
+        await _reconcileInTx(
+          ReconciliationRequest(
+            debitPostingUuid: isReceivingFromFriend
+                ? targetPostingUuid
+                : settlementPosting.uuid,
+            creditPostingUuid: isReceivingFromFriend
+                ? settlementPosting.uuid
+                : targetPostingUuid,
+            amountMinor: totalSettled,
+          ),
+        );
+      } else {
+        // FIFO reconciliation across open AR/AP postings for this person.
+        var unallocated = totalSettled;
+        final openRows = await _findOpenPostingsInTx(
+          personUuid: personUuid,
+          accountUuid: targetAccountUuid,
+          currencyCode: currency,
+          isReceivable: isReceivingFromFriend,
+        );
+
+        for (final open in openRows) {
+          if (unallocated <= 0) break;
+          final allocate =
+              unallocated < open.remainingMinor ? unallocated : open.remainingMinor;
+          if (allocate <= 0) continue;
+
+          await _reconcileInTx(
+            ReconciliationRequest(
+              debitPostingUuid: isReceivingFromFriend
+                  ? open.postingUuid
+                  : settlementPosting.uuid,
+              creditPostingUuid: isReceivingFromFriend
+                  ? settlementPosting.uuid
+                  : open.postingUuid,
+              amountMinor: allocate,
+            ),
+          );
+          unallocated -= allocate;
+        }
+      }
+
+      return entryUuid;
+    });
+  }
+
+  @override
+  Future<String> postPayslip({
+    required String date,
+    required String depositAccountUuid,
+    required int netDepositMinor,
+    required String currencyCode,
+    required Map<String, int> incomeByAccountUuid,
+    required Map<String, int> deductionsByAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    List<String> deductionTagUuids = const [],
+  }) {
+    if (netDepositMinor <= 0) {
+      return Future.error(
+        const InvalidPostingException('Net payslip deposit must be positive.'),
+      );
+    }
+    if (incomeByAccountUuid.isEmpty) {
+      return Future.error(
+        const InvalidPostingException(
+          'Payslip must include at least one income account.',
+        ),
+      );
+    }
+
+    final currency = currencyCode.toUpperCase();
+    final postings = <PostingDraft>[
+      PostingDraft.debit(
+        accountUuid: depositAccountUuid,
+        amountMinor: netDepositMinor,
+        currencyCode: currency,
+      ),
+      for (final ded in deductionsByAccountUuid.entries)
+        if (ded.value > 0)
+          PostingDraft.debit(
+            accountUuid: ded.key,
+            amountMinor: ded.value,
+            currencyCode: currency,
+            tagUuids: deductionTagUuids,
+          ),
+      for (final inc in incomeByAccountUuid.entries)
+        if (inc.value > 0)
+          PostingDraft.credit(
+            accountUuid: inc.key,
+            amountMinor: inc.value,
+            currencyCode: currency,
+          ),
+    ];
+
+    return postEntry(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.income,
+        merchantUuid: merchantUuid,
+        memo: memo ?? 'Payslip',
+        postings: postings,
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Reactive Derived Queries (delegated to DriftLedgerQueries)
+  // -------------------------------------------------------------------------
+
+  @override
+  Stream<List<AccountBalance>> watchAccountBalances({
+    bool includeArchived = false,
+  }) =>
+      _queries.watchAccountBalances(includeArchived: includeArchived);
+
+  @override
+  Stream<DailySpendSummary> watchDailySpend(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      _queries.watchDailySpend(range, currencyCode: currencyCode);
+
+  @override
+  Stream<List<PersonBalance>> watchPeopleBalances({String? currencyCode}) =>
+      _queries.watchPeopleBalances(currencyCode: currencyCode);
+
+  @override
+  Stream<List<OpenReceivablePosting>> watchOpenReceivablesForPerson(
+    String personUuid,
+  ) =>
+      _queries.watchOpenReceivablesForPerson(personUuid);
+
+  @override
+  Stream<List<MonthlyDueItem>> watchMonthlyDues(int year, int month) =>
+      _queries.watchMonthlyDues(year, month);
+
+  @override
+  Stream<TaxYtdSummary> watchTaxYtd(int year, {String? currencyCode}) =>
+      _queries.watchTaxYtd(year, currencyCode: currencyCode);
+
+  @override
+  Stream<List<EntryWithDetails>> watchActivityFeed(ActivityFilter filter) =>
+      _queries.watchActivityFeed(filter);
+
+  @override
+  Stream<EntryWithDetails?> watchEntryDetails(String entryUuid) =>
+      _queries.watchEntryDetails(entryUuid);
+
+  // -------------------------------------------------------------------------
+  // Internal Transactional Helpers
+  // -------------------------------------------------------------------------
+
+  Future<String> _postEntryInTx(EntryDraft draft) async {
+    if (draft.postings.length < 2) {
+      throw const InvalidPostingException(
+        'A posted journal entry must have at least 2 postings.',
+      );
+    }
+
+    final debitTotals = <String, int>{};
+    final creditTotals = <String, int>{};
+    final accountIds = <String>{};
+
+    for (final p in draft.postings) {
+      if (p.debitMinor < 0 || p.creditMinor < 0) {
+        throw const InvalidPostingException(
+          'Posting amounts cannot be negative.',
+        );
+      }
+      if (p.debitMinor > 0 && p.creditMinor > 0) {
+        throw const InvalidPostingException(
+          'A posting cannot have both debit and credit > 0.',
+        );
+      }
+      if (p.debitMinor == 0 && p.creditMinor == 0) {
+        throw const InvalidPostingException(
+          'A posting must have either debitMinor > 0 or creditMinor > 0.',
+        );
+      }
+
+      final ccy = p.currencyCode.toUpperCase();
+      debitTotals[ccy] = (debitTotals[ccy] ?? 0) + p.debitMinor;
+      creditTotals[ccy] = (creditTotals[ccy] ?? 0) + p.creditMinor;
+      accountIds.add(p.accountUuid);
+    }
+
+    for (final ccy in {...debitTotals.keys, ...creditTotals.keys}) {
+      final dr = debitTotals[ccy] ?? 0;
+      final cr = creditTotals[ccy] ?? 0;
+      if (dr != cr) {
+        throw UnbalancedEntryException(
+          currencyCode: ccy,
+          totalDebitMinor: dr,
+          totalCreditMinor: cr,
+        );
+      }
+    }
+
+    final accountRows = await (db.select(db.accounts)
+          ..where((t) => t.uuid.isIn(accountIds.toList()) & t.deletedAt.isNull()))
+        .get();
+    final accountsById = {for (final a in accountRows) a.uuid: a};
+
+    final self = await _requireSelfPerson();
+    for (final p in draft.postings) {
+      final account = accountsById[p.accountUuid];
+      if (account == null) {
+        throw InvalidPostingException(
+          'Account ${p.accountUuid} does not exist.',
+        );
+      }
+      final isArAp = account.code == SystemAccountCodes.accountsReceivable ||
+          account.code == SystemAccountCodes.accountsPayable;
+      if (isArAp) {
+        if (p.personUuid == null || p.personUuid!.isEmpty) {
+          throw InvalidPostingException(
+            'Posting to ${account.code} requires a non-null personUuid.',
+          );
+        }
+        if (p.personUuid == self.uuid) {
+          throw InvalidPostingException(
+            'Posting to ${account.code} cannot target Me (${self.uuid}).',
+          );
+        }
+      }
+    }
+
+    return _persistEntryInTx(draft, status: EntryStatus.posted);
+  }
+
+  Future<String> _saveDraftInTx(EntryDraft draft) async {
+    for (final p in draft.postings) {
+      if (p.debitMinor < 0 || p.creditMinor < 0) {
+        throw const InvalidPostingException(
+          'Draft posting amounts cannot be negative.',
+        );
+      }
+      if (p.debitMinor > 0 && p.creditMinor > 0) {
+        throw const InvalidPostingException(
+          'Draft posting cannot have both debit and credit > 0.',
+        );
+      }
+    }
+    return _persistEntryInTx(draft, status: EntryStatus.draft);
+  }
+
+  Future<String> _persistEntryInTx(
+    EntryDraft draft, {
+    required EntryStatus status,
+  }) async {
+    final now = nowEpochMs();
+    final entryUuid = draft.uuid ?? newUuidV7();
+
+    if (draft.uuid != null) {
+      final existing = await (db.select(db.entries)
+            ..where((t) => t.uuid.equals(entryUuid)))
+          .getSingleOrNull();
+      if (existing != null) {
+        if (existing.status != EntryStatus.draft.dbValue) {
+          throw ImmutablePostedEntryException(entryUuid);
+        }
+        // Clear existing draft lines before replacing them.
+        await (db.delete(db.postings)
+              ..where((t) => t.entryUuid.equals(entryUuid)))
+            .go();
+        await (db.delete(db.receiptItems)
+              ..where((t) => t.entryUuid.equals(entryUuid)))
+            .go();
+      }
+    }
+
+    await db.into(db.entries).insertOnConflictUpdate(
+          EntriesCompanion.insert(
+            uuid: entryUuid,
+            date: draft.date,
+            kind: draft.kind.dbValue,
+            status: Value(status.dbValue),
+            merchantUuid: Value(draft.merchantUuid),
+            memo: Value(draft.memo),
+            externalRef: Value(draft.externalRef),
+            updatedAt: now,
+          ),
+        );
+
+    for (final p in draft.postings) {
+      final postingUuid = newUuidV7();
+      await db.into(db.postings).insert(
+            PostingsCompanion.insert(
+              uuid: postingUuid,
+              entryUuid: entryUuid,
+              accountUuid: p.accountUuid,
+              personUuid: Value(p.personUuid),
+              debitMinor: Value(p.debitMinor),
+              creditMinor: Value(p.creditMinor),
+              currencyCode: p.currencyCode.toUpperCase(),
+              dueDate: Value(p.dueDate),
+              updatedAt: now,
+            ),
+          );
+      for (final tagUuid in p.tagUuids.toSet()) {
+        await db.into(db.postingTags).insert(
+              PostingTagsCompanion.insert(
+                postingUuid: postingUuid,
+                tagUuid: tagUuid,
+              ),
+            );
+      }
+    }
+
+    for (final item in draft.receiptItems) {
+      final itemUuid = newUuidV7();
+      await db.into(db.receiptItems).insert(
+            ReceiptItemsCompanion.insert(
+              uuid: itemUuid,
+              entryUuid: entryUuid,
+              name: item.name,
+              qty: Value(item.qty),
+              unitPriceMinor: item.unitPriceMinor,
+              lineTotalMinor: item.lineTotalMinor,
+              expenseAccountUuid: item.expenseAccountUuid,
+              componentsJson: Value(
+                item.components.isEmpty ? null : jsonEncode(item.components),
+              ),
+              updatedAt: now,
+            ),
+          );
+      for (final personUuid in item.assigneePersonUuids.toSet()) {
+        await db.into(db.receiptItemAssignees).insert(
+              ReceiptItemAssigneesCompanion.insert(
+                receiptItemUuid: itemUuid,
+                personUuid: personUuid,
+              ),
+            );
+      }
+    }
+
+    return entryUuid;
+  }
+
+  Future<String> _reconcileInTx(ReconciliationRequest request) async {
+    if (request.amountMinor <= 0) {
+      throw const InvalidPostingException(
+        'Reconciliation amountMinor must be positive.',
+      );
+    }
+
+    final debitPosting = await (db.select(db.postings)
+          ..where(
+            (t) =>
+                t.uuid.equals(request.debitPostingUuid) & t.deletedAt.isNull(),
+          ))
+        .getSingleOrNull();
+    final creditPosting = await (db.select(db.postings)
+          ..where(
+            (t) =>
+                t.uuid.equals(request.creditPostingUuid) & t.deletedAt.isNull(),
+          ))
+        .getSingleOrNull();
+
+    if (debitPosting == null || creditPosting == null) {
+      throw const InvalidPostingException(
+        'Both debit and credit postings must exist to reconcile.',
+      );
+    }
+    if (debitPosting.debitMinor <= 0 || creditPosting.creditMinor <= 0) {
+      throw const InvalidPostingException(
+        'Reconciliation requires a positive debit posting and positive credit posting.',
+      );
+    }
+    if (debitPosting.accountUuid != creditPosting.accountUuid ||
+        debitPosting.currencyCode != creditPosting.currencyCode) {
+      throw const InvalidPostingException(
+        'Reconciled postings must share the same account and currency.',
+      );
+    }
+    if (debitPosting.personUuid != creditPosting.personUuid) {
+      throw const InvalidPostingException(
+        'Reconciled postings must belong to the same person.',
+      );
+    }
+
+    final debitEntry = await (db.select(db.entries)
+          ..where((t) => t.uuid.equals(debitPosting.entryUuid)))
+        .getSingle();
+    final creditEntry = await (db.select(db.entries)
+          ..where((t) => t.uuid.equals(creditPosting.entryUuid)))
+        .getSingle();
+
+    if (debitEntry.status != EntryStatus.posted.dbValue ||
+        creditEntry.status != EntryStatus.posted.dbValue) {
+      throw const InvalidPostingException(
+        'Only posted entries can be reconciled.',
+      );
+    }
+
+    final debitReconciledRow = await db.customSelect(
+      'SELECT COALESCE(SUM(amount_minor), 0) AS total FROM reconciliations WHERE debit_posting_uuid = ? AND deleted_at IS NULL',
+      variables: [Variable.withString(debitPosting.uuid)],
+    ).getSingle();
+    final debitRemaining =
+        debitPosting.debitMinor - debitReconciledRow.read<int>('total');
+    if (request.amountMinor > debitRemaining) {
+      throw OverReconciliationException(
+        requestedMinor: request.amountMinor,
+        remainingMinor: debitRemaining,
+      );
+    }
+
+    final creditReconciledRow = await db.customSelect(
+      'SELECT COALESCE(SUM(amount_minor), 0) AS total FROM reconciliations WHERE credit_posting_uuid = ? AND deleted_at IS NULL',
+      variables: [Variable.withString(creditPosting.uuid)],
+    ).getSingle();
+    final creditRemaining =
+        creditPosting.creditMinor - creditReconciledRow.read<int>('total');
+    if (request.amountMinor > creditRemaining) {
+      throw OverReconciliationException(
+        requestedMinor: request.amountMinor,
+        remainingMinor: creditRemaining,
+      );
+    }
+
+    final now = nowEpochMs();
+    final recUuid = newUuidV7();
+    await db.into(db.reconciliations).insert(
+          ReconciliationsCompanion.insert(
+            uuid: recUuid,
+            debitPostingUuid: debitPosting.uuid,
+            creditPostingUuid: creditPosting.uuid,
+            amountMinor: request.amountMinor,
+            reconciledAt: request.reconciledAt ?? now,
+            updatedAt: now,
+          ),
+        );
+    return recUuid;
+  }
+
+  Future<List<({String postingUuid, int remainingMinor})>> _findOpenPostingsInTx({
+    required String personUuid,
+    required String accountUuid,
+    required String currencyCode,
+    required bool isReceivable,
+  }) async {
+    final rows = await db.customSelect(
+      isReceivable
+          ? '''
+            SELECT p.uuid AS posting_uuid,
+                   p.debit_minor - COALESCE((
+                     SELECT SUM(r.amount_minor)
+                     FROM reconciliations r
+                     WHERE r.debit_posting_uuid = p.uuid AND r.deleted_at IS NULL
+                   ), 0) AS remaining_minor
+            FROM postings p
+            INNER JOIN entries e
+              ON e.uuid = p.entry_uuid
+             AND e.status = 'posted'
+             AND e.reversed_entry_uuid IS NULL
+             AND e.deleted_at IS NULL
+            WHERE p.deleted_at IS NULL
+              AND p.account_uuid = ?
+              AND p.person_uuid = ?
+              AND p.currency_code = ?
+              AND p.debit_minor > 0
+            ORDER BY e.date ASC, e.updated_at ASC, p.uuid ASC
+            '''
+          : '''
+            SELECT p.uuid AS posting_uuid,
+                   p.credit_minor - COALESCE((
+                     SELECT SUM(r.amount_minor)
+                     FROM reconciliations r
+                     WHERE r.credit_posting_uuid = p.uuid AND r.deleted_at IS NULL
+                   ), 0) AS remaining_minor
+            FROM postings p
+            INNER JOIN entries e
+              ON e.uuid = p.entry_uuid
+             AND e.status = 'posted'
+             AND e.reversed_entry_uuid IS NULL
+             AND e.deleted_at IS NULL
+            WHERE p.deleted_at IS NULL
+              AND p.account_uuid = ?
+              AND p.person_uuid = ?
+              AND p.currency_code = ?
+              AND p.credit_minor > 0
+            ORDER BY e.date ASC, e.updated_at ASC, p.uuid ASC
+            ''',
+      variables: [
+        Variable.withString(accountUuid),
+        Variable.withString(personUuid),
+        Variable.withString(currencyCode),
+      ],
+    ).get();
+
+    return [
+      for (final r in rows)
+        if (r.read<int>('remaining_minor') > 0)
+          (
+            postingUuid: r.read<String>('posting_uuid'),
+            remainingMinor: r.read<int>('remaining_minor'),
+          ),
+    ];
+  }
+
+  Future<AccountRow> _requireAccountByUuid(String uuid) async {
+    final row = await (db.select(db.accounts)
+          ..where((t) => t.uuid.equals(uuid) & t.deletedAt.isNull()))
+        .getSingleOrNull();
+    if (row == null) {
+      throw InvalidPostingException('Account $uuid not found.');
+    }
+    return row;
+  }
+
+  Future<AccountRow> _requireSystemAccount(String code) async {
+    final row = await (db.select(db.accounts)
+          ..where(
+            (t) =>
+                t.code.equals(code) &
+                t.isSystem.equals(true) &
+                t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    if (row == null) {
+      throw InvalidPostingException('System account $code not found.');
+    }
+    return row;
+  }
+
+  Future<PersonRow> _requireSelfPerson() async {
+    final row = await (db.select(db.people)
+          ..where((t) => t.isSelf.equals(true) & t.deletedAt.isNull())
+          ..limit(1))
+        .getSingleOrNull();
+    if (row == null) {
+      throw const InvalidPostingException('Self person ("Me") not found.');
+    }
+    return row;
+  }
+}

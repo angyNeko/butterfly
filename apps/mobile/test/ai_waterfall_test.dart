@@ -2,24 +2,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:butterfly_core/core.dart';
+import 'package:butterfly_mobile/db/app_db.dart';
 import 'package:butterfly_mobile/native/ocr/gemini_ocr_service.dart';
+import 'package:butterfly_mobile/repos/ai_config_repo.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 class _FakeAiCoreClient implements AiCoreClient {
   AiCoreNativeStatus status;
+  List<AiCoreNativeStatus>? profiles;
   String? imageResponse;
   Object? imageError;
   String? textResponse;
   Object? textError;
   int imageCalls = 0;
   int textCalls = 0;
+  final List<String> invokedProfiles = [];
 
   _FakeAiCoreClient({
     required this.status,
+    this.profiles,
     this.imageResponse,
     this.imageError,
     this.textResponse,
@@ -27,18 +32,46 @@ class _FakeAiCoreClient implements AiCoreClient {
   });
 
   @override
-  Future<AiCoreNativeStatus> checkStatus() async => status;
+  Future<AiCoreNativeStatus> checkStatus({
+    String? releaseStage,
+    String? preference,
+  }) async =>
+      status;
 
   @override
-  Future<AiCoreNativeStatus> downloadModel() async => status;
+  Future<List<AiCoreNativeStatus>> listProfiles() async =>
+      profiles ??
+      [
+        AiCoreNativeStatus(
+          availability: status.availability,
+          message: status.message,
+          modelId: 'aicore:stable:full',
+          releaseStage: 'stable',
+          preference: 'full',
+          baseModelName: status.baseModelName ?? 'nano-v2',
+          tokenLimit: status.tokenLimit ?? 4096,
+        ),
+      ];
+
+  @override
+  Future<AiCoreNativeStatus> downloadModel({
+    String? releaseStage,
+    String? preference,
+  }) async =>
+      status;
 
   @override
   Future<String?> generateFromImage({
     required String imagePath,
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   }) async {
     imageCalls++;
+    invokedProfiles.add(
+      '${releaseStage ?? 'stable'}:${preference ?? 'full'}',
+    );
     if (imageError != null) throw imageError!;
     return imageResponse;
   }
@@ -47,8 +80,13 @@ class _FakeAiCoreClient implements AiCoreClient {
   Future<String?> generateText({
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   }) async {
     textCalls++;
+    invokedProfiles.add(
+      '${releaseStage ?? 'stable'}:${preference ?? 'full'}',
+    );
     if (textError != null) throw textError!;
     return textResponse;
   }
@@ -77,7 +115,30 @@ const String _emptyItemsReceiptJson = '''
 }
 ''';
 
+const String _malformedNestedComponentsJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": 2064.00,
+  "items": [
+    {
+      "itemName": "Spam + Egg",
+      "itemPrice": 2064.00,
+      "itemQty": 1,
+      "components": [
+        {"itemName": "Tocino + Egg", "itemPrice": 129.0, "itemQty": 1}
+      ]
+    }
+  ]
+}
+''';
+
 void main() {
+  setUpAll(() {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  });
+
   late Directory tempDir;
   late File sampleImage;
 
@@ -156,6 +217,178 @@ void main() {
     expect(progress.any((p) => p.contains('On-Device AI Core')), isTrue);
   });
 
+  test('rejects malformed nested-object components from Nano and falls back to cloud', () async {
+    final aiCore = _FakeAiCoreClient(
+      status: const AiCoreNativeStatus(availability: AiCoreAvailability.available),
+      imageResponse: _malformedNestedComponentsJson,
+    );
+    final cloudCalls = <String>[];
+
+    final service = MobileGeminiOcrService(
+      aiCoreClient: aiCore,
+      apiKeyReader: () async => 'test-key',
+      supportDirectoryProvider: () async => tempDir,
+      cloudImageRunner: ({
+        required modelId,
+        required apiKey,
+        required prompt,
+        required mimeType,
+        required imageBytes,
+      }) async {
+        cloudCalls.add(modelId);
+        return _validReceiptJson;
+      },
+    );
+
+    final parsed = await service.parseReceiptImagePath(sampleImage.path);
+
+    expect(parsed, isNotNull);
+    expect(parsed!.modelUsed, 'gemini-3.5-flash-lite');
+    expect(aiCore.imageCalls, 1);
+    expect(cloudCalls, ['gemini-3.5-flash-lite']);
+  });
+
+  test('passes receipt to online model when on-device items total does not match totalDue', () async {
+    const mismatchedBarbsJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": 645.00,
+  "items": [
+    {"itemName": "Spam + Egg", "itemPrice": 516.00, "itemQty": 4, "components": []},
+    {"itemName": "Tocino + Egg", "itemPrice": 129.00, "itemQty": 1, "components": []},
+    {"itemName": "Total Savings", "itemPrice": -150.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+    const accurateCloudJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": 645.00,
+  "items": [
+    {"itemName": "Spam + Egg", "itemPrice": 129.00, "itemQty": 4, "components": []},
+    {"itemName": "Tocino + Egg", "itemPrice": 129.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+    final aiCore = _FakeAiCoreClient(
+      status: const AiCoreNativeStatus(availability: AiCoreAvailability.available),
+      imageResponse: mismatchedBarbsJson,
+    );
+    final cloudCalls = <String>[];
+
+    final service = MobileGeminiOcrService(
+      aiCoreClient: aiCore,
+      apiKeyReader: () async => 'test-key',
+      supportDirectoryProvider: () async => tempDir,
+      cloudImageRunner: ({
+        required modelId,
+        required apiKey,
+        required prompt,
+        required mimeType,
+        required imageBytes,
+      }) async {
+        cloudCalls.add(modelId);
+        return accurateCloudJson;
+      },
+    );
+
+    final parsed = await service.parseReceiptImagePath(sampleImage.path);
+    expect(parsed, isNotNull);
+    expect(parsed!.modelUsed, 'gemini-3.5-flash-lite');
+    expect(parsed.totalDueMinor, 64500);
+    expect(parsed.itemsTotalMinor, 64500);
+    expect(parsed.matchesReportedTotal(), isTrue);
+    expect(cloudCalls, ['gemini-3.5-flash-lite']);
+  });
+
+  test('strips informational Total Savings line when remaining items match totalDue', () {
+    const withInfoSavingsJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": "P645.00",
+  "items": [
+    {"itemName": "Spam + Egg", "itemPrice": 129.00, "itemQty": 4, "components": []},
+    {"itemName": "Tocino + Egg", "itemPrice": 129.00, "itemQty": 1, "components": []},
+    {"itemName": "Total Savings", "itemPrice": -150.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+    final parsed = MobileGeminiOcrService.parseJsonResponse(withInfoSavingsJson);
+    expect(parsed.items, hasLength(2));
+    expect(parsed.totalDueMinor, 64500);
+    expect(parsed.itemsTotalMinor, 64500);
+    expect(parsed.matchesReportedTotal(), isTrue);
+  });
+
+  test('DB-backed pipeline passes total mismatch to online model and records reason on step', () async {
+    final db = AppDatabase.inMemory();
+    addTearDown(db.close);
+    final aiRepo = DriftAiConfigRepository(db);
+
+    const mismatchedNanoJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": 645.00,
+  "items": [
+    {"itemName": "Spam + Egg", "itemPrice": 516.00, "itemQty": 4, "components": []},
+    {"itemName": "Tocino + Egg", "itemPrice": 129.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+    const exactCloudJson = '''
+{
+  "storeName": "Barbs. Donut Cafe",
+  "receiptDate": "2026-12-01",
+  "currency": "PHP",
+  "totalDue": 645.00,
+  "items": [
+    {"itemName": "Spam + Egg", "itemPrice": 129.00, "itemQty": 4, "components": []},
+    {"itemName": "Tocino + Egg", "itemPrice": 129.00, "itemQty": 1, "components": []}
+  ]
+}
+''';
+
+    final aiCore = _FakeAiCoreClient(
+      status: const AiCoreNativeStatus(availability: AiCoreAvailability.available),
+      imageResponse: mismatchedNanoJson,
+    );
+    final cloudCalls = <String>[];
+
+    final service = MobileGeminiOcrService(
+      aiCoreClient: aiCore,
+      aiConfigRepo: aiRepo,
+      apiKeyReader: () async => 'test-key',
+      supportDirectoryProvider: () async => tempDir,
+      cloudImageRunner: ({
+        required modelId,
+        required apiKey,
+        required prompt,
+        required mimeType,
+        required imageBytes,
+      }) async {
+        cloudCalls.add(modelId);
+        return exactCloudJson;
+      },
+    );
+
+    final parsed = await service.parseReceiptImagePath(sampleImage.path);
+    expect(parsed, isNotNull);
+    expect(parsed!.modelUsed, 'Gemini 3.5 Flash-Lite');
+    expect(parsed.itemsTotalMinor, 64500);
+    expect(cloudCalls, ['gemini-3.5-flash-lite']);
+
+    final steps = await aiRepo.getPipeline();
+    expect(steps.first.step.lastError, contains('Total mismatch'));
+  });
+
   test('falls back from AI Core to Gemini 3.5 Flash-Lite when AI Core fails', () async {
     final aiCore = _FakeAiCoreClient(
       status: const AiCoreNativeStatus(availability: AiCoreAvailability.available),
@@ -220,6 +453,126 @@ void main() {
     expect(parsed.modelDisplayName, 'Gemini 4 Hydrogen');
     expect(aiCore.imageCalls, 1);
     expect(cloudCalls, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
+  });
+
+  test('DB-backed pipeline syncs multi-profile AICore, honors custom order, and self-heals 404', () async {
+    final db = AppDatabase.inMemory();
+    addTearDown(db.close);
+    final aiRepo = DriftAiConfigRepository(db);
+
+    final aiCore = _FakeAiCoreClient(
+      status: const AiCoreNativeStatus(availability: AiCoreAvailability.available),
+      profiles: const [
+        AiCoreNativeStatus(
+          availability: AiCoreAvailability.available,
+          modelId: 'aicore:stable:full',
+          releaseStage: 'stable',
+          preference: 'full',
+          baseModelName: 'nano-v2',
+          tokenLimit: 4096,
+        ),
+        AiCoreNativeStatus(
+          availability: AiCoreAvailability.available,
+          modelId: 'aicore:preview:fast',
+          releaseStage: 'preview',
+          preference: 'fast',
+          baseModelName: 'nano-v4',
+          tokenLimit: 8192,
+        ),
+      ],
+      imageResponse: _validReceiptJson,
+    );
+
+    final cloudCalls = <String>[];
+    var remoteFetchCalls = 0;
+
+    final service = MobileGeminiOcrService(
+      aiCoreClient: aiCore,
+      aiConfigRepo: aiRepo,
+      apiKeyReader: () async => 'test-key',
+      supportDirectoryProvider: () async => tempDir,
+      remoteModelsFetcher: ({required provider, required apiKey}) async {
+        remoteFetchCalls++;
+        return [
+          AiModelRecord(
+            uuid: 'remote-flash',
+            providerUuid: provider.uuid,
+            modelId: 'gemini-2.5-flash',
+            displayName: 'Gemini 2.5 Flash',
+            inputTokenLimit: 1048576,
+            availability: AiModelAvailability.available,
+          ),
+        ];
+      },
+      cloudImageRunner: ({
+        required modelId,
+        required apiKey,
+        required prompt,
+        required mimeType,
+        required imageBytes,
+      }) async {
+        cloudCalls.add(modelId);
+        if (modelId == 'gemini-3.5-flash-lite') {
+          throw Exception('models/gemini-3.5-flash-lite is not found (404)');
+        }
+        return _validReceiptJson;
+      },
+    );
+
+    // 1. Sync catalog discovers both AICore profiles + AI Studio models.
+    await service.syncCatalog(force: true);
+    expect(remoteFetchCalls, 1);
+
+    final allModels = await aiRepo.getModels();
+    final nano4Fast = allModels.firstWhere(
+      (m) => m.modelId == 'aicore:preview:fast',
+    );
+    expect(nano4Fast.baseModelName, 'nano-v4');
+    expect(nano4Fast.inputTokenLimit, 8192);
+    expect(
+      allModels.any((m) => m.modelId == 'gemini-2.5-flash'),
+      isTrue,
+    );
+
+    // 2. Add Nano 4 Fast to pipeline, move it to #1, and disable Stable Full.
+    await aiRepo.addPipelineStep(
+      taskType: AiTaskType.receiptOcr,
+      modelUuid: nano4Fast.uuid,
+    );
+    final pipelineBefore = await aiRepo.getPipeline();
+    final nano4Step = pipelineBefore.firstWhere(
+      (s) => s.model.modelId == 'aicore:preview:fast',
+    );
+    final stableStep = pipelineBefore.firstWhere(
+      (s) => s.model.modelId == 'aicore:stable:full',
+    );
+    await aiRepo.setPipelineStepEnabled(stableStep.step.uuid, false);
+    final reordered = [
+      nano4Step.step.uuid,
+      for (final s in pipelineBefore)
+        if (s.step.uuid != nano4Step.step.uuid) s.step.uuid,
+    ];
+    await aiRepo.reorderPipelineSteps(AiTaskType.receiptOcr, reordered);
+
+    final parsed1 = await service.parseReceiptImagePath(sampleImage.path);
+    expect(parsed1, isNotNull);
+    expect(parsed1!.modelUsed, 'Gemini Nano 4 [Preview · Fast]');
+    expect(aiCore.invokedProfiles, ['preview:fast']);
+    expect(cloudCalls, isEmpty);
+
+    // 3. When Nano 4 fails and Flash-Lite returns 404, Flash-Lite is auto-marked
+    // deprecated and pipeline falls through to Gemini 4 Hydrogen.
+    aiCore.imageError = Exception('Nano busy');
+    final parsed2 = await service.parseReceiptImagePath(sampleImage.path);
+    expect(parsed2, isNotNull);
+    expect(parsed2!.modelUsed, 'Gemini 4 Hydrogen');
+    expect(cloudCalls, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
+
+    final updatedModels = await aiRepo.getModels();
+    final flashLite = updatedModels.firstWhere(
+      (m) => m.modelId == 'gemini-3.5-flash-lite',
+    );
+    expect(flashLite.availability, AiModelAvailability.deprecated);
   });
 
   test('generateText uses On-Device AI Core first without cloud calls', () async {

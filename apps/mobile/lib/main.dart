@@ -20,6 +20,7 @@ import 'native/ocr/gemini_ocr_service.dart';
 import 'native/ota/ota_update_bridge_impl.dart';
 import 'native/saf_backup_service.dart';
 import 'native/widgets/home_widget_bridge.dart';
+import 'repos/ai_config_repo.dart';
 import 'repos/entity_repos.dart';
 import 'repos/ledger_repo.dart';
 
@@ -57,6 +58,7 @@ List<Override> buildMobileRepositoryOverrides({
   final providerRepo = DriftProviderRepository(db);
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
+  final aiConfigRepo = DriftAiConfigRepository(db);
 
   final notifBridge = notificationService ??
       MobileNotificationCaptureService(
@@ -89,10 +91,13 @@ List<Override> buildMobileRepositoryOverrides({
     ),
     appPreferencesRepositoryProvider.overrideWithValue(prefsRepo),
     ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
+    aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
     backupBridgeProvider.overrideWithValue(
       SafBackupService(db: db, preferencesRepo: prefsRepo),
     ),
-    ocrBridgeProvider.overrideWithValue(MobileGeminiOcrService()),
+    ocrBridgeProvider.overrideWithValue(
+      MobileGeminiOcrService(aiConfigRepo: aiConfigRepo),
+    ),
     notificationCaptureBridgeProvider.overrideWithValue(
       capabilities.supportsNotificationCapture
           ? notifBridge

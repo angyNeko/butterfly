@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,15 +58,34 @@ class MobileShareIntentBridge {
 class AiCoreNativeStatus {
   final AiCoreAvailability availability;
   final String? message;
+  final String? modelId;
+  final String? releaseStage;
+  final String? preference;
+  final String? baseModelName;
+  final int? tokenLimit;
 
   const AiCoreNativeStatus({
     required this.availability,
     this.message,
+    this.modelId,
+    this.releaseStage,
+    this.preference,
+    this.baseModelName,
+    this.tokenLimit,
   });
+
+  AiModelAvailability toModelAvailability() => switch (availability) {
+        AiCoreAvailability.available => AiModelAvailability.available,
+        AiCoreAvailability.downloadable => AiModelAvailability.downloadable,
+        AiCoreAvailability.downloading => AiModelAvailability.downloading,
+        _ => AiModelAvailability.unavailable,
+      };
 
   factory AiCoreNativeStatus.fromChannelMap(Map<Object?, Object?>? map) {
     final raw = map?['status']?.toString().trim().toLowerCase();
     final msg = map?['message']?.toString().trim();
+    final baseName = map?['baseModelName']?.toString().trim();
+    final rawTokens = map?['tokenLimit'];
     final availability = switch (raw) {
       'available' => AiCoreAvailability.available,
       'downloadable' => AiCoreAvailability.downloadable,
@@ -76,22 +96,42 @@ class AiCoreNativeStatus {
     return AiCoreNativeStatus(
       availability: availability,
       message: (msg == null || msg.isEmpty) ? null : msg,
+      modelId: map?['modelId']?.toString().trim(),
+      releaseStage: map?['releaseStage']?.toString().trim(),
+      preference: map?['preference']?.toString().trim(),
+      baseModelName: (baseName == null || baseName.isEmpty) ? null : baseName,
+      tokenLimit: rawTokens is num ? rawTokens.toInt() : null,
     );
   }
 }
 
 /// Platform interface for Android AI Core (ML Kit GenAI Prompt API).
 abstract class AiCoreClient {
-  Future<AiCoreNativeStatus> checkStatus();
-  Future<AiCoreNativeStatus> downloadModel();
+  Future<AiCoreNativeStatus> checkStatus({
+    String? releaseStage,
+    String? preference,
+  });
+
+  Future<List<AiCoreNativeStatus>> listProfiles();
+
+  Future<AiCoreNativeStatus> downloadModel({
+    String? releaseStage,
+    String? preference,
+  });
+
   Future<String?> generateFromImage({
     required String imagePath,
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   });
+
   Future<String?> generateText({
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   });
 }
 
@@ -104,7 +144,10 @@ class MethodChannelAiCoreClient implements AiCoreClient {
   const MethodChannelAiCoreClient();
 
   @override
-  Future<AiCoreNativeStatus> checkStatus() async {
+  Future<AiCoreNativeStatus> checkStatus({
+    String? releaseStage,
+    String? preference,
+  }) async {
     if (!Platform.isAndroid) {
       return const AiCoreNativeStatus(
         availability: AiCoreAvailability.unsupported,
@@ -114,6 +157,10 @@ class MethodChannelAiCoreClient implements AiCoreClient {
     try {
       final raw = await _channel.invokeMapMethod<Object?, Object?>(
         'checkStatus',
+        {
+          'releaseStage': ?releaseStage,
+          'preference': ?preference,
+        },
       );
       return AiCoreNativeStatus.fromChannelMap(raw);
     } on MissingPluginException {
@@ -130,7 +177,47 @@ class MethodChannelAiCoreClient implements AiCoreClient {
   }
 
   @override
-  Future<AiCoreNativeStatus> downloadModel() async {
+  Future<List<AiCoreNativeStatus>> listProfiles() async {
+    if (!Platform.isAndroid) {
+      return const [
+        AiCoreNativeStatus(
+          availability: AiCoreAvailability.unsupported,
+          modelId: 'aicore:stable:full',
+          releaseStage: 'stable',
+          preference: 'full',
+          message: 'On-device AI Core is only available on Android.',
+        ),
+      ];
+    }
+    try {
+      final raw = await _channel.invokeListMethod<Object?>('listProfiles');
+      if (raw == null || raw.isEmpty) {
+        return [await checkStatus()];
+      }
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(AiCoreNativeStatus.fromChannelMap)
+          .toList();
+    } on MissingPluginException {
+      return [await checkStatus()];
+    } catch (e) {
+      return [
+        AiCoreNativeStatus(
+          availability: AiCoreAvailability.unavailable,
+          modelId: 'aicore:stable:full',
+          releaseStage: 'stable',
+          preference: 'full',
+          message: e.toString(),
+        ),
+      ];
+    }
+  }
+
+  @override
+  Future<AiCoreNativeStatus> downloadModel({
+    String? releaseStage,
+    String? preference,
+  }) async {
     if (!Platform.isAndroid) {
       return const AiCoreNativeStatus(
         availability: AiCoreAvailability.unsupported,
@@ -140,6 +227,10 @@ class MethodChannelAiCoreClient implements AiCoreClient {
     try {
       final raw = await _channel.invokeMapMethod<Object?, Object?>(
         'downloadModel',
+        {
+          'releaseStage': ?releaseStage,
+          'preference': ?preference,
+        },
       );
       return AiCoreNativeStatus.fromChannelMap(raw);
     } on MissingPluginException {
@@ -160,6 +251,8 @@ class MethodChannelAiCoreClient implements AiCoreClient {
     required String imagePath,
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   }) async {
     if (!Platform.isAndroid) return null;
     return _channel.invokeMethod<String>('generateFromImage', {
@@ -167,6 +260,8 @@ class MethodChannelAiCoreClient implements AiCoreClient {
       'prompt': prompt,
       if (systemInstruction != null && systemInstruction.trim().isNotEmpty)
         'systemInstruction': systemInstruction.trim(),
+      'releaseStage': ?releaseStage,
+      'preference': ?preference,
     });
   }
 
@@ -174,12 +269,16 @@ class MethodChannelAiCoreClient implements AiCoreClient {
   Future<String?> generateText({
     required String prompt,
     String? systemInstruction,
+    String? releaseStage,
+    String? preference,
   }) async {
     if (!Platform.isAndroid) return null;
     return _channel.invokeMethod<String>('generateText', {
       'prompt': prompt,
       if (systemInstruction != null && systemInstruction.trim().isNotEmpty)
         'systemInstruction': systemInstruction.trim(),
+      'releaseStage': ?releaseStage,
+      'preference': ?preference,
     });
   }
 }
@@ -199,32 +298,39 @@ typedef CloudTextRunner = Future<String?> Function({
   String? systemInstruction,
 });
 
+typedef RemoteModelsFetcher = Future<List<AiModelRecord>> Function({
+  required AiProviderRecord provider,
+  required String apiKey,
+});
+
 typedef ApiKeyReader = Future<String?> Function();
 typedef SupportDirectoryProvider = Future<Directory> Function();
 
-/// 3-tier hybrid AI service for Butterfly:
-/// 1. **On-Device AI Core (Gemini Nano)** via Android ML Kit GenAI Prompt API
-/// 2. **Gemini 3.5 Flash-Lite** (`gemini-3.5-flash-lite`) via Google AI SDK
-/// 3. **Gemini 4 Hydrogen** (`gemini-4-hydrogen`) via Google AI SDK
+/// Dynamic multi-provider AI service for Butterfly:
+/// - **On-Device AI Core** (probes `STABLE`/`PREVIEW` × `FULL`/`FAST`)
+/// - **Google AI Studio** (`GET /v1beta/models` discovery + Gemini multimodal)
+/// - **OpenAI-Compatible** (`GET /models` + `/chat/completions` vision/text)
 ///
-/// Reads/writes `gemini_api_key` strictly via `flutter_secure_storage` (never
-/// included in SQLite or JSON backups) and stores scanned receipt images under
-/// `getApplicationSupportDirectory()/attachments/<sha256>.<ext>`.
+/// Executes models in the exact priority order configured by the user in
+/// [AiConfigRepository], validates structured receipt JSON (rejecting malformed
+/// outputs so they cleanly fall through), and self-heals retired/404 models.
+///
+/// Secrets live exclusively in `flutter_secure_storage` (never SQLite backups).
 class MobileGeminiOcrService implements OcrBridge {
-  static const String _apiKeyStorageKey = 'gemini_api_key';
+  static const String _legacyApiKeyStorageKey = 'gemini_api_key';
+  static const String _providerKeyPrefix = 'ai_provider_key_';
+  static const Duration _remoteSyncTtl = Duration(hours: 24);
 
-  /// Tier 1: On-device Gemini Nano via Android AI Core.
+  /// Tier 1 legacy ID kept for backwards compatibility.
   static const String aiCoreModelId = 'aicore-gemini-nano';
 
-  /// Tier 2 & Tier 3: Cloud Gemini fallback chain.
-  /// Note: Google's official API model ID for the Lite tier is
-  /// `gemini-3.5-flash-lite`, followed by `gemini-4-hydrogen`.
+  /// Legacy cloud fallback defaults when no DB config repo is attached.
   static const List<String> cloudModels = [
     'gemini-3.5-flash-lite',
     'gemini-4-hydrogen',
   ];
 
-  /// Complete ordered 3-tier waterfall IDs.
+  /// Complete legacy ordered 3-tier waterfall IDs.
   static const List<String> waterfallModelIds = [
     aiCoreModelId,
     ...cloudModels,
@@ -234,29 +340,30 @@ class MobileGeminiOcrService implements OcrBridge {
   static const String _onDeviceReceiptPrompt = '''
 Extract receipt data as JSON only.
 Rules:
-- Include only chargeable items with price != 0.
-- Put free/included set meal sides inside the parent item's "components" array.
-- Exclude subtotals, totals, VAT lines, change, and payment methods.
-- If qty > 1 (e.g. "2 Latte 240.00"), expand to unit price (120.00, itemQty: 1).
-- Include fees/service charges as separate items and discounts as negative itemPrice.
+- Put EVERY chargeable item as its own object inside the top-level "items" array.
+- "components" must ONLY be plain text names of free sides (e.g. ["Rice"]), NEVER objects or prices.
+- Exclude subtotals, totals, VAT lines, change, payment methods, and informational "Total Savings"/"You Saved" lines when Subtotal already equals TOTAL.
+- When a receipt prints "(4) P516.00" or "2 Latte 240.00", the printed price is the LINE TOTAL for all units: divide by qty for itemPrice (e.g. 129.00, itemQty: 4 — or 4 separate entries of 129.00, itemQty: 1). NEVER put the line total into itemPrice with itemQty > 1.
+- Include real fees/service charges as separate positive items and real discounts (that reduce Subtotal to TOTAL) as negative itemPrice.
 - currency: 3-letter ISO code (PHP, USD, EUR). receiptDate: YYYY-MM-DD.
+- Always include totalDue (final TOTAL printed on receipt). Verify: sum(itemPrice * itemQty) == totalDue.
 
 Example:
 {"storeName":"Cafe Luna","receiptDate":"2026-12-02","receiptNumber":"SI-102","currency":"PHP","category":"Food & Dining","totalDue":350.00,"items":[{"itemName":"Meal A","itemPrice":250.00,"itemQty":1,"components":["Rice","Iced Tea"]},{"itemName":"Service Charge","itemPrice":100.00,"itemQty":1,"components":[]}]}
 ''';
 
-  /// Detailed receipt extraction prompt for Cloud Gemini models.
+  /// Detailed receipt extraction prompt for Cloud models.
   static const String _cloudReceiptPrompt = '''
 You read restaurant and store receipts for a bill-splitting app. Return the store name, date, currency ISO code, receipt number, category, total due, and chargeable items.
 
 Rules:
-1. Each chargeable line with its own price is an item.
-2. Bundle/set meal components without their own price go inside the parent item's "components" array.
-3. Never return 0-price items, subtotals, totals, change, payment method lines, or VAT breakdown lines (VATable Sales, VAT Amount, VAT-Exempt, Zero-Rated).
-4. For quantity > 1 (e.g. "2 Latte 240.00"), return one entry per unit with unit price (120.00 each, itemQty: 1).
-5. Fees (service charge, delivery fee, tip, packaging) are separate positive items. Discounts (senior, PWD, promo, voucher) are separate negative-price items.
+1. Each chargeable line with its own price is a separate object in the top-level "items" array.
+2. Bundle/set meal components without their own price go inside the parent item's "components" array as plain strings ONLY (never JSON objects).
+3. Never return 0-price items, subtotals, totals, change, payment method lines, VAT breakdown lines (VATable Sales, VAT Amount, VAT (12% incl.), VAT-Exempt, Zero-Rated), or informational "Total Savings" / "You Saved" lines when Subtotal already equals TOTAL.
+4. For quantity > 1 (e.g. "Spam + Egg (4) P516.00" or "2 Latte 240.00"), the printed number is the LINE TOTAL for all units. Divide by qty to get the unit price and return one entry per unit (e.g. four entries of itemPrice: 129.00, itemQty: 1). NEVER put the line total into itemPrice with itemQty > 1.
+5. Fees (service charge, delivery fee, tip, packaging) are separate positive items. Only include discounts (senior, PWD, promo, voucher) as negative-price items if they actually reduce Subtotal to reach TOTAL.
 6. Currency: 3-letter ISO code (PHP, USD, EUR, etc.). Date: YYYY-MM-DD.
-7. Self-check: sum of (itemPrice * itemQty) should match totalDue.
+7. Self-check: sum of (itemPrice * itemQty) MUST equal totalDue.
 
 Respond ONLY with JSON:
 {
@@ -275,25 +382,34 @@ Respond ONLY with JSON:
   final FlutterSecureStorage _secureStorage;
   final ImagePicker _picker;
   final AiCoreClient _aiCore;
+  final AiConfigRepository? _aiConfigRepo;
   final ApiKeyReader? _apiKeyReaderOverride;
   final CloudImageRunner _cloudImageRunner;
   final CloudTextRunner _cloudTextRunner;
+  final RemoteModelsFetcher _remoteModelsFetcher;
   final SupportDirectoryProvider _supportDirProvider;
+
+  bool _syncInFlight = false;
 
   MobileGeminiOcrService({
     FlutterSecureStorage? secureStorage,
     ImagePicker? picker,
     AiCoreClient? aiCoreClient,
+    AiConfigRepository? aiConfigRepo,
     ApiKeyReader? apiKeyReader,
     CloudImageRunner? cloudImageRunner,
     CloudTextRunner? cloudTextRunner,
+    RemoteModelsFetcher? remoteModelsFetcher,
     SupportDirectoryProvider? supportDirectoryProvider,
   })  : _secureStorage = secureStorage ?? const FlutterSecureStorage(),
         _picker = picker ?? ImagePicker(),
         _aiCore = aiCoreClient ?? const MethodChannelAiCoreClient(),
+        // ignore: prefer_initializing_formals
+        _aiConfigRepo = aiConfigRepo,
         _apiKeyReaderOverride = apiKeyReader,
         _cloudImageRunner = cloudImageRunner ?? _defaultCloudImageRunner,
         _cloudTextRunner = cloudTextRunner ?? _defaultCloudTextRunner,
+        _remoteModelsFetcher = remoteModelsFetcher ?? _defaultFetchRemoteModels,
         _supportDirProvider =
             supportDirectoryProvider ?? getApplicationSupportDirectory;
 
@@ -335,13 +451,250 @@ Respond ONLY with JSON:
     return response.text;
   }
 
-  Future<String?> _readApiKey() async {
-    final raw = _apiKeyReaderOverride != null
-        ? await _apiKeyReaderOverride()
-        : await _secureStorage.read(key: _apiKeyStorageKey);
+  static Future<String?> _runOpenAiCompatibleImage({
+    required String baseUrl,
+    required String modelId,
+    required String apiKey,
+    required String prompt,
+    required String mimeType,
+    required Uint8List imageBytes,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$cleanBase/chat/completions');
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 45));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+      req.headers.contentType = ContentType.json;
+      final b64 = base64Encode(imageBytes);
+      req.write(
+        jsonEncode({
+          'model': modelId,
+          'temperature': 0.2,
+          'messages': [
+            {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': prompt},
+                {
+                  'type': 'image_url',
+                  'image_url': {'url': 'data:$mimeType;base64,$b64'},
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      final resp = await req.close().timeout(const Duration(seconds: 45));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('HTTP ${resp.statusCode}: $body', uri: uri);
+      }
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      final choices = decoded['choices'] as List?;
+      if (choices == null || choices.isEmpty) return null;
+      final msg = (choices.first as Map)['message'] as Map?;
+      return msg?['content']?.toString();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<String?> _runOpenAiCompatibleText({
+    required String baseUrl,
+    required String modelId,
+    required String apiKey,
+    required String prompt,
+    String? systemInstruction,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$cleanBase/chat/completions');
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 45));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+      req.headers.contentType = ContentType.json;
+      final messages = <Map<String, String>>[
+        if (systemInstruction != null && systemInstruction.trim().isNotEmpty)
+          {'role': 'system', 'content': systemInstruction.trim()},
+        {'role': 'user', 'content': prompt},
+      ];
+      req.write(
+        jsonEncode({
+          'model': modelId,
+          'temperature': 0.2,
+          'messages': messages,
+        }),
+      );
+      final resp = await req.close().timeout(const Duration(seconds: 45));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('HTTP ${resp.statusCode}: $body', uri: uri);
+      }
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      final choices = decoded['choices'] as List?;
+      if (choices == null || choices.isEmpty) return null;
+      final msg = (choices.first as Map)['message'] as Map?;
+      return msg?['content']?.toString();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<List<AiModelRecord>> _defaultFetchRemoteModels({
+    required AiProviderRecord provider,
+    required String apiKey,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      if (provider.origin == AiProviderOrigin.geminiStudio) {
+        final base = (provider.baseUrl ??
+                'https://generativelanguage.googleapis.com/v1beta')
+            .replaceAll(RegExp(r'/+$'), '');
+        final uri = Uri.parse('$base/models?pageSize=1000');
+        final req = await client.getUrl(uri).timeout(const Duration(seconds: 15));
+        req.headers.set('x-goog-api-key', apiKey);
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        final body = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw HttpException('HTTP ${resp.statusCode}: $body', uri: uri);
+        }
+        final decoded = jsonDecode(body) as Map<String, dynamic>;
+        final rawList = decoded['models'] as List? ?? const [];
+        final result = <AiModelRecord>[];
+        for (final entry in rawList.whereType<Map>()) {
+          final methods = (entry['supportedGenerationMethods'] as List?)
+                  ?.map((e) => e.toString())
+                  .toSet() ??
+              const <String>{};
+          if (!methods.contains('generateContent')) continue;
+
+          final rawName = (entry['name']?.toString() ?? '').trim();
+          final modelId = rawName.startsWith('models/')
+              ? rawName.substring('models/'.length)
+              : rawName;
+          if (modelId.isEmpty) continue;
+          final lower = modelId.toLowerCase();
+          // Skip non-chat/utility endpoints that advertise generateContent poorly for OCR.
+          if (lower.contains('embedding') ||
+              lower.contains('aqa') ||
+              lower.contains('tts') ||
+              lower.contains('imagen') ||
+              lower.contains('veo')) {
+            continue;
+          }
+
+          final displayName =
+              (entry['displayName']?.toString().trim().isNotEmpty ?? false)
+                  ? entry['displayName'].toString().trim()
+                  : modelId;
+          final inputLimit = entry['inputTokenLimit'];
+          final outputLimit = entry['outputTokenLimit'];
+          final supportsVision = !lower.contains('text-only');
+
+          result.add(
+            AiModelRecord(
+              uuid: newUuidV7(),
+              providerUuid: provider.uuid,
+              modelId: modelId,
+              displayName: displayName,
+              baseModelName: entry['baseModelId']?.toString().trim(),
+              supportsVision: supportsVision,
+              supportsText: true,
+              inputTokenLimit: inputLimit is num ? inputLimit.toInt() : null,
+              outputTokenLimit: outputLimit is num ? outputLimit.toInt() : null,
+              availability: AiModelAvailability.available,
+              availabilityMessage: 'Available via Google AI Studio.',
+              enabled: true,
+              isCustom: false,
+              lastSeenAt: now,
+            ),
+          );
+        }
+        return result;
+      }
+
+      if (provider.origin == AiProviderOrigin.openaiCompatible) {
+        final rawBase = (provider.baseUrl ?? '').trim();
+        if (rawBase.isEmpty) {
+          throw StateError('Provider "${provider.name}" has no Base URL configured.');
+        }
+        final base = rawBase.replaceAll(RegExp(r'/+$'), '');
+        final uri = Uri.parse('$base/models');
+        final req = await client.getUrl(uri).timeout(const Duration(seconds: 15));
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        final body = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw HttpException('HTTP ${resp.statusCode}: $body', uri: uri);
+        }
+        final decoded = jsonDecode(body) as Map<String, dynamic>;
+        final rawList = decoded['data'] as List? ?? const [];
+        final result = <AiModelRecord>[];
+        for (final entry in rawList.whereType<Map>()) {
+          final modelId = (entry['id']?.toString() ?? '').trim();
+          if (modelId.isEmpty) continue;
+          final lower = modelId.toLowerCase();
+          if (lower.contains('embedding') ||
+              lower.contains('whisper') ||
+              lower.contains('tts') ||
+              lower.contains('moderation') ||
+              lower.contains('dall-e')) {
+            continue;
+          }
+          final displayName =
+              (entry['name']?.toString().trim().isNotEmpty ?? false)
+                  ? entry['name'].toString().trim()
+                  : modelId;
+          result.add(
+            AiModelRecord(
+              uuid: newUuidV7(),
+              providerUuid: provider.uuid,
+              modelId: modelId,
+              displayName: displayName,
+              supportsVision: true,
+              supportsText: true,
+              availability: AiModelAvailability.available,
+              availabilityMessage: 'Available via ${provider.name}.',
+              enabled: true,
+              isCustom: false,
+              lastSeenAt: now,
+            ),
+          );
+        }
+        return result;
+      }
+
+      return const [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  String _storageKeyForProvider(String providerUuid) {
+    if (providerUuid == AiProviderIds.geminiStudio) {
+      return _legacyApiKeyStorageKey;
+    }
+    return '$_providerKeyPrefix$providerUuid';
+  }
+
+  Future<String?> _readProviderApiKey(String providerUuid) async {
+    if (providerUuid == AiProviderIds.geminiStudio &&
+        _apiKeyReaderOverride != null) {
+      final raw = await _apiKeyReaderOverride();
+      final clean = raw?.trim();
+      return (clean == null || clean.isEmpty) ? null : clean;
+    }
+    final raw = await _secureStorage.read(
+      key: _storageKeyForProvider(providerUuid),
+    );
     final clean = raw?.trim();
     return (clean == null || clean.isEmpty) ? null : clean;
   }
+
+  Future<String?> _readApiKey() =>
+      _readProviderApiKey(AiProviderIds.geminiStudio);
 
   List<String> _buildActiveChainLabels({
     required AiCoreAvailability aiCore,
@@ -359,22 +712,217 @@ Respond ONLY with JSON:
     return chain;
   }
 
+  static String _formatAiCoreDisplayName(AiCoreNativeStatus profile) {
+    final stageLabel =
+        profile.releaseStage == 'preview' ? 'Preview' : 'Stable';
+    final prefLabel = profile.preference == 'fast' ? 'Fast' : 'Full';
+    final base = profile.baseModelName?.trim();
+    if (base != null && base.isNotEmpty) {
+      final prettyBase = _prettifyBaseModel(base);
+      return '$prettyBase [$stageLabel · $prefLabel]';
+    }
+    return 'On-Device AI Core ($stageLabel · $prefLabel)';
+  }
+
+  static String _prettifyBaseModel(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower == 'nano-v4' || lower.contains('nano-v4') || lower.contains('nano_v4')) {
+      return 'Gemini Nano 4';
+    }
+    if (lower == 'nano-v3' || lower.contains('nano-v3') || lower.contains('nano_v3')) {
+      return 'Gemini Nano 3';
+    }
+    if (lower == 'nano-v2' || lower.contains('nano-v2') || lower.contains('nano_v2')) {
+      return 'Gemini Nano 2';
+    }
+    return 'Gemini Nano ($raw)';
+  }
+
+  static ({String releaseStage, String preference}) _parseAiCoreProfile(
+    String modelId, {
+    String? releaseStage,
+    String? preference,
+  }) {
+    if (releaseStage != null && preference != null) {
+      return (releaseStage: releaseStage, preference: preference);
+    }
+    final parts = modelId.split(':');
+    if (parts.length >= 3 && parts[0] == 'aicore') {
+      return (
+        releaseStage: parts[1] == 'preview' ? 'preview' : 'stable',
+        preference: parts[2] == 'fast' ? 'fast' : 'full',
+      );
+    }
+    return (releaseStage: 'stable', preference: 'full');
+  }
+
   @override
   Future<bool> hasApiKey() async => (await _readApiKey()) != null;
 
   @override
-  Future<void> saveApiKey(String apiKey) async {
+  Future<void> saveApiKey(String apiKey) =>
+      saveProviderApiKey(AiProviderIds.geminiStudio, apiKey);
+
+  @override
+  Future<void> clearApiKey() =>
+      clearProviderApiKey(AiProviderIds.geminiStudio);
+
+  @override
+  Future<bool> hasProviderApiKey(String providerUuid) async =>
+      (await _readProviderApiKey(providerUuid)) != null;
+
+  @override
+  Future<void> saveProviderApiKey(String providerUuid, String apiKey) async {
     final clean = apiKey.trim();
     if (clean.isEmpty) {
-      await clearApiKey();
+      await clearProviderApiKey(providerUuid);
       return;
     }
-    await _secureStorage.write(key: _apiKeyStorageKey, value: clean);
+    await _secureStorage.write(
+      key: _storageKeyForProvider(providerUuid),
+      value: clean,
+    );
+    if (_aiConfigRepo != null) {
+      await syncCatalog(force: true, providerUuid: providerUuid);
+    }
   }
 
   @override
-  Future<void> clearApiKey() async {
-    await _secureStorage.delete(key: _apiKeyStorageKey);
+  Future<void> clearProviderApiKey(String providerUuid) async {
+    await _secureStorage.delete(key: _storageKeyForProvider(providerUuid));
+    if (_aiConfigRepo != null) {
+      await _aiConfigRepo.updateProviderSyncMeta(
+        providerUuid,
+        clearError: true,
+      );
+    }
+  }
+
+  @override
+  Future<void> syncCatalog({bool force = false, String? providerUuid}) async {
+    final repo = _aiConfigRepo;
+    if (repo == null) return;
+    if (_syncInFlight && !force) return;
+    _syncInFlight = true;
+    try {
+      final providers = await repo.getProviders();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final provider in providers) {
+        if (providerUuid != null && provider.uuid != providerUuid) continue;
+        if (!provider.enabled) continue;
+
+        if (provider.origin == AiProviderOrigin.aicore) {
+          await _syncAiCoreProvider(repo, provider, now);
+          continue;
+        }
+
+        final isFresh = !force &&
+            provider.lastSyncedAt != null &&
+            (now - provider.lastSyncedAt!) < _remoteSyncTtl.inMilliseconds;
+        if (isFresh) continue;
+
+        final apiKey = await _readProviderApiKey(provider.uuid);
+        if (apiKey == null) {
+          await repo.updateProviderSyncMeta(
+            provider.uuid,
+            clearError: true,
+          );
+          continue;
+        }
+
+        try {
+          final fetched = await _remoteModelsFetcher(
+            provider: provider,
+            apiKey: apiKey,
+          );
+          await repo.upsertModels(fetched);
+          if (fetched.isNotEmpty) {
+            await repo.markMissingProviderModelsDeprecated(
+              provider.uuid,
+              fetched.map((m) => m.modelId).toSet(),
+            );
+          }
+          await repo.updateProviderSyncMeta(
+            provider.uuid,
+            lastSyncedAt: now,
+            clearError: true,
+          );
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('AI catalog sync failed for ${provider.name}: $e');
+          }
+          await repo.updateProviderSyncMeta(
+            provider.uuid,
+            lastError: e.toString(),
+          );
+        }
+      }
+    } finally {
+      _syncInFlight = false;
+    }
+  }
+
+  Future<void> _syncAiCoreProvider(
+    AiConfigRepository repo,
+    AiProviderRecord provider,
+    int now,
+  ) async {
+    try {
+      final profiles = await _aiCore.listProfiles();
+      final models = <AiModelRecord>[];
+      for (final p in profiles) {
+        final stage = p.releaseStage ?? 'stable';
+        final pref = p.preference ?? 'full';
+        final modelId = p.modelId ?? 'aicore:$stage:$pref';
+        models.add(
+          AiModelRecord(
+            uuid: newUuidV7(),
+            providerUuid: provider.uuid,
+            modelId: modelId,
+            displayName: _formatAiCoreDisplayName(p),
+            baseModelName: p.baseModelName,
+            releaseStage: stage,
+            preference: pref,
+            supportsVision: true,
+            supportsText: true,
+            inputTokenLimit: p.tokenLimit,
+            availability: p.toModelAvailability(),
+            availabilityMessage: p.message,
+            enabled: true,
+            isCustom: false,
+            lastSeenAt: now,
+          ),
+        );
+      }
+      await repo.upsertModels(models);
+      await repo.updateProviderSyncMeta(
+        provider.uuid,
+        lastSyncedAt: now,
+        clearError: true,
+      );
+    } catch (e) {
+      await repo.updateProviderSyncMeta(
+        provider.uuid,
+        lastError: e.toString(),
+      );
+    }
+  }
+
+  @override
+  Future<void> downloadAiCoreModel(String modelId) async {
+    final parsed = _parseAiCoreProfile(modelId);
+    final updated = await _aiCore.downloadModel(
+      releaseStage: parsed.releaseStage,
+      preference: parsed.preference,
+    );
+    if (_aiConfigRepo != null) {
+      await syncCatalog(force: true, providerUuid: AiProviderIds.aicore);
+    } else {
+      // Keep status check warm in non-repo usage.
+      if (kDebugMode) {
+        debugPrint('AICore download result ($modelId): ${updated.availability}');
+      }
+    }
   }
 
   @override
@@ -385,20 +933,36 @@ Respond ONLY with JSON:
     ]);
     final native = results[0]! as AiCoreNativeStatus;
     final hasKey = results[1]! as bool;
+    List<String> chainLabels;
+    if (_aiConfigRepo != null) {
+      final steps = await _aiConfigRepo.getPipeline(
+        taskType: AiTaskType.receiptOcr,
+      );
+      chainLabels = [
+        for (final s in steps)
+          if (s.step.enabled && s.model.enabled && s.provider.enabled)
+            s.model.displayName,
+      ];
+    } else {
+      chainLabels = _buildActiveChainLabels(
+        aiCore: native.availability,
+        hasCloudKey: hasKey,
+      );
+    }
     return AiEngineStatus(
       aiCore: native.availability,
       hasCloudApiKey: hasKey,
       aiCoreDetail: native.message,
-      activeChainLabels: _buildActiveChainLabels(
-        aiCore: native.availability,
-        hasCloudKey: hasKey,
-      ),
+      activeChainLabels: chainLabels,
     );
   }
 
   @override
   Future<AiEngineStatus> prepareAiCore() async {
     final native = await _aiCore.downloadModel();
+    if (_aiConfigRepo != null) {
+      await syncCatalog(force: true, providerUuid: AiProviderIds.aicore);
+    }
     final hasKey = await hasApiKey();
     return AiEngineStatus(
       aiCore: native.availability,
@@ -419,6 +983,109 @@ Respond ONLY with JSON:
     final cleanPrompt = prompt.trim();
     if (cleanPrompt.isEmpty) return null;
 
+    final repo = _aiConfigRepo;
+    if (repo != null) {
+      final configured =
+          await repo.getPipeline(taskType: AiTaskType.receiptOcr);
+      final activeSteps = configured
+          .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
+          .toList();
+      if (activeSteps.isNotEmpty) {
+        return _executeConfiguredTextPipeline(
+          repo: repo,
+          steps: activeSteps,
+          prompt: cleanPrompt,
+          systemInstruction: systemInstruction,
+        );
+      }
+    }
+
+    return _executeLegacyTextWaterfall(
+      cleanPrompt,
+      systemInstruction: systemInstruction,
+    );
+  }
+
+  Future<String?> _executeConfiguredTextPipeline({
+    required AiConfigRepository repo,
+    required List<AiPipelineStepWithModel> steps,
+    required String prompt,
+    String? systemInstruction,
+  }) async {
+    Object? lastError;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final item in steps) {
+      try {
+        final String? text;
+        switch (item.provider.origin) {
+          case AiProviderOrigin.aicore:
+            final profile = _parseAiCoreProfile(
+              item.model.modelId,
+              releaseStage: item.model.releaseStage,
+              preference: item.model.preference,
+            );
+            final status = await _aiCore.checkStatus(
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+            if (status.availability != AiCoreAvailability.available) {
+              throw StateError(
+                '${item.model.displayName} is ${status.availability.name}.',
+              );
+            }
+            text = await _aiCore.generateText(
+              prompt: prompt,
+              systemInstruction: systemInstruction,
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+          case AiProviderOrigin.geminiStudio:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            text = await _cloudTextRunner(
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: prompt,
+              systemInstruction: systemInstruction,
+            );
+          case AiProviderOrigin.openaiCompatible:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            text = await _runOpenAiCompatibleText(
+              baseUrl: item.provider.baseUrl ?? '',
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: prompt,
+              systemInstruction: systemInstruction,
+            );
+        }
+
+        if (text != null && text.trim().isNotEmpty) {
+          await repo.recordPipelineStepOutcome(
+            item.step.uuid,
+            lastUsedAt: now,
+            clearError: true,
+          );
+          return text.trim();
+        }
+        throw Exception('Empty response from ${item.model.displayName}.');
+      } catch (e) {
+        lastError = e;
+        await _handleModelFailure(repo, item, e);
+        if (_isInvalidApiKeyError(e)) rethrow;
+      }
+    }
+    throw Exception('AI generation failed across all active models: $lastError');
+  }
+
+  Future<String?> _executeLegacyTextWaterfall(
+    String cleanPrompt, {
+    String? systemInstruction,
+  }) async {
     Object? lastError;
 
     // Tier 1: On-Device AI Core (Gemini Nano)
@@ -504,21 +1171,42 @@ Respond ONLY with JSON:
       throw FileSystemException('Receipt image not found', imagePath);
     }
 
-    final aiCoreStatus = await _aiCore.checkStatus();
-    final apiKey = await _readApiKey();
-    if (aiCoreStatus.availability != AiCoreAvailability.available &&
-        apiKey == null) {
-      final hint = switch (aiCoreStatus.availability) {
-        AiCoreAvailability.downloadable =>
-          'On-device AI Core is ready to download in Manage → Settings → AI Engine, or add a Gemini API key.',
-        AiCoreAvailability.downloading =>
-          'On-device AI Core is still downloading. Wait a moment or add a Gemini API key in Manage → Settings.',
-        _ =>
-          'On-device AI Core is not available yet. Add a Gemini API key in Manage → Settings for cloud scanning.',
-      };
-      throw StateError(hint);
+    final repo = _aiConfigRepo;
+    if (repo != null) {
+      final configured =
+          await repo.getPipeline(taskType: AiTaskType.receiptOcr);
+      final activeSteps = configured
+          .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
+          .toList();
+      if (activeSteps.isEmpty) {
+        throw StateError(
+          'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+        );
+      }
+      return _executeConfiguredReceiptPipeline(
+        repo: repo,
+        steps: activeSteps,
+        sourceFile: sourceFile,
+        onProgress: onProgress,
+      );
     }
 
+    return _executeLegacyReceiptWaterfall(
+      sourceFile: sourceFile,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<({
+    Uint8List bytes,
+    String digest,
+    String mimeType,
+    String relativePath,
+    File destFile,
+  })> _saveAttachment(
+    File sourceFile, {
+    void Function(String status)? onProgress,
+  }) async {
     onProgress?.call('Saving receipt photo...');
     final bytes = await sourceFile.readAsBytes();
     final digest = sha256.convert(bytes).toString();
@@ -539,17 +1227,267 @@ Respond ONLY with JSON:
     if (!await destFile.exists()) {
       await destFile.writeAsBytes(bytes, flush: true);
     }
+    return (
+      bytes: bytes,
+      digest: digest,
+      mimeType: mimeType,
+      relativePath: relativePath,
+      destFile: destFile,
+    );
+  }
 
+  static const int _totalMatchToleranceMinor = 50;
+
+  static String? _checkTotalMismatch(
+    OcrReceiptResult parsed, {
+    required bool requireReportedTotal,
+  }) {
+    final expected = parsed.totalDueMinor;
+    if (expected == null || expected <= 0) {
+      if (requireReportedTotal) {
+        return 'Receipt total missing; passing to next model to verify.';
+      }
+      return null;
+    }
+    final actual = parsed.itemsTotalMinor;
+    if ((actual - expected).abs() > _totalMatchToleranceMinor) {
+      return 'Total mismatch: items ${_formatMinorForLog(actual)} vs receipt total ${_formatMinorForLog(expected)}.';
+    }
+    return null;
+  }
+
+  static bool _isBetterFallback({
+    required OcrReceiptResult candidate,
+    required bool candidateIsOnline,
+    required OcrReceiptResult? current,
+    required bool currentIsOnline,
+  }) {
+    if (current == null) return true;
+    if (candidateIsOnline != currentIsOnline) return candidateIsOnline;
+    final candDiff = candidate.totalDiscrepancyMinor;
+    final curDiff = current.totalDiscrepancyMinor;
+    if (candDiff != null && curDiff == null) return true;
+    if (candDiff != null && curDiff != null) return candDiff < curDiff;
+    return false;
+  }
+
+  static String _formatMinorForLog(int minor) =>
+      (minor / 100).toStringAsFixed(2);
+
+  Future<OcrReceiptResult> _executeConfiguredReceiptPipeline({
+    required AiConfigRepository repo,
+    required List<AiPipelineStepWithModel> steps,
+    required File sourceFile,
+    void Function(String status)? onProgress,
+  }) async {
+    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    final total = steps.length;
     Object? lastError;
+    OcrReceiptResult? bestFallback;
+    var bestFallbackIsOnline = false;
+    final now = DateTime.now().millisecondsSinceEpoch;
 
-    // -------------------------------------------------------------------------
+    for (var i = 0; i < total; i++) {
+      final item = steps[i];
+      final stepNumber = i + 1;
+      final label = item.model.displayName;
+      final isOnline = item.provider.origin != AiProviderOrigin.aicore;
+      onProgress?.call('Reading with $label ($stepNumber/$total)...');
+
+      try {
+        final String? rawText;
+        switch (item.provider.origin) {
+          case AiProviderOrigin.aicore:
+            final profile = _parseAiCoreProfile(
+              item.model.modelId,
+              releaseStage: item.model.releaseStage,
+              preference: item.model.preference,
+            );
+            final status = await _aiCore.checkStatus(
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+            if (status.availability != AiCoreAvailability.available) {
+              await repo.updateModelAvailability(
+                item.model.uuid,
+                status.toModelAvailability(),
+                message: status.message,
+              );
+              throw StateError(
+                '$label is ${status.availability.name}.',
+              );
+            }
+            rawText = await _aiCore.generateFromImage(
+              imagePath: saved.destFile.path,
+              prompt: _onDeviceReceiptPrompt,
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+          case AiProviderOrigin.geminiStudio:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            rawText = await _cloudImageRunner(
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: _cloudReceiptPrompt,
+              mimeType: saved.mimeType,
+              imageBytes: saved.bytes,
+            );
+          case AiProviderOrigin.openaiCompatible:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            rawText = await _runOpenAiCompatibleImage(
+              baseUrl: item.provider.baseUrl ?? '',
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: _cloudReceiptPrompt,
+              mimeType: saved.mimeType,
+              imageBytes: saved.bytes,
+            );
+        }
+
+        if (rawText == null || rawText.trim().isEmpty) {
+          throw Exception('Empty response from $label.');
+        }
+
+        final parsed = parseJsonResponse(
+          rawText,
+          modelUsed: item.model.displayName,
+          attachmentRelativePath: saved.relativePath,
+          attachmentSha256: saved.digest,
+          attachmentMimeType: saved.mimeType,
+        );
+
+        if (parsed.items.isEmpty && i < total - 1) {
+          lastError = Exception('$label returned no receipt items.');
+          await repo.recordPipelineStepOutcome(
+            item.step.uuid,
+            lastError: 'Returned 0 items; fell back to next model.',
+          );
+          continue;
+        }
+
+        if (parsed.items.isNotEmpty) {
+          final mismatch = _checkTotalMismatch(
+            parsed,
+            requireReportedTotal: !isOnline,
+          );
+          if (mismatch != null) {
+            if (_isBetterFallback(
+              candidate: parsed,
+              candidateIsOnline: isOnline,
+              current: bestFallback,
+              currentIsOnline: bestFallbackIsOnline,
+            )) {
+              bestFallback = parsed;
+              bestFallbackIsOnline = isOnline;
+            }
+            if (i < total - 1) {
+              lastError = FormatException(mismatch);
+              await repo.recordPipelineStepOutcome(
+                item.step.uuid,
+                lastError: '$mismatch Passed to next model.',
+              );
+              if (kDebugMode) {
+                debugPrint(
+                  'OCR step $stepNumber/$total ($label): $mismatch Passing to next model.',
+                );
+              }
+              continue;
+            }
+            await repo.recordPipelineStepOutcome(
+              item.step.uuid,
+              lastUsedAt: now,
+              lastError: mismatch,
+            );
+            return bestFallback ?? parsed;
+          }
+        }
+
+        await repo.recordPipelineStepOutcome(
+          item.step.uuid,
+          lastUsedAt: now,
+          clearError: true,
+        );
+        return parsed;
+      } catch (e) {
+        lastError = e;
+        await _handleModelFailure(repo, item, e);
+        if (_isInvalidApiKeyError(e)) rethrow;
+        if (kDebugMode) {
+          debugPrint(
+            'OCR step $stepNumber/$total ($label) failed: $e',
+          );
+        }
+        if (i < total - 1 && item.provider.origin != AiProviderOrigin.aicore) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+        }
+      }
+    }
+
+    if (bestFallback != null) {
+      return bestFallback;
+    }
+
+    throw Exception('Could not scan receipt: $lastError');
+  }
+
+  Future<void> _handleModelFailure(
+    AiConfigRepository repo,
+    AiPipelineStepWithModel item,
+    Object error,
+  ) async {
+    final msg = error.toString();
+    await repo.recordPipelineStepOutcome(
+      item.step.uuid,
+      lastError: msg.length > 200 ? '${msg.substring(0, 200)}…' : msg,
+    );
+
+    if (_isModelRetiredOrNotFoundError(error)) {
+      await repo.updateModelAvailability(
+        item.model.uuid,
+        AiModelAvailability.deprecated,
+        message: 'Model unavailable or retired on provider.',
+      );
+      // Trigger non-blocking catalog refresh to pull latest models.
+      unawaited(syncCatalog(force: true, providerUuid: item.provider.uuid));
+    }
+  }
+
+  Future<OcrReceiptResult> _executeLegacyReceiptWaterfall({
+    required File sourceFile,
+    void Function(String status)? onProgress,
+  }) async {
+    final aiCoreStatus = await _aiCore.checkStatus();
+    final apiKey = await _readApiKey();
+    if (aiCoreStatus.availability != AiCoreAvailability.available &&
+        apiKey == null) {
+      final hint = switch (aiCoreStatus.availability) {
+        AiCoreAvailability.downloadable =>
+          'On-device AI Core is ready to download in Manage → Settings → AI Engine, or add a Gemini API key.',
+        AiCoreAvailability.downloading =>
+          'On-device AI Core is still downloading. Wait a moment or add a Gemini API key in Manage → Settings.',
+        _ =>
+          'On-device AI Core is not available yet. Add a Gemini API key in Manage → Settings for cloud scanning.',
+      };
+      throw StateError(hint);
+    }
+
+    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    Object? lastError;
+    OcrReceiptResult? bestFallback;
+    var bestFallbackIsOnline = false;
+
     // Tier 1: On-Device AI Core (Gemini Nano via ML Kit GenAI Prompt API)
-    // -------------------------------------------------------------------------
     if (aiCoreStatus.availability == AiCoreAvailability.available) {
       onProgress?.call('Reading with On-Device AI Core (1/3)...');
       try {
         final onDeviceText = await _aiCore.generateFromImage(
-          imagePath: destFile.path,
+          imagePath: saved.destFile.path,
           prompt: _onDeviceReceiptPrompt,
         );
         if (onDeviceText == null || onDeviceText.trim().isEmpty) {
@@ -558,16 +1496,31 @@ Respond ONLY with JSON:
         final parsed = parseJsonResponse(
           onDeviceText,
           modelUsed: aiCoreModelId,
-          attachmentRelativePath: relativePath,
-          attachmentSha256: digest,
-          attachmentMimeType: mimeType,
+          attachmentRelativePath: saved.relativePath,
+          attachmentSha256: saved.digest,
+          attachmentMimeType: saved.mimeType,
         );
         if (parsed.items.isNotEmpty) {
-          return parsed;
-        }
-        lastError = Exception('On-Device AI Core returned no receipt items.');
-        if (kDebugMode) {
-          debugPrint('AI Core returned 0 items, falling back to cloud Gemini.');
+          final mismatch = _checkTotalMismatch(
+            parsed,
+            requireReportedTotal: true,
+          );
+          if (mismatch == null) {
+            return parsed;
+          }
+          bestFallback = parsed;
+          bestFallbackIsOnline = false;
+          lastError = FormatException(mismatch);
+          if (kDebugMode) {
+            debugPrint(
+              'AI Core total mismatch ($mismatch), falling back to cloud Gemini.',
+            );
+          }
+        } else {
+          lastError = Exception('On-Device AI Core returned no receipt items.');
+          if (kDebugMode) {
+            debugPrint('AI Core returned 0 items, falling back to cloud Gemini.');
+          }
         }
       } catch (e) {
         lastError = e;
@@ -577,10 +1530,11 @@ Respond ONLY with JSON:
       }
     }
 
-    // -------------------------------------------------------------------------
     // Tier 2 & 3: Gemini 3.5 Flash-Lite -> Gemini 4 Hydrogen
-    // -------------------------------------------------------------------------
     if (apiKey == null) {
+      if (bestFallback != null) {
+        return bestFallback;
+      }
       throw Exception(
         'On-device AI Core could not read this receipt ($lastError). '
         'Add a Gemini API key in Manage → Settings to enable Gemini 3.5 Flash-Lite & Gemini 4 Hydrogen fallback.',
@@ -589,7 +1543,7 @@ Respond ONLY with JSON:
 
     for (var i = 0; i < cloudModels.length; i++) {
       final modelId = cloudModels[i];
-      final step = i + 2; // 2/3 = Flash-Lite, 3/3 = Hydrogen
+      final step = i + 2;
       final label = formatAiModelDisplayName(modelId) ?? modelId;
       onProgress?.call('Reading with $label ($step/3)...');
       try {
@@ -597,8 +1551,8 @@ Respond ONLY with JSON:
           modelId: modelId,
           apiKey: apiKey,
           prompt: _cloudReceiptPrompt,
-          mimeType: mimeType,
-          imageBytes: bytes,
+          mimeType: saved.mimeType,
+          imageBytes: saved.bytes,
         );
         if (text == null || text.trim().isEmpty) {
           throw Exception('Empty response from $label ($modelId).');
@@ -606,17 +1560,43 @@ Respond ONLY with JSON:
         final parsed = parseJsonResponse(
           text,
           modelUsed: modelId,
-          attachmentRelativePath: relativePath,
-          attachmentSha256: digest,
-          attachmentMimeType: mimeType,
+          attachmentRelativePath: saved.relativePath,
+          attachmentSha256: saved.digest,
+          attachmentMimeType: saved.mimeType,
         );
-        // If Flash-Lite returned 0 items and Hydrogen is still next, try Hydrogen.
         if (parsed.items.isEmpty && i < cloudModels.length - 1) {
           lastError = Exception('$label returned no receipt items.');
           if (kDebugMode) {
             debugPrint('$modelId returned 0 items, trying ${cloudModels[i + 1]}.');
           }
           continue;
+        }
+        if (parsed.items.isNotEmpty) {
+          final mismatch = _checkTotalMismatch(
+            parsed,
+            requireReportedTotal: false,
+          );
+          if (mismatch != null) {
+            if (_isBetterFallback(
+              candidate: parsed,
+              candidateIsOnline: true,
+              current: bestFallback,
+              currentIsOnline: bestFallbackIsOnline,
+            )) {
+              bestFallback = parsed;
+              bestFallbackIsOnline = true;
+            }
+            if (i < cloudModels.length - 1) {
+              lastError = FormatException(mismatch);
+              if (kDebugMode) {
+                debugPrint(
+                  'Cloud OCR attempt $step ($modelId): $mismatch Trying next model.',
+                );
+              }
+              continue;
+            }
+            return bestFallback ?? parsed;
+          }
         }
         return parsed;
       } catch (e) {
@@ -631,6 +1611,10 @@ Respond ONLY with JSON:
       }
     }
 
+    if (bestFallback != null) {
+      return bestFallback;
+    }
+
     throw Exception('Could not scan receipt: $lastError');
   }
 
@@ -638,7 +1622,38 @@ Respond ONLY with JSON:
     final lower = e.toString().toLowerCase();
     return lower.contains('api_key_invalid') ||
         lower.contains('api key not valid') ||
-        lower.contains('invalid api key');
+        lower.contains('invalid api key') ||
+        lower.contains('http 401');
+  }
+
+  static bool _isModelRetiredOrNotFoundError(Object e) {
+    final lower = e.toString().toLowerCase();
+    return (lower.contains('404') && lower.contains('model')) ||
+        lower.contains('is not found for api version') ||
+        lower.contains('not supported for generatecontent') ||
+        lower.contains('model_not_found');
+  }
+
+  static double? _parseMoneyAmount(Object? raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toDouble();
+    final cleaned = raw
+        .toString()
+        .trim()
+        .replaceAll(RegExp(r'[₱$€£,\s]'), '')
+        .replaceFirstMapped(
+          RegExp(r'^(-?)(?:PHP|[Pp])(?=\d)'),
+          (m) => m.group(1) ?? '',
+        );
+    return double.tryParse(cleaned);
+  }
+
+  static bool _isInformationalSavingsLine(OcrReceiptLine line) {
+    if (line.unitPriceMinor >= 0) return false;
+    final lower = line.name.toLowerCase();
+    return lower.contains('total savings') ||
+        lower.contains('you saved') ||
+        lower == 'savings';
   }
 
   @visibleForTesting
@@ -665,21 +1680,42 @@ Respond ONLY with JSON:
       _ => rawCurrency.length == 3 ? rawCurrency : 'PHP',
     };
 
+    final rawTotal = _parseMoneyAmount(
+      decoded['totalDue'] ?? decoded['total'] ?? decoded['grandTotal'],
+    );
+    final totalDueMinor =
+        (rawTotal != null && rawTotal > 0) ? (rawTotal * 100).round() : null;
+
     final parsedDate = _normalizeIsoDate(decoded['receiptDate']?.toString());
     final items = <OcrReceiptLine>[];
     if (decoded['items'] is List) {
       for (final rawItem in decoded['items'] as List) {
         if (rawItem is! Map) continue;
         final name = (rawItem['itemName']?.toString() ?? '').trim();
-        final price =
-            double.tryParse(rawItem['itemPrice']?.toString() ?? '') ?? 0;
+        final price = _parseMoneyAmount(rawItem['itemPrice']) ?? 0;
         final qty = int.tryParse(rawItem['itemQty']?.toString() ?? '1') ?? 1;
         if (name.isEmpty || price == 0) continue;
-        final components = (rawItem['components'] as List?)
-                ?.map((e) => e.toString().trim())
-                .where((e) => e.isNotEmpty)
-                .toList() ??
-            const <String>[];
+
+        final rawComponents = rawItem['components'];
+        final components = <String>[];
+        if (rawComponents is List) {
+          for (final entry in rawComponents) {
+            if (entry is Map || entry is List) {
+              throw const FormatException(
+                'Malformed receipt JSON: nested item object inside components.',
+              );
+            }
+            final label = entry.toString().trim();
+            if (label.isEmpty) continue;
+            if (label.startsWith('{') && label.contains('itemName')) {
+              throw const FormatException(
+                'Malformed receipt JSON: serialized item object inside components.',
+              );
+            }
+            components.add(label);
+          }
+        }
+
         items.add(
           OcrReceiptLine(
             name: name,
@@ -691,12 +1727,34 @@ Respond ONLY with JSON:
       }
     }
 
+    // Drop informational "Total Savings" / "You Saved" negative lines if
+    // removing them makes the remaining items match totalDue.
+    if (totalDueMinor != null && items.any(_isInformationalSavingsLine)) {
+      final sumWithAll = items.fold<int>(
+        0,
+        (s, i) => s + (i.unitPriceMinor * i.qty).round(),
+      );
+      final withoutInfoSavings =
+          items.where((i) => !_isInformationalSavingsLine(i)).toList();
+      final sumWithoutInfo = withoutInfoSavings.fold<int>(
+        0,
+        (s, i) => s + (i.unitPriceMinor * i.qty).round(),
+      );
+      if ((sumWithAll - totalDueMinor).abs() > _totalMatchToleranceMinor &&
+          (sumWithoutInfo - totalDueMinor).abs() <= _totalMatchToleranceMinor) {
+        items
+          ..clear()
+          ..addAll(withoutInfoSavings);
+      }
+    }
+
     return OcrReceiptResult(
       storeName: decoded['storeName']?.toString().trim(),
       dateIso: parsedDate,
       currencyCode: currencyCode,
       categoryHint: decoded['category']?.toString().trim(),
       receiptNumber: decoded['receiptNumber']?.toString().trim(),
+      totalDueMinor: totalDueMinor,
       modelUsed: modelUsed,
       attachmentRelativePath: attachmentRelativePath,
       attachmentSha256: attachmentSha256,

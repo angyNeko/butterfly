@@ -5,6 +5,7 @@
 /// sync abstractions for Butterfly.
 library;
 
+export 'models/ai_models.dart';
 export 'models/derived_models.dart';
 export 'models/entity_models.dart';
 export 'models/enums.dart';

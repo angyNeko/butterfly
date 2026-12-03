@@ -6,6 +6,7 @@ export 'ledger/compact_ledger_view.dart';
 export 'ledger/entry_composer_sheet.dart';
 export 'ledger/entry_detail_sheet.dart';
 export 'manage/compact_notifications_screen.dart';
+export 'manage/compact_settings_screens.dart';
 export 'manage/manage_editors.dart';
 export 'manage/manage_hub.dart';
 export 'manage/manage_sections.dart';

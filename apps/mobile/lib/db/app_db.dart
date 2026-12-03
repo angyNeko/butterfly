@@ -37,6 +37,9 @@ part 'app_db.g.dart';
     Schedules,
     ScheduleOccurrences,
     StagedEvents,
+    AiProviders,
+    AiModels,
+    AiPipelineSteps,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -47,7 +50,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -76,6 +79,12 @@ class AppDatabase extends _$AppDatabase {
             } finally {
               await customStatement('PRAGMA foreign_keys = ON;');
             }
+          }
+          if (from < 3) {
+            await m.createTable(aiProviders);
+            await m.createTable(aiModels);
+            await m.createTable(aiPipelineSteps);
+            await seedDefaultAiCatalog(this);
           }
         },
       );

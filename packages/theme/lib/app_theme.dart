@@ -222,7 +222,12 @@ class AppTheme {
         labelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return isDark ? const Color(0xFF0B0E14) : Colors.white;
+            }
+            return scheme.onSurface;
+          }),
         ),
         secondaryLabelStyle: TextStyle(
           fontSize: 13,

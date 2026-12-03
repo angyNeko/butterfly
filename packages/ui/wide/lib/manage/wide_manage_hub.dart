@@ -962,11 +962,31 @@ class _WideCurrenciesCadencesPane extends ConsumerWidget {
   }
 }
 
-class _WideSettingsPane extends ConsumerWidget {
+enum _WideSettingsTab { appearance, ledger, backups }
+
+class _WideSettingsPane extends ConsumerStatefulWidget {
   const _WideSettingsPane();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_WideSettingsPane> createState() => _WideSettingsPaneState();
+}
+
+class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
+  _WideSettingsTab _tab = _WideSettingsTab.appearance;
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _limitCtrl = TextEditingController();
+  bool _seeded = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _limitCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
@@ -977,184 +997,342 @@ class _WideSettingsPane extends ConsumerWidget {
             ?.toSpec() ??
         CurrencySpec.php;
 
+    if (!_seeded) {
+      _nameCtrl.text = prefs.appDisplayName;
+      _limitCtrl.text = (prefs.dailySpendLimitMinor / activeSpec.minorUnitFactor)
+          .toStringAsFixed(activeSpec.decimalDigits);
+      _seeded = true;
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _PaneHeader(
           title: 'Settings',
-          subtitle: 'Appearance, daily gauge targets, and platform integrations',
+          subtitle: 'Appearance, daily gauge targets, and backups',
         ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: HyperSegmentedControl<_WideSettingsTab>(
+            selected: _tab,
+            segments: const [
+              HyperSegment(
+                value: _WideSettingsTab.appearance,
+                label: 'Appearance',
+                icon: Icons.palette_outlined,
+              ),
+              HyperSegment(
+                value: _WideSettingsTab.ledger,
+                label: 'Ledger & Limit',
+                icon: Icons.speed_rounded,
+              ),
+              HyperSegment(
+                value: _WideSettingsTab.backups,
+                label: 'Backups',
+                icon: Icons.backup_rounded,
+              ),
+            ],
+            onChanged: (t) => setState(() => _tab = t),
+          ),
+        ),
+        const SizedBox(height: 16),
         Expanded(
           child: ListView(
             children: [
-              HyperGlassCard(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Theme Mode',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 12),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: HyperSegmentedControl<AppThemePreference>(
-                        selected: prefs.themeMode,
-                        segments: const [
-                          HyperSegment(
-                            value: AppThemePreference.system,
-                            label: 'System',
-                            icon: Icons.brightness_auto_rounded,
+              switch (_tab) {
+                _WideSettingsTab.appearance => HyperGlassCard(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Theme Mode',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
                           ),
-                          HyperSegment(
-                            value: AppThemePreference.light,
-                            label: 'Light',
-                            icon: Icons.light_mode_rounded,
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          child: HyperSegmentedControl<AppThemePreference>(
+                            selected: prefs.themeMode,
+                            segments: const [
+                              HyperSegment(
+                                value: AppThemePreference.system,
+                                label: 'System',
+                                icon: Icons.brightness_auto_rounded,
+                              ),
+                              HyperSegment(
+                                value: AppThemePreference.light,
+                                label: 'Light',
+                                icon: Icons.light_mode_rounded,
+                              ),
+                              HyperSegment(
+                                value: AppThemePreference.dark,
+                                label: 'Dark',
+                                icon: Icons.dark_mode_rounded,
+                              ),
+                            ],
+                            onChanged: (mode) => ref
+                                .read(appPreferencesRepositoryProvider)
+                                .update((p) => p.copyWith(themeMode: mode)),
                           ),
-                          HyperSegment(
-                            value: AppThemePreference.dark,
-                            label: 'Dark',
-                            icon: Icons.dark_mode_rounded,
+                        ),
+                        const SizedBox(height: 22),
+                        const Divider(height: 1),
+                        const SizedBox(height: 20),
+                        Text(
+                          'App Display Name',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
                           ),
-                        ],
-                        onChanged: (mode) => ref
-                            .read(appPreferencesRepositoryProvider)
-                            .update((p) => p.copyWith(themeMode: mode)),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    const Divider(height: 1),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.speed_rounded),
-                      title: const Text('Daily Discretionary Spend Limit'),
-                      subtitle: Text(
-                        Money(prefs.dailySpendLimitMinor, activeSpec.code)
-                            .format(activeSpec),
-                      ),
-                      trailing: OutlinedButton(
-                        onPressed: () async {
-                          final ctrl = TextEditingController(
-                            text: (prefs.dailySpendLimitMinor /
-                                    activeSpec.minorUnitFactor)
-                                .toStringAsFixed(activeSpec.decimalDigits),
-                          );
-                          await showDialog<void>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Daily Spend Limit'),
-                              content: TextField(
-                                controller: ctrl,
-                                decoration: InputDecoration(
-                                  labelText: 'Limit (${activeSpec.symbol})',
+                        ),
+                        const SizedBox(height: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _nameCtrl,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'App Name',
+                                    hintText: 'Red Cracker',
+                                  ),
                                 ),
                               ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx),
-                                  child: const Text('Cancel'),
+                              const SizedBox(width: 12),
+                              FilledButton(
+                                onPressed: _nameCtrl.text.trim().isEmpty ||
+                                        _nameCtrl.text.trim() ==
+                                            prefs.appDisplayName
+                                    ? null
+                                    : () => ref
+                                        .read(appPreferencesRepositoryProvider)
+                                        .update(
+                                          (p) => p.copyWith(
+                                            appDisplayName:
+                                                _nameCtrl.text.trim(),
+                                          ),
+                                        ),
+                                child: const Text('Save'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                _WideSettingsTab.ledger => HyperGlassCard(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Daily Spend Limit',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Current target: ${Money(prefs.dailySpendLimitMinor, activeSpec.code).format(activeSpec)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _limitCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: 'Daily Target',
+                                    prefixText: '${activeSpec.symbol} ',
+                                  ),
                                 ),
-                                FilledButton(
-                                  onPressed: () async {
-                                    final parsed =
-                                        Money.tryParse(ctrl.text, activeSpec);
-                                    if (parsed == null || parsed.minor <= 0) {
-                                      return;
-                                    }
+                              ),
+                              const SizedBox(width: 12),
+                              FilledButton(
+                                onPressed: () async {
+                                  final parsed = Money.tryParse(
+                                    _limitCtrl.text,
+                                    activeSpec,
+                                  );
+                                  if (parsed == null || parsed.minor <= 0) {
+                                    return;
+                                  }
+                                  await ref
+                                      .read(appPreferencesRepositoryProvider)
+                                      .update(
+                                        (p) => p.copyWith(
+                                          dailySpendLimitMinor: parsed.minor,
+                                        ),
+                                      );
+                                },
+                                child: const Text('Save'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (currencies.isNotEmpty) ...[
+                          const SizedBox(height: 22),
+                          const Divider(height: 1),
+                          const SizedBox(height: 18),
+                          Text(
+                            'Default Currency',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final c in currencies)
+                                ChoiceChip(
+                                  label: Text('${c.code} (${c.symbol})'),
+                                  selected: c.code == prefs.activeCurrencyCode,
+                                  onSelected: (selected) async {
+                                    if (!selected) return;
+                                    await ref
+                                        .read(currencyRepositoryProvider)
+                                        .setDefault(c.code);
                                     await ref
                                         .read(appPreferencesRepositoryProvider)
                                         .update(
                                           (p) => p.copyWith(
-                                            dailySpendLimitMinor: parsed.minor,
+                                            activeCurrencyCode: c.code,
                                           ),
                                         );
-                                    if (ctx.mounted) Navigator.pop(ctx);
                                   },
-                                  child: const Text('Save'),
                                 ),
-                              ],
-                            ),
-                          );
-                        },
-                        child: const Text('Edit'),
-                      ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
-                    const Divider(height: 1),
-                    if (capabilities.supportsLocalSqliteBackup) ...[
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.file_upload_outlined),
-                        title: const Text('Import from Old App (v3 JSON)'),
-                        subtitle: const Text(
-                          'Load your v1.0.3 backup & verify every wallet balance',
-                        ),
-                        trailing: FilledButton.tonal(
-                          onPressed: () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            try {
-                              final report = await ref
-                                  .read(backupBridgeProvider)
-                                  .pickAndImportV3Backup();
-                              if (report == null) return;
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Imported ${report.accountsImported} wallets, '
-                                    '${report.receiptsImported} receipts, '
-                                    '${report.transactionsImported} transactions '
-                                    '(${report.allBalancesMatch ? "All balances match!" : "Check balance diff"}).',
-                                  ),
+                  ),
+                _WideSettingsTab.backups => HyperGlassCard(
+                    padding: const EdgeInsets.all(22),
+                    child: capabilities.supportsLocalSqliteBackup
+                        ? Column(
+                            children: [
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.backup_rounded,
+                                  color: Color(0xFF10B981),
                                 ),
-                              );
-                            } catch (e) {
-                              messenger.showSnackBar(
-                                SnackBar(content: Text('Import failed: $e')),
-                              );
-                            }
-                          },
-                          child: const Text('Import'),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.backup_rounded),
-                        title: const Text('Backup, Restore & CSV Export'),
-                        subtitle: const Text(
-                          'Save or restore a backup file, or export a spreadsheet',
-                        ),
-                        trailing: Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () =>
-                                  ref.read(backupBridgeProvider).exportV4Backup(),
-                              child: const Text('Save Backup'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () =>
-                                  ref.read(backupBridgeProvider).restoreV4Backup(),
-                              child: const Text('Restore'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () =>
-                                  ref.read(backupBridgeProvider).exportLedgerCsv(),
-                              child: const Text('CSV'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else
-                      const ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.backup_rounded),
-                        title: Text('Backups & v3 Import'),
-                        subtitle: Text('Available on the Android mobile app'),
-                      ),
-                  ],
-                ),
-              ),
+                                title: const Text('Save Backup File (.sqlite)'),
+                                subtitle: const Text(
+                                  'Export all wallets, receipts, bills, and history safely',
+                                ),
+                                trailing: FilledButton(
+                                  onPressed: () => ref
+                                      .read(backupBridgeProvider)
+                                      .exportV4Backup(),
+                                  child: const Text('Save Backup'),
+                                ),
+                              ),
+                              const Divider(height: 1),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.restore_rounded,
+                                  color: Color(0xFFF97316),
+                                ),
+                                title: const Text('Restore from Backup'),
+                                subtitle: const Text(
+                                  'Replace current data with a saved .sqlite backup',
+                                ),
+                                trailing: OutlinedButton(
+                                  onPressed: () => ref
+                                      .read(backupBridgeProvider)
+                                      .restoreV4Backup(),
+                                  child: const Text('Restore'),
+                                ),
+                              ),
+                              const Divider(height: 1),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.table_chart_outlined,
+                                  color: Color(0xFF6366F1),
+                                ),
+                                title: const Text('Export Spreadsheet (CSV)'),
+                                subtitle: const Text(
+                                  'Download all transactions for Excel or Google Sheets',
+                                ),
+                                trailing: OutlinedButton(
+                                  onPressed: () => ref
+                                      .read(backupBridgeProvider)
+                                      .exportLedgerCsv(),
+                                  child: const Text('Export CSV'),
+                                ),
+                              ),
+                              const Divider(height: 1),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.file_upload_outlined,
+                                  color: Color(0xFF2563EB),
+                                ),
+                                title: const Text(
+                                  'Import from Old App (v3 JSON)',
+                                ),
+                                subtitle: const Text(
+                                  'Load your v1.0.3 backup & verify every wallet balance',
+                                ),
+                                trailing: FilledButton.tonal(
+                                  onPressed: () async {
+                                    final messenger =
+                                        ScaffoldMessenger.of(context);
+                                    try {
+                                      final report = await ref
+                                          .read(backupBridgeProvider)
+                                          .pickAndImportV3Backup();
+                                      if (report == null) return;
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Imported ${report.accountsImported} wallets, '
+                                            '${report.receiptsImported} receipts, '
+                                            '${report.transactionsImported} transactions '
+                                            '(${report.allBalancesMatch ? "All balances match!" : "Check balance diff"}).',
+                                          ),
+                                        ),
+                                      );
+                                    } catch (e) {
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text('Import failed: $e'),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  child: const Text('Import'),
+                                ),
+                              ),
+                            ],
+                          )
+                        : const ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.backup_rounded),
+                            title: Text('Backups & v3 Import'),
+                            subtitle: Text('Available on the Android mobile app'),
+                          ),
+                  ),
+              },
             ],
           ),
         ),

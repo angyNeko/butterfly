@@ -397,3 +397,76 @@ class StagedEvents extends Table {
   @override
   Set<Column> get primaryKey => {uuid};
 }
+
+// ===========================================================================
+// E. AI Engine Catalog & Scanning Pipeline (Local-Only — Secrets Stay in
+//    FlutterSecureStorage, Never in SQLite)
+// ===========================================================================
+
+/// Table 22: `ai_providers` [Local-Only]
+@DataClassName('AiProviderRow')
+class AiProviders extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get name => text()();
+  TextColumn get origin => text()();
+  TextColumn get baseUrl => text().nullable()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  IntColumn get lastSyncedAt => integer().nullable()();
+  TextColumn get lastError => text().nullable()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+}
+
+/// Table 23: `ai_models` [Local-Only]
+@DataClassName('AiModelRow')
+@TableIndex(name: 'idx_ai_models_provider', columns: {#providerUuid})
+class AiModels extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get providerUuid =>
+      text().references(AiProviders, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get modelId => text()();
+  TextColumn get displayName => text()();
+  TextColumn get baseModelName => text().nullable()();
+  TextColumn get releaseStage => text().nullable()();
+  TextColumn get preference => text().nullable()();
+  BoolColumn get supportsVision => boolean().withDefault(const Constant(true))();
+  BoolColumn get supportsText => boolean().withDefault(const Constant(true))();
+  IntColumn get inputTokenLimit => integer().nullable()();
+  IntColumn get outputTokenLimit => integer().nullable()();
+  TextColumn get availability => text().withDefault(const Constant('unknown'))();
+  TextColumn get availabilityMessage => text().nullable()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  BoolColumn get isCustom => boolean().withDefault(const Constant(false))();
+  IntColumn get lastSeenAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {providerUuid, modelId},
+      ];
+}
+
+/// Table 24: `ai_pipeline_steps` [Local-Only]
+@DataClassName('AiPipelineStepRow')
+@TableIndex(
+  name: 'idx_ai_pipeline_task_order',
+  columns: {#taskType, #sortOrder},
+)
+class AiPipelineSteps extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get taskType =>
+      text().withDefault(const Constant('receipt_ocr'))();
+  TextColumn get modelUuid =>
+      text().references(AiModels, #uuid, onDelete: KeyAction.cascade)();
+  IntColumn get sortOrder => integer()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  IntColumn get lastUsedAt => integer().nullable()();
+  TextColumn get lastError => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+}

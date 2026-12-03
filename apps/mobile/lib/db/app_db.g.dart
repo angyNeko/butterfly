@@ -15357,6 +15357,1986 @@ class StagedEventsCompanion extends UpdateCompanion<StagedEventRow> {
   }
 }
 
+class $AiProvidersTable extends AiProviders
+    with TableInfo<$AiProvidersTable, AiProviderRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiProvidersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _baseUrlMeta = const VerificationMeta(
+    'baseUrl',
+  );
+  @override
+  late final GeneratedColumn<String> baseUrl = GeneratedColumn<String>(
+    'base_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _lastSyncedAtMeta = const VerificationMeta(
+    'lastSyncedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastSyncedAt = GeneratedColumn<int>(
+    'last_synced_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    name,
+    origin,
+    baseUrl,
+    enabled,
+    lastSyncedAt,
+    lastError,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_providers';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiProviderRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('base_url')) {
+      context.handle(
+        _baseUrlMeta,
+        baseUrl.isAcceptableOrUnknown(data['base_url']!, _baseUrlMeta),
+      );
+    }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    }
+    if (data.containsKey('last_synced_at')) {
+      context.handle(
+        _lastSyncedAtMeta,
+        lastSyncedAt.isAcceptableOrUnknown(
+          data['last_synced_at']!,
+          _lastSyncedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  AiProviderRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiProviderRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      baseUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}base_url'],
+      ),
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
+      lastSyncedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_synced_at'],
+      ),
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AiProvidersTable createAlias(String alias) {
+    return $AiProvidersTable(attachedDatabase, alias);
+  }
+}
+
+class AiProviderRow extends DataClass implements Insertable<AiProviderRow> {
+  final String uuid;
+  final String name;
+  final String origin;
+  final String? baseUrl;
+  final bool enabled;
+  final int? lastSyncedAt;
+  final String? lastError;
+  final int createdAt;
+  const AiProviderRow({
+    required this.uuid,
+    required this.name,
+    required this.origin,
+    this.baseUrl,
+    required this.enabled,
+    this.lastSyncedAt,
+    this.lastError,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['name'] = Variable<String>(name);
+    map['origin'] = Variable<String>(origin);
+    if (!nullToAbsent || baseUrl != null) {
+      map['base_url'] = Variable<String>(baseUrl);
+    }
+    map['enabled'] = Variable<bool>(enabled);
+    if (!nullToAbsent || lastSyncedAt != null) {
+      map['last_synced_at'] = Variable<int>(lastSyncedAt);
+    }
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  AiProvidersCompanion toCompanion(bool nullToAbsent) {
+    return AiProvidersCompanion(
+      uuid: Value(uuid),
+      name: Value(name),
+      origin: Value(origin),
+      baseUrl: baseUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(baseUrl),
+      enabled: Value(enabled),
+      lastSyncedAt: lastSyncedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastSyncedAt),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory AiProviderRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiProviderRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      name: serializer.fromJson<String>(json['name']),
+      origin: serializer.fromJson<String>(json['origin']),
+      baseUrl: serializer.fromJson<String?>(json['baseUrl']),
+      enabled: serializer.fromJson<bool>(json['enabled']),
+      lastSyncedAt: serializer.fromJson<int?>(json['lastSyncedAt']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'name': serializer.toJson<String>(name),
+      'origin': serializer.toJson<String>(origin),
+      'baseUrl': serializer.toJson<String?>(baseUrl),
+      'enabled': serializer.toJson<bool>(enabled),
+      'lastSyncedAt': serializer.toJson<int?>(lastSyncedAt),
+      'lastError': serializer.toJson<String?>(lastError),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  AiProviderRow copyWith({
+    String? uuid,
+    String? name,
+    String? origin,
+    Value<String?> baseUrl = const Value.absent(),
+    bool? enabled,
+    Value<int?> lastSyncedAt = const Value.absent(),
+    Value<String?> lastError = const Value.absent(),
+    int? createdAt,
+  }) => AiProviderRow(
+    uuid: uuid ?? this.uuid,
+    name: name ?? this.name,
+    origin: origin ?? this.origin,
+    baseUrl: baseUrl.present ? baseUrl.value : this.baseUrl,
+    enabled: enabled ?? this.enabled,
+    lastSyncedAt: lastSyncedAt.present ? lastSyncedAt.value : this.lastSyncedAt,
+    lastError: lastError.present ? lastError.value : this.lastError,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  AiProviderRow copyWithCompanion(AiProvidersCompanion data) {
+    return AiProviderRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      name: data.name.present ? data.name.value : this.name,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      baseUrl: data.baseUrl.present ? data.baseUrl.value : this.baseUrl,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      lastSyncedAt: data.lastSyncedAt.present
+          ? data.lastSyncedAt.value
+          : this.lastSyncedAt,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiProviderRow(')
+          ..write('uuid: $uuid, ')
+          ..write('name: $name, ')
+          ..write('origin: $origin, ')
+          ..write('baseUrl: $baseUrl, ')
+          ..write('enabled: $enabled, ')
+          ..write('lastSyncedAt: $lastSyncedAt, ')
+          ..write('lastError: $lastError, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    name,
+    origin,
+    baseUrl,
+    enabled,
+    lastSyncedAt,
+    lastError,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiProviderRow &&
+          other.uuid == this.uuid &&
+          other.name == this.name &&
+          other.origin == this.origin &&
+          other.baseUrl == this.baseUrl &&
+          other.enabled == this.enabled &&
+          other.lastSyncedAt == this.lastSyncedAt &&
+          other.lastError == this.lastError &&
+          other.createdAt == this.createdAt);
+}
+
+class AiProvidersCompanion extends UpdateCompanion<AiProviderRow> {
+  final Value<String> uuid;
+  final Value<String> name;
+  final Value<String> origin;
+  final Value<String?> baseUrl;
+  final Value<bool> enabled;
+  final Value<int?> lastSyncedAt;
+  final Value<String?> lastError;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const AiProvidersCompanion({
+    this.uuid = const Value.absent(),
+    this.name = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.baseUrl = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.lastSyncedAt = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiProvidersCompanion.insert({
+    required String uuid,
+    required String name,
+    required String origin,
+    this.baseUrl = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.lastSyncedAt = const Value.absent(),
+    this.lastError = const Value.absent(),
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       name = Value(name),
+       origin = Value(origin),
+       createdAt = Value(createdAt);
+  static Insertable<AiProviderRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? name,
+    Expression<String>? origin,
+    Expression<String>? baseUrl,
+    Expression<bool>? enabled,
+    Expression<int>? lastSyncedAt,
+    Expression<String>? lastError,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (name != null) 'name': name,
+      if (origin != null) 'origin': origin,
+      if (baseUrl != null) 'base_url': baseUrl,
+      if (enabled != null) 'enabled': enabled,
+      if (lastSyncedAt != null) 'last_synced_at': lastSyncedAt,
+      if (lastError != null) 'last_error': lastError,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiProvidersCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? name,
+    Value<String>? origin,
+    Value<String?>? baseUrl,
+    Value<bool>? enabled,
+    Value<int?>? lastSyncedAt,
+    Value<String?>? lastError,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return AiProvidersCompanion(
+      uuid: uuid ?? this.uuid,
+      name: name ?? this.name,
+      origin: origin ?? this.origin,
+      baseUrl: baseUrl ?? this.baseUrl,
+      enabled: enabled ?? this.enabled,
+      lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      lastError: lastError ?? this.lastError,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (baseUrl.present) {
+      map['base_url'] = Variable<String>(baseUrl.value);
+    }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
+    if (lastSyncedAt.present) {
+      map['last_synced_at'] = Variable<int>(lastSyncedAt.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiProvidersCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('name: $name, ')
+          ..write('origin: $origin, ')
+          ..write('baseUrl: $baseUrl, ')
+          ..write('enabled: $enabled, ')
+          ..write('lastSyncedAt: $lastSyncedAt, ')
+          ..write('lastError: $lastError, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiModelsTable extends AiModels
+    with TableInfo<$AiModelsTable, AiModelRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiModelsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _providerUuidMeta = const VerificationMeta(
+    'providerUuid',
+  );
+  @override
+  late final GeneratedColumn<String> providerUuid = GeneratedColumn<String>(
+    'provider_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ai_providers (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _displayNameMeta = const VerificationMeta(
+    'displayName',
+  );
+  @override
+  late final GeneratedColumn<String> displayName = GeneratedColumn<String>(
+    'display_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _baseModelNameMeta = const VerificationMeta(
+    'baseModelName',
+  );
+  @override
+  late final GeneratedColumn<String> baseModelName = GeneratedColumn<String>(
+    'base_model_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _releaseStageMeta = const VerificationMeta(
+    'releaseStage',
+  );
+  @override
+  late final GeneratedColumn<String> releaseStage = GeneratedColumn<String>(
+    'release_stage',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _preferenceMeta = const VerificationMeta(
+    'preference',
+  );
+  @override
+  late final GeneratedColumn<String> preference = GeneratedColumn<String>(
+    'preference',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _supportsVisionMeta = const VerificationMeta(
+    'supportsVision',
+  );
+  @override
+  late final GeneratedColumn<bool> supportsVision = GeneratedColumn<bool>(
+    'supports_vision',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("supports_vision" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _supportsTextMeta = const VerificationMeta(
+    'supportsText',
+  );
+  @override
+  late final GeneratedColumn<bool> supportsText = GeneratedColumn<bool>(
+    'supports_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("supports_text" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _inputTokenLimitMeta = const VerificationMeta(
+    'inputTokenLimit',
+  );
+  @override
+  late final GeneratedColumn<int> inputTokenLimit = GeneratedColumn<int>(
+    'input_token_limit',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _outputTokenLimitMeta = const VerificationMeta(
+    'outputTokenLimit',
+  );
+  @override
+  late final GeneratedColumn<int> outputTokenLimit = GeneratedColumn<int>(
+    'output_token_limit',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _availabilityMeta = const VerificationMeta(
+    'availability',
+  );
+  @override
+  late final GeneratedColumn<String> availability = GeneratedColumn<String>(
+    'availability',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('unknown'),
+  );
+  static const VerificationMeta _availabilityMessageMeta =
+      const VerificationMeta('availabilityMessage');
+  @override
+  late final GeneratedColumn<String> availabilityMessage =
+      GeneratedColumn<String>(
+        'availability_message',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _isCustomMeta = const VerificationMeta(
+    'isCustom',
+  );
+  @override
+  late final GeneratedColumn<bool> isCustom = GeneratedColumn<bool>(
+    'is_custom',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_custom" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _lastSeenAtMeta = const VerificationMeta(
+    'lastSeenAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastSeenAt = GeneratedColumn<int>(
+    'last_seen_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    providerUuid,
+    modelId,
+    displayName,
+    baseModelName,
+    releaseStage,
+    preference,
+    supportsVision,
+    supportsText,
+    inputTokenLimit,
+    outputTokenLimit,
+    availability,
+    availabilityMessage,
+    enabled,
+    isCustom,
+    lastSeenAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_models';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiModelRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('provider_uuid')) {
+      context.handle(
+        _providerUuidMeta,
+        providerUuid.isAcceptableOrUnknown(
+          data['provider_uuid']!,
+          _providerUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_providerUuidMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('display_name')) {
+      context.handle(
+        _displayNameMeta,
+        displayName.isAcceptableOrUnknown(
+          data['display_name']!,
+          _displayNameMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_displayNameMeta);
+    }
+    if (data.containsKey('base_model_name')) {
+      context.handle(
+        _baseModelNameMeta,
+        baseModelName.isAcceptableOrUnknown(
+          data['base_model_name']!,
+          _baseModelNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('release_stage')) {
+      context.handle(
+        _releaseStageMeta,
+        releaseStage.isAcceptableOrUnknown(
+          data['release_stage']!,
+          _releaseStageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('preference')) {
+      context.handle(
+        _preferenceMeta,
+        preference.isAcceptableOrUnknown(data['preference']!, _preferenceMeta),
+      );
+    }
+    if (data.containsKey('supports_vision')) {
+      context.handle(
+        _supportsVisionMeta,
+        supportsVision.isAcceptableOrUnknown(
+          data['supports_vision']!,
+          _supportsVisionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('supports_text')) {
+      context.handle(
+        _supportsTextMeta,
+        supportsText.isAcceptableOrUnknown(
+          data['supports_text']!,
+          _supportsTextMeta,
+        ),
+      );
+    }
+    if (data.containsKey('input_token_limit')) {
+      context.handle(
+        _inputTokenLimitMeta,
+        inputTokenLimit.isAcceptableOrUnknown(
+          data['input_token_limit']!,
+          _inputTokenLimitMeta,
+        ),
+      );
+    }
+    if (data.containsKey('output_token_limit')) {
+      context.handle(
+        _outputTokenLimitMeta,
+        outputTokenLimit.isAcceptableOrUnknown(
+          data['output_token_limit']!,
+          _outputTokenLimitMeta,
+        ),
+      );
+    }
+    if (data.containsKey('availability')) {
+      context.handle(
+        _availabilityMeta,
+        availability.isAcceptableOrUnknown(
+          data['availability']!,
+          _availabilityMeta,
+        ),
+      );
+    }
+    if (data.containsKey('availability_message')) {
+      context.handle(
+        _availabilityMessageMeta,
+        availabilityMessage.isAcceptableOrUnknown(
+          data['availability_message']!,
+          _availabilityMessageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    }
+    if (data.containsKey('is_custom')) {
+      context.handle(
+        _isCustomMeta,
+        isCustom.isAcceptableOrUnknown(data['is_custom']!, _isCustomMeta),
+      );
+    }
+    if (data.containsKey('last_seen_at')) {
+      context.handle(
+        _lastSeenAtMeta,
+        lastSeenAt.isAcceptableOrUnknown(
+          data['last_seen_at']!,
+          _lastSeenAtMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {providerUuid, modelId},
+  ];
+  @override
+  AiModelRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiModelRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      providerUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}provider_uuid'],
+      )!,
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      )!,
+      displayName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}display_name'],
+      )!,
+      baseModelName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}base_model_name'],
+      ),
+      releaseStage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}release_stage'],
+      ),
+      preference: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}preference'],
+      ),
+      supportsVision: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}supports_vision'],
+      )!,
+      supportsText: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}supports_text'],
+      )!,
+      inputTokenLimit: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}input_token_limit'],
+      ),
+      outputTokenLimit: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}output_token_limit'],
+      ),
+      availability: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}availability'],
+      )!,
+      availabilityMessage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}availability_message'],
+      ),
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
+      isCustom: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_custom'],
+      )!,
+      lastSeenAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_seen_at'],
+      ),
+    );
+  }
+
+  @override
+  $AiModelsTable createAlias(String alias) {
+    return $AiModelsTable(attachedDatabase, alias);
+  }
+}
+
+class AiModelRow extends DataClass implements Insertable<AiModelRow> {
+  final String uuid;
+  final String providerUuid;
+  final String modelId;
+  final String displayName;
+  final String? baseModelName;
+  final String? releaseStage;
+  final String? preference;
+  final bool supportsVision;
+  final bool supportsText;
+  final int? inputTokenLimit;
+  final int? outputTokenLimit;
+  final String availability;
+  final String? availabilityMessage;
+  final bool enabled;
+  final bool isCustom;
+  final int? lastSeenAt;
+  const AiModelRow({
+    required this.uuid,
+    required this.providerUuid,
+    required this.modelId,
+    required this.displayName,
+    this.baseModelName,
+    this.releaseStage,
+    this.preference,
+    required this.supportsVision,
+    required this.supportsText,
+    this.inputTokenLimit,
+    this.outputTokenLimit,
+    required this.availability,
+    this.availabilityMessage,
+    required this.enabled,
+    required this.isCustom,
+    this.lastSeenAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['provider_uuid'] = Variable<String>(providerUuid);
+    map['model_id'] = Variable<String>(modelId);
+    map['display_name'] = Variable<String>(displayName);
+    if (!nullToAbsent || baseModelName != null) {
+      map['base_model_name'] = Variable<String>(baseModelName);
+    }
+    if (!nullToAbsent || releaseStage != null) {
+      map['release_stage'] = Variable<String>(releaseStage);
+    }
+    if (!nullToAbsent || preference != null) {
+      map['preference'] = Variable<String>(preference);
+    }
+    map['supports_vision'] = Variable<bool>(supportsVision);
+    map['supports_text'] = Variable<bool>(supportsText);
+    if (!nullToAbsent || inputTokenLimit != null) {
+      map['input_token_limit'] = Variable<int>(inputTokenLimit);
+    }
+    if (!nullToAbsent || outputTokenLimit != null) {
+      map['output_token_limit'] = Variable<int>(outputTokenLimit);
+    }
+    map['availability'] = Variable<String>(availability);
+    if (!nullToAbsent || availabilityMessage != null) {
+      map['availability_message'] = Variable<String>(availabilityMessage);
+    }
+    map['enabled'] = Variable<bool>(enabled);
+    map['is_custom'] = Variable<bool>(isCustom);
+    if (!nullToAbsent || lastSeenAt != null) {
+      map['last_seen_at'] = Variable<int>(lastSeenAt);
+    }
+    return map;
+  }
+
+  AiModelsCompanion toCompanion(bool nullToAbsent) {
+    return AiModelsCompanion(
+      uuid: Value(uuid),
+      providerUuid: Value(providerUuid),
+      modelId: Value(modelId),
+      displayName: Value(displayName),
+      baseModelName: baseModelName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(baseModelName),
+      releaseStage: releaseStage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(releaseStage),
+      preference: preference == null && nullToAbsent
+          ? const Value.absent()
+          : Value(preference),
+      supportsVision: Value(supportsVision),
+      supportsText: Value(supportsText),
+      inputTokenLimit: inputTokenLimit == null && nullToAbsent
+          ? const Value.absent()
+          : Value(inputTokenLimit),
+      outputTokenLimit: outputTokenLimit == null && nullToAbsent
+          ? const Value.absent()
+          : Value(outputTokenLimit),
+      availability: Value(availability),
+      availabilityMessage: availabilityMessage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(availabilityMessage),
+      enabled: Value(enabled),
+      isCustom: Value(isCustom),
+      lastSeenAt: lastSeenAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastSeenAt),
+    );
+  }
+
+  factory AiModelRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiModelRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      providerUuid: serializer.fromJson<String>(json['providerUuid']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      displayName: serializer.fromJson<String>(json['displayName']),
+      baseModelName: serializer.fromJson<String?>(json['baseModelName']),
+      releaseStage: serializer.fromJson<String?>(json['releaseStage']),
+      preference: serializer.fromJson<String?>(json['preference']),
+      supportsVision: serializer.fromJson<bool>(json['supportsVision']),
+      supportsText: serializer.fromJson<bool>(json['supportsText']),
+      inputTokenLimit: serializer.fromJson<int?>(json['inputTokenLimit']),
+      outputTokenLimit: serializer.fromJson<int?>(json['outputTokenLimit']),
+      availability: serializer.fromJson<String>(json['availability']),
+      availabilityMessage: serializer.fromJson<String?>(
+        json['availabilityMessage'],
+      ),
+      enabled: serializer.fromJson<bool>(json['enabled']),
+      isCustom: serializer.fromJson<bool>(json['isCustom']),
+      lastSeenAt: serializer.fromJson<int?>(json['lastSeenAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'providerUuid': serializer.toJson<String>(providerUuid),
+      'modelId': serializer.toJson<String>(modelId),
+      'displayName': serializer.toJson<String>(displayName),
+      'baseModelName': serializer.toJson<String?>(baseModelName),
+      'releaseStage': serializer.toJson<String?>(releaseStage),
+      'preference': serializer.toJson<String?>(preference),
+      'supportsVision': serializer.toJson<bool>(supportsVision),
+      'supportsText': serializer.toJson<bool>(supportsText),
+      'inputTokenLimit': serializer.toJson<int?>(inputTokenLimit),
+      'outputTokenLimit': serializer.toJson<int?>(outputTokenLimit),
+      'availability': serializer.toJson<String>(availability),
+      'availabilityMessage': serializer.toJson<String?>(availabilityMessage),
+      'enabled': serializer.toJson<bool>(enabled),
+      'isCustom': serializer.toJson<bool>(isCustom),
+      'lastSeenAt': serializer.toJson<int?>(lastSeenAt),
+    };
+  }
+
+  AiModelRow copyWith({
+    String? uuid,
+    String? providerUuid,
+    String? modelId,
+    String? displayName,
+    Value<String?> baseModelName = const Value.absent(),
+    Value<String?> releaseStage = const Value.absent(),
+    Value<String?> preference = const Value.absent(),
+    bool? supportsVision,
+    bool? supportsText,
+    Value<int?> inputTokenLimit = const Value.absent(),
+    Value<int?> outputTokenLimit = const Value.absent(),
+    String? availability,
+    Value<String?> availabilityMessage = const Value.absent(),
+    bool? enabled,
+    bool? isCustom,
+    Value<int?> lastSeenAt = const Value.absent(),
+  }) => AiModelRow(
+    uuid: uuid ?? this.uuid,
+    providerUuid: providerUuid ?? this.providerUuid,
+    modelId: modelId ?? this.modelId,
+    displayName: displayName ?? this.displayName,
+    baseModelName: baseModelName.present
+        ? baseModelName.value
+        : this.baseModelName,
+    releaseStage: releaseStage.present ? releaseStage.value : this.releaseStage,
+    preference: preference.present ? preference.value : this.preference,
+    supportsVision: supportsVision ?? this.supportsVision,
+    supportsText: supportsText ?? this.supportsText,
+    inputTokenLimit: inputTokenLimit.present
+        ? inputTokenLimit.value
+        : this.inputTokenLimit,
+    outputTokenLimit: outputTokenLimit.present
+        ? outputTokenLimit.value
+        : this.outputTokenLimit,
+    availability: availability ?? this.availability,
+    availabilityMessage: availabilityMessage.present
+        ? availabilityMessage.value
+        : this.availabilityMessage,
+    enabled: enabled ?? this.enabled,
+    isCustom: isCustom ?? this.isCustom,
+    lastSeenAt: lastSeenAt.present ? lastSeenAt.value : this.lastSeenAt,
+  );
+  AiModelRow copyWithCompanion(AiModelsCompanion data) {
+    return AiModelRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      providerUuid: data.providerUuid.present
+          ? data.providerUuid.value
+          : this.providerUuid,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      displayName: data.displayName.present
+          ? data.displayName.value
+          : this.displayName,
+      baseModelName: data.baseModelName.present
+          ? data.baseModelName.value
+          : this.baseModelName,
+      releaseStage: data.releaseStage.present
+          ? data.releaseStage.value
+          : this.releaseStage,
+      preference: data.preference.present
+          ? data.preference.value
+          : this.preference,
+      supportsVision: data.supportsVision.present
+          ? data.supportsVision.value
+          : this.supportsVision,
+      supportsText: data.supportsText.present
+          ? data.supportsText.value
+          : this.supportsText,
+      inputTokenLimit: data.inputTokenLimit.present
+          ? data.inputTokenLimit.value
+          : this.inputTokenLimit,
+      outputTokenLimit: data.outputTokenLimit.present
+          ? data.outputTokenLimit.value
+          : this.outputTokenLimit,
+      availability: data.availability.present
+          ? data.availability.value
+          : this.availability,
+      availabilityMessage: data.availabilityMessage.present
+          ? data.availabilityMessage.value
+          : this.availabilityMessage,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      isCustom: data.isCustom.present ? data.isCustom.value : this.isCustom,
+      lastSeenAt: data.lastSeenAt.present
+          ? data.lastSeenAt.value
+          : this.lastSeenAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiModelRow(')
+          ..write('uuid: $uuid, ')
+          ..write('providerUuid: $providerUuid, ')
+          ..write('modelId: $modelId, ')
+          ..write('displayName: $displayName, ')
+          ..write('baseModelName: $baseModelName, ')
+          ..write('releaseStage: $releaseStage, ')
+          ..write('preference: $preference, ')
+          ..write('supportsVision: $supportsVision, ')
+          ..write('supportsText: $supportsText, ')
+          ..write('inputTokenLimit: $inputTokenLimit, ')
+          ..write('outputTokenLimit: $outputTokenLimit, ')
+          ..write('availability: $availability, ')
+          ..write('availabilityMessage: $availabilityMessage, ')
+          ..write('enabled: $enabled, ')
+          ..write('isCustom: $isCustom, ')
+          ..write('lastSeenAt: $lastSeenAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    providerUuid,
+    modelId,
+    displayName,
+    baseModelName,
+    releaseStage,
+    preference,
+    supportsVision,
+    supportsText,
+    inputTokenLimit,
+    outputTokenLimit,
+    availability,
+    availabilityMessage,
+    enabled,
+    isCustom,
+    lastSeenAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiModelRow &&
+          other.uuid == this.uuid &&
+          other.providerUuid == this.providerUuid &&
+          other.modelId == this.modelId &&
+          other.displayName == this.displayName &&
+          other.baseModelName == this.baseModelName &&
+          other.releaseStage == this.releaseStage &&
+          other.preference == this.preference &&
+          other.supportsVision == this.supportsVision &&
+          other.supportsText == this.supportsText &&
+          other.inputTokenLimit == this.inputTokenLimit &&
+          other.outputTokenLimit == this.outputTokenLimit &&
+          other.availability == this.availability &&
+          other.availabilityMessage == this.availabilityMessage &&
+          other.enabled == this.enabled &&
+          other.isCustom == this.isCustom &&
+          other.lastSeenAt == this.lastSeenAt);
+}
+
+class AiModelsCompanion extends UpdateCompanion<AiModelRow> {
+  final Value<String> uuid;
+  final Value<String> providerUuid;
+  final Value<String> modelId;
+  final Value<String> displayName;
+  final Value<String?> baseModelName;
+  final Value<String?> releaseStage;
+  final Value<String?> preference;
+  final Value<bool> supportsVision;
+  final Value<bool> supportsText;
+  final Value<int?> inputTokenLimit;
+  final Value<int?> outputTokenLimit;
+  final Value<String> availability;
+  final Value<String?> availabilityMessage;
+  final Value<bool> enabled;
+  final Value<bool> isCustom;
+  final Value<int?> lastSeenAt;
+  final Value<int> rowid;
+  const AiModelsCompanion({
+    this.uuid = const Value.absent(),
+    this.providerUuid = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.displayName = const Value.absent(),
+    this.baseModelName = const Value.absent(),
+    this.releaseStage = const Value.absent(),
+    this.preference = const Value.absent(),
+    this.supportsVision = const Value.absent(),
+    this.supportsText = const Value.absent(),
+    this.inputTokenLimit = const Value.absent(),
+    this.outputTokenLimit = const Value.absent(),
+    this.availability = const Value.absent(),
+    this.availabilityMessage = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.isCustom = const Value.absent(),
+    this.lastSeenAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiModelsCompanion.insert({
+    required String uuid,
+    required String providerUuid,
+    required String modelId,
+    required String displayName,
+    this.baseModelName = const Value.absent(),
+    this.releaseStage = const Value.absent(),
+    this.preference = const Value.absent(),
+    this.supportsVision = const Value.absent(),
+    this.supportsText = const Value.absent(),
+    this.inputTokenLimit = const Value.absent(),
+    this.outputTokenLimit = const Value.absent(),
+    this.availability = const Value.absent(),
+    this.availabilityMessage = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.isCustom = const Value.absent(),
+    this.lastSeenAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       providerUuid = Value(providerUuid),
+       modelId = Value(modelId),
+       displayName = Value(displayName);
+  static Insertable<AiModelRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? providerUuid,
+    Expression<String>? modelId,
+    Expression<String>? displayName,
+    Expression<String>? baseModelName,
+    Expression<String>? releaseStage,
+    Expression<String>? preference,
+    Expression<bool>? supportsVision,
+    Expression<bool>? supportsText,
+    Expression<int>? inputTokenLimit,
+    Expression<int>? outputTokenLimit,
+    Expression<String>? availability,
+    Expression<String>? availabilityMessage,
+    Expression<bool>? enabled,
+    Expression<bool>? isCustom,
+    Expression<int>? lastSeenAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (providerUuid != null) 'provider_uuid': providerUuid,
+      if (modelId != null) 'model_id': modelId,
+      if (displayName != null) 'display_name': displayName,
+      if (baseModelName != null) 'base_model_name': baseModelName,
+      if (releaseStage != null) 'release_stage': releaseStage,
+      if (preference != null) 'preference': preference,
+      if (supportsVision != null) 'supports_vision': supportsVision,
+      if (supportsText != null) 'supports_text': supportsText,
+      if (inputTokenLimit != null) 'input_token_limit': inputTokenLimit,
+      if (outputTokenLimit != null) 'output_token_limit': outputTokenLimit,
+      if (availability != null) 'availability': availability,
+      if (availabilityMessage != null)
+        'availability_message': availabilityMessage,
+      if (enabled != null) 'enabled': enabled,
+      if (isCustom != null) 'is_custom': isCustom,
+      if (lastSeenAt != null) 'last_seen_at': lastSeenAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiModelsCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? providerUuid,
+    Value<String>? modelId,
+    Value<String>? displayName,
+    Value<String?>? baseModelName,
+    Value<String?>? releaseStage,
+    Value<String?>? preference,
+    Value<bool>? supportsVision,
+    Value<bool>? supportsText,
+    Value<int?>? inputTokenLimit,
+    Value<int?>? outputTokenLimit,
+    Value<String>? availability,
+    Value<String?>? availabilityMessage,
+    Value<bool>? enabled,
+    Value<bool>? isCustom,
+    Value<int?>? lastSeenAt,
+    Value<int>? rowid,
+  }) {
+    return AiModelsCompanion(
+      uuid: uuid ?? this.uuid,
+      providerUuid: providerUuid ?? this.providerUuid,
+      modelId: modelId ?? this.modelId,
+      displayName: displayName ?? this.displayName,
+      baseModelName: baseModelName ?? this.baseModelName,
+      releaseStage: releaseStage ?? this.releaseStage,
+      preference: preference ?? this.preference,
+      supportsVision: supportsVision ?? this.supportsVision,
+      supportsText: supportsText ?? this.supportsText,
+      inputTokenLimit: inputTokenLimit ?? this.inputTokenLimit,
+      outputTokenLimit: outputTokenLimit ?? this.outputTokenLimit,
+      availability: availability ?? this.availability,
+      availabilityMessage: availabilityMessage ?? this.availabilityMessage,
+      enabled: enabled ?? this.enabled,
+      isCustom: isCustom ?? this.isCustom,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (providerUuid.present) {
+      map['provider_uuid'] = Variable<String>(providerUuid.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (displayName.present) {
+      map['display_name'] = Variable<String>(displayName.value);
+    }
+    if (baseModelName.present) {
+      map['base_model_name'] = Variable<String>(baseModelName.value);
+    }
+    if (releaseStage.present) {
+      map['release_stage'] = Variable<String>(releaseStage.value);
+    }
+    if (preference.present) {
+      map['preference'] = Variable<String>(preference.value);
+    }
+    if (supportsVision.present) {
+      map['supports_vision'] = Variable<bool>(supportsVision.value);
+    }
+    if (supportsText.present) {
+      map['supports_text'] = Variable<bool>(supportsText.value);
+    }
+    if (inputTokenLimit.present) {
+      map['input_token_limit'] = Variable<int>(inputTokenLimit.value);
+    }
+    if (outputTokenLimit.present) {
+      map['output_token_limit'] = Variable<int>(outputTokenLimit.value);
+    }
+    if (availability.present) {
+      map['availability'] = Variable<String>(availability.value);
+    }
+    if (availabilityMessage.present) {
+      map['availability_message'] = Variable<String>(availabilityMessage.value);
+    }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
+    if (isCustom.present) {
+      map['is_custom'] = Variable<bool>(isCustom.value);
+    }
+    if (lastSeenAt.present) {
+      map['last_seen_at'] = Variable<int>(lastSeenAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiModelsCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('providerUuid: $providerUuid, ')
+          ..write('modelId: $modelId, ')
+          ..write('displayName: $displayName, ')
+          ..write('baseModelName: $baseModelName, ')
+          ..write('releaseStage: $releaseStage, ')
+          ..write('preference: $preference, ')
+          ..write('supportsVision: $supportsVision, ')
+          ..write('supportsText: $supportsText, ')
+          ..write('inputTokenLimit: $inputTokenLimit, ')
+          ..write('outputTokenLimit: $outputTokenLimit, ')
+          ..write('availability: $availability, ')
+          ..write('availabilityMessage: $availabilityMessage, ')
+          ..write('enabled: $enabled, ')
+          ..write('isCustom: $isCustom, ')
+          ..write('lastSeenAt: $lastSeenAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiPipelineStepsTable extends AiPipelineSteps
+    with TableInfo<$AiPipelineStepsTable, AiPipelineStepRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiPipelineStepsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _taskTypeMeta = const VerificationMeta(
+    'taskType',
+  );
+  @override
+  late final GeneratedColumn<String> taskType = GeneratedColumn<String>(
+    'task_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('receipt_ocr'),
+  );
+  static const VerificationMeta _modelUuidMeta = const VerificationMeta(
+    'modelUuid',
+  );
+  @override
+  late final GeneratedColumn<String> modelUuid = GeneratedColumn<String>(
+    'model_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ai_models (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _lastUsedAtMeta = const VerificationMeta(
+    'lastUsedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastUsedAt = GeneratedColumn<int>(
+    'last_used_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    taskType,
+    modelUuid,
+    sortOrder,
+    enabled,
+    lastUsedAt,
+    lastError,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_pipeline_steps';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiPipelineStepRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('task_type')) {
+      context.handle(
+        _taskTypeMeta,
+        taskType.isAcceptableOrUnknown(data['task_type']!, _taskTypeMeta),
+      );
+    }
+    if (data.containsKey('model_uuid')) {
+      context.handle(
+        _modelUuidMeta,
+        modelUuid.isAcceptableOrUnknown(data['model_uuid']!, _modelUuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelUuidMeta);
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortOrderMeta);
+    }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    }
+    if (data.containsKey('last_used_at')) {
+      context.handle(
+        _lastUsedAtMeta,
+        lastUsedAt.isAcceptableOrUnknown(
+          data['last_used_at']!,
+          _lastUsedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  AiPipelineStepRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiPipelineStepRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      taskType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}task_type'],
+      )!,
+      modelUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_uuid'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
+      lastUsedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_used_at'],
+      ),
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+    );
+  }
+
+  @override
+  $AiPipelineStepsTable createAlias(String alias) {
+    return $AiPipelineStepsTable(attachedDatabase, alias);
+  }
+}
+
+class AiPipelineStepRow extends DataClass
+    implements Insertable<AiPipelineStepRow> {
+  final String uuid;
+  final String taskType;
+  final String modelUuid;
+  final int sortOrder;
+  final bool enabled;
+  final int? lastUsedAt;
+  final String? lastError;
+  const AiPipelineStepRow({
+    required this.uuid,
+    required this.taskType,
+    required this.modelUuid,
+    required this.sortOrder,
+    required this.enabled,
+    this.lastUsedAt,
+    this.lastError,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['task_type'] = Variable<String>(taskType);
+    map['model_uuid'] = Variable<String>(modelUuid);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['enabled'] = Variable<bool>(enabled);
+    if (!nullToAbsent || lastUsedAt != null) {
+      map['last_used_at'] = Variable<int>(lastUsedAt);
+    }
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    return map;
+  }
+
+  AiPipelineStepsCompanion toCompanion(bool nullToAbsent) {
+    return AiPipelineStepsCompanion(
+      uuid: Value(uuid),
+      taskType: Value(taskType),
+      modelUuid: Value(modelUuid),
+      sortOrder: Value(sortOrder),
+      enabled: Value(enabled),
+      lastUsedAt: lastUsedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastUsedAt),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+    );
+  }
+
+  factory AiPipelineStepRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiPipelineStepRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      taskType: serializer.fromJson<String>(json['taskType']),
+      modelUuid: serializer.fromJson<String>(json['modelUuid']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      enabled: serializer.fromJson<bool>(json['enabled']),
+      lastUsedAt: serializer.fromJson<int?>(json['lastUsedAt']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'taskType': serializer.toJson<String>(taskType),
+      'modelUuid': serializer.toJson<String>(modelUuid),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'enabled': serializer.toJson<bool>(enabled),
+      'lastUsedAt': serializer.toJson<int?>(lastUsedAt),
+      'lastError': serializer.toJson<String?>(lastError),
+    };
+  }
+
+  AiPipelineStepRow copyWith({
+    String? uuid,
+    String? taskType,
+    String? modelUuid,
+    int? sortOrder,
+    bool? enabled,
+    Value<int?> lastUsedAt = const Value.absent(),
+    Value<String?> lastError = const Value.absent(),
+  }) => AiPipelineStepRow(
+    uuid: uuid ?? this.uuid,
+    taskType: taskType ?? this.taskType,
+    modelUuid: modelUuid ?? this.modelUuid,
+    sortOrder: sortOrder ?? this.sortOrder,
+    enabled: enabled ?? this.enabled,
+    lastUsedAt: lastUsedAt.present ? lastUsedAt.value : this.lastUsedAt,
+    lastError: lastError.present ? lastError.value : this.lastError,
+  );
+  AiPipelineStepRow copyWithCompanion(AiPipelineStepsCompanion data) {
+    return AiPipelineStepRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      taskType: data.taskType.present ? data.taskType.value : this.taskType,
+      modelUuid: data.modelUuid.present ? data.modelUuid.value : this.modelUuid,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      lastUsedAt: data.lastUsedAt.present
+          ? data.lastUsedAt.value
+          : this.lastUsedAt,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiPipelineStepRow(')
+          ..write('uuid: $uuid, ')
+          ..write('taskType: $taskType, ')
+          ..write('modelUuid: $modelUuid, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('enabled: $enabled, ')
+          ..write('lastUsedAt: $lastUsedAt, ')
+          ..write('lastError: $lastError')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    taskType,
+    modelUuid,
+    sortOrder,
+    enabled,
+    lastUsedAt,
+    lastError,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiPipelineStepRow &&
+          other.uuid == this.uuid &&
+          other.taskType == this.taskType &&
+          other.modelUuid == this.modelUuid &&
+          other.sortOrder == this.sortOrder &&
+          other.enabled == this.enabled &&
+          other.lastUsedAt == this.lastUsedAt &&
+          other.lastError == this.lastError);
+}
+
+class AiPipelineStepsCompanion extends UpdateCompanion<AiPipelineStepRow> {
+  final Value<String> uuid;
+  final Value<String> taskType;
+  final Value<String> modelUuid;
+  final Value<int> sortOrder;
+  final Value<bool> enabled;
+  final Value<int?> lastUsedAt;
+  final Value<String?> lastError;
+  final Value<int> rowid;
+  const AiPipelineStepsCompanion({
+    this.uuid = const Value.absent(),
+    this.taskType = const Value.absent(),
+    this.modelUuid = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.lastUsedAt = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiPipelineStepsCompanion.insert({
+    required String uuid,
+    this.taskType = const Value.absent(),
+    required String modelUuid,
+    required int sortOrder,
+    this.enabled = const Value.absent(),
+    this.lastUsedAt = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       modelUuid = Value(modelUuid),
+       sortOrder = Value(sortOrder);
+  static Insertable<AiPipelineStepRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? taskType,
+    Expression<String>? modelUuid,
+    Expression<int>? sortOrder,
+    Expression<bool>? enabled,
+    Expression<int>? lastUsedAt,
+    Expression<String>? lastError,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (taskType != null) 'task_type': taskType,
+      if (modelUuid != null) 'model_uuid': modelUuid,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (enabled != null) 'enabled': enabled,
+      if (lastUsedAt != null) 'last_used_at': lastUsedAt,
+      if (lastError != null) 'last_error': lastError,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiPipelineStepsCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? taskType,
+    Value<String>? modelUuid,
+    Value<int>? sortOrder,
+    Value<bool>? enabled,
+    Value<int?>? lastUsedAt,
+    Value<String?>? lastError,
+    Value<int>? rowid,
+  }) {
+    return AiPipelineStepsCompanion(
+      uuid: uuid ?? this.uuid,
+      taskType: taskType ?? this.taskType,
+      modelUuid: modelUuid ?? this.modelUuid,
+      sortOrder: sortOrder ?? this.sortOrder,
+      enabled: enabled ?? this.enabled,
+      lastUsedAt: lastUsedAt ?? this.lastUsedAt,
+      lastError: lastError ?? this.lastError,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (taskType.present) {
+      map['task_type'] = Variable<String>(taskType.value);
+    }
+    if (modelUuid.present) {
+      map['model_uuid'] = Variable<String>(modelUuid.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
+    if (lastUsedAt.present) {
+      map['last_used_at'] = Variable<int>(lastUsedAt.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiPipelineStepsCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('taskType: $taskType, ')
+          ..write('modelUuid: $modelUuid, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('enabled: $enabled, ')
+          ..write('lastUsedAt: $lastUsedAt, ')
+          ..write('lastError: $lastError, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -15392,6 +17372,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ScheduleOccurrencesTable scheduleOccurrences =
       $ScheduleOccurrencesTable(this);
   late final $StagedEventsTable stagedEvents = $StagedEventsTable(this);
+  late final $AiProvidersTable aiProviders = $AiProvidersTable(this);
+  late final $AiModelsTable aiModels = $AiModelsTable(this);
+  late final $AiPipelineStepsTable aiPipelineSteps = $AiPipelineStepsTable(
+    this,
+  );
   late final Index idxCurrenciesActiveDefault = Index(
     'idx_currencies_active_default',
     'CREATE INDEX idx_currencies_active_default ON currencies (active, is_default)',
@@ -15528,6 +17513,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_staged_events_notif_key',
     'CREATE INDEX idx_staged_events_notif_key ON staged_events (notification_key)',
   );
+  late final Index idxAiModelsProvider = Index(
+    'idx_ai_models_provider',
+    'CREATE INDEX idx_ai_models_provider ON ai_models (provider_uuid)',
+  );
+  late final Index idxAiPipelineTaskOrder = Index(
+    'idx_ai_pipeline_task_order',
+    'CREATE INDEX idx_ai_pipeline_task_order ON ai_pipeline_steps (task_type, sort_order)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -15555,6 +17548,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     schedules,
     scheduleOccurrences,
     stagedEvents,
+    aiProviders,
+    aiModels,
+    aiPipelineSteps,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
     idxAccountsNatureArchivedSort,
@@ -15589,6 +17585,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxStagedEventsStatusReceived,
     idxStagedEventsDedupeHash,
     idxStagedEventsNotifKey,
+    idxAiModelsProvider,
+    idxAiPipelineTaskOrder,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -15738,6 +17736,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('schedule_occurrences', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'ai_providers',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('ai_models', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'ai_models',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('ai_pipeline_steps', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -29565,6 +31577,1371 @@ typedef $$StagedEventsTableProcessedTableManager =
       StagedEventRow,
       PrefetchHooks Function()
     >;
+typedef $$AiProvidersTableCreateCompanionBuilder =
+    AiProvidersCompanion Function({
+      required String uuid,
+      required String name,
+      required String origin,
+      Value<String?> baseUrl,
+      Value<bool> enabled,
+      Value<int?> lastSyncedAt,
+      Value<String?> lastError,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$AiProvidersTableUpdateCompanionBuilder =
+    AiProvidersCompanion Function({
+      Value<String> uuid,
+      Value<String> name,
+      Value<String> origin,
+      Value<String?> baseUrl,
+      Value<bool> enabled,
+      Value<int?> lastSyncedAt,
+      Value<String?> lastError,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$AiProvidersTableReferences
+    extends BaseReferences<_$AppDatabase, $AiProvidersTable, AiProviderRow> {
+  $$AiProvidersTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$AiModelsTable, List<AiModelRow>>
+  _aiModelsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.aiModels,
+    aliasName: 'ai_providers__uuid__ai_models__provider_uuid',
+  );
+
+  $$AiModelsTableProcessedTableManager get aiModelsRefs {
+    final manager = $$AiModelsTableTableManager($_db, $_db.aiModels).filter(
+      (f) => f.providerUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_aiModelsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$AiProvidersTableFilterComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get baseUrl => $composableBuilder(
+    column: $table.baseUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> aiModelsRefs(
+    Expression<bool> Function($$AiModelsTableFilterComposer f) f,
+  ) {
+    final $$AiModelsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.aiModels,
+      getReferencedColumn: (t) => t.providerUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiModelsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiModels,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiProvidersTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get baseUrl => $composableBuilder(
+    column: $table.baseUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiProvidersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get baseUrl =>
+      $composableBuilder(column: $table.baseUrl, builder: (column) => column);
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  Expression<T> aiModelsRefs<T extends Object>(
+    Expression<T> Function($$AiModelsTableAnnotationComposer a) f,
+  ) {
+    final $$AiModelsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.aiModels,
+      getReferencedColumn: (t) => t.providerUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiModelsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiModels,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiProvidersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiProvidersTable,
+          AiProviderRow,
+          $$AiProvidersTableFilterComposer,
+          $$AiProvidersTableOrderingComposer,
+          $$AiProvidersTableAnnotationComposer,
+          $$AiProvidersTableCreateCompanionBuilder,
+          $$AiProvidersTableUpdateCompanionBuilder,
+          (AiProviderRow, $$AiProvidersTableReferences),
+          AiProviderRow,
+          PrefetchHooks Function({bool aiModelsRefs})
+        > {
+  $$AiProvidersTableTableManager(_$AppDatabase db, $AiProvidersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiProvidersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiProvidersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiProvidersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String?> baseUrl = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<int?> lastSyncedAt = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiProvidersCompanion(
+                uuid: uuid,
+                name: name,
+                origin: origin,
+                baseUrl: baseUrl,
+                enabled: enabled,
+                lastSyncedAt: lastSyncedAt,
+                lastError: lastError,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                required String name,
+                required String origin,
+                Value<String?> baseUrl = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<int?> lastSyncedAt = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AiProvidersCompanion.insert(
+                uuid: uuid,
+                name: name,
+                origin: origin,
+                baseUrl: baseUrl,
+                enabled: enabled,
+                lastSyncedAt: lastSyncedAt,
+                lastError: lastError,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiProvidersTable, AiProviderRow>(table),
+                  $$AiProvidersTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({aiModelsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [if (aiModelsRefs) db.aiModels],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (aiModelsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      AiProviderRow,
+                      $AiProvidersTable,
+                      AiModelRow,
+                      $AiModelsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$AiProvidersTableReferences
+                          ._aiModelsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$AiProvidersTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).aiModelsRefs,
+                      currentColumn: 'uuid',
+                      referencedColumn: 'provider_uuid',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiProvidersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiProvidersTable,
+      AiProviderRow,
+      $$AiProvidersTableFilterComposer,
+      $$AiProvidersTableOrderingComposer,
+      $$AiProvidersTableAnnotationComposer,
+      $$AiProvidersTableCreateCompanionBuilder,
+      $$AiProvidersTableUpdateCompanionBuilder,
+      (AiProviderRow, $$AiProvidersTableReferences),
+      AiProviderRow,
+      PrefetchHooks Function({bool aiModelsRefs})
+    >;
+typedef $$AiModelsTableCreateCompanionBuilder = AiModelsCompanion Function({
+  required String uuid,
+  required String providerUuid,
+  required String modelId,
+  required String displayName,
+  Value<String?> baseModelName,
+  Value<String?> releaseStage,
+  Value<String?> preference,
+  Value<bool> supportsVision,
+  Value<bool> supportsText,
+  Value<int?> inputTokenLimit,
+  Value<int?> outputTokenLimit,
+  Value<String> availability,
+  Value<String?> availabilityMessage,
+  Value<bool> enabled,
+  Value<bool> isCustom,
+  Value<int?> lastSeenAt,
+  Value<int> rowid,
+});
+typedef $$AiModelsTableUpdateCompanionBuilder = AiModelsCompanion Function({
+  Value<String> uuid,
+  Value<String> providerUuid,
+  Value<String> modelId,
+  Value<String> displayName,
+  Value<String?> baseModelName,
+  Value<String?> releaseStage,
+  Value<String?> preference,
+  Value<bool> supportsVision,
+  Value<bool> supportsText,
+  Value<int?> inputTokenLimit,
+  Value<int?> outputTokenLimit,
+  Value<String> availability,
+  Value<String?> availabilityMessage,
+  Value<bool> enabled,
+  Value<bool> isCustom,
+  Value<int?> lastSeenAt,
+  Value<int> rowid,
+});
+
+final class $$AiModelsTableReferences
+    extends BaseReferences<_$AppDatabase, $AiModelsTable, AiModelRow> {
+  $$AiModelsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $AiProvidersTable _providerUuidTable(_$AppDatabase db) => db
+      .aiProviders
+      .createAlias('ai_models__provider_uuid__ai_providers__uuid');
+
+  $$AiProvidersTableProcessedTableManager get providerUuid {
+    final $_column = $_itemColumn<String>('provider_uuid')!;
+
+    final manager = $$AiProvidersTableTableManager(
+      $_db,
+      $_db.aiProviders,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_providerUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$AiPipelineStepsTable, List<AiPipelineStepRow>>
+  _aiPipelineStepsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.aiPipelineSteps,
+    aliasName: 'ai_models__uuid__ai_pipeline_steps__model_uuid',
+  );
+
+  $$AiPipelineStepsTableProcessedTableManager get aiPipelineStepsRefs {
+    final manager = $$AiPipelineStepsTableTableManager(
+      $_db,
+      $_db.aiPipelineSteps,
+    ).filter((f) => f.modelUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _aiPipelineStepsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$AiModelsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiModelsTable> {
+  $$AiModelsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get baseModelName => $composableBuilder(
+    column: $table.baseModelName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get releaseStage => $composableBuilder(
+    column: $table.releaseStage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get preference => $composableBuilder(
+    column: $table.preference,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get supportsText => $composableBuilder(
+    column: $table.supportsText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get inputTokenLimit => $composableBuilder(
+    column: $table.inputTokenLimit,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get outputTokenLimit => $composableBuilder(
+    column: $table.outputTokenLimit,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get availability => $composableBuilder(
+    column: $table.availability,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get availabilityMessage => $composableBuilder(
+    column: $table.availabilityMessage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isCustom => $composableBuilder(
+    column: $table.isCustom,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AiProvidersTableFilterComposer get providerUuid {
+    final $$AiProvidersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerUuid,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableFilterComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> aiPipelineStepsRefs(
+    Expression<bool> Function($$AiPipelineStepsTableFilterComposer f) f,
+  ) {
+    final $$AiPipelineStepsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.aiPipelineSteps,
+      getReferencedColumn: (t) => t.modelUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiPipelineStepsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiPipelineSteps,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiModelsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiModelsTable> {
+  $$AiModelsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get baseModelName => $composableBuilder(
+    column: $table.baseModelName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get releaseStage => $composableBuilder(
+    column: $table.releaseStage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get preference => $composableBuilder(
+    column: $table.preference,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get supportsText => $composableBuilder(
+    column: $table.supportsText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get inputTokenLimit => $composableBuilder(
+    column: $table.inputTokenLimit,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get outputTokenLimit => $composableBuilder(
+    column: $table.outputTokenLimit,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get availability => $composableBuilder(
+    column: $table.availability,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get availabilityMessage => $composableBuilder(
+    column: $table.availabilityMessage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isCustom => $composableBuilder(
+    column: $table.isCustom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AiProvidersTableOrderingComposer get providerUuid {
+    final $$AiProvidersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerUuid,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableOrderingComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiModelsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiModelsTable> {
+  $$AiModelsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get displayName => $composableBuilder(
+    column: $table.displayName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get baseModelName => $composableBuilder(
+    column: $table.baseModelName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get releaseStage => $composableBuilder(
+    column: $table.releaseStage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get preference => $composableBuilder(
+    column: $table.preference,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get supportsText => $composableBuilder(
+    column: $table.supportsText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get inputTokenLimit => $composableBuilder(
+    column: $table.inputTokenLimit,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get outputTokenLimit => $composableBuilder(
+    column: $table.outputTokenLimit,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get availability => $composableBuilder(
+    column: $table.availability,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get availabilityMessage => $composableBuilder(
+    column: $table.availabilityMessage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<bool> get isCustom =>
+      $composableBuilder(column: $table.isCustom, builder: (column) => column);
+
+  GeneratedColumn<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => column,
+  );
+
+  $$AiProvidersTableAnnotationComposer get providerUuid {
+    final $$AiProvidersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerUuid,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> aiPipelineStepsRefs<T extends Object>(
+    Expression<T> Function($$AiPipelineStepsTableAnnotationComposer a) f,
+  ) {
+    final $$AiPipelineStepsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.aiPipelineSteps,
+      getReferencedColumn: (t) => t.modelUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiPipelineStepsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiPipelineSteps,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiModelsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiModelsTable,
+          AiModelRow,
+          $$AiModelsTableFilterComposer,
+          $$AiModelsTableOrderingComposer,
+          $$AiModelsTableAnnotationComposer,
+          $$AiModelsTableCreateCompanionBuilder,
+          $$AiModelsTableUpdateCompanionBuilder,
+          (AiModelRow, $$AiModelsTableReferences),
+          AiModelRow,
+          PrefetchHooks Function({bool providerUuid, bool aiPipelineStepsRefs})
+        > {
+  $$AiModelsTableTableManager(_$AppDatabase db, $AiModelsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiModelsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiModelsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiModelsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> providerUuid = const Value.absent(),
+                Value<String> modelId = const Value.absent(),
+                Value<String> displayName = const Value.absent(),
+                Value<String?> baseModelName = const Value.absent(),
+                Value<String?> releaseStage = const Value.absent(),
+                Value<String?> preference = const Value.absent(),
+                Value<bool> supportsVision = const Value.absent(),
+                Value<bool> supportsText = const Value.absent(),
+                Value<int?> inputTokenLimit = const Value.absent(),
+                Value<int?> outputTokenLimit = const Value.absent(),
+                Value<String> availability = const Value.absent(),
+                Value<String?> availabilityMessage = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<bool> isCustom = const Value.absent(),
+                Value<int?> lastSeenAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiModelsCompanion(
+                uuid: uuid,
+                providerUuid: providerUuid,
+                modelId: modelId,
+                displayName: displayName,
+                baseModelName: baseModelName,
+                releaseStage: releaseStage,
+                preference: preference,
+                supportsVision: supportsVision,
+                supportsText: supportsText,
+                inputTokenLimit: inputTokenLimit,
+                outputTokenLimit: outputTokenLimit,
+                availability: availability,
+                availabilityMessage: availabilityMessage,
+                enabled: enabled,
+                isCustom: isCustom,
+                lastSeenAt: lastSeenAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                required String providerUuid,
+                required String modelId,
+                required String displayName,
+                Value<String?> baseModelName = const Value.absent(),
+                Value<String?> releaseStage = const Value.absent(),
+                Value<String?> preference = const Value.absent(),
+                Value<bool> supportsVision = const Value.absent(),
+                Value<bool> supportsText = const Value.absent(),
+                Value<int?> inputTokenLimit = const Value.absent(),
+                Value<int?> outputTokenLimit = const Value.absent(),
+                Value<String> availability = const Value.absent(),
+                Value<String?> availabilityMessage = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<bool> isCustom = const Value.absent(),
+                Value<int?> lastSeenAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiModelsCompanion.insert(
+                uuid: uuid,
+                providerUuid: providerUuid,
+                modelId: modelId,
+                displayName: displayName,
+                baseModelName: baseModelName,
+                releaseStage: releaseStage,
+                preference: preference,
+                supportsVision: supportsVision,
+                supportsText: supportsText,
+                inputTokenLimit: inputTokenLimit,
+                outputTokenLimit: outputTokenLimit,
+                availability: availability,
+                availabilityMessage: availabilityMessage,
+                enabled: enabled,
+                isCustom: isCustom,
+                lastSeenAt: lastSeenAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiModelsTable, AiModelRow>(table),
+                  $$AiModelsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({providerUuid = false, aiPipelineStepsRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (aiPipelineStepsRefs) db.aiPipelineSteps,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (providerUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.providerUuid,
+                            referencedTable: $$AiModelsTableReferences
+                                ._providerUuidTable(db),
+                            referencedColumn: $$AiModelsTableReferences
+                                ._providerUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (aiPipelineStepsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AiModelRow,
+                          $AiModelsTable,
+                          AiPipelineStepRow,
+                          $AiPipelineStepsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AiModelsTableReferences
+                              ._aiPipelineStepsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AiModelsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).aiPipelineStepsRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'model_uuid',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$AiModelsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiModelsTable,
+      AiModelRow,
+      $$AiModelsTableFilterComposer,
+      $$AiModelsTableOrderingComposer,
+      $$AiModelsTableAnnotationComposer,
+      $$AiModelsTableCreateCompanionBuilder,
+      $$AiModelsTableUpdateCompanionBuilder,
+      (AiModelRow, $$AiModelsTableReferences),
+      AiModelRow,
+      PrefetchHooks Function({bool providerUuid, bool aiPipelineStepsRefs})
+    >;
+typedef $$AiPipelineStepsTableCreateCompanionBuilder =
+    AiPipelineStepsCompanion Function({
+      required String uuid,
+      Value<String> taskType,
+      required String modelUuid,
+      required int sortOrder,
+      Value<bool> enabled,
+      Value<int?> lastUsedAt,
+      Value<String?> lastError,
+      Value<int> rowid,
+    });
+typedef $$AiPipelineStepsTableUpdateCompanionBuilder =
+    AiPipelineStepsCompanion Function({
+      Value<String> uuid,
+      Value<String> taskType,
+      Value<String> modelUuid,
+      Value<int> sortOrder,
+      Value<bool> enabled,
+      Value<int?> lastUsedAt,
+      Value<String?> lastError,
+      Value<int> rowid,
+    });
+
+final class $$AiPipelineStepsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $AiPipelineStepsTable,
+          AiPipelineStepRow
+        > {
+  $$AiPipelineStepsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AiModelsTable _modelUuidTable(_$AppDatabase db) =>
+      db.aiModels.createAlias('ai_pipeline_steps__model_uuid__ai_models__uuid');
+
+  $$AiModelsTableProcessedTableManager get modelUuid {
+    final $_column = $_itemColumn<String>('model_uuid')!;
+
+    final manager = $$AiModelsTableTableManager(
+      $_db,
+      $_db.aiModels,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_modelUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$AiPipelineStepsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiPipelineStepsTable> {
+  $$AiPipelineStepsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get taskType => $composableBuilder(
+    column: $table.taskType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastUsedAt => $composableBuilder(
+    column: $table.lastUsedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AiModelsTableFilterComposer get modelUuid {
+    final $$AiModelsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.modelUuid,
+      referencedTable: $db.aiModels,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiModelsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiModels,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiPipelineStepsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiPipelineStepsTable> {
+  $$AiPipelineStepsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get taskType => $composableBuilder(
+    column: $table.taskType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastUsedAt => $composableBuilder(
+    column: $table.lastUsedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AiModelsTableOrderingComposer get modelUuid {
+    final $$AiModelsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.modelUuid,
+      referencedTable: $db.aiModels,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiModelsTableOrderingComposer(
+            $db: $db,
+            $table: $db.aiModels,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiPipelineStepsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiPipelineStepsTable> {
+  $$AiPipelineStepsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get taskType =>
+      $composableBuilder(column: $table.taskType, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<int> get lastUsedAt => $composableBuilder(
+    column: $table.lastUsedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  $$AiModelsTableAnnotationComposer get modelUuid {
+    final $$AiModelsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.modelUuid,
+      referencedTable: $db.aiModels,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiModelsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiModels,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiPipelineStepsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiPipelineStepsTable,
+          AiPipelineStepRow,
+          $$AiPipelineStepsTableFilterComposer,
+          $$AiPipelineStepsTableOrderingComposer,
+          $$AiPipelineStepsTableAnnotationComposer,
+          $$AiPipelineStepsTableCreateCompanionBuilder,
+          $$AiPipelineStepsTableUpdateCompanionBuilder,
+          (AiPipelineStepRow, $$AiPipelineStepsTableReferences),
+          AiPipelineStepRow,
+          PrefetchHooks Function({bool modelUuid})
+        > {
+  $$AiPipelineStepsTableTableManager(
+    _$AppDatabase db,
+    $AiPipelineStepsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiPipelineStepsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiPipelineStepsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiPipelineStepsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> taskType = const Value.absent(),
+                Value<String> modelUuid = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<int?> lastUsedAt = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiPipelineStepsCompanion(
+                uuid: uuid,
+                taskType: taskType,
+                modelUuid: modelUuid,
+                sortOrder: sortOrder,
+                enabled: enabled,
+                lastUsedAt: lastUsedAt,
+                lastError: lastError,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> taskType = const Value.absent(),
+                required String modelUuid,
+                required int sortOrder,
+                Value<bool> enabled = const Value.absent(),
+                Value<int?> lastUsedAt = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiPipelineStepsCompanion.insert(
+                uuid: uuid,
+                taskType: taskType,
+                modelUuid: modelUuid,
+                sortOrder: sortOrder,
+                enabled: enabled,
+                lastUsedAt: lastUsedAt,
+                lastError: lastError,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiPipelineStepsTable, AiPipelineStepRow>(table),
+                  $$AiPipelineStepsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({modelUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (modelUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.modelUuid,
+                        referencedTable: $$AiPipelineStepsTableReferences
+                            ._modelUuidTable(db),
+                        referencedColumn: $$AiPipelineStepsTableReferences
+                            ._modelUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiPipelineStepsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiPipelineStepsTable,
+      AiPipelineStepRow,
+      $$AiPipelineStepsTableFilterComposer,
+      $$AiPipelineStepsTableOrderingComposer,
+      $$AiPipelineStepsTableAnnotationComposer,
+      $$AiPipelineStepsTableCreateCompanionBuilder,
+      $$AiPipelineStepsTableUpdateCompanionBuilder,
+      (AiPipelineStepRow, $$AiPipelineStepsTableReferences),
+      AiPipelineStepRow,
+      PrefetchHooks Function({bool modelUuid})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -29613,4 +32990,10 @@ class $AppDatabaseManager {
       $$ScheduleOccurrencesTableTableManager(_db, _db.scheduleOccurrences);
   $$StagedEventsTableTableManager get stagedEvents =>
       $$StagedEventsTableTableManager(_db, _db.stagedEvents);
+  $$AiProvidersTableTableManager get aiProviders =>
+      $$AiProvidersTableTableManager(_db, _db.aiProviders);
+  $$AiModelsTableTableManager get aiModels =>
+      $$AiModelsTableTableManager(_db, _db.aiModels);
+  $$AiPipelineStepsTableTableManager get aiPipelineSteps =>
+      $$AiPipelineStepsTableTableManager(_db, _db.aiPipelineSteps);
 }

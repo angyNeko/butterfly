@@ -555,4 +555,102 @@ Future<void> seedInitialMasterdata(AppDatabase db) async {
       batch.insertAll(db.providerPackages, packageRows);
     });
   });
+
+  await seedDefaultAiCatalog(db);
+}
+
+/// Idempotently seeds default AI providers, starter models, and default receipt
+/// scanning order (On-Device AI Core -> Gemini 3.5 Flash-Lite -> Gemini 4 Hydrogen).
+Future<void> seedDefaultAiCatalog(AppDatabase db) async {
+  final existing = await db.select(db.aiProviders).get();
+  if (existing.isNotEmpty) return;
+
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final nanoModelUuid = newUuidV7();
+  final flashLiteUuid = newUuidV7();
+  final hydrogenUuid = newUuidV7();
+
+  await db.transaction(() async {
+    await db.batch((batch) {
+      batch.insertAll(db.aiProviders, [
+        AiProvidersCompanion.insert(
+          uuid: AiProviderIds.aicore,
+          name: 'On-Device AI Core',
+          origin: AiProviderOrigin.aicore.dbValue,
+          enabled: const Value(true),
+          createdAt: now,
+        ),
+        AiProvidersCompanion.insert(
+          uuid: AiProviderIds.geminiStudio,
+          name: 'Google AI Studio',
+          origin: AiProviderOrigin.geminiStudio.dbValue,
+          baseUrl: const Value('https://generativelanguage.googleapis.com/v1beta'),
+          enabled: const Value(true),
+          createdAt: now,
+        ),
+      ]);
+
+      batch.insertAll(db.aiModels, [
+        AiModelsCompanion.insert(
+          uuid: nanoModelUuid,
+          providerUuid: AiProviderIds.aicore,
+          modelId: 'aicore:stable:full',
+          displayName: 'On-Device AI Core (Stable · Full)',
+          releaseStage: const Value('stable'),
+          preference: const Value('full'),
+          supportsVision: const Value(true),
+          supportsText: const Value(true),
+          availability: Value(AiModelAvailability.unknown.dbValue),
+          enabled: const Value(true),
+          isCustom: const Value(false),
+        ),
+        AiModelsCompanion.insert(
+          uuid: flashLiteUuid,
+          providerUuid: AiProviderIds.geminiStudio,
+          modelId: 'gemini-3.5-flash-lite',
+          displayName: 'Gemini 3.5 Flash-Lite',
+          supportsVision: const Value(true),
+          supportsText: const Value(true),
+          availability: Value(AiModelAvailability.unknown.dbValue),
+          enabled: const Value(true),
+          isCustom: const Value(false),
+        ),
+        AiModelsCompanion.insert(
+          uuid: hydrogenUuid,
+          providerUuid: AiProviderIds.geminiStudio,
+          modelId: 'gemini-4-hydrogen',
+          displayName: 'Gemini 4 Hydrogen',
+          supportsVision: const Value(true),
+          supportsText: const Value(true),
+          availability: Value(AiModelAvailability.unknown.dbValue),
+          enabled: const Value(true),
+          isCustom: const Value(false),
+        ),
+      ]);
+
+      batch.insertAll(db.aiPipelineSteps, [
+        AiPipelineStepsCompanion.insert(
+          uuid: newUuidV7(),
+          taskType: Value(AiTaskType.receiptOcr.dbValue),
+          modelUuid: nanoModelUuid,
+          sortOrder: 0,
+          enabled: const Value(true),
+        ),
+        AiPipelineStepsCompanion.insert(
+          uuid: newUuidV7(),
+          taskType: Value(AiTaskType.receiptOcr.dbValue),
+          modelUuid: flashLiteUuid,
+          sortOrder: 1,
+          enabled: const Value(true),
+        ),
+        AiPipelineStepsCompanion.insert(
+          uuid: newUuidV7(),
+          taskType: Value(AiTaskType.receiptOcr.dbValue),
+          modelUuid: hydrogenUuid,
+          sortOrder: 2,
+          enabled: const Value(true),
+        ),
+      ]);
+    });
+  });
 }

@@ -3,6 +3,7 @@
 
 import 'package:butterfly_core/core.dart';
 import 'package:butterfly_mobile/db/app_db.dart';
+import 'package:butterfly_mobile/repos/ai_config_repo.dart';
 import 'package:butterfly_mobile/repos/entity_repos.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
@@ -589,6 +590,20 @@ void main() {
       final occs = await schedRepo.watchOccurrences(manualId).first;
       expect(occs.length, 1);
       expect(occs.first.amountMinor, 99900);
+
+      // Verify v3 migration also created and seeded AI providers, models & pipeline.
+      final aiRepo = DriftAiConfigRepository(v1Db);
+      final aiProviders = await aiRepo.getProviders();
+      expect(
+        aiProviders.map((p) => p.uuid),
+        containsAll([AiProviderIds.aicore, AiProviderIds.geminiStudio]),
+      );
+      final aiPipeline = await aiRepo.getPipeline();
+      expect(aiPipeline.map((s) => s.model.modelId), [
+        'aicore:stable:full',
+        'gemini-3.5-flash-lite',
+        'gemini-4-hydrogen',
+      ]);
     });
   });
 }

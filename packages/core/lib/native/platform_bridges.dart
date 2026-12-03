@@ -164,6 +164,7 @@ class OcrReceiptResult {
   final String? currencyCode;
   final String? categoryHint;
   final String? receiptNumber;
+  final int? totalDueMinor;
   final String? modelUsed;
   final String? attachmentRelativePath;
   final String? attachmentSha256;
@@ -176,6 +177,7 @@ class OcrReceiptResult {
     this.currencyCode,
     this.categoryHint,
     this.receiptNumber,
+    this.totalDueMinor,
     this.modelUsed,
     this.attachmentRelativePath,
     this.attachmentSha256,
@@ -185,6 +187,27 @@ class OcrReceiptResult {
 
   /// Human-readable label for [modelUsed].
   String? get modelDisplayName => formatAiModelDisplayName(modelUsed);
+
+  /// Sum of `(unitPriceMinor * qty)` across all parsed items.
+  int get itemsTotalMinor => items.fold<int>(
+        0,
+        (sum, item) => sum + (item.unitPriceMinor * item.qty).round(),
+      );
+
+  /// Absolute difference between [itemsTotalMinor] and [totalDueMinor],
+  /// or `null` when the model did not report a positive receipt total.
+  int? get totalDiscrepancyMinor {
+    final expected = totalDueMinor;
+    if (expected == null || expected <= 0) return null;
+    return (itemsTotalMinor - expected).abs();
+  }
+
+  /// Returns `true` when [totalDueMinor] is known (> 0) and matches
+  /// [itemsTotalMinor] within [toleranceMinor] (default ±0.50).
+  bool matchesReportedTotal({int toleranceMinor = 50}) {
+    final diff = totalDiscrepancyMinor;
+    return diff != null && diff <= toleranceMinor;
+  }
 }
 
 /// Maps internal AI model identifiers to user-friendly display labels.
@@ -192,6 +215,10 @@ String? formatAiModelDisplayName(String? modelId) {
   if (modelId == null || modelId.trim().isEmpty) return null;
   return switch (modelId.trim()) {
     'aicore-gemini-nano' => 'On-Device AI Core (Gemini Nano)',
+    'aicore:stable:full' => 'On-Device AI Core (Stable · Full)',
+    'aicore:stable:fast' => 'On-Device AI Core (Stable · Fast)',
+    'aicore:preview:full' => 'On-Device AI Core (Preview · Full)',
+    'aicore:preview:fast' => 'On-Device AI Core (Preview · Fast)',
     'gemini-3.5-flash-lite' => 'Gemini 3.5 Flash-Lite',
     'gemini-4-hydrogen' => 'Gemini 4 Hydrogen',
     final other => other,
@@ -207,10 +234,7 @@ enum AiCoreAvailability {
   unsupported,
 }
 
-/// Snapshot of Butterfly's 3-tier AI waterfall readiness:
-/// 1. On-Device AI Core (Gemini Nano)
-/// 2. Gemini 3.5 Flash-Lite (Cloud)
-/// 3. Gemini 4 Hydrogen (Cloud)
+/// Snapshot of Butterfly's AI engine readiness across on-device & cloud models.
 class AiEngineStatus {
   final AiCoreAvailability aiCore;
   final bool hasCloudApiKey;
@@ -233,6 +257,18 @@ abstract class OcrBridge {
   Future<void> saveApiKey(String apiKey);
   Future<void> clearApiKey();
 
+  /// Per-provider API key storage (backed by secure storage, never SQLite).
+  Future<bool> hasProviderApiKey(String providerUuid);
+  Future<void> saveProviderApiKey(String providerUuid, String apiKey);
+  Future<void> clearProviderApiKey(String providerUuid);
+
+  /// Refreshes the local AI model catalog from AICore and cloud providers.
+  /// When [force] is `false`, cloud providers synced within 24h are skipped.
+  Future<void> syncCatalog({bool force = false, String? providerUuid});
+
+  /// Downloads a specific AICore model profile (e.g. `aicore:preview:fast`).
+  Future<void> downloadAiCoreModel(String modelId);
+
   /// Checks both on-device AI Core readiness and cloud Gemini API key presence.
   Future<AiEngineStatus> checkEngineStatus();
 
@@ -240,15 +276,14 @@ abstract class OcrBridge {
   /// the updated engine status.
   Future<AiEngineStatus> prepareAiCore();
 
-  /// Runs general text generation through the 3-tier waterfall
-  /// (On-Device AI Core → Gemini 3.5 Flash-Lite → Gemini 4 Hydrogen).
+  /// Runs general text generation through the configured AI pipeline.
   Future<String?> generateText(
     String prompt, {
     String? systemInstruction,
   });
 
   /// Launches camera or gallery picker, stores the image safely under
-  /// app-private `attachments/<sha256>.<ext>`, and runs the 3-tier AI OCR.
+  /// app-private `attachments/<sha256>.<ext>`, and runs the configured AI OCR.
   /// Returns `null` if user cancelled image selection.
   Future<OcrReceiptResult?> scanReceipt({
     required bool fromCamera,
@@ -275,6 +310,21 @@ class UnsupportedOcrBridge implements OcrBridge {
   Future<void> clearApiKey() async {}
 
   @override
+  Future<bool> hasProviderApiKey(String providerUuid) async => false;
+
+  @override
+  Future<void> saveProviderApiKey(String providerUuid, String apiKey) async {}
+
+  @override
+  Future<void> clearProviderApiKey(String providerUuid) async {}
+
+  @override
+  Future<void> syncCatalog({bool force = false, String? providerUuid}) async {}
+
+  @override
+  Future<void> downloadAiCoreModel(String modelId) async {}
+
+  @override
   Future<AiEngineStatus> checkEngineStatus() async => const AiEngineStatus(
         aiCore: AiCoreAvailability.unsupported,
         hasCloudApiKey: false,
@@ -298,14 +348,18 @@ class UnsupportedOcrBridge implements OcrBridge {
     required bool fromCamera,
     void Function(String status)? onProgress,
   }) =>
-      Future.error(UnsupportedError('Receipt scanner is only available on mobile.'));
+      Future.error(
+        UnsupportedError('Receipt scanner is only available on mobile.'),
+      );
 
   @override
   Future<OcrReceiptResult?> parseReceiptImagePath(
     String imagePath, {
     void Function(String status)? onProgress,
   }) =>
-      Future.error(UnsupportedError('Receipt scanner is only available on mobile.'));
+      Future.error(
+        UnsupportedError('Receipt scanner is only available on mobile.'),
+      );
 }
 
 final ocrBridgeProvider = Provider<OcrBridge>(

@@ -3,6 +3,7 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../models/ai_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
@@ -88,9 +89,27 @@ final ledgerRepositoryProvider = Provider<LedgerRepository>(
   (ref) => _unimplemented('ledgerRepositoryProvider'),
 );
 
+final aiConfigRepositoryProvider = Provider<AiConfigRepository>(
+  (ref) => const UnsupportedAiConfigRepository(),
+);
+
 // ---------------------------------------------------------------------------
 // Reactive Stream Providers (shared by Compact & Wide UI packages)
 // ---------------------------------------------------------------------------
+
+final aiProvidersProvider = StreamProvider<List<AiProviderRecord>>(
+  (ref) => ref.watch(aiConfigRepositoryProvider).watchProviders(),
+);
+
+final aiModelsProvider = StreamProvider<List<AiModelRecord>>(
+  (ref) => ref.watch(aiConfigRepositoryProvider).watchModels(),
+);
+
+final aiReceiptPipelineProvider = StreamProvider<List<AiPipelineStepWithModel>>(
+  (ref) => ref
+      .watch(aiConfigRepositoryProvider)
+      .watchPipeline(taskType: AiTaskType.receiptOcr),
+);
 
 final appPreferencesProvider = StreamProvider<AppPreferences>(
   (ref) => ref.watch(appPreferencesRepositoryProvider).watch(),

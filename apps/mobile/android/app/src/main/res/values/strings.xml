@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Morpho</string>
-    <string name="widget_daily_spending_label">Daily Spend Gauge (2×2)</string>
-    <string name="widget_daily_spending_desc">Half-circle daily limit gauge that changes color as you spend, plus total owed and quick scan.</string>
-    <string name="widget_wallets_label">Owed &amp; Wallets (2×2)</string>
-    <string name="widget_wallets_desc">Total amount owed plus live balances for your wallets and credit cards. Stacks with 2×2 Daily Spend.</string>
+    <string name="widget_daily_spending_label">Daily Spending (2×2)</string>
+    <string name="widget_daily_spending_desc">Slate-indigo daily spending arch gauge, budget status pill, 7-day average, and one-tap + Log.</string>
+    <string name="widget_wallets_label">Wallets &amp; Collect (2×2)</string>
+    <string name="widget_wallets_desc">Live liquid balance, Collect &amp; Repay status, and your pinned wallets &amp; credit cards.</string>
     <string name="widget_daily_mini_label">Daily Spend Pill (2×1 / 1×2)</string>
-    <string name="widget_daily_mini_desc">HyperOS capsule pill with circular spend ring, today\'s spend, and monthly due. Resizes between 2×1 and 1×2.</string>
+    <string name="widget_daily_mini_desc">Compact slate-indigo pill with glowing spend ring, today\'s spend, and 7-day average or upcoming dues.</string>
     <string name="widget_bento_dashboard_label">Bento Dashboard (4×2)</string>
-    <string name="widget_bento_dashboard_desc">HyperOS-style 4×2 bento dashboard with speedometer dial, today\'s spend, monthly due, top wallets, and quick actions.</string>
+    <string name="widget_bento_dashboard_desc">Mini Home dashboard with Daily Spend, Collect &amp; Repay, Daily Limit gauge, top Wallets, and + Log / Split actions.</string>
 </resources>

@@ -13,6 +13,7 @@ import 'package:intl/intl.dart';
 abstract final class MobileHomeWidgetActions {
   static const String openHome = 'open_home';
   static const String openFinance = 'open_finance';
+  static const String openPeople = 'open_people';
   static const String scanReceipt = 'scan_receipt';
   static const String addTransaction = 'add_transaction';
 }
@@ -35,8 +36,9 @@ class MobileHomeWidgetBridge {
     }
     if (abs >= 1000) {
       final k = abs / 1000;
+      final fixed = k.toStringAsFixed(1);
       final txt =
-          k == k.roundToDouble() ? k.toStringAsFixed(0) : k.toStringAsFixed(1);
+          fixed.endsWith('.0') ? fixed.substring(0, fixed.length - 2) : fixed;
       return '$sign$symbol${txt}k';
     }
     if (abs == abs.roundToDouble()) {
@@ -45,13 +47,16 @@ class MobileHomeWidgetBridge {
     return '$sign$symbol${abs.toStringAsFixed(2)}';
   }
 
-  static int _parseHexColor(String? hex, {int fallback = 0xFF00796B}) {
+  static int _parseHexColor(String? hex, {int fallback = 0xFF4C9AFF}) {
     if (hex == null || hex.isEmpty) return fallback;
     final clean = hex.replaceFirst('#', '');
     final parsed = int.tryParse(clean, radix: 16);
     if (parsed == null) return fallback;
     return clean.length <= 6 ? (0xFF000000 | parsed) : parsed;
   }
+
+  static String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   /// Builds the exact JSON payload expected by `WidgetDataStore.kt`.
   static String buildSnapshotJson({
@@ -60,13 +65,15 @@ class MobileHomeWidgetBridge {
     required DailySpendSummary monthSummary,
     required List<PersonBalance> peopleBalances,
     required List<MonthlyDueItem> monthlyDues,
+    List<MonthlyDueItem> nextMonthDues = const [],
     required AppPreferences prefs,
     required CurrencySpec currencySpec,
     DateTime? now,
   }) {
     final refNow = now ?? DateTime.now();
-    final todayIso =
-        '${refNow.year.toString().padLeft(4, '0')}-${refNow.month.toString().padLeft(2, '0')}-${refNow.day.toString().padLeft(2, '0')}';
+    final todayDate = DateTime(refNow.year, refNow.month, refNow.day);
+    final todayIso = _isoDate(todayDate);
+    final dueWindowEndIso = _isoDate(todayDate.add(const Duration(days: 5)));
 
     final todayMinor = last7DaysSummary.byDateMinor[todayIso] ?? 0;
     final todayAmount = todayMinor / currencySpec.minorUnitFactor;
@@ -87,14 +94,21 @@ class MobileHomeWidgetBridge {
 
     var ccOwedMinor = 0;
     var ccLimitMinor = 0;
+    var liquidTotalMinor = 0;
+    var assetWalletCount = 0;
+    var cardCount = 0;
     final walletBalances = <AccountBalance>[];
     for (final ab in accountBalances) {
       if (ab.account.isSystem || ab.account.archived) continue;
-      if (ab.account.nature == AccountNature.asset ||
-          ab.account.nature == AccountNature.liability) {
+      if (ab.account.nature == AccountNature.asset) {
         walletBalances.add(ab);
-      }
-      if (ab.account.nature == AccountNature.liability) {
+        assetWalletCount++;
+        if (ab.account.currencyCode == currencySpec.code) {
+          liquidTotalMinor += ab.balanceMinor;
+        }
+      } else if (ab.account.nature == AccountNature.liability) {
+        walletBalances.add(ab);
+        cardCount++;
         if (ab.balanceMinor > 0) ccOwedMinor += ab.balanceMinor;
         if ((ab.account.creditLimitMinor ?? 0) > 0) {
           ccLimitMinor += ab.account.creditLimitMinor!;
@@ -104,9 +118,17 @@ class MobileHomeWidgetBridge {
 
     var toCollectMinor = 0;
     var youOweMinor = 0;
+    var toCollectCount = 0;
+    var toRepayCount = 0;
     for (final pb in peopleBalances) {
-      if (pb.netMinor > 0) toCollectMinor += pb.netMinor;
-      if (pb.netMinor < 0) youOweMinor += -pb.netMinor;
+      if (pb.netMinor > 0) {
+        toCollectMinor += pb.netMinor;
+        toCollectCount++;
+      }
+      if (pb.netMinor < 0) {
+        youOweMinor += -pb.netMinor;
+        toRepayCount++;
+      }
     }
 
     final totalOwedMinor = ccOwedMinor + youOweMinor;
@@ -116,6 +138,21 @@ class MobileHomeWidgetBridge {
           0,
           (sum, item) => sum + item.amountMinor,
         );
+
+    // Unpaid, unskipped bills due within the next 5 days (matching Finance).
+    final seenDueIds = <String>{};
+    var dueSoonMinor = 0;
+    var dueSoonCount = 0;
+    for (final item in [...monthlyDues, ...nextMonthDues]) {
+      if (item.isPaid || item.isSkipped) continue;
+      if (!seenDueIds.add(item.id)) continue;
+      if (item.dueDate.compareTo(todayIso) >= 0 &&
+          item.dueDate.compareTo(dueWindowEndIso) <= 0) {
+        dueSoonMinor += item.amountMinor;
+        dueSoonCount++;
+      }
+    }
+
     final ccUtilPct = ccLimitMinor > 0
         ? ((ccOwedMinor / ccLimitMinor).clamp(0.0, 1.0) * 100).round()
         : 0;
@@ -129,8 +166,7 @@ class MobileHomeWidgetBridge {
     var sevenDayTotalMinor = 0;
     for (var offset = 6; offset >= 0; offset--) {
       final d = refNow.subtract(Duration(days: offset));
-      final iso =
-          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final iso = _isoDate(d);
       final dayMinor = last7DaysSummary.byDateMinor[iso] ?? 0;
       sevenDayTotalMinor += dayMinor;
       last7Points.add({
@@ -156,6 +192,15 @@ class MobileHomeWidgetBridge {
       'dailyPercent': dailyPercent,
       'isOverLimit': isOver,
       'dailyStatusText': dailyStatusText,
+      'liquidTotal': double.parse(
+        (liquidTotalMinor / currencySpec.minorUnitFactor).toStringAsFixed(2),
+      ),
+      'liquidTotalFormatted':
+          Money(liquidTotalMinor, currencySpec.code).format(currencySpec),
+      'liquidTotalCompact':
+          _compactMoney(liquidTotalMinor / currencySpec.minorUnitFactor, sym),
+      'assetWalletCount': assetWalletCount,
+      'cardCount': cardCount,
       'totalOwed': double.parse(
         (totalOwedMinor / currencySpec.minorUnitFactor).toStringAsFixed(2),
       ),
@@ -170,15 +215,35 @@ class MobileHomeWidgetBridge {
           Money(monthlyDueMinor, currencySpec.code).format(currencySpec),
       'monthlyDueCompact':
           _compactMoney(monthlyDueMinor / currencySpec.minorUnitFactor, sym),
+      'dueSoonMinor': dueSoonMinor,
+      'dueSoonCount': dueSoonCount,
+      'dueSoonFormatted':
+          Money(dueSoonMinor, currencySpec.code).format(currencySpec),
+      'dueSoonCompact':
+          _compactMoney(dueSoonMinor / currencySpec.minorUnitFactor, sym),
+      'toCollectMinor': toCollectMinor,
+      'toCollectCount': toCollectCount,
       'toCollectFormatted':
           Money(toCollectMinor, currencySpec.code).format(currencySpec),
       'toCollectCompact':
           _compactMoney(toCollectMinor / currencySpec.minorUnitFactor, sym),
+      'youOweMinor': youOweMinor,
+      'toRepayCount': toRepayCount,
+      'youOweFormatted':
+          Money(youOweMinor, currencySpec.code).format(currencySpec),
+      'youOweCompact':
+          _compactMoney(youOweMinor / currencySpec.minorUnitFactor, sym),
       'ccUtilizationPercent': ccUtilPct,
       'monthLabel': DateFormat.MMM().format(refNow),
       'monthFormatted': Money(monthSummary.totalMinor, currencySpec.code)
           .format(currencySpec),
+      'monthCompact': _compactMoney(
+        monthSummary.totalMinor / currencySpec.minorUnitFactor,
+        sym,
+      ),
       'avgFormatted': Money(avgMinor, currencySpec.code).format(currencySpec),
+      'avgCompact':
+          _compactMoney(avgMinor / currencySpec.minorUnitFactor, sym),
       'last7Days': last7Points,
       'accounts': [
         for (final ab in displayWallets.take(4))
@@ -276,6 +341,8 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
     startDate: fmt(DateTime(now.year, now.month, 1)),
     endDate: fmt(DateTime(now.year, now.month + 1, 0)),
   );
+  final fiveDaysAhead = now.add(const Duration(days: 5));
+  final crossesMonth = fiveDaysAhead.month != now.month;
 
   final balances = ref.watch(accountBalancesProvider).asData?.value;
   final last7 = ref.watch(dailySpendProvider(last7Range)).asData?.value;
@@ -286,6 +353,17 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
           .asData
           ?.value ??
       const [];
+  final nextDues = crossesMonth
+      ? (ref
+              .watch(
+                monthlyDuesProvider(
+                  (year: fiveDaysAhead.year, month: fiveDaysAhead.month),
+                ),
+              )
+              .asData
+              ?.value ??
+          const <MonthlyDueItem>[])
+      : const <MonthlyDueItem>[];
   final prefs =
       ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
   final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
@@ -304,6 +382,7 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
     monthSummary: monthSpend,
     peopleBalances: people,
     monthlyDues: dues,
+    nextMonthDues: nextDues,
     prefs: prefs,
     currencySpec: spec,
     now: now,

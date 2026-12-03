@@ -3,6 +3,8 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../models/derived_models.dart';
+import '../models/enums.dart';
 import '../models/ledger_models.dart';
 
 // ---------------------------------------------------------------------------
@@ -330,14 +332,31 @@ class NotificationBridgeStatus {
   });
 }
 
-/// Candidate existing entry (usually a split receipt) that matches a staged
-/// notification by amount & date for one-tap link without double-counting.
+/// Action mode offered when reviewing a captured bank/e-wallet notification.
+enum StagedEventActionKind {
+  expense,
+  income,
+  collection,
+  transfer,
+}
+
+/// Candidate existing entry (split receipt, collection payment, expense,
+/// income, or transfer) that matches a staged notification by amount & date
+/// for one-tap linking without double-counting.
 class StagedEventReceiptMatch {
   final String entryUuid;
   final String title;
   final String date;
   final int amountMinor;
   final String currencyCode;
+  final EntryKind kind;
+
+  /// `alertAmountMinor - entryAmountMinor` (0 if exact match; non-zero when
+  /// the e-wallet transfer was rounded vs. the split/payment entry).
+  final int differenceMinor;
+  final String? personUuid;
+  final String? personName;
+  final String? accountUuid;
 
   const StagedEventReceiptMatch({
     required this.entryUuid,
@@ -345,7 +364,71 @@ class StagedEventReceiptMatch {
     required this.date,
     required this.amountMinor,
     required this.currencyCode,
+    this.kind = EntryKind.receipt,
+    this.differenceMinor = 0,
+    this.personUuid,
+    this.personName,
+    this.accountUuid,
   });
+}
+
+/// Pre-computed smart suggestions for reviewing a captured notification.
+class StagedEventReviewSuggestion {
+  final StagedEventActionKind suggestedAction;
+  final bool collectionIsReceiving;
+  final String? suggestedWalletUuid;
+  final String? suggestedToWalletUuid;
+  final String? suggestedCategoryUuid;
+  final String? suggestedMerchantName;
+  final String? suggestedPersonUuid;
+  final String? suggestedPersonName;
+
+  /// Signed person balance (`> 0` = owes you, `< 0` = you owe them).
+  final int? suggestedPersonBalanceMinor;
+  final List<StagedEventReceiptMatch> existingEntryMatches;
+
+  const StagedEventReviewSuggestion({
+    this.suggestedAction = StagedEventActionKind.expense,
+    this.collectionIsReceiving = true,
+    this.suggestedWalletUuid,
+    this.suggestedToWalletUuid,
+    this.suggestedCategoryUuid,
+    this.suggestedMerchantName,
+    this.suggestedPersonUuid,
+    this.suggestedPersonName,
+    this.suggestedPersonBalanceMinor,
+    this.existingEntryMatches = const [],
+  });
+}
+
+/// Candidate pending e-wallet alert or recently confirmed `notif:*` ledger
+/// entry that overlaps with a Collection payment being recorded in People,
+/// preventing accidental double-logging (even with small rounding diffs).
+class CollectionAlertConflict {
+  final StagedEvent? pendingEvent;
+  final EntryWithDetails? confirmedAlertEntry;
+  final String? confirmedStagedEventUuid;
+  final int alertAmountMinor;
+  final String currencyCode;
+  final String? suggestedAccountUuid;
+  final String title;
+  final String subtitle;
+  final String date;
+
+  const CollectionAlertConflict({
+    this.pendingEvent,
+    this.confirmedAlertEntry,
+    this.confirmedStagedEventUuid,
+    required this.alertAmountMinor,
+    required this.currencyCode,
+    this.suggestedAccountUuid,
+    required this.title,
+    required this.subtitle,
+    required this.date,
+  });
+
+  bool get isPending => pendingEvent != null;
+  bool get isAlreadyConfirmed => confirmedAlertEntry != null;
 }
 
 abstract class NotificationCaptureBridgeContract {
@@ -366,13 +449,45 @@ abstract class NotificationCaptureBridgeContract {
   /// Debug-only helper: posts a real status-bar test notification.
   Future<bool> postTestNotification();
 
-  /// Finds matching posted receipts/entries by amount & date window for
-  /// one-tap reconciliation linking.
+  /// Finds matching posted receipts/payments/entries by amount & date window
+  /// for one-tap reconciliation linking without duplicate postings.
   Future<List<StagedEventReceiptMatch>> findReceiptMatches(StagedEvent event);
 
-  /// Confirms a staged notification: either links it to an existing receipt
-  /// (`linkToExistingEntryUuid`) with zero duplicate postings, OR posts a new
-  /// balanced entry and learns the merchant alias strictly on Confirm.
+  /// Computes smart defaults (matched wallet, action mode, collection person,
+  /// category, and potential duplicate entries) before opening the review sheet.
+  Future<StagedEventReviewSuggestion> prepareStagedEventReview(
+    StagedEvent event,
+  );
+
+  /// Finds pending e-wallet alerts or recently confirmed `notif:*` entries that
+  /// may correspond to a Collection settlement being logged from People.
+  Future<List<CollectionAlertConflict>> findCollectionAlertConflicts({
+    required String personUuid,
+    required int expectedAmountMinor,
+    required bool isReceiving,
+    required String currencyCode,
+  });
+
+  /// Resolves a [CollectionAlertConflict] cleanly: either consumes a pending
+  /// staged event alongside posting the Collection payment, or atomically
+  /// voids-and-replaces a previously confirmed duplicate alert entry.
+  Future<String> settleCollectionFromConflict({
+    required CollectionAlertConflict conflict,
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceiving,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+  });
+
+  /// Confirms a staged notification: either links it to an existing entry
+  /// (`linkToExistingEntryUuid`) with zero duplicate postings (optionally
+  /// syncing a rounded payment amount via [syncMatchedEntryAmount]), OR posts
+  /// a new balanced Expense / Money In / Collection / Wallet-to-Wallet Transfer.
   Future<String> confirmStagedEvent({
     required StagedEvent event,
     String? expenseOrIncomeAccountUuid,
@@ -381,7 +496,12 @@ abstract class NotificationCaptureBridgeContract {
     String? merchantName,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCollection = false,
+    bool collectionIsReceiving = true,
+    String? collectionPersonUuid,
+    int collectionRoundingWriteOffMinor = 0,
     String? linkToExistingEntryUuid,
+    bool syncMatchedEntryAmount = false,
   });
 
   /// Marks a staged notification as ignored (never writes to `merchant_aliases`).
@@ -427,6 +547,38 @@ class UnsupportedNotificationCaptureBridge
       const [];
 
   @override
+  Future<StagedEventReviewSuggestion> prepareStagedEventReview(
+    StagedEvent event,
+  ) async =>
+      const StagedEventReviewSuggestion();
+
+  @override
+  Future<List<CollectionAlertConflict>> findCollectionAlertConflicts({
+    required String personUuid,
+    required int expectedAmountMinor,
+    required bool isReceiving,
+    required String currencyCode,
+  }) async =>
+      const [];
+
+  @override
+  Future<String> settleCollectionFromConflict({
+    required CollectionAlertConflict conflict,
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceiving,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+  }) =>
+      Future.error(
+        UnsupportedError('Notification capture is only available in Auto flavor.'),
+      );
+
+  @override
   Future<String> confirmStagedEvent({
     required StagedEvent event,
     String? expenseOrIncomeAccountUuid,
@@ -435,7 +587,12 @@ class UnsupportedNotificationCaptureBridge
     String? merchantName,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCollection = false,
+    bool collectionIsReceiving = true,
+    String? collectionPersonUuid,
+    int collectionRoundingWriteOffMinor = 0,
     String? linkToExistingEntryUuid,
+    bool syncMatchedEntryAmount = false,
   }) =>
       Future.error(
         UnsupportedError('Notification capture is only available in Auto flavor.'),

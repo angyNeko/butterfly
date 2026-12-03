@@ -1,0 +1,173 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:convert';
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_mobile/native/widgets/home_widget_bridge.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test(
+    'buildSnapshotJson computes liquid total, collect/repay, 5-day unpaid dues, and 7d avg',
+    () {
+      const cash = LedgerAccount(
+        uuid: 'acc-cash',
+        accountGroupUuid: 'grp-wallet',
+        name: 'GoTyme',
+        nature: AccountNature.asset,
+        currencyCode: 'PHP',
+        colorHex: '#14B8A6',
+        showOnHome: true,
+        sortOrder: 0,
+      );
+      const cc = LedgerAccount(
+        uuid: 'acc-cc',
+        accountGroupUuid: 'grp-cc',
+        name: 'Maya Card',
+        nature: AccountNature.liability,
+        currencyCode: 'PHP',
+        colorHex: '#22C55E',
+        creditLimitMinor: 2000000, // ₱20,000
+        showOnHome: true,
+        sortOrder: 1,
+      );
+      const archived = LedgerAccount(
+        uuid: 'acc-old',
+        accountGroupUuid: 'grp-wallet',
+        name: 'Old Bank',
+        nature: AccountNature.asset,
+        currencyCode: 'PHP',
+        archived: true,
+      );
+
+      final balances = [
+        const AccountBalance(account: cash, balanceMinor: 840000), // ₱8,400
+        const AccountBalance(account: cc, balanceMinor: 400000), // ₱4,000 owed
+        const AccountBalance(account: archived, balanceMinor: 999900),
+      ];
+
+      const last7 = DailySpendSummary(
+        startDate: '2026-12-23',
+        endDate: '2026-12-29',
+        totalMinor: 280000, // ₱2,800 over 7 days -> ₱400 avg
+        byDateMinor: {
+          '2026-12-29': 42000, // ₱420 today
+          '2026-12-28': 50000,
+          '2026-12-27': 60000,
+          '2026-12-26': 40000,
+          '2026-12-25': 30000,
+          '2026-12-24': 28000,
+          '2026-12-23': 30000,
+        },
+        byAccountUuidMinor: {},
+        currencyCode: 'PHP',
+      );
+      const month = DailySpendSummary(
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        totalMinor: 640000, // ₱6,400
+        currencyCode: 'PHP',
+      );
+
+      final people = [
+        const PersonBalance(
+          person: Person(uuid: 'p1', name: 'Lance'),
+          receivableMinor: 12900, // owes user ₱129
+          payableMinor: 0,
+          currencyCode: 'PHP',
+        ),
+        const PersonBalance(
+          person: Person(uuid: 'p2', name: 'Sam'),
+          receivableMinor: 0,
+          payableMinor: 5000, // user owes ₱50
+          currencyCode: 'PHP',
+        ),
+      ];
+
+      // Reference date: 2026-12-29 -> 5-day window covers 2026-12-29..2027-01-03.
+      final decDues = [
+        const MonthlyDueItem(
+          id: 'd1',
+          title: 'Paid Internet',
+          dueDate: '2026-12-30',
+          amountMinor: 150000,
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+          isPaid: true,
+        ),
+        const MonthlyDueItem(
+          id: 'd2',
+          title: 'Electric Bill',
+          dueDate: '2026-12-31',
+          amountMinor: 200000,
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+        ),
+        const MonthlyDueItem(
+          id: 'd3',
+          title: 'Skipped Sub',
+          dueDate: '2026-12-30',
+          amountMinor: 50000,
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+          isSkipped: true,
+        ),
+      ];
+      final janDues = [
+        const MonthlyDueItem(
+          id: 'd4',
+          title: 'Phone Plan',
+          dueDate: '2027-01-02',
+          amountMinor: 99900,
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+        ),
+        const MonthlyDueItem(
+          id: 'd5',
+          title: 'Far Rent',
+          dueDate: '2027-01-10',
+          amountMinor: 1000000,
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+        ),
+      ];
+
+      final raw = MobileHomeWidgetBridge.buildSnapshotJson(
+        accountBalances: balances,
+        last7DaysSummary: last7,
+        monthSummary: month,
+        peopleBalances: people,
+        monthlyDues: decDues,
+        nextMonthDues: janDues,
+        prefs: const AppPreferences(dailySpendLimitMinor: 100000), // ₱1,000
+        currencySpec: CurrencySpec.php,
+        now: DateTime(2026, 12, 29, 10, 0),
+      );
+
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      expect(data['todayCompact'], '₱420');
+      expect(data['dailyPercent'], 42);
+      expect(data['dailyStatusText'], '₱580 left');
+      expect(data['avgCompact'], '₱400');
+      expect(data['monthCompact'], '₱6.4k');
+      expect(data['liquidTotal'], 8400.0);
+      expect(data['liquidTotalCompact'], '₱8.4k');
+      expect(data['assetWalletCount'], 1);
+      expect(data['cardCount'], 1);
+      expect(data['toCollectMinor'], 12900);
+      expect(data['toCollectCount'], 1);
+      expect(data['youOweMinor'], 5000);
+      expect(data['toRepayCount'], 1);
+      // Only Electric Bill (₱2,000) + Phone Plan (₱999) are unpaid & within 5 days.
+      expect(data['dueSoonCount'], 2);
+      expect(data['dueSoonMinor'], 299900);
+      expect(data['dueSoonCompact'], '₱3k');
+      // Accounts array keeps CC availability & utilization intact.
+      final accounts = data['accounts'] as List<dynamic>;
+      expect(accounts, hasLength(2));
+      expect((accounts[1] as Map<String, dynamic>)['amountText'], 'Avail ₱16k');
+      expect((accounts[1] as Map<String, dynamic>)['utilizationPercent'], 20);
+    },
+  );
+}

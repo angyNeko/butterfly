@@ -683,6 +683,7 @@ class CategoryDonutChart extends StatelessWidget {
   final String centerAmountLabel;
   final String centerSubtitle;
   final double size;
+  final bool onDarkHero;
 
   const CategoryDonutChart({
     super.key,
@@ -690,11 +691,20 @@ class CategoryDonutChart extends StatelessWidget {
     required this.centerAmountLabel,
     this.centerSubtitle = 'Total',
     this.size = 148,
+    this.onDarkHero = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final trackColor = onDarkHero
+        ? Colors.white.withValues(alpha: 0.14)
+        : theme.colorScheme.surfaceContainerHighest;
+    final subtitleColor = onDarkHero
+        ? Colors.white.withValues(alpha: 0.72)
+        : theme.colorScheme.onSurfaceVariant;
+    final amountColor = onDarkHero ? Colors.white : theme.colorScheme.onSurface;
+
     return SizedBox(
       width: size,
       height: size,
@@ -705,7 +715,7 @@ class CategoryDonutChart extends StatelessWidget {
             size: Size.square(size),
             painter: _DonutPainter(
               segments: categories,
-              trackColor: theme.colorScheme.surfaceContainerHighest,
+              trackColor: trackColor,
             ),
           ),
           Padding(
@@ -715,8 +725,10 @@ class CategoryDonutChart extends StatelessWidget {
               children: [
                 Text(
                   centerSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: subtitleColor,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -726,6 +738,7 @@ class CategoryDonutChart extends StatelessWidget {
                     centerAmountLabel,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
+                      color: amountColor,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),

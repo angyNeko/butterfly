@@ -4,24 +4,28 @@
     android:height="48dp"
     android:viewportWidth="100"
     android:viewportHeight="100">
-    <!-- Background 270° ring track -->
+    <!-- Soft translucent 270° ring track -->
     <path
         android:fillColor="#00000000"
         android:pathData="M24,76 A37,37 0 1,1 76,76"
-        android:strokeColor="#2EFFFFFF"
+        android:strokeColor="#28FFFFFF"
         android:strokeLineCap="round"
-        android:strokeWidth="11" />
-    <!-- Active 65% glowing emerald-amber arc -->
+        android:strokeWidth="10.5" />
+    <!-- Active luminous emerald arc (~42%) -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,76 A37,37 0 1,1 79,27"
-        android:strokeColor="#40FACC15"
+        android:pathData="M24,76 A37,37 0 0,1 66,17"
+        android:strokeColor="#404ADE80"
         android:strokeLineCap="round"
         android:strokeWidth="16" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,76 A37,37 0 1,1 79,27"
-        android:strokeColor="#FACC15"
+        android:pathData="M24,76 A37,37 0 0,1 66,17"
+        android:strokeColor="#4ADE80"
         android:strokeLineCap="round"
-        android:strokeWidth="11" />
+        android:strokeWidth="10.5" />
+    <!-- Luminous white arc tip -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M66,17 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
 </vector>

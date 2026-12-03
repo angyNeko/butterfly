@@ -165,15 +165,28 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Home renders Daily Spending Gauge, Daily Category Donut, Items to Collect, and Today's Activity
+    // Home renders Swipeable Graphs Hero Row (Page 0: Daily Spending Gauge,
+    // Page 1: Daily Spending by Category Donut with Daily/Actual toggle),
+    // Wallets carousel, Collect & Repay carousel, and Today's Activity
     expect(find.byType(CompactDashboardView), findsOneWidget);
     expect(find.byType(DailySpendGaugeChart), findsOneWidget);
-    expect(find.byType(CategoryDonutChart), findsOneWidget);
-    expect(find.text('Food & Dining'), findsWidgets);
-    expect(find.text('ITEMS TO COLLECT'), findsOneWidget);
+    expect(find.text('Daily Limit'), findsWidgets);
+    expect(find.text('Actual Spend'), findsNothing);
+    expect(find.text('By Category'), findsOneWidget);
+    expect(find.text('WALLETS'), findsOneWidget);
+    expect(find.text('Maya Wallet'), findsWidgets);
+    expect(find.text('COLLECT & REPAY'), findsOneWidget);
     expect(find.text('₱260.00'), findsWidgets);
 
-    // Switch to Finance tab: My Spending + Wallets & Cards + Bills + Category Donut
+    // Swipe hero PageView left to view Spending by Category Donut
+    await tester.drag(find.byType(PageView), const Offset(-350, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(CategoryDonutChart), findsOneWidget);
+    expect(find.text('Daily'), findsOneWidget);
+    expect(find.text('Actual'), findsOneWidget);
+    expect(find.text('Food & Dining'), findsWidgets);
+
+    // Switch to Finance tab: My Spending + Wallets & Cards + Bills & Dues (next 5 days unpaid) + Category Donut
     // (No Total Balance card and no redundant Activities shortcut on Finance)
     await tester.tap(find.text('Finance'));
     await tester.runAsync(
@@ -185,16 +198,18 @@ void main() {
     expect(find.textContaining('My Spending'), findsOneWidget);
     expect(find.text('Daily Avg'), findsOneWidget);
     expect(find.text('Activities'), findsNothing);
+    expect(find.text('BILLS & DUES'), findsOneWidget);
+    expect(find.text('Converge Fiber 1500'), findsOneWidget);
     expect(find.text('Maya Wallet'), findsWidgets);
     expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    // Navigate from Finance → Bills and switch to Active Bills tab
-    expect(find.text('BILLS & PLANS'), findsOneWidget);
-    await tester.tap(find.text('Bills'));
+    // Navigate from Finance Bills & Dues card → Bills & Dues page and switch to Active Bills
+    await tester.tap(find.text('Bills & Dues'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Monthly Dues'), findsOneWidget);
     expect(find.text('Converge Fiber 1500'), findsWidgets);
     await tester.tap(find.text('Active Bills'));
     await tester.pumpAndSettle();
@@ -292,6 +307,324 @@ void main() {
     await tester.tap(find.byIcon(Icons.space_dashboard_outlined));
     await tester.pumpAndSettle();
     expect(find.byType(WideDashboardView), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Home separates filtered Daily Spending from unfiltered Actual Daily Spending',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final env = (await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+      final ledger = DriftLedgerRepository(db);
+      final accountRepo = DriftAccountRepository(db);
+      final groupRepo = DriftAccountGroupRepository(db);
+      final tagRepo = DriftLedgerTagRepository(db);
+
+      final groups = await groupRepo.watchAll().first;
+      final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+      final wallet = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ewalletGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'GCash',
+        nature: AccountNature.asset,
+        showOnHome: true,
+      );
+      await accountRepo.upsert(wallet);
+
+      final accounts = await accountRepo.watchAll().first;
+      final foodAcc = accounts.firstWhere((a) => a.name == 'Food & Dining');
+      final billsAcc =
+          accounts.firstWhere((a) => a.name == 'Bills & Utilities');
+      final tags = await tagRepo.watchAll().first;
+      final fixedBillTag = tags.firstWhere((t) => t.excludeFromDailyGauge);
+      final today = todayIsoDate();
+
+      await ledger.postExpense(
+        date: today,
+        memo: 'Lunch',
+        expenseAccountUuid: foodAcc.uuid,
+        paymentAccountUuid: wallet.uuid,
+        amountMinor: 25000,
+        currencyCode: 'PHP',
+      );
+      await ledger.postExpense(
+        date: today,
+        memo: 'Internet Bill',
+        expenseAccountUuid: billsAcc.uuid,
+        paymentAccountUuid: wallet.uuid,
+        amountMinor: 150000,
+        currencyCode: 'PHP',
+        tagUuids: [fixedBillTag.uuid],
+      );
+      return (db: db, prefs: prefs);
+    }))!;
+    addTearDown(() => tester.runAsync(env.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides:
+            buildMobileRepositoryOverrides(db: env.db, prefs: env.prefs),
+        child: const ButterflyMobileApp(),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    // Slide 0: Daily Spending excludes Fixed Bill tag -> shows ₱250.00
+    expect(find.text('DAILY SPENDING'), findsOneWidget);
+    expect(find.text('₱250.00'), findsWidgets);
+    expect(find.text('₱1,750.00'), findsNothing);
+
+    // Slide 1: By Category defaults to Daily (budget-filtered: ₱250.00, Food only)
+    await tester.tap(find.text('By Category'));
+    await tester.pumpAndSettle();
+    expect(find.text('SPENDING BY CATEGORY'), findsOneWidget);
+    expect(find.text('Daily budget only'), findsOneWidget);
+    expect(find.text('Food & Dining'), findsWidgets);
+    expect(find.text('Bills & Utilities'), findsNothing);
+    expect(find.text('₱1,750.00'), findsNothing);
+
+    // Toggle to Actual -> shows all unfiltered spending today (₱1,750.00 incl. Bills)
+    await tester.tap(find.text('Actual'));
+    await tester.pumpAndSettle();
+    expect(find.text('₱1,750.00'), findsOneWidget);
+    expect(find.text('Bills & Utilities'), findsWidgets);
+    expect(find.text('+₱1,500.00 excl.'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Finance shows only unpaid bills due within next 5 days (hides paid and >5d)',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final env = (await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+      final ledger = DriftLedgerRepository(db);
+      final accountRepo = DriftAccountRepository(db);
+      final groupRepo = DriftAccountGroupRepository(db);
+      final scheduleRepo = DriftScheduleRepository(db);
+
+      final groups = await groupRepo.watchAll().first;
+      final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+      final wallet = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ewalletGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'GCash',
+        nature: AccountNature.asset,
+        showOnHome: true,
+      );
+      await accountRepo.upsert(wallet);
+
+      final accounts = await accountRepo.watchAll().first;
+      final billsAcc =
+          accounts.firstWhere((a) => a.name == 'Bills & Utilities');
+
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final in3DaysIso = formatIsoDate(today.add(const Duration(days: 3)));
+      final in2DaysIso = formatIsoDate(today.add(const Duration(days: 2)));
+      final in8DaysIso = formatIsoDate(today.add(const Duration(days: 8)));
+
+      Future<void> addCustomSchedule({
+        required String name,
+        required String dueDate,
+        required bool paid,
+      }) async {
+        final schedId = newUuidV7();
+        final tpl = ScheduleTemplate(
+          amountMinor: 100000,
+          currencyCode: 'PHP',
+          expenseOrIncomeAccountUuid: billsAcc.uuid,
+          paymentOrDepositAccountUuid: wallet.uuid,
+        ).toJsonString();
+        await scheduleRepo.upsertWithOccurrences(
+          LedgerSchedule(
+            uuid: schedId,
+            name: name,
+            kind: ScheduleKind.bill,
+            timingMode: ScheduleTimingMode.manual,
+            nextRunDate: dueDate,
+            remainingCycles: 1,
+            templateJson: tpl,
+          ),
+          [
+            ScheduleOccurrenceDraft(
+              sequence: 1,
+              dueDate: dueDate,
+              amountMinor: 100000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        );
+        if (paid) {
+          final parsed = parseIsoDate(dueDate)!;
+          final dues =
+              await ledger.watchMonthlyDues(parsed.year, parsed.month).first;
+          final occUuid =
+              dues.firstWhere((d) => d.scheduleUuid == schedId).occurrenceUuid!;
+          final entryUuid = await ledger.postExpense(
+            date: dueDate,
+            memo: name,
+            expenseAccountUuid: billsAcc.uuid,
+            paymentAccountUuid: wallet.uuid,
+            amountMinor: 100000,
+            currencyCode: 'PHP',
+          );
+          await scheduleRepo.markOccurrencePaid(
+            occUuid,
+            paidDate: dueDate,
+            linkedEntryUuid: entryUuid,
+          );
+        }
+      }
+
+      await addCustomSchedule(
+        name: 'Unpaid Water Bill',
+        dueDate: in3DaysIso,
+        paid: false,
+      );
+      await addCustomSchedule(
+        name: 'Already Paid Electric',
+        dueDate: in2DaysIso,
+        paid: true,
+      );
+      await addCustomSchedule(
+        name: 'Far Future Rent',
+        dueDate: in8DaysIso,
+        paid: false,
+      );
+
+      return (db: db, prefs: prefs);
+    }))!;
+    addTearDown(() => tester.runAsync(env.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides:
+            buildMobileRepositoryOverrides(db: env.db, prefs: env.prefs),
+        child: const ButterflyMobileApp(),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Finance'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('BILLS & DUES'), findsOneWidget);
+    expect(find.text('Bills & Dues'), findsOneWidget);
+    expect(find.text('Unpaid Water Bill'), findsOneWidget);
+    expect(find.text('Already Paid Electric'), findsNothing);
+    expect(find.text('Far Future Rent'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Split Receipt: adding item and selecting all people closes sheet cleanly without controller/dependents errors',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final env = (await tester.runAsync(seedFullScenario))!;
+    addTearDown(() => tester.runAsync(env.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides:
+            buildMobileRepositoryOverrides(db: env.db, prefs: env.prefs),
+        child: const ButterflyMobileApp(),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    // Open New Split Receipt from Home app bar
+    await tester.tap(find.byTooltip('New Split Receipt'));
+    await tester.pumpAndSettle();
+    expect(find.text('New Split Receipt'), findsOneWidget);
+
+    // Open Add Receipt Item sheet
+    await tester.tap(find.text('Add Item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add Receipt Item'), findsOneWidget);
+
+    // Fill Item Name & Line Total while keyboard/focus is active
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Item Name'),
+      'Group Pizza',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Line Total (PHP)'),
+      '400',
+    );
+
+    // Select all people chips individually (Alice, Bob, Carla; Me already selected)
+    await tester.tap(find.widgetWithText(FilterChip, 'Alice'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilterChip, 'Bob'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilterChip, 'Carla'));
+    await tester.pumpAndSettle();
+    expect(find.text('Only Me'), findsOneWidget);
+
+    // Save line item — pump intermediate animation frames (simulating IME/sheet pop)
+    // to ensure TextEditingControllers are never disposed prematurely!
+    await tester.tap(find.text('Save Line Item'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+
+    // Item card renders with all 4 people split evenly (₱100 each)
+    expect(find.text('Group Pizza'), findsOneWidget);
+    expect(find.text('₱400.00'), findsWidgets);
+    expect(find.text('₱100.00'), findsNWidgets(4));
+
+    // Save the split receipt cleanly
+    await tester.scrollUntilVisible(
+      find.text('Save Split Receipt'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Save Split Receipt'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CompactDashboardView), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

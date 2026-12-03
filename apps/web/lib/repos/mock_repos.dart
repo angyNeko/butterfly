@@ -1773,6 +1773,11 @@ class _MockLedgerRepo implements LedgerRepository {
     final sysAr = _sysAccount(SystemAccountCodes.accountsReceivable);
     final sysAp = _sysAccount(SystemAccountCodes.accountsPayable);
     final total = amountMinor + roundingWriteOffMinor;
+    if (total <= 0) {
+      throw const InvalidPostingException(
+        'Net settled amount after rounding adjustment must be positive.',
+      );
+    }
     final entryUuid = _postSync(
       EntryDraft(
         date: date,
@@ -1793,6 +1798,13 @@ class _MockLedgerRepo implements LedgerRepository {
                     amountMinor: roundingWriteOffMinor,
                     currencyCode: currencyCode,
                   ),
+                if (roundingWriteOffMinor < 0)
+                  PostingDraft.credit(
+                    accountUuid:
+                        _sysAccount(SystemAccountCodes.roundingVariance).uuid,
+                    amountMinor: -roundingWriteOffMinor,
+                    currencyCode: currencyCode,
+                  ),
                 PostingDraft.credit(
                   accountUuid: sysAr.uuid,
                   personUuid: personUuid,
@@ -1807,6 +1819,13 @@ class _MockLedgerRepo implements LedgerRepository {
                   amountMinor: total,
                   currencyCode: currencyCode,
                 ),
+                if (roundingWriteOffMinor < 0)
+                  PostingDraft.debit(
+                    accountUuid:
+                        _sysAccount(SystemAccountCodes.roundingVariance).uuid,
+                    amountMinor: -roundingWriteOffMinor,
+                    currencyCode: currencyCode,
+                  ),
                 PostingDraft.credit(
                   accountUuid: accountUuid,
                   amountMinor: amountMinor,

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Rose near/over-limit status pill -->
+    <solid android:color="#2CEF4444" />
+    <corners android:radius="999dp" />
+    <stroke
+        android:width="0.8dp"
+        android:color="#66F87171" />
+</shape>

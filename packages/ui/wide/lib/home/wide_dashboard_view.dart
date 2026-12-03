@@ -23,11 +23,10 @@ const List<Color> _wideHomeCategoryPalette = [
 ];
 
 /// Wide (`>= 840dp`) Home Dashboard matching the focused daily loop:
-/// 1. **Daily Spending** (today's gauge + Left Today / Daily Limit / 7-Day Avg)
-/// 2. **Spending by Category** (for the selected day, defaulting to Today)
-/// 3. **Transaction Confirmation** (captured bank/e-wallet alerts awaiting review)
-/// 4. **Items to Collect** (friends who owe you money right now)
-/// 5. **Today's Activity** (for the day, max 5 shown)
+/// 1. **Daily Spending** & **Spending by Category** (with Daily / Actual toggle)
+/// 2. **Wallets & Cards** horizontal carousel
+/// 3. **Collect & Repay** horizontal carousel (receivables & payables)
+/// 4. **Transaction Confirmation** & **Today's Activity** (max 5 shown)
 class WideDashboardView extends ConsumerStatefulWidget {
   final ValueChanged<int>? onNavigateIndex;
   const WideDashboardView({super.key, this.onNavigateIndex});
@@ -38,6 +37,7 @@ class WideDashboardView extends ConsumerStatefulWidget {
 
 class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
   late DateTime _categoryDay = _dateOnly(DateTime.now());
+  bool _categoryActualSpend = false;
 
   static DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
@@ -87,6 +87,27 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
     final isSelectedDayToday = _categoryDay == todayDate;
 
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final accountBalances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final accountGroups =
+        ref.watch(accountGroupsProvider).asData?.value ?? const [];
+    final groupById = {for (final g in accountGroups) g.uuid: g};
+    final assetWallets = accountBalances
+        .where(
+          (b) => !b.account.isSystem && b.account.nature == AccountNature.asset,
+        )
+        .toList();
+    final liabilityCards = accountBalances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              b.account.nature == AccountNature.liability,
+        )
+        .toList();
+    final walletCards = [...assetWallets, ...liabilityCards];
+    final liquidTotalMinor = assetWallets
+        .where((b) => b.account.currencyCode == spec.code)
+        .fold<int>(0, (s, b) => s + b.balanceMinor);
     final todayFeedRaw = ref
             .watch(
               activityFeedProvider(
@@ -110,6 +131,19 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
                 .asData
                 ?.value ??
             const []);
+    final selectedDayDailySpend = isSelectedDayToday
+        ? todaySpend
+        : ref
+            .watch(
+              dailySpendProvider(
+                DateRange(
+                  startDate: selectedDayIso,
+                  endDate: selectedDayIso,
+                ),
+              ),
+            )
+            .asData
+            ?.value;
 
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
     final limitMinor = prefs.dailySpendLimitMinor;
@@ -118,9 +152,15 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
         weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
     final weekAvg = (weekTotal / 7).round();
 
-    // Spending per category for `_categoryDay`
+    // Spending per category for `_categoryDay` — Daily (budget-filtered) vs Actual (unfiltered)
     final accById = {for (final a in accounts) a.uuid: a};
-    final daySpendByCat = <String, int>{};
+    final filteredDayByCat = <String, int>{};
+    for (final e
+        in (selectedDayDailySpend?.byAccountUuidMinor ?? const <String, int>{})
+            .entries) {
+      if (e.value > 0) filteredDayByCat[e.key] = e.value;
+    }
+    final actualDayByCat = <String, int>{};
     for (final e in selectedDayFeedRaw) {
       if (e.entry.status != EntryStatus.posted ||
           e.entry.reversedEntryUuid != null) {
@@ -134,12 +174,22 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
             acc.taxTag == TaxTag.none &&
             acc.code != SystemAccountCodes.roundingVariance) {
           final exp = p.debitMinor - p.creditMinor;
-          if (exp > 0) {
-            daySpendByCat[acc.uuid] = (daySpendByCat[acc.uuid] ?? 0) + exp;
+          if (exp != 0) {
+            actualDayByCat[acc.uuid] = (actualDayByCat[acc.uuid] ?? 0) + exp;
           }
         }
       }
     }
+    actualDayByCat.removeWhere((_, v) => v <= 0);
+
+    final dailyDayTotalMinor =
+        filteredDayByCat.values.fold<int>(0, (s, v) => s + v);
+    final actualDayTotalMinor =
+        actualDayByCat.values.fold<int>(0, (s, v) => s + v);
+    final excludedSelectedDayMinor = actualDayTotalMinor - dailyDayTotalMinor;
+
+    final daySpendByCat =
+        _categoryActualSpend ? actualDayByCat : filteredDayByCat;
     final selectedDayTotalMinor =
         daySpendByCat.values.fold<int>(0, (s, v) => s + v);
     final sortedDayCats = daySpendByCat.entries.toList()
@@ -174,10 +224,13 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
         .where((b) => b.netMinor > 0)
         .toList()
       ..sort((a, b) => b.netMinor.compareTo(a.netMinor));
-    final totalToCollect = toCollect.fold<int>(0, (s, b) => s + b.netMinor);
-    final totalIOwe = peopleBalances
+    final toRepay = peopleBalances
         .where((b) => b.netMinor < 0)
-        .fold<int>(0, (s, b) => s + (-b.netMinor));
+        .toList()
+      ..sort((a, b) => a.netMinor.compareTo(b.netMinor));
+    final openSettlements = [...toCollect, ...toRepay];
+    final totalToCollect = toCollect.fold<int>(0, (s, b) => s + b.netMinor);
+    final totalIOwe = toRepay.fold<int>(0, (s, b) => s + (-b.netMinor));
 
     final todayPosted = todayFeedRaw
         .where(
@@ -239,7 +292,7 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
           ),
           const SizedBox(height: 20),
 
-          // Row 1: Daily Spending Hero + Items to Collect
+          // Row 1: Both Graphs Side-by-Side (Daily Spending Gauge + Spending by Category Donut)
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -335,9 +388,21 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
                 const SizedBox(width: 16),
                 Expanded(
                   flex: 6,
-                  child: HyperGlassCard(
-                    tintColor: const Color(0xFF10B981),
-                    padding: const EdgeInsets.all(18),
+                  child: Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          BorderRadius.circular(HyperTokens.cardRadius),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF0F172A),
+                          Color(0xFF1E293B),
+                          Color(0xFF1E1B4B),
+                        ],
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -345,126 +410,216 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
                           children: [
                             Expanded(
                               child: Text(
-                                'ITEMS TO COLLECT',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.8,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => widget.onNavigateIndex?.call(3),
-                              child: const Text('Open People'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                toCollect.isEmpty
-                                    ? 'Everyone is all settled'
-                                    : '${toCollect.length} ${toCollect.length == 1 ? 'person owes' : 'people owe'} you',
+                                'SPENDING BY CATEGORY',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.72),
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.9,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Previous day',
+                              icon: const Icon(
+                                Icons.chevron_left_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                              onPressed: () => _shiftCategoryDay(-1),
+                            ),
                             Text(
-                              wideFormatMinor(totalToCollect, spec),
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: totalToCollect > 0
-                                    ? const Color(0xFF10B981)
-                                    : theme.colorScheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                              selectedDayLabel,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Next day',
+                              icon: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 18,
+                                color: isSelectedDayToday
+                                    ? Colors.white.withValues(alpha: 0.30)
+                                    : Colors.white,
+                              ),
+                              onPressed: isSelectedDayToday
+                                  ? null
+                                  : () => _shiftCategoryDay(1),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            _WideCategoryModeToggle(
+                              isActual: _categoryActualSpend,
+                              onChanged: (actual) => setState(
+                                () => _categoryActualSpend = actual,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _categoryActualSpend
+                                    ? (excludedSelectedDayMinor > 0
+                                        ? '+${wideFormatMinor(excludedSelectedDayMinor, spec)} excluded from daily budget'
+                                        : 'All unfiltered spending')
+                                    : 'Daily budget only',
+                                textAlign: TextAlign.right,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: _categoryActualSpend &&
+                                          excludedSelectedDayMinor > 0
+                                      ? const Color(0xFFFDE68A)
+                                      : Colors.white.withValues(alpha: 0.62),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        const Divider(height: 18),
-                        if (toCollect.isEmpty)
+                        const SizedBox(height: 10),
+                        if (dayCategoryItems.isEmpty)
                           Expanded(
-                            child: Center(
-                              child: Text(
-                                'Nothing to collect right now.',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                CategoryDonutChart(
+                                  categories: const [],
+                                  centerAmountLabel: wideFormatMinor(0, spec),
+                                  centerSubtitle: isSelectedDayToday
+                                      ? 'Today'
+                                      : dayShortLabel,
+                                  size: 136,
+                                  onDarkHero: true,
                                 ),
-                              ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  _categoryActualSpend
+                                      ? (isSelectedDayToday
+                                          ? 'No spending logged today yet'
+                                          : 'No spending logged on $dayShortLabel')
+                                      : (isSelectedDayToday
+                                          ? 'No daily-budget spend today'
+                                          : 'No daily-budget spend on $dayShortLabel'),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
                             ),
                           )
                         else
-                          for (final b in toCollect.take(5))
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              onTap: () => widget.onNavigateIndex?.call(3),
-                              leading: CircleAvatar(
-                                radius: 16,
-                                backgroundColor: colorFromHex(
-                                  b.person.avatarColor,
-                                  fallback: avatarColorForName(b.person.name),
-                                ).withValues(alpha: 0.2),
-                                child: Text(
-                                  b.person.name.isEmpty
-                                      ? '?'
-                                      : b.person.name[0].toUpperCase(),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12,
+                          Expanded(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                CategoryDonutChart(
+                                  categories: dayCategoryItems,
+                                  centerAmountLabel: wideFormatMinor(
+                                    selectedDayTotalMinor,
+                                    spec,
+                                  ),
+                                  centerSubtitle: isSelectedDayToday
+                                      ? 'Today'
+                                      : dayShortLabel,
+                                  size: 156,
+                                  onDarkHero: true,
+                                ),
+                                const SizedBox(width: 20),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      for (var i = 0;
+                                          i < dayCategoryItems.take(5).length;
+                                          i++) ...[
+                                        if (i > 0)
+                                          Divider(
+                                            height: 1,
+                                            color: Colors.white
+                                                .withValues(alpha: 0.10),
+                                          ),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 10,
+                                                height: 10,
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      dayCategoryItems[i].color,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Text(
+                                                  dayCategoryItems[i].label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                '${(dayCategoryItems[i].shareFraction * 100).round()}%',
+                                                style: theme
+                                                    .textTheme.labelSmall
+                                                    ?.copyWith(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.62),
+                                                  fontWeight: FontWeight.w700,
+                                                  fontFeatures: const [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                wideFormatMinor(
+                                                  dayCategoryItems[i]
+                                                      .amountMinor,
+                                                  spec,
+                                                ),
+                                                style: theme
+                                                    .textTheme.bodySmall
+                                                    ?.copyWith(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontFeatures: const [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
-                              ),
-                              title: Text(
-                                b.person.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              trailing: Text(
-                                wideFormatMinor(
-                                  b.netMinor,
-                                  wideResolveCurrency(
-                                    currencies,
-                                    b.currencyCode,
-                                  ),
-                                ),
-                                style: const TextStyle(
-                                  color: Color(0xFF10B981),
-                                  fontWeight: FontWeight.w800,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
+                              ],
                             ),
-                        if (totalIOwe > 0) ...[
-                          const Divider(height: 12),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'You also owe friends',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              Text(
-                                wideFormatMinor(totalIOwe, spec),
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: const Color(0xFFEF4444),
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -474,161 +629,124 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
           ),
           const SizedBox(height: 18),
 
-          // Row 2: Daily Spending by Category (for selected day, defaults to Today)
-          HyperGlassCard(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'SPENDING BY CATEGORY',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Previous day',
-                      icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                      onPressed: () => _shiftCategoryDay(-1),
-                    ),
-                    Text(
-                      selectedDayLabel,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Next day',
-                      icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                      onPressed: isSelectedDayToday
-                          ? null
-                          : () => _shiftCategoryDay(1),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      wideFormatMinor(selectedDayTotalMinor, spec),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (dayCategoryItems.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.pie_chart_outline_rounded,
-                          size: 34,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          isSelectedDayToday
-                              ? 'No spending logged today yet'
-                              : 'No spending logged on $dayShortLabel',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      CategoryDonutChart(
-                        categories: dayCategoryItems,
-                        centerAmountLabel:
-                            wideFormatMinor(selectedDayTotalMinor, spec),
-                        centerSubtitle:
-                            isSelectedDayToday ? 'Today' : dayShortLabel,
-                        size: 164,
-                      ),
-                      const SizedBox(width: 24),
-                      Expanded(
-                        child: Column(
-                          children: [
-                            for (var i = 0;
-                                i < dayCategoryItems.length;
-                                i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 9),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 11,
-                                      height: 11,
-                                      decoration: BoxDecoration(
-                                        color: dayCategoryItems[i].color,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        dayCategoryItems[i].label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '${(dayCategoryItems[i].shareFraction * 100).round()}%',
-                                      style:
-                                          theme.textTheme.labelSmall?.copyWith(
-                                        color:
-                                            theme.colorScheme.onSurfaceVariant,
-                                        fontWeight: FontWeight.w700,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      wideFormatMinor(
-                                        dayCategoryItems[i].amountMinor,
-                                        spec,
-                                      ),
-                                      style:
-                                          theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w800,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
+          // Row 2: Wallets & Cards Carousel
+          Row(
+            children: [
+              const Expanded(child: HyperSectionLabel('WALLETS')),
+              TextButton.icon(
+                onPressed: () => widget.onNavigateIndex?.call(1),
+                icon: const Icon(Icons.account_balance_wallet_rounded, size: 16),
+                label: const Text('Open Finance'),
+              ),
+            ],
           ),
+          _WideHomeSummaryBanner(
+            icon: Icons.account_balance_wallet_rounded,
+            color: theme.colorScheme.primary,
+            title: 'Wallets & Cards',
+            subtitle: walletCards.isEmpty
+                ? 'Set up cash, banks, e-wallets & cards'
+                : [
+                    if (assetWallets.isNotEmpty)
+                      '${assetWallets.length} ${assetWallets.length == 1 ? 'wallet' : 'wallets'}',
+                    if (liabilityCards.isNotEmpty)
+                      '${liabilityCards.length} ${liabilityCards.length == 1 ? 'card' : 'cards'}',
+                  ].join(' · '),
+            trailingAmount: walletCards.isEmpty
+                ? null
+                : wideFormatMinor(liquidTotalMinor, spec),
+            trailingColor:
+                liquidTotalMinor < 0 ? const Color(0xFFF59E0B) : null,
+            onTap: () => widget.onNavigateIndex?.call(1),
+          ),
+          if (walletCards.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 164,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: walletCards.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final bal = walletCards[index];
+                  final cardSpec = wideResolveCurrency(
+                    currencies,
+                    bal.account.currencyCode,
+                  );
+                  final groupName =
+                      groupById[bal.account.accountGroupUuid]?.name ??
+                          (bal.account.nature == AccountNature.liability
+                              ? 'Credit Card'
+                              : 'Wallet');
+                  return _WideWalletCarouselCard(
+                    bal: bal,
+                    spec: cardSpec,
+                    groupLabel: groupName,
+                    onTap: () => widget.onNavigateIndex?.call(1),
+                  );
+                },
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+
+          // Row 3: Collect & Repay Carousel
+          Row(
+            children: [
+              const Expanded(child: HyperSectionLabel('COLLECT & REPAY')),
+              TextButton(
+                onPressed: () => widget.onNavigateIndex?.call(3),
+                child: const Text('Open People'),
+              ),
+            ],
+          ),
+          _WideHomeSummaryBanner(
+            icon: Icons.payments_outlined,
+            color: totalIOwe > totalToCollect
+                ? const Color(0xFFEF4444)
+                : const Color(0xFF10B981),
+            title: 'Collect & Repayment',
+            subtitle: openSettlements.isEmpty
+                ? 'Everyone is all settled'
+                : [
+                    if (toCollect.isNotEmpty) '${toCollect.length} to collect',
+                    if (toRepay.isNotEmpty) '${toRepay.length} to repay',
+                  ].join(' · '),
+            trailingAmount: toCollect.isNotEmpty
+                ? wideFormatMinor(totalToCollect, spec)
+                : (toRepay.isNotEmpty
+                    ? wideFormatMinor(totalIOwe, spec)
+                    : wideFormatMinor(0, spec)),
+            trailingColor: toCollect.isNotEmpty
+                ? const Color(0xFF10B981)
+                : (toRepay.isNotEmpty
+                    ? const Color(0xFFEF4444)
+                    : theme.colorScheme.onSurfaceVariant),
+            secondaryTrailingAmount: toCollect.isNotEmpty && toRepay.isNotEmpty
+                ? 'Owe ${wideFormatMinor(totalIOwe, spec)}'
+                : null,
+            secondaryTrailingColor: const Color(0xFFEF4444),
+            onTap: () => widget.onNavigateIndex?.call(3),
+          ),
+          if (openSettlements.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 164,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: openSettlements.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final bal = openSettlements[index];
+                  return _WideCollectRepayCarouselCard(
+                    bal: bal,
+                    spec: wideResolveCurrency(currencies, bal.currencyCode),
+                    onTap: () => widget.onNavigateIndex?.call(3),
+                  );
+                },
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
 
           // Row 3: Transaction Confirmation + Today's Activity (max 5)
@@ -801,42 +919,567 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
     AppPreferences prefs,
     CurrencySpec spec,
   ) async {
-    final ctrl = TextEditingController(
-      text: wideEditableMajor(prefs.dailySpendLimitMinor, spec),
-    );
-    await showDialog<void>(
+    final minor = await showDialog<int>(
       context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('Daily Spend Limit'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Daily Limit (${spec.code})',
-            prefixText: '${spec.symbol} ',
+      builder: (_) => _WideDailyLimitDialog(
+        initialMinor: prefs.dailySpendLimitMinor,
+        spec: spec,
+      ),
+    );
+    if (minor != null && minor > 0) {
+      await ref
+          .read(appPreferencesRepositoryProvider)
+          .update((p) => p.copyWith(dailySpendLimitMinor: minor));
+    }
+  }
+}
+
+class _WideDailyLimitDialog extends StatefulWidget {
+  final int initialMinor;
+  final CurrencySpec spec;
+
+  const _WideDailyLimitDialog({
+    required this.initialMinor,
+    required this.spec,
+  });
+
+  @override
+  State<_WideDailyLimitDialog> createState() => _WideDailyLimitDialogState();
+}
+
+class _WideDailyLimitDialogState extends State<_WideDailyLimitDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: wideEditableMajor(widget.initialMinor, widget.spec),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Daily Spend Limit'),
+      content: TextField(
+        controller: _ctrl,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: 'Daily Limit (${widget.spec.code})',
+          prefixText: '${widget.spec.symbol} ',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final minor = wideParseMinor(_ctrl.text, widget.spec);
+            Navigator.pop(context, minor);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _WideCategoryModeToggle extends StatelessWidget {
+  final bool isActual;
+  final ValueChanged<bool> onChanged;
+
+  const _WideCategoryModeToggle({
+    required this.isActual,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget pill(String label, bool active, VoidCallback onTap) {
+      return GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active
+                  ? const Color(0xFF0F172A)
+                  : Colors.white.withValues(alpha: 0.72),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx),
-            child: const Text('Cancel'),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          pill('Daily', !isActual, () => onChanged(false)),
+          pill('Actual', isActual, () => onChanged(true)),
+        ],
+      ),
+    );
+  }
+}
+
+class _WideHomeSummaryBanner extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final String? trailingAmount;
+  final Color? trailingColor;
+  final String? secondaryTrailingAmount;
+  final Color? secondaryTrailingColor;
+  final VoidCallback onTap;
+
+  const _WideHomeSummaryBanner({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.trailingAmount,
+    this.trailingColor,
+    this.secondaryTrailingAmount,
+    this.secondaryTrailingColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return HyperGlassCard(
+      tintColor: color,
+      borderRadius: HyperTokens.compactRadius,
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: color.withValues(alpha: 0.16),
+            foregroundColor: color,
+            child: Icon(icon, size: 19),
           ),
-          FilledButton(
-            onPressed: () async {
-              final minor = wideParseMinor(ctrl.text, spec);
-              if (minor != null && minor > 0) {
-                await ref
-                    .read(appPreferencesRepositoryProvider)
-                    .update((p) => p.copyWith(dailySpendLimitMinor: minor));
-              }
-              if (dCtx.mounted) Navigator.pop(dCtx);
-            },
-            child: const Text('Save'),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (trailingAmount != null) ...[
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  trailingAmount!,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    color: trailingColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (secondaryTrailingAmount != null)
+                  Text(
+                    secondaryTrailingAmount!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: secondaryTrailingColor ??
+                          theme.colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(width: 6),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ],
       ),
     );
-    ctrl.dispose();
+  }
+}
+
+class _WideWalletCarouselCard extends StatelessWidget {
+  final AccountBalance bal;
+  final CurrencySpec spec;
+  final String groupLabel;
+  final VoidCallback onTap;
+
+  const _WideWalletCarouselCard({
+    required this.bal,
+    required this.spec,
+    required this.groupLabel,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final acc = bal.account;
+    final color =
+        colorFromHex(acc.colorHex, fallback: theme.colorScheme.primary);
+    final avail = bal.availableCreditMinor;
+    final limit = acc.creditLimitMinor;
+    final isLiability = acc.nature == AccountNature.liability;
+    final isNegativeOrOwed = (isLiability && bal.balanceMinor > 0) ||
+        (!isLiability && bal.balanceMinor < 0);
+    final balanceColor = isNegativeOrOwed ? const Color(0xFFF59E0B) : null;
+    final hasLimit = limit != null && limit > 0;
+    final utilization =
+        hasLimit ? (bal.balanceMinor / limit).clamp(0.0, 1.0) : 0.0;
+    final utilizationPct =
+        hasLimit ? ((bal.balanceMinor / limit) * 100).clamp(0, 999).round() : 0;
+    final badgeColor = isLiability
+        ? (hasLimit && utilization >= 0.8
+            ? const Color(0xFFEF4444)
+            : const Color(0xFFF59E0B))
+        : const Color(0xFF10B981);
+    final subtitleText =
+        acc.lastFourDigits != null && acc.lastFourDigits!.isNotEmpty
+            ? '•••• ${acc.lastFourDigits} · ${acc.currencyCode}'
+            : (isLiability
+                ? '${acc.currencyCode} · Credit / Debt'
+                : '${acc.currencyCode} · Available');
+
+    return SizedBox(
+      width: 212,
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(14),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: color.withValues(alpha: 0.16),
+                  foregroundColor: color,
+                  child: Icon(iconForKey(acc.iconKey), size: 16),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        groupLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: badgeColor,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              acc.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              subtitleText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      wideFormatMinor(bal.balanceMinor, spec),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: balanceColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                if (hasLimit) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '$utilizationPct%',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 5),
+            if (hasLimit) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: utilization,
+                  minHeight: 4,
+                  backgroundColor: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.7),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    utilization >= 0.8 ? const Color(0xFFEF4444) : color,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${wideFormatMinor(avail ?? (limit - bal.balanceMinor), spec)} left',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: (avail ?? (limit - bal.balanceMinor)) < 0
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFFF59E0B),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 10,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ] else
+              Text(
+                isLiability
+                    ? (bal.balanceMinor > 0 ? 'Balance owed' : 'Paid off')
+                    : (bal.balanceMinor < 0 ? 'Overdrawn' : 'Active wallet'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: isNegativeOrOwed
+                      ? const Color(0xFFF59E0B)
+                      : theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WideCollectRepayCarouselCard extends StatelessWidget {
+  final PersonBalance bal;
+  final CurrencySpec spec;
+  final VoidCallback onTap;
+
+  const _WideCollectRepayCarouselCard({
+    required this.bal,
+    required this.spec,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = bal.person;
+    final isCollect = bal.netMinor > 0;
+    final accentColor =
+        isCollect ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final avatarColor = colorFromHex(
+      p.avatarColor,
+      fallback: avatarColorForName(p.name),
+    );
+    final isNetted = bal.receivableMinor > 0 && bal.payableMinor > 0;
+    final subtitleText = isNetted
+        ? (isCollect ? 'Net receivable' : 'Net payable')
+        : (isCollect ? 'Owes you' : 'You owe');
+
+    return SizedBox(
+      width: 212,
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(14),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: avatarColor.withValues(alpha: 0.20),
+                  foregroundColor: avatarColor,
+                  child: Text(
+                    p.name.isEmpty ? '?' : p.name[0].toUpperCase(),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    isCollect ? 'Owes me' : 'I owe',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: accentColor,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              p.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              subtitleText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      wideFormatMinor(bal.netMinor.abs(), spec),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: accentColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  spec.code,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    isCollect
+                        ? Icons.south_west_rounded
+                        : Icons.north_east_rounded,
+                    size: 13,
+                    color: accentColor,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    isCollect ? 'Collect' : 'Repay',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: accentColor,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

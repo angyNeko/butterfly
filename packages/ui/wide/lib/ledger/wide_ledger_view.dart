@@ -57,9 +57,9 @@ const List<Color> _wideCategoryPalette = [
 
 /// Wide Finance workspace (Tab 1):
 /// - **Overview**: Wallets & Cards (read-only; management lives in Manage),
-///   top Month Selector, **My Spending** summary, **Bills & Recurring**, and
-///   **Spending by Category** donut graph.
-/// - **Bills**: Embedded [WideSchedulesView].
+///   top Month Selector, **My Spending** summary, **Bills & Dues** shortcut +
+///   unpaid bills due within the next 5 days, and **Spending by Category** donut.
+/// - **Bills**: Embedded [WideSchedulesView] (Monthly Dues + Active Bills).
 /// - **Drill-down Activities**: Shown when clicking a wallet or category slice.
 class WideLedgerView extends ConsumerStatefulWidget {
   final VoidCallback? onManageWallets;
@@ -179,22 +179,58 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
             .asData
             ?.value ??
         const [];
-    final currentMonthDues = ref
-            .watch(monthlyDuesProvider((year: now.year, month: now.month)))
+
+    // Upcoming unpaid bills strictly within today .. today + 5 days (handles month rollover)
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final fiveDaysOutDate = todayDate.add(const Duration(days: 5));
+    final fiveDaysOutIso = formatIsoDate(fiveDaysOutDate);
+    final thisMonthDues = ref
+            .watch(
+              monthlyDuesProvider((year: todayDate.year, month: todayDate.month)),
+            )
             .asData
             ?.value ??
         const [];
-    final unpaidBillsCount =
-        currentMonthDues.where((d) => !d.isPaid && !d.isSkipped).length;
-    final activeSchedules =
-        (ref.watch(schedulesProvider).asData?.value ?? const []).toList()
-          ..sort((a, b) => a.nextRunDate.compareTo(b.nextRunDate));
-    final allOccurrences =
-        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
-    final occsBySchedule = <String, List<ScheduleOccurrence>>{};
-    for (final o in allOccurrences) {
-      occsBySchedule.putIfAbsent(o.scheduleUuid, () => []).add(o);
+    final nextMonthDues = (fiveDaysOutDate.year != todayDate.year ||
+            fiveDaysOutDate.month != todayDate.month)
+        ? (ref
+                .watch(
+                  monthlyDuesProvider((
+                    year: fiveDaysOutDate.year,
+                    month: fiveDaysOutDate.month,
+                  )),
+                )
+                .asData
+                ?.value ??
+            const [])
+        : const <MonthlyDueItem>[];
+    final seenDueIds = <String>{};
+    final upcomingUnpaidDues = <MonthlyDueItem>[];
+    for (final d in [...thisMonthDues, ...nextMonthDues]) {
+      if (d.isPaid || d.isSkipped) continue;
+      if (d.dueDate.compareTo(todayIso) < 0 ||
+          d.dueDate.compareTo(fiveDaysOutIso) > 0) {
+        continue;
+      }
+      if (seenDueIds.add(d.id)) {
+        upcomingUnpaidDues.add(d);
+      }
     }
+    upcomingUnpaidDues.sort((a, b) {
+      final byDate = a.dueDate.compareTo(b.dueDate);
+      return byDate != 0 ? byDate : a.title.compareTo(b.title);
+    });
+    final allSchedules =
+        ref.watch(allSchedulesProvider).asData?.value ?? const [];
+    final activeSchedulesCount = allSchedules.where((s) => s.active).length;
+    final scheduleById = {for (final s in allSchedules) s.uuid: s};
+    final upcomingSameCurrency = upcomingUnpaidDues.every(
+      (d) => d.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+    );
+    final upcomingTotalMinor = upcomingUnpaidDues.fold<int>(
+      0,
+      (sum, d) => sum + d.amountMinor,
+    );
 
     final assets = balances
         .where(
@@ -476,7 +512,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 18),
               HyperGlassCard(
                 tintColor: const Color(0xFF6366F1),
                 padding: const EdgeInsets.all(16),
@@ -498,22 +534,27 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Bills & Recurring',
+                                'Bills & Dues',
                                 style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                               Text(
-                                [
-                                  if (activeSchedules.isNotEmpty)
-                                    '${activeSchedules.length} active',
-                                  if (unpaidBillsCount > 0)
-                                    '$unpaidBillsCount due this month'
-                                  else if (activeSchedules.isEmpty)
-                                    'View recurring bills & installment dues'
-                                  else
-                                    'All paid this month',
-                                ].join(' · '),
+                                upcomingUnpaidDues.isNotEmpty
+                                    ? [
+                                        '${upcomingUnpaidDues.length} due in next 5 days',
+                                        if (upcomingSameCurrency)
+                                          wideFormatMinor(
+                                            upcomingTotalMinor,
+                                            spec,
+                                          ),
+                                      ].join(' · ')
+                                    : (activeSchedulesCount > 0
+                                        ? '$activeSchedulesCount active · Nothing due in next 5 days'
+                                        : 'View recurring bills & installment dues'),
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: theme.colorScheme.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
                               ),
                             ],
@@ -522,42 +563,48 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                         const Icon(Icons.chevron_right_rounded),
                       ],
                     ),
-                    if (activeSchedules.isNotEmpty) ...[
+                    if (upcomingUnpaidDues.isNotEmpty) ...[
                       const Divider(height: 18),
-                      for (var i = 0;
-                          i < activeSchedules.length && i < 4;
-                          i++) ...[
+                      for (var i = 0; i < upcomingUnpaidDues.length; i++) ...[
                         if (i > 0) const SizedBox(height: 8),
                         Builder(
                           builder: (context) {
-                            final s = activeSchedules[i];
-                            final tpl =
-                                ScheduleTemplate.fromJsonString(s.templateJson);
-                            final sSpec = wideResolveCurrency(
+                            final due = upcomingUnpaidDues[i];
+                            final dueSpec = wideResolveCurrency(
                               currencies,
-                              tpl.currencyCode,
+                              due.currencyCode,
                             );
-                            final occs = occsBySchedule[s.uuid] ?? const [];
-                            final paidCount = occs
-                                .where(
-                                  (o) =>
-                                      o.status == ScheduleOccurrenceStatus.paid,
-                                )
-                                .length;
+                            final parsedDue = parseIsoDate(due.dueDate);
+                            final daysUntil = parsedDue == null
+                                ? 0
+                                : DateTime(
+                                    parsedDue.year,
+                                    parsedDue.month,
+                                    parsedDue.day,
+                                  ).difference(todayDate).inDays;
+                            final timing = switch (daysUntil) {
+                              <= 0 => 'Due today',
+                              1 => 'Due tomorrow',
+                              _ => 'In $daysUntil days',
+                            };
                             return Row(
                               children: [
                                 Container(
                                   width: 7,
                                   height: 7,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFF10B981),
+                                  decoration: BoxDecoration(
+                                    color: daysUntil <= 0
+                                        ? const Color(0xFFEF4444)
+                                        : (daysUntil <= 2
+                                            ? const Color(0xFFF59E0B)
+                                            : const Color(0xFF6366F1)),
                                     shape: BoxShape.circle,
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    s.name,
+                                    due.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.bodySmall?.copyWith(
@@ -565,18 +612,15 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                                     ),
                                   ),
                                 ),
-                                if (occs.isNotEmpty) ...[
-                                  Text(
-                                    '$paidCount/${occs.length}',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color:
-                                          theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                ],
                                 Text(
-                                  wideFormatMinor(tpl.amountMinor, sSpec),
+                                  '$timing · ${wideFormatDate(due.dueDate)}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  wideFormatMinor(due.amountMinor, dueSpec),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     fontWeight: FontWeight.w800,
                                     fontFeatures: const [
@@ -584,19 +628,28 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                                     ],
                                   ),
                                 ),
+                                const SizedBox(width: 8),
+                                FilledButton.tonal(
+                                  onPressed: () => showWidePayDueDialog(
+                                    context,
+                                    ref,
+                                    due: due,
+                                    schedule: due.scheduleUuid == null
+                                        ? null
+                                        : scheduleById[due.scheduleUuid!],
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                  ),
+                                  child: const Text('Pay'),
+                                ),
                               ],
                             );
                           },
-                        ),
-                      ],
-                      if (activeSchedules.length > 4) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          '+${activeSchedules.length - 4} more active bills',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w700,
-                          ),
                         ),
                       ],
                     ],

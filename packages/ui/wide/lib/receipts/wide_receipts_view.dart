@@ -145,156 +145,25 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
     _WideReceiptLine? existing,
     int? index,
   }) async {
-    final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final totalCtrl = TextEditingController(
-      text: existing != null
-          ? wideEditableMajor(existing.lineTotalMinor, spec)
-          : '',
-    );
-    final qtyCtrl = TextEditingController(
-      text: existing != null ? existing.qty.toString() : '1',
-    );
-    final compCtrl = TextEditingController(
-      text: existing?.components.join(', ') ?? '',
-    );
-    var catUuid = existing?.expenseAccountUuid ??
-        expenseAccounts.firstOrNull?.uuid;
-    final assignees = existing != null
-        ? Set<String>.from(existing.assignees)
-        : <String>{self.uuid};
-
-    final ok = await showDialog<bool>(
+    if (people.isEmpty) return;
+    final next = await showDialog<_WideReceiptLine>(
       context: context,
-      builder: (dCtx) => StatefulBuilder(
-        builder: (dCtx, setModalState) => AlertDialog(
-          title: Text(existing == null ? 'Add Receipt Line' : 'Edit Receipt Line'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Item Name'),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: totalCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Line Total (${spec.code})',
-                            prefixText: '${spec.symbol} ',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: qtyCtrl,
-                          decoration: const InputDecoration(labelText: 'Qty'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: expenseAccounts.any((a) => a.uuid == catUuid)
-                        ? catUuid
-                        : null,
-                    decoration: const InputDecoration(
-                      labelText: 'Expense Category Override',
-                    ),
-                    items: [
-                      for (final a in expenseAccounts)
-                        DropdownMenuItem(value: a.uuid, child: Text(a.name)),
-                    ],
-                    onChanged: (v) => setModalState(() => catUuid = v),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: compCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Bundle Components (comma-separated)',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const HyperSectionLabel('SPLIT ASSIGNEES'),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final p in people)
-                        FilterChip(
-                          label: Text(p.isSelf ? 'Me' : p.name),
-                          selected: assignees.contains(p.uuid),
-                          onSelected: (sel) => setModalState(() {
-                            if (sel) {
-                              assignees.add(p.uuid);
-                            } else if (assignees.length > 1) {
-                              assignees.remove(p.uuid);
-                            }
-                          }),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                final minor = wideParseMinor(totalCtrl.text, spec);
-                if (name.isEmpty ||
-                    minor == null ||
-                    minor <= 0 ||
-                    catUuid == null ||
-                    assignees.isEmpty) {
-                  return;
-                }
-                final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
-                final comps = compCtrl.text
-                    .split(',')
-                    .map((s) => s.trim())
-                    .where((s) => s.isNotEmpty)
-                    .toList();
-                final next = _WideReceiptLine(
-                  name: name,
-                  qty: qty > 0 ? qty : 1.0,
-                  lineTotalMinor: minor,
-                  expenseAccountUuid: catUuid!,
-                  assignees: assignees,
-                  components: comps,
-                );
-                if (index != null) {
-                  _lines[index] = next;
-                } else {
-                  _lines.add(next);
-                }
-                Navigator.pop(dCtx, true);
-              },
-              child: const Text('Save Line'),
-            ),
-          ],
-        ),
+      builder: (_) => _WideReceiptLineDialog(
+        expenseAccounts: expenseAccounts,
+        people: people,
+        spec: spec,
+        existing: existing,
       ),
     );
-    nameCtrl.dispose();
-    totalCtrl.dispose();
-    qtyCtrl.dispose();
-    compCtrl.dispose();
-    if (ok == true && mounted) setState(() {});
+    if (next != null && mounted) {
+      setState(() {
+        if (index != null) {
+          _lines[index] = next;
+        } else {
+          _lines.add(next);
+        }
+      });
+    }
   }
 
   Future<void> _save({
@@ -931,6 +800,210 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _WideReceiptLineDialog extends StatefulWidget {
+  final List<LedgerAccount> expenseAccounts;
+  final List<Person> people;
+  final CurrencySpec spec;
+  final _WideReceiptLine? existing;
+
+  const _WideReceiptLineDialog({
+    required this.expenseAccounts,
+    required this.people,
+    required this.spec,
+    this.existing,
+  });
+
+  @override
+  State<_WideReceiptLineDialog> createState() => _WideReceiptLineDialogState();
+}
+
+class _WideReceiptLineDialogState extends State<_WideReceiptLineDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _totalCtrl;
+  late final TextEditingController _qtyCtrl;
+  late final TextEditingController _compCtrl;
+  String? _catUuid;
+  late final Set<String> _assignees;
+  late final Person _self;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _self = widget.people.where((p) => p.isSelf).firstOrNull ??
+        widget.people.first;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _totalCtrl = TextEditingController(
+      text: existing != null
+          ? wideEditableMajor(existing.lineTotalMinor, widget.spec)
+          : '',
+    );
+    _qtyCtrl = TextEditingController(
+      text: existing != null ? existing.qty.toString() : '1',
+    );
+    _compCtrl = TextEditingController(
+      text: existing?.components.join(', ') ?? '',
+    );
+    _catUuid = existing?.expenseAccountUuid ??
+        widget.expenseAccounts.firstOrNull?.uuid;
+    _assignees = existing != null
+        ? Set<String>.from(existing.assignees)
+        : <String>{_self.uuid};
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _totalCtrl.dispose();
+    _qtyCtrl.dispose();
+    _compCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = _assignees.length == widget.people.length;
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? 'Add Receipt Line' : 'Edit Receipt Line',
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(labelText: 'Item Name'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _totalCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Line Total (${widget.spec.code})',
+                        prefixText: '${widget.spec.symbol} ',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _qtyCtrl,
+                      decoration: const InputDecoration(labelText: 'Qty'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    widget.expenseAccounts.any((a) => a.uuid == _catUuid)
+                        ? _catUuid
+                        : null,
+                decoration: const InputDecoration(
+                  labelText: 'Expense Category Override',
+                ),
+                items: [
+                  for (final a in widget.expenseAccounts)
+                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                ],
+                onChanged: (v) => setState(() => _catUuid = v),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _compCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Bundle Components (comma-separated)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(child: HyperSectionLabel('SPLIT ASSIGNEES')),
+                  if (widget.people.length > 1)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (allSelected) {
+                          _assignees
+                            ..clear()
+                            ..add(_self.uuid);
+                        } else {
+                          _assignees
+                            ..clear()
+                            ..addAll(widget.people.map((p) => p.uuid));
+                        }
+                      }),
+                      child: Text(allSelected ? 'Only Me' : 'Select All'),
+                    ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final p in widget.people)
+                    FilterChip(
+                      label: Text(p.isSelf ? 'Me' : p.name),
+                      selected: _assignees.contains(p.uuid),
+                      onSelected: (sel) => setState(() {
+                        if (sel) {
+                          _assignees.add(p.uuid);
+                        } else if (_assignees.length > 1) {
+                          _assignees.remove(p.uuid);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            final minor = wideParseMinor(_totalCtrl.text, widget.spec);
+            if (name.isEmpty ||
+                minor == null ||
+                minor <= 0 ||
+                _catUuid == null ||
+                _assignees.isEmpty) {
+              return;
+            }
+            final qty = double.tryParse(_qtyCtrl.text.trim()) ?? 1.0;
+            final comps = _compCtrl.text
+                .split(',')
+                .map((s) => s.trim())
+                .where((s) => s.isNotEmpty)
+                .toList();
+            final next = _WideReceiptLine(
+              name: name,
+              qty: qty > 0 ? qty : 1.0,
+              lineTotalMinor: minor,
+              expenseAccountUuid: _catUuid!,
+              assignees: _assignees,
+              components: comps,
+            );
+            Navigator.pop(context, next);
+          },
+          child: const Text('Save Line'),
+        ),
+      ],
     );
   }
 }

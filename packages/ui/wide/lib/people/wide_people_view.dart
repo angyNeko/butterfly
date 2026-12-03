@@ -407,12 +407,71 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
   bool _saving = false;
   String? _error;
 
+  List<CollectionAlertConflict> _alertConflicts = const [];
+  CollectionAlertConflict? _selectedConflict;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAlertConflicts();
+  }
+
   @override
   void dispose() {
     _amountCtrl.dispose();
     _roundingCtrl.dispose();
     _memoCtrl.dispose();
     super.dispose();
+  }
+
+  int get _expectedOpenMinor =>
+      widget.targetPosting?.remainingMinor ??
+      widget.personBalance.netMinor.abs();
+
+  Future<void> _loadAlertConflicts() async {
+    final expected = _expectedOpenMinor;
+    if (expected <= 0) return;
+    final bridge = ref.read(notificationCaptureBridgeProvider);
+    final found = await bridge.findCollectionAlertConflicts(
+      personUuid: widget.personBalance.person.uuid,
+      expectedAmountMinor: expected,
+      isReceiving: _receiving,
+      currencyCode: widget.personBalance.currencyCode,
+    );
+    if (!mounted) return;
+    setState(() {
+      _alertConflicts = found;
+      _selectedConflict = null;
+    });
+    if (found.isNotEmpty) {
+      final top = found.first;
+      if ((top.alertAmountMinor - expected).abs() <= 500) {
+        final currencies = ref.read(currenciesProvider).asData?.value ?? const [];
+        final spec = wideResolveCurrency(
+          currencies,
+          widget.personBalance.currencyCode,
+        );
+        _applyConflict(top, spec);
+      }
+    }
+  }
+
+  void _applyConflict(CollectionAlertConflict conflict, CurrencySpec spec) {
+    final expected = _expectedOpenMinor;
+    final diff = expected > 0 ? (expected - conflict.alertAmountMinor) : 0;
+    setState(() {
+      _selectedConflict = conflict;
+      _date = conflict.date;
+      _amountCtrl.text = wideEditableMajor(conflict.alertAmountMinor, spec);
+      if (diff != 0 && diff.abs() <= 500 && (conflict.alertAmountMinor + diff) > 0) {
+        _roundingCtrl.text = wideEditableMajor(diff, spec);
+      } else {
+        _roundingCtrl.clear();
+      }
+      if (conflict.suggestedAccountUuid != null) {
+        _accountUuid = conflict.suggestedAccountUuid;
+      }
+    });
   }
 
   @override
@@ -433,14 +492,13 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
 
     if (!_init && accounts.isNotEmpty) {
       _init = true;
-      final defaultMinor = widget.targetPosting?.remainingMinor ??
-          widget.personBalance.netMinor.abs();
-      if (defaultMinor > 0) {
+      final defaultMinor = _expectedOpenMinor;
+      if (defaultMinor > 0 && _amountCtrl.text.isEmpty) {
         _amountCtrl.text = wideEditableMajor(defaultMinor, spec);
       }
-      _accountUuid = liquid.firstOrNull?.uuid;
+      _accountUuid ??= liquid.firstOrNull?.uuid;
       _memoCtrl.text = _receiving
-          ? 'Payment from ${widget.personBalance.person.name}'
+          ? 'Collection from ${widget.personBalance.person.name}'
           : 'Payment to ${widget.personBalance.person.name}';
     }
 
@@ -452,7 +510,7 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Settle with ${widget.personBalance.person.name}',
+              'Settle Collection · ${widget.personBalance.person.name}',
               style: theme.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
@@ -460,12 +518,68 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
             const SizedBox(height: 12),
             HyperSegmentedControl<bool>(
               selected: _receiving,
-              onChanged: (v) => setState(() => _receiving = v),
+              onChanged: (v) {
+                setState(() => _receiving = v);
+                _loadAlertConflicts();
+              },
               segments: const [
                 HyperSegment(value: true, label: 'Received From'),
                 HyperSegment(value: false, label: 'Paid To'),
               ],
             ),
+            if (_alertConflicts.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.40),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _alertConflicts.first.isAlreadyConfirmed
+                          ? 'Matching e-wallet alert already confirmed'
+                          : 'Matching pending e-wallet alert found',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: Color(0xFFD97706),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final c in _alertConflicts.take(2))
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: _selectedConflict == c,
+                        onChanged: (checked) {
+                          if (checked == true) {
+                            _applyConflict(c, spec);
+                          } else {
+                            setState(() => _selectedConflict = null);
+                          }
+                        },
+                        title: Text(
+                          '${wideFormatMinor(c.alertAmountMinor, spec)} · ${c.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          c.isAlreadyConfirmed
+                              ? 'Replace confirmed alert (${c.date}) instead of logging twice'
+                              : 'Link & mark pending alert (${c.date}) confirmed on save',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             if (_error != null) ...[
               Text(
@@ -518,8 +632,9 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
             TextField(
               controller: _roundingCtrl,
               decoration: InputDecoration(
-                labelText: 'Rounding / Write-Off (optional)',
+                labelText: 'Rounding Adjustment (optional)',
                 prefixText: '${spec.symbol} ',
+                hintText: '0.60 if paid less, -0.60 if rounded up',
               ),
             ),
             const SizedBox(height: 12),
@@ -556,22 +671,43 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
                             _error = null;
                           });
                           try {
-                            await ref
-                                .read(ledgerRepositoryProvider)
-                                .postFriendPayment(
-                                  date: _date,
-                                  personUuid: widget.personBalance.person.uuid,
-                                  accountUuid: _accountUuid!,
-                                  amountMinor: minor,
-                                  currencyCode: spec.code,
-                                  isReceivingFromFriend: _receiving,
-                                  roundingWriteOffMinor: roundMinor,
-                                  targetPostingUuid:
-                                      widget.targetPosting?.postingUuid,
-                                  memo: _memoCtrl.text.trim().isEmpty
-                                      ? null
-                                      : _memoCtrl.text.trim(),
-                                );
+                            final memo = _memoCtrl.text.trim().isEmpty
+                                ? null
+                                : _memoCtrl.text.trim();
+                            if (_selectedConflict != null) {
+                              await ref
+                                  .read(notificationCaptureBridgeProvider)
+                                  .settleCollectionFromConflict(
+                                    conflict: _selectedConflict!,
+                                    date: _date,
+                                    personUuid:
+                                        widget.personBalance.person.uuid,
+                                    accountUuid: _accountUuid!,
+                                    amountMinor: minor,
+                                    currencyCode: spec.code,
+                                    isReceiving: _receiving,
+                                    roundingWriteOffMinor: roundMinor,
+                                    targetPostingUuid:
+                                        widget.targetPosting?.postingUuid,
+                                    memo: memo,
+                                  );
+                            } else {
+                              await ref
+                                  .read(ledgerRepositoryProvider)
+                                  .postFriendPayment(
+                                    date: _date,
+                                    personUuid:
+                                        widget.personBalance.person.uuid,
+                                    accountUuid: _accountUuid!,
+                                    amountMinor: minor,
+                                    currencyCode: spec.code,
+                                    isReceivingFromFriend: _receiving,
+                                    roundingWriteOffMinor: roundMinor,
+                                    targetPostingUuid:
+                                        widget.targetPosting?.postingUuid,
+                                    memo: memo,
+                                  );
+                            }
                             if (context.mounted) Navigator.pop(context);
                           } catch (e) {
                             setState(() {
@@ -581,7 +717,13 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
                           }
                         },
                   icon: const Icon(Icons.check_rounded),
-                  label: const Text('Post & Reconcile'),
+                  label: Text(
+                    _selectedConflict == null
+                        ? 'Post & Reconcile'
+                        : (_selectedConflict!.isAlreadyConfirmed
+                            ? 'Convert Alert & Reconcile'
+                            : 'Link Alert & Reconcile'),
+                  ),
                 ),
               ],
             ),

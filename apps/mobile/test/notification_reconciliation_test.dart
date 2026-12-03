@@ -1,0 +1,417 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_mobile/db/app_db.dart';
+import 'package:butterfly_mobile/native/notifications/notification_capture_service.dart';
+import 'package:butterfly_mobile/native/notifications/notification_parser_v2.dart';
+import 'package:butterfly_mobile/repos/entity_repos.dart';
+import 'package:butterfly_mobile/repos/ledger_repo.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  setUpAll(() {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  });
+
+  Future<
+      ({
+        AppDatabase db,
+        DriftLedgerRepository ledger,
+        DriftAccountRepository accounts,
+        DriftPersonRepository people,
+        DriftStagedEventRepository staged,
+        MobileNotificationCaptureService service,
+        Person me,
+        Person alice,
+        Person diego,
+        LedgerAccount maya,
+        LedgerAccount bpiSavings,
+        LedgerAccount bpiCard,
+        LedgerAccount food,
+      })> createEnv() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase.inMemory();
+    final ledger = DriftLedgerRepository(db);
+    final accountRepo = DriftAccountRepository(db);
+    final groupRepo = DriftAccountGroupRepository(db);
+    final personRepo = DriftPersonRepository(db);
+    final providerRepo = DriftProviderRepository(db);
+    final merchantRepo = DriftMerchantRepository(db);
+    final stagedRepo = DriftStagedEventRepository(db);
+    final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
+
+    final service = MobileNotificationCaptureService(
+      db: db,
+      ledgerRepo: ledger,
+      providerRepo: providerRepo,
+      merchantRepo: merchantRepo,
+      stagedEventRepo: stagedRepo,
+      preferencesRepo: prefsRepo,
+    );
+
+    final me = await personRepo.getSelf();
+    final alice = Person(uuid: newUuidV7(), name: 'Alice Santos');
+    final diego = Person(uuid: newUuidV7(), name: 'Diego Cruz');
+    await personRepo.upsert(alice);
+    await personRepo.upsert(diego);
+
+    final groups = await groupRepo.watchAll().first;
+    final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+    final bankGroup = groups.firstWhere((g) => g.name == 'Bank');
+    final ccGroup = groups.firstWhere((g) => g.name == 'Credit Card');
+
+    final maya = LedgerAccount(
+      uuid: newUuidV7(),
+      accountGroupUuid: ewalletGroup.uuid,
+      currencyCode: 'PHP',
+      name: 'Maya Wallet',
+      nature: AccountNature.asset,
+    );
+    final bpiSavings = LedgerAccount(
+      uuid: newUuidV7(),
+      accountGroupUuid: bankGroup.uuid,
+      currencyCode: 'PHP',
+      name: 'BPI Savings',
+      nature: AccountNature.asset,
+    );
+    final bpiCard = LedgerAccount(
+      uuid: newUuidV7(),
+      accountGroupUuid: ccGroup.uuid,
+      currencyCode: 'PHP',
+      name: 'BPI Rewards Card',
+      nature: AccountNature.liability,
+    );
+    await accountRepo.upsert(maya);
+    await accountRepo.upsert(bpiSavings);
+    await accountRepo.upsert(bpiCard);
+
+    final allAccs = await accountRepo.watchAll().first;
+    final food = allAccs.firstWhere((a) => a.name == 'Food & Dining');
+
+    final today = todayIsoDate();
+    await ledger.postOpeningBalance(
+      date: today,
+      accountUuid: maya.uuid,
+      amountMinor: 100000,
+      currencyCode: 'PHP',
+    );
+    await ledger.postOpeningBalance(
+      date: today,
+      accountUuid: bpiSavings.uuid,
+      amountMinor: 500000,
+      currencyCode: 'PHP',
+    );
+    await ledger.postOpeningBalance(
+      date: today,
+      accountUuid: bpiCard.uuid,
+      amountMinor: 100000,
+      currencyCode: 'PHP',
+    );
+
+    return (
+      db: db,
+      ledger: ledger,
+      accounts: accountRepo,
+      people: personRepo,
+      staged: stagedRepo,
+      service: service,
+      me: me,
+      alice: alice,
+      diego: diego,
+      maya: maya,
+      bpiSavings: bpiSavings,
+      bpiCard: bpiCard,
+      food: food,
+    );
+  }
+
+  Future<int> walletBalance(
+    DriftLedgerRepository ledger,
+    String accountUuid,
+  ) async {
+    final bals = await ledger.watchAccountBalances().first;
+    return bals.firstWhere((b) => b.account.uuid == accountUuid).balanceMinor;
+  }
+
+  Future<int> personNetBalance(
+    DriftLedgerRepository ledger,
+    String personUuid,
+  ) async {
+    final bals = await ledger.watchPeopleBalances(currencyCode: 'PHP').first;
+    return bals
+            .where((b) => b.person.uuid == personUuid)
+            .firstOrNull
+            ?.netMinor ??
+        0;
+  }
+
+  test(
+      'Notification-first Collection auto-suggests person and settles ₱0.60 rounding cleanly',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    // Split receipt where Alice owes ₱120.60 (total ₱241.20 split 2 ways)
+    await env.ledger.postReceipt(
+      date: todayIsoDate(),
+      payerPersonUuid: env.me.uuid,
+      paymentAccountUuid: env.maya.uuid,
+      currencyCode: 'PHP',
+      memo: 'Lunch Split',
+      items: [
+        ReceiptItemDraft(
+          name: 'Lunch',
+          qty: 1,
+          unitPriceMinor: 24120,
+          lineTotalMinor: 24120,
+          expenseAccountUuid: env.food.uuid,
+          assigneePersonUuids: [env.me.uuid, env.alice.uuid],
+        ),
+      ],
+    );
+    expect(await personNetBalance(env.ledger, env.alice.uuid), 12060);
+
+    // Incoming Maya alert for rounded ₱120.00 (₱0.60 diff)
+    final event = StagedEvent(
+      uuid: newUuidV7(),
+      receivedAt: DateTime.now().millisecondsSinceEpoch,
+      androidPackage: 'com.paymaya',
+      rawTitle: 'Money Received',
+      rawBody: 'You received PHP 120.00 from Alice in your Maya Wallet',
+      parsedAmountMinor: 12000,
+      parsedCurrency: 'PHP',
+      dedupeHash: 'hash-alice-120',
+    );
+    await env.staged.insertIfNew(event);
+
+    final suggestion = await env.service.prepareStagedEventReview(event);
+    expect(suggestion.suggestedAction, StagedEventActionKind.collection);
+    expect(suggestion.collectionIsReceiving, isTrue);
+    expect(suggestion.suggestedPersonUuid, env.alice.uuid);
+    expect(suggestion.suggestedWalletUuid, env.maya.uuid);
+
+    await env.service.confirmStagedEvent(
+      event: event,
+      paymentAccountUuid: env.maya.uuid,
+      isCollection: true,
+      collectionIsReceiving: true,
+      collectionPersonUuid: env.alice.uuid,
+      collectionRoundingWriteOffMinor: 60,
+      merchantName: 'Alice rounded payment',
+    );
+
+    // Alice settled to ₱0.00, Maya wallet credited by exact ₱120.00 (1000 - 241.20 + 120.00 = 878.80)
+    expect(await personNetBalance(env.ledger, env.alice.uuid), 0);
+    expect(await walletBalance(env.ledger, env.maya.uuid), 87880);
+    final updatedEvent = await env.staged.getByUuid(event.uuid);
+    expect(updatedEvent?.status, StagedEventStatus.confirmed);
+  });
+
+  test(
+      'Already-confirmed alert + People settle converts duplicate alert into 1 Collection entry with ₱0.60 rounding',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    // Diego paid for a ₱241.20 dinner -> I owe Diego ₱120.60
+    await env.ledger.postReceipt(
+      date: todayIsoDate(),
+      payerPersonUuid: env.diego.uuid,
+      currencyCode: 'PHP',
+      memo: 'Dinner with Diego',
+      items: [
+        ReceiptItemDraft(
+          name: 'Dinner',
+          qty: 1,
+          unitPriceMinor: 24120,
+          lineTotalMinor: 24120,
+          expenseAccountUuid: env.food.uuid,
+          assigneePersonUuids: [env.me.uuid, env.diego.uuid],
+        ),
+      ],
+    );
+    expect(await personNetBalance(env.ledger, env.diego.uuid), -12060);
+
+    // User sent ₱120.00 (rounded) via Maya and accidentally confirmed the alert as an Expense first
+    final event = StagedEvent(
+      uuid: newUuidV7(),
+      receivedAt: DateTime.now().millisecondsSinceEpoch,
+      androidPackage: 'com.paymaya',
+      rawTitle: 'Maya Transfer',
+      rawBody: 'You sent PHP 120.00 via Maya Wallet',
+      parsedAmountMinor: 12000,
+      parsedCurrency: 'PHP',
+      dedupeHash: 'hash-diego-120',
+    );
+    await env.staged.insertIfNew(event);
+    final dupExpenseUuid = await env.service.confirmStagedEvent(
+      event: event,
+      expenseOrIncomeAccountUuid: env.food.uuid,
+      paymentAccountUuid: env.maya.uuid,
+      merchantName: 'Maya Transfer',
+    );
+    expect(await walletBalance(env.ledger, env.maya.uuid), 88000);
+
+    // Now user opens People -> Diego -> conflict detector finds the confirmed ₱120.00 alert (diff ₱0.60)
+    final conflicts = await env.service.findCollectionAlertConflicts(
+      personUuid: env.diego.uuid,
+      expectedAmountMinor: 12060,
+      isReceiving: false,
+      currencyCode: 'PHP',
+    );
+    expect(conflicts, hasLength(1));
+    expect(conflicts.first.isAlreadyConfirmed, isTrue);
+    expect(conflicts.first.alertAmountMinor, 12000);
+
+    // Convert instead of logging a second transaction!
+    final newPaymentUuid = await env.service.settleCollectionFromConflict(
+      conflict: conflicts.first,
+      date: todayIsoDate(),
+      personUuid: env.diego.uuid,
+      accountUuid: env.maya.uuid,
+      amountMinor: 12000,
+      currencyCode: 'PHP',
+      isReceiving: false,
+      roundingWriteOffMinor: 60,
+      memo: 'Payment to Diego',
+    );
+
+    // Diego settled to ₱0.00, Maya wallet STILL ₱880.00 (only deducted ONCE, NOT twice!)
+    expect(await personNetBalance(env.ledger, env.diego.uuid), 0);
+    expect(await walletBalance(env.ledger, env.maya.uuid), 88000);
+
+    // Original duplicate expense is voided and staged event points to new Collection payment
+    final oldEntry = await env.ledger.watchEntryDetails(dupExpenseUuid).first;
+    expect(oldEntry?.entry.status, EntryStatus.voided);
+    final linkedEvent = await env.staged.getByUuid(event.uuid);
+    expect(linkedEvent?.linkedEntryUuid, newPaymentUuid);
+  });
+
+  test(
+      'People-first settlement + late notification uses Link & Sync for ₱0.60 round-up diff without duplicating',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    // I owe Diego ₱119.40
+    await env.ledger.postReceipt(
+      date: todayIsoDate(),
+      payerPersonUuid: env.diego.uuid,
+      currencyCode: 'PHP',
+      memo: 'Snacks',
+      items: [
+        ReceiptItemDraft(
+          name: 'Snacks',
+          qty: 1,
+          unitPriceMinor: 23880,
+          lineTotalMinor: 23880,
+          expenseAccountUuid: env.food.uuid,
+          assigneePersonUuids: [env.me.uuid, env.diego.uuid],
+        ),
+      ],
+    );
+    // User records exact ₱119.40 in People first
+    final initialPayUuid = await env.ledger.postFriendPayment(
+      date: todayIsoDate(),
+      personUuid: env.diego.uuid,
+      accountUuid: env.maya.uuid,
+      amountMinor: 11940,
+      currencyCode: 'PHP',
+      isReceivingFromFriend: false,
+      memo: 'Pay Diego',
+    );
+    expect(await personNetBalance(env.ledger, env.diego.uuid), 0);
+    expect(await walletBalance(env.ledger, env.maya.uuid), 88060);
+
+    // E-wallet alert arrives for rounded-up ₱120.00 (diff +₱0.60)
+    final event = StagedEvent(
+      uuid: newUuidV7(),
+      receivedAt: DateTime.now().millisecondsSinceEpoch,
+      androidPackage: 'com.paymaya',
+      rawTitle: 'Maya Send Money',
+      rawBody: 'You sent PHP 120.00 to Diego from Maya Wallet',
+      parsedAmountMinor: 12000,
+      parsedCurrency: 'PHP',
+      dedupeHash: 'hash-diego-roundup-120',
+    );
+    await env.staged.insertIfNew(event);
+
+    final matches = await env.service.findReceiptMatches(event);
+    expect(matches, hasLength(1));
+    expect(matches.first.entryUuid, initialPayUuid);
+    expect(matches.first.kind, EntryKind.payment);
+    expect(matches.first.differenceMinor, 60);
+
+    // Link & Sync adjusts wallet to exact ₱120.00 with -60 rounding while keeping Diego at ₱0.00
+    await env.service.confirmStagedEvent(
+      event: event,
+      linkToExistingEntryUuid: initialPayUuid,
+      syncMatchedEntryAmount: true,
+    );
+
+    expect(await personNetBalance(env.ledger, env.diego.uuid), 0);
+    expect(await walletBalance(env.ledger, env.maya.uuid), 88000);
+    final updatedEvent = await env.staged.getByUuid(event.uuid);
+    expect(updatedEvent?.status, StagedEventStatus.confirmed);
+  });
+
+  test(
+      'Wallet-to-Wallet Transfer succeeds for asset wallets and rejects credit cards',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    // Parser must NOT classify credit card payment alerts as transfers
+    final ccParsed = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.bpi.ng.mobilebanking',
+        title: 'BPI Credit Card Payment',
+        text: 'Your credit card payment of PHP 5,000.00 was processed',
+        postTimeMillis: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    expect(ccParsed, isNotNull);
+    expect(ccParsed!.isTransfer, isFalse);
+
+    final event = StagedEvent(
+      uuid: newUuidV7(),
+      receivedAt: DateTime.now().millisecondsSinceEpoch,
+      androidPackage: 'com.bpi.ng.mobilebanking',
+      rawTitle: 'BPI Transfer',
+      rawBody: 'Transferred PHP 1,500.00 to your Maya Wallet',
+      parsedAmountMinor: 150000,
+      parsedCurrency: 'PHP',
+      dedupeHash: 'hash-transfer-1500',
+    );
+    await env.staged.insertIfNew(event);
+
+    // Credit card destination must be rejected
+    await expectLater(
+      env.service.confirmStagedEvent(
+        event: event,
+        paymentAccountUuid: env.bpiSavings.uuid,
+        transferToAccountUuid: env.bpiCard.uuid,
+        isTransfer: true,
+      ),
+      throwsA(isA<InvalidPostingException>()),
+    );
+
+    // Asset-to-asset wallet transfer succeeds
+    await env.service.confirmStagedEvent(
+      event: event,
+      paymentAccountUuid: env.bpiSavings.uuid,
+      transferToAccountUuid: env.maya.uuid,
+      isTransfer: true,
+      merchantName: 'Top up Maya',
+    );
+
+    expect(await walletBalance(env.ledger, env.bpiSavings.uuid), 350000);
+    expect(await walletBalance(env.ledger, env.maya.uuid), 250000);
+    final updatedEvent = await env.staged.getByUuid(event.uuid);
+    expect(updatedEvent?.status, StagedEventStatus.confirmed);
+  });
+}

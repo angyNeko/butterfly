@@ -7,16 +7,15 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 
 /**
- * HyperOS-inspired 4x2 Bento Dashboard home screen widget combining:
- * - Today's spending & remaining daily limit
- * - Monthly Due & To Collect
- * - Central Speedometer Dial with live needle & percentage
- * - Top 2 pinned Wallets/Cards with brand color dots
- * - 1-tap Receipt & + Add quick actions
+ * 4x2 Mini Home Dashboard widget aligned with the redesigned Butterfly UI:
+ * - Left: Daily Spend + dynamic Collect & Repay (emerald/rose glass) or 5-Day Due
+ * - Center: Clean luminous 220° Daily Limit arch gauge (no dated mechanical needle)
+ * - Right: Liquid Wallets total + top 2 pinned wallets/cards + `+ Log` & `Split` pills
  */
 class BentoDashboardWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -71,13 +70,16 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
             val pct = WidgetDataStore.resolveDailyPercent(snapshot, ratio)
             val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio > 1.0001
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
-            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
-            val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {
-                snapshot.optString("monthlyDueCompact", "₱0")
-            } else {
-                snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
-            }
+            val liquidCompact = snapshot?.optString("liquidTotalCompact", "₱0") ?: "₱0"
+
+            val toCollectMinor = snapshot?.optInt("toCollectMinor", 0) ?: 0
+            val youOweMinor = snapshot?.optInt("youOweMinor", 0) ?: 0
+            val toCollectCount = snapshot?.optInt("toCollectCount", 0) ?: 0
+            val toRepayCount = snapshot?.optInt("toRepayCount", 0) ?: 0
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
+            val youOweCompact = snapshot?.optString("youOweCompact", "₱0") ?: "₱0"
+            val dueSoonCount = snapshot?.optInt("dueSoonCount", 0) ?: 0
+            val dueSoonCompact = snapshot?.optString("dueSoonCompact", "₱0") ?: "₱0"
 
             views.setInt(
                 R.id.widget_bento_root,
@@ -86,21 +88,112 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                 else R.drawable.widget_bg_hyperos_frame
             )
 
-            // Left column: Today & Due
+            // Top-left: Daily Spend
             views.setTextViewText(R.id.bento_today_amount, todayCompact)
             views.setTextViewText(R.id.bento_today_status, statusText)
             views.setTextColor(
                 R.id.bento_today_status,
                 WidgetDataStore.gaugeColorForRatio(ratio)
             )
-            views.setTextViewText(
-                R.id.bento_due_label,
-                if (monthLabel.isNotEmpty()) "DUE · ${monthLabel.uppercase()}" else "DUE"
-            )
-            views.setTextViewText(R.id.bento_due_amount, dueCompact)
-            views.setTextViewText(R.id.bento_collect_text, "In $toCollectCompact")
 
-            // Center column: HyperOS Speedometer Dial with needle
+            // Bottom-left: Collect & Repay (emerald/rose glass) or 5-Day Due fallback
+            val openHomeIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_OPEN_HOME,
+                7401
+            )
+            val openFinanceIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_OPEN_FINANCE,
+                7402
+            )
+            val openPeopleIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_OPEN_PEOPLE,
+                7405
+            )
+            val scanIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_SCAN_RECEIPT,
+                7403
+            )
+            val addIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_ADD_TRANSACTION,
+                7404
+            )
+
+            when {
+                toCollectMinor > 0 && toCollectMinor >= youOweMinor -> {
+                    views.setInt(
+                        R.id.bento_tile_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_tile_emerald
+                    )
+                    views.setTextViewText(R.id.bento_collect_label, "COLLECT")
+                    views.setTextViewText(R.id.bento_collect_amount, toCollectCompact)
+                    val sub = if (youOweMinor > 0) {
+                        "Owe $youOweCompact"
+                    } else {
+                        if (toCollectCount == 1) "1 person" else "$toCollectCount people"
+                    }
+                    views.setTextViewText(R.id.bento_collect_sub, sub)
+                    views.setTextColor(
+                        R.id.bento_collect_sub,
+                        if (youOweMinor > 0) Color.parseColor("#FCA5A5") else Color.parseColor("#4ADE80")
+                    )
+                    views.setOnClickPendingIntent(R.id.bento_tile_collect, openPeopleIntent)
+                }
+                youOweMinor > 0 -> {
+                    views.setInt(
+                        R.id.bento_tile_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_tile_rose
+                    )
+                    views.setTextViewText(R.id.bento_collect_label, "TO REPAY")
+                    views.setTextViewText(R.id.bento_collect_amount, youOweCompact)
+                    val sub = if (toCollectMinor > 0) {
+                        "Collect $toCollectCompact"
+                    } else {
+                        if (toRepayCount == 1) "1 person" else "$toRepayCount people"
+                    }
+                    views.setTextViewText(R.id.bento_collect_sub, sub)
+                    views.setTextColor(
+                        R.id.bento_collect_sub,
+                        if (toCollectMinor > 0) Color.parseColor("#4ADE80") else Color.parseColor("#FCA5A5")
+                    )
+                    views.setOnClickPendingIntent(R.id.bento_tile_collect, openPeopleIntent)
+                }
+                dueSoonCount > 0 -> {
+                    views.setInt(
+                        R.id.bento_tile_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_bento_tile
+                    )
+                    views.setTextViewText(R.id.bento_collect_label, "DUE IN 5D")
+                    views.setTextViewText(R.id.bento_collect_amount, dueSoonCompact)
+                    views.setTextViewText(
+                        R.id.bento_collect_sub,
+                        if (dueSoonCount == 1) "1 bill due" else "$dueSoonCount bills due"
+                    )
+                    views.setTextColor(R.id.bento_collect_sub, Color.parseColor("#FDE68A"))
+                    views.setOnClickPendingIntent(R.id.bento_tile_collect, openFinanceIntent)
+                }
+                else -> {
+                    views.setInt(
+                        R.id.bento_tile_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_bento_tile
+                    )
+                    views.setTextViewText(R.id.bento_collect_label, "COLLECT")
+                    views.setTextViewText(R.id.bento_collect_amount, "₱0")
+                    views.setTextViewText(R.id.bento_collect_sub, "All settled")
+                    views.setTextColor(R.id.bento_collect_sub, Color.parseColor("#99FFFFFF"))
+                    views.setOnClickPendingIntent(R.id.bento_tile_collect, openPeopleIntent)
+                }
+            }
+
+            // Center column: Clean luminous 220° Daily Limit arch gauge
             val gaugeBitmap = WidgetDataStore.renderSpeedometerGaugeBitmap(
                 ratio = ratio,
                 width = 280,
@@ -108,11 +201,12 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                 strokeWidth = 20f,
                 centerAmount = "$pct%",
                 centerSub = "/ $limitCompact",
-                showNeedle = true
+                showNeedle = false
             )
             WidgetDataStore.setGaugeBitmap(views, R.id.bento_gauge_image, gaugeBitmap)
 
-            // Right column: Top 2 Wallets
+            // Right column: Liquid Total + Top 2 Wallets
+            views.setTextViewText(R.id.bento_wallets_total, liquidCompact)
             val accounts = snapshot?.optJSONArray("accounts")
             val count = accounts?.length() ?: 0
             for (i in 0 until 2) {
@@ -120,7 +214,7 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                     val acc = accounts.optJSONObject(i)
                     val name = acc?.optString("name", "") ?: ""
                     val amountText = acc?.optString("amountText", "") ?: ""
-                    val colorVal = acc?.optInt("colorValue", 0xFF38BDF8.toInt()) ?: 0xFF38BDF8.toInt()
+                    val colorVal = acc?.optInt("colorValue", 0xFF4C9AFF.toInt()) ?: 0xFF4C9AFF.toInt()
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
                         views,
@@ -134,7 +228,7 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                     WidgetDataStore.setGaugeBitmap(
                         views,
                         dotIds[0],
-                        WidgetDataStore.renderColorDotBitmap(0xFF38BDF8.toInt())
+                        WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
                     )
                     views.setTextViewText(nameIds[0], "Open app")
                     views.setTextViewText(amountIds[0], "")
@@ -144,31 +238,9 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
             }
 
             // Click actions per bento tile
-            val openHomeIntent = WidgetDataStore.buildLaunchIntent(
-                context,
-                WidgetDataStore.ACTION_OPEN_HOME,
-                7401
-            )
-            val openFinanceIntent = WidgetDataStore.buildLaunchIntent(
-                context,
-                WidgetDataStore.ACTION_OPEN_FINANCE,
-                7402
-            )
-            val scanIntent = WidgetDataStore.buildLaunchIntent(
-                context,
-                WidgetDataStore.ACTION_SCAN_RECEIPT,
-                7403
-            )
-            val addIntent = WidgetDataStore.buildLaunchIntent(
-                context,
-                WidgetDataStore.ACTION_ADD_TRANSACTION,
-                7404
-            )
-
             views.setOnClickPendingIntent(R.id.widget_bento_root, openHomeIntent)
             views.setOnClickPendingIntent(R.id.bento_tile_today, openHomeIntent)
             views.setOnClickPendingIntent(R.id.bento_tile_gauge, openHomeIntent)
-            views.setOnClickPendingIntent(R.id.bento_tile_due, openFinanceIntent)
             views.setOnClickPendingIntent(R.id.bento_tile_wallets, openFinanceIntent)
             views.setOnClickPendingIntent(R.id.bento_btn_scan, scanIntent)
             views.setOnClickPendingIntent(R.id.bento_btn_add, addIntent)

@@ -31,7 +31,8 @@ const List<Color> _categoryPalette = [
 /// - **My Spending** summary (Month total, Today badge, Daily Avg, Income, Net).
 /// - **Wallets & Cards** horizontal overview (management lives on
 ///   [CompactAccountsManageScreen]).
-/// - **Bills** navigation shortcut ([CompactSchedulesScreen]).
+/// - **Bills & Dues** navigation shortcut ([CompactSchedulesScreen]) + unpaid
+///   bills due within the next 5 days.
 /// - **Spending by Category** interactive donut graph.
 class CompactFinanceView extends ConsumerStatefulWidget {
   const CompactFinanceView({super.key});
@@ -80,25 +81,56 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
             .asData
             ?.value ??
         const [];
-    final currentMonthDues = ref
-            .watch(monthlyDuesProvider((year: now.year, month: now.month)))
+
+    // Upcoming unpaid bills strictly within today .. today + 5 days (handles month rollover)
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final fiveDaysOutDate = todayDate.add(const Duration(days: 5));
+    final fiveDaysOutIso = formatIsoDate(fiveDaysOutDate);
+    final thisMonthDues = ref
+            .watch(monthlyDuesProvider((year: todayDate.year, month: todayDate.month)))
             .asData
             ?.value ??
         const [];
-    final unpaidBillsCount =
-        currentMonthDues.where((d) => !d.isPaid && !d.isSkipped).length;
-    final activeSchedules =
-        (ref.watch(schedulesProvider).asData?.value ?? const []).toList()
-          ..sort((a, b) => a.nextRunDate.compareTo(b.nextRunDate));
-    final allOccurrences =
-        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
-    final cadences =
-        ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
-    final cadenceById = {for (final c in cadences) c.uuid: c};
-    final occsBySchedule = <String, List<ScheduleOccurrence>>{};
-    for (final o in allOccurrences) {
-      occsBySchedule.putIfAbsent(o.scheduleUuid, () => []).add(o);
+    final nextMonthDues = (fiveDaysOutDate.year != todayDate.year ||
+            fiveDaysOutDate.month != todayDate.month)
+        ? (ref
+                .watch(
+                  monthlyDuesProvider((
+                    year: fiveDaysOutDate.year,
+                    month: fiveDaysOutDate.month,
+                  )),
+                )
+                .asData
+                ?.value ??
+            const [])
+        : const <MonthlyDueItem>[];
+    final seenDueIds = <String>{};
+    final upcomingUnpaidDues = <MonthlyDueItem>[];
+    for (final d in [...thisMonthDues, ...nextMonthDues]) {
+      if (d.isPaid || d.isSkipped) continue;
+      if (d.dueDate.compareTo(todayIso) < 0 ||
+          d.dueDate.compareTo(fiveDaysOutIso) > 0) {
+        continue;
+      }
+      if (seenDueIds.add(d.id)) {
+        upcomingUnpaidDues.add(d);
+      }
     }
+    upcomingUnpaidDues.sort((a, b) {
+      final byDate = a.dueDate.compareTo(b.dueDate);
+      return byDate != 0 ? byDate : a.title.compareTo(b.title);
+    });
+    final allSchedules =
+        ref.watch(allSchedulesProvider).asData?.value ?? const [];
+    final activeSchedulesCount = allSchedules.where((s) => s.active).length;
+    final scheduleById = {for (final s in allSchedules) s.uuid: s};
+    final upcomingSameCurrency = upcomingUnpaidDues.every(
+      (d) => d.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+    );
+    final upcomingTotalMinor = upcomingUnpaidDues.fold<int>(
+      0,
+      (sum, d) => sum + d.amountMinor,
+    );
 
     final assets = balances
         .where(
@@ -223,6 +255,14 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
             title: 'Finance',
             automaticallyImplyLeading: false,
             actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: HyperGlassIconButton(
+                  icon: const Icon(Icons.event_repeat_rounded, size: 20),
+                  tooltip: 'Bills & Dues',
+                  onPressed: () => openBills(showActiveBills: false),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: HyperGlassIconButton(
@@ -437,7 +477,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                                 (bal.account.nature == AccountNature.liability
                                     ? 'Credit Card'
                                     : 'Wallet');
-                        return _WalletCarouselCard(
+                        return CompactWalletCarouselCard(
                           bal: bal,
                           spec: cardSpec,
                           groupLabel: groupName,
@@ -452,18 +492,10 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   ),
                 const SizedBox(height: 18),
 
-                // 4. Bills & Plans (Active bills carousel + Dues navigation)
+                // 4. Bills & Dues navigation + unpaid bills due within next 5 days
                 Row(
                   children: [
-                    const Expanded(child: HyperSectionLabel('BILLS & PLANS')),
-                    TextButton.icon(
-                      onPressed: () => openBills(showActiveBills: false),
-                      icon: const Icon(Icons.calendar_month_rounded, size: 16),
-                      label: const Text('Dues'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
+                    const Expanded(child: HyperSectionLabel('BILLS & DUES')),
                     TextButton.icon(
                       onPressed: () => showScheduleEditorSheet(context, ref),
                       icon: const Icon(Icons.add_rounded, size: 16),
@@ -474,57 +506,46 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                     ),
                   ],
                 ),
-                _FinanceNavCard(
-                  icon: Icons.event_repeat_rounded,
-                  color: const Color(0xFF6366F1),
-                  title: 'Bills',
-                  subtitle: [
-                    if (activeSchedules.isNotEmpty)
-                      '${activeSchedules.length} active',
-                    if (unpaidBillsCount > 0)
-                      '$unpaidBillsCount due this month'
-                    else if (activeSchedules.isEmpty)
-                      'Recurring bills & installments'
-                    else
-                      'All paid this month',
-                  ].join(' · '),
+                _FinanceBillsNavCard(
+                  subtitle: upcomingUnpaidDues.isNotEmpty
+                      ? [
+                          '${upcomingUnpaidDues.length} due in next 5 days',
+                          if (upcomingSameCurrency)
+                            formatMinor(upcomingTotalMinor, spec),
+                        ].join(' · ')
+                      : (activeSchedulesCount > 0
+                          ? '$activeSchedulesCount active · Nothing due in next 5 days'
+                          : 'Recurring bills, installments & monthly dues'),
                   onTap: () => openBills(showActiveBills: false),
                 ),
-                if (activeSchedules.isNotEmpty) ...[
+                if (upcomingUnpaidDues.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  SizedBox(
-                    height: 158,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: activeSchedules.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, index) {
-                        final sched = activeSchedules[index];
-                        final tpl =
-                            ScheduleTemplate.fromJsonString(sched.templateJson);
-                        final billSpec =
-                            resolveCurrencySpec(currencies, tpl.currencyCode);
-                        final occs = occsBySchedule[sched.uuid] ?? const [];
-                        final timingLabel =
-                            sched.timingMode == ScheduleTimingMode.manual
-                                ? 'Custom dates'
-                                : (sched.cadenceUuid == null
-                                    ? 'Recurring'
-                                    : (cadenceById[sched.cadenceUuid]?.name ??
-                                        'Recurring'));
-                        return _ActiveBillCarouselCard(
-                          schedule: sched,
-                          template: tpl,
-                          spec: billSpec,
-                          occurrences: occs,
-                          timingLabel: timingLabel,
-                          onTap: () => showScheduleEditorSheet(
-                            context,
-                            ref,
-                            existing: sched,
+                  HyperGlassCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < upcomingUnpaidDues.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          _UpcomingDueTile(
+                            item: upcomingUnpaidDues[i],
+                            todayDate: todayDate,
+                            spec: resolveCurrencySpec(
+                              currencies,
+                              upcomingUnpaidDues[i].currencyCode,
+                            ),
+                            onPay: () => showPayDueSheet(
+                              context,
+                              ref,
+                              due: upcomingUnpaidDues[i],
+                              schedule: upcomingUnpaidDues[i].scheduleUuid ==
+                                      null
+                                  ? null
+                                  : scheduleById[
+                                      upcomingUnpaidDues[i].scheduleUuid!],
+                            ),
                           ),
-                        );
-                      },
+                        ],
+                      ],
                     ),
                   ),
                 ],
@@ -722,17 +743,11 @@ class _SpendingStatCol extends StatelessWidget {
   }
 }
 
-class _FinanceNavCard extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
+class _FinanceBillsNavCard extends StatelessWidget {
   final String subtitle;
   final VoidCallback onTap;
 
-  const _FinanceNavCard({
-    required this.icon,
-    required this.color,
-    required this.title,
+  const _FinanceBillsNavCard({
     required this.subtitle,
     required this.onTap,
   });
@@ -740,6 +755,7 @@ class _FinanceNavCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    const color = Color(0xFF6366F1);
     return HyperGlassCard(
       tintColor: color,
       borderRadius: HyperTokens.compactRadius,
@@ -751,7 +767,7 @@ class _FinanceNavCard extends StatelessWidget {
             radius: 18,
             backgroundColor: color.withValues(alpha: 0.16),
             foregroundColor: color,
-            child: Icon(icon, size: 19),
+            child: const Icon(Icons.event_repeat_rounded, size: 19),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -759,7 +775,7 @@ class _FinanceNavCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  'Bills & Dues',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
@@ -772,6 +788,7 @@ class _FinanceNavCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -788,180 +805,102 @@ class _FinanceNavCard extends StatelessWidget {
   }
 }
 
-class _ActiveBillCarouselCard extends StatelessWidget {
-  final LedgerSchedule schedule;
-  final ScheduleTemplate template;
+class _UpcomingDueTile extends StatelessWidget {
+  final MonthlyDueItem item;
+  final DateTime todayDate;
   final CurrencySpec spec;
-  final List<ScheduleOccurrence> occurrences;
-  final String timingLabel;
-  final VoidCallback onTap;
+  final VoidCallback onPay;
 
-  const _ActiveBillCarouselCard({
-    required this.schedule,
-    required this.template,
+  const _UpcomingDueTile({
+    required this.item,
+    required this.todayDate,
     required this.spec,
-    required this.occurrences,
-    required this.timingLabel,
-    required this.onTap,
+    required this.onPay,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = scheduleKindColor(schedule.kind);
-    final totalCount = occurrences.length;
-    final paidCount = occurrences
-        .where((o) => o.status == ScheduleOccurrenceStatus.paid)
-        .length;
-    final unpaid = occurrences
-        .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
-        .toList()
-      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-    final remainingMinor = totalCount > 0
-        ? unpaid.fold<int>(0, (s, o) => s + o.amountMinor)
-        : (schedule.remainingCycles != null
-            ? schedule.remainingCycles! * template.amountMinor
-            : null);
-    final nextDue = unpaid.firstOrNull?.dueDate ?? schedule.nextRunDate;
-    final progress =
-        totalCount > 0 ? (paidCount / totalCount).clamp(0.0, 1.0) : 0.0;
+    final parsedDue = parseIsoDate(item.dueDate);
+    final daysUntil = parsedDue == null
+        ? 0
+        : DateTime(parsedDue.year, parsedDue.month, parsedDue.day)
+            .difference(todayDate)
+            .inDays;
+    final urgencyColor = daysUntil <= 0
+        ? const Color(0xFFEF4444)
+        : (daysUntil <= 2 ? const Color(0xFFF59E0B) : const Color(0xFF6366F1));
+    final timingLabel = switch (daysUntil) {
+      <= 0 => 'Due today',
+      1 => 'Due tomorrow',
+      _ => 'Due in $daysUntil days',
+    };
 
-    return SizedBox(
-      width: 196,
-      child: HyperGlassCard(
-        padding: const EdgeInsets.all(13),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 15,
-                  backgroundColor: color.withValues(alpha: 0.16),
-                  foregroundColor: color,
-                  child: Icon(
-                    schedule.kind == ScheduleKind.installment
-                        ? Icons.credit_score_rounded
-                        : schedule.kind == ScheduleKind.income
-                            ? Icons.payments_rounded
-                            : Icons.event_repeat_rounded,
-                    size: 16,
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    'Active',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: const Color(0xFF10B981),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              schedule.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            Text(
-              'Next ${formatHumanDate(nextDue)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const Spacer(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Expanded(
-                  child: Text(
-                    formatMinor(template.amountMinor, spec),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                if (totalCount > 0)
-                  Text(
-                    '$paidCount/$totalCount',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            if (totalCount > 0) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 4,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.7),
-                  valueColor: AlwaysStoppedAnimation<Color>(color),
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '${formatMinor(remainingMinor ?? 0, spec)} left',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: const Color(0xFFF59E0B),
-                  fontWeight: FontWeight.w700,
-                  fontSize: 10,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ] else
-              Text(
-                timingLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-          ],
+    return ListTile(
+      dense: true,
+      onTap: onPay,
+      leading: CircleAvatar(
+        radius: 17,
+        backgroundColor: urgencyColor.withValues(alpha: 0.16),
+        foregroundColor: urgencyColor,
+        child: const Icon(Icons.event_available_rounded, size: 18),
+      ),
+      title: Text(
+        item.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w700,
         ),
+      ),
+      subtitle: Text(
+        '$timingLabel · ${formatHumanDate(item.dueDate)}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: daysUntil <= 1
+              ? urgencyColor
+              : theme.colorScheme.onSurfaceVariant,
+          fontWeight: daysUntil <= 1 ? FontWeight.w700 : FontWeight.w500,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            formatMinor(item.amountMinor, spec),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.tonal(
+            onPressed: onPay,
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: const Size(0, 30),
+            ),
+            child: const Text('Pay'),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _WalletCarouselCard extends StatelessWidget {
+/// Reusable horizontal wallet/card tile styled after the compact card layout
+/// (tinted icon + top-right pill badge, title/subtitle, tabular balance,
+/// and optional credit utilization bar + remaining credit footer).
+class CompactWalletCarouselCard extends StatelessWidget {
   final AccountBalance bal;
   final CurrencySpec spec;
   final String groupLabel;
   final VoidCallback onTap;
 
-  const _WalletCarouselCard({
+  const CompactWalletCarouselCard({
+    super.key,
     required this.bal,
     required this.spec,
     required this.groupLabel,
@@ -977,28 +916,71 @@ class _WalletCarouselCard extends StatelessWidget {
     final avail = bal.availableCreditMinor;
     final limit = acc.creditLimitMinor;
     final isLiability = acc.nature == AccountNature.liability;
-    final statusLabel = isLiability
-        ? (avail != null ? 'Avail ${formatMinor(avail, spec)}' : 'Owed')
-        : 'Available';
-    final isNegativeOrOwed =
-        (isLiability && bal.balanceMinor > 0) || (!isLiability && bal.balanceMinor < 0);
+    final isNegativeOrOwed = (isLiability && bal.balanceMinor > 0) ||
+        (!isLiability && bal.balanceMinor < 0);
     final balanceColor = isNegativeOrOwed ? const Color(0xFFF59E0B) : null;
+    final hasLimit = limit != null && limit > 0;
+    final utilization =
+        hasLimit ? (bal.balanceMinor / limit).clamp(0.0, 1.0) : 0.0;
+    final utilizationPct =
+        hasLimit ? ((bal.balanceMinor / limit) * 100).clamp(0, 999).round() : 0;
+    final badgeColor = isLiability
+        ? (hasLimit && utilization >= 0.8
+            ? const Color(0xFFEF4444)
+            : const Color(0xFFF59E0B))
+        : const Color(0xFF10B981);
+    final subtitleText =
+        acc.lastFourDigits != null && acc.lastFourDigits!.isNotEmpty
+            ? '•••• ${acc.lastFourDigits} · ${acc.currencyCode}'
+            : (isLiability
+                ? '${acc.currencyCode} · Credit / Debt'
+                : '${acc.currencyCode} · Available');
 
     return SizedBox(
-      width: 176,
+      width: 196,
       child: HyperGlassCard(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(13),
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
-              radius: 17,
-              backgroundColor: color.withValues(alpha: 0.16),
-              foregroundColor: color,
-              child: Icon(iconForKey(acc.iconKey), size: 18),
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: color.withValues(alpha: 0.16),
+                  foregroundColor: color,
+                  child: Icon(iconForKey(acc.iconKey), size: 16),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        groupLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: badgeColor,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               acc.name,
               maxLines: 1,
@@ -1008,11 +990,7 @@ class _WalletCarouselCard extends StatelessWidget {
               ),
             ),
             Text(
-              [
-                groupLabel,
-                if (acc.lastFourDigits != null && acc.lastFourDigits!.isNotEmpty)
-                  '•••• ${acc.lastFourDigits}',
-              ].join(' · '),
+              subtitleText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
@@ -1020,41 +998,79 @@ class _WalletCarouselCard extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Text(
-              statusLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                formatMinor(bal.balanceMinor, spec),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w900,
-                  color: balanceColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMinor(bal.balanceMinor, spec),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: balanceColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                if (hasLimit) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '$utilizationPct%',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
             ),
-            if (limit != null && limit > 0) ...[
-              const SizedBox(height: 6),
+            const SizedBox(height: 5),
+            if (hasLimit) ...[
               ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
-                  value: (bal.balanceMinor / limit).clamp(0.0, 1.0),
+                  value: utilization,
                   minHeight: 4,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  color: (bal.balanceMinor / limit) >= 0.8
-                      ? const Color(0xFFEF4444)
-                      : color,
+                  backgroundColor: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.7),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    utilization >= 0.8 ? const Color(0xFFEF4444) : color,
+                  ),
                 ),
               ),
-            ],
+              const SizedBox(height: 3),
+              Text(
+                '${formatMinor(avail ?? (limit - bal.balanceMinor), spec)} left',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: (avail ?? (limit - bal.balanceMinor)) < 0
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFFF59E0B),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 10,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ] else
+              Text(
+                isLiability
+                    ? (bal.balanceMinor > 0 ? 'Balance owed' : 'Paid off')
+                    : (bal.balanceMinor < 0 ? 'Overdrawn' : 'Active wallet'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: isNegativeOrOwed
+                      ? const Color(0xFFF59E0B)
+                      : theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
           ],
         ),
       ),

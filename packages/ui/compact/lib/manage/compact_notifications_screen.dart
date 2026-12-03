@@ -257,20 +257,106 @@ class _CompactNotificationsScreenState
   }
 }
 
-/// Reusable bottom sheet for confirming a captured bank/e-wallet alert,
-/// optionally linking it to an existing Split Receipt without creating a
-/// duplicate posting.
+/// Reusable bottom sheet for confirming a captured bank/e-wallet alert.
+///
+/// Supports:
+/// - **Expense** / **Money In** (with auto-matched wallet & category)
+/// - **Collection** (AR/AP settlement with auto-suggested person & rounding
+///   adjustment so future reimbursements & friend payments stay 1-to-1)
+/// - **Transfer** (strictly wallet-to-wallet `AccountNature.asset` movements;
+///   credit card payments are excluded from transfers)
+/// - **One-tap Link / Link & Sync** to existing posted receipts, collection
+///   payments, expenses, or transfers to prevent duplicate logging.
 Future<void> showStagedEventConfirmSheet(
   BuildContext context,
   WidgetRef ref,
   StagedEvent event,
 ) async {
-    final accounts = ref.read(accountsProvider).asData?.value ?? const [];
-    final bridge = ref.read(notificationCaptureBridgeProvider);
-    final receiptMatches = await bridge.findReceiptMatches(event);
-    if (!context.mounted) return;
+  final bridge = ref.read(notificationCaptureBridgeProvider);
+  final suggestion = await bridge.prepareStagedEventReview(event);
+  if (!context.mounted) return;
 
-    final wallets = accounts
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _StagedEventConfirmSheet(
+      event: event,
+      suggestion: suggestion,
+    ),
+  );
+}
+
+class _StagedEventConfirmSheet extends ConsumerStatefulWidget {
+  final StagedEvent event;
+  final StagedEventReviewSuggestion suggestion;
+
+  const _StagedEventConfirmSheet({
+    required this.event,
+    required this.suggestion,
+  });
+
+  @override
+  ConsumerState<_StagedEventConfirmSheet> createState() =>
+      _StagedEventConfirmSheetState();
+}
+
+class _StagedEventConfirmSheetState
+    extends ConsumerState<_StagedEventConfirmSheet> {
+  late StagedEventActionKind _mode = widget.suggestion.suggestedAction;
+  late bool _collectionIsReceiving = widget.suggestion.collectionIsReceiving;
+  late final TextEditingController _merchantCtrl = TextEditingController(
+    text: (widget.suggestion.suggestedMerchantName?.trim().isNotEmpty ?? false)
+        ? widget.suggestion.suggestedMerchantName!.trim()
+        : widget.event.rawTitle,
+  );
+
+  String? _selectedWallet;
+  String? _selectedToWallet;
+  String? _selectedCategory;
+  String? _selectedPersonUuid;
+  bool _closeFullBalanceWithRounding = true;
+  bool _initialized = false;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _merchantCtrl.dispose();
+    super.dispose();
+  }
+
+  static String _matchKindLabel(EntryKind kind) => switch (kind) {
+        EntryKind.receipt => 'Split Receipt',
+        EntryKind.payment => 'Collection Payment',
+        EntryKind.transfer => 'Wallet Transfer',
+        EntryKind.income => 'Money In',
+        EntryKind.expense => 'Expense',
+        _ => 'Entry',
+      };
+
+  static String _modeLabel(StagedEventActionKind mode) => switch (mode) {
+        StagedEventActionKind.expense => 'Expense',
+        StagedEventActionKind.income => 'Money In',
+        StagedEventActionKind.collection => 'Collection',
+        StagedEventActionKind.transfer => 'Transfer',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final people = ref.watch(peopleProvider).asData?.value ?? const [];
+    final peopleBalances =
+        ref.watch(peopleBalancesProvider).asData?.value ?? const [];
+    final bridge = ref.read(notificationCaptureBridgeProvider);
+
+    final ccy = (widget.event.parsedCurrency ?? 'PHP').toUpperCase();
+    final spec = resolveCurrencySpec(currencies, ccy);
+    final alertAmount = widget.event.parsedAmountMinor ?? 0;
+
+    final allWallets = accounts
         .where(
           (a) =>
               !a.isSystem &&
@@ -279,12 +365,18 @@ Future<void> showStagedEventConfirmSheet(
                   a.nature == AccountNature.liability),
         )
         .toList();
+    // Transfers are strictly wallet-to-wallet (assets only — never credit cards).
+    final assetWallets = allWallets
+        .where((a) => a.nature == AccountNature.asset)
+        .toList();
     final expenses = accounts
         .where(
           (a) =>
               !a.isSystem &&
               !a.archived &&
-              a.nature == AccountNature.expense,
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none &&
+              a.code != SystemAccountCodes.roundingVariance,
         )
         .toList();
     final incomes = accounts
@@ -295,145 +387,563 @@ Future<void> showStagedEventConfirmSheet(
               a.nature == AccountNature.income,
         )
         .toList();
+    final activePeople =
+        people.where((p) => !p.isSelf && !p.archived).toList();
+    final balByPerson = {
+      for (final b in peopleBalances) b.person.uuid: b.netMinor,
+    };
 
-    var isIncome = false;
-    String? selectedWallet = wallets.firstOrNull?.uuid;
-    String? selectedCategory = expenses.firstOrNull?.uuid;
-    final merchantCtrl = TextEditingController(text: event.rawTitle);
+    if (!_initialized && accounts.isNotEmpty) {
+      _initialized = true;
+      _selectedWallet =
+          allWallets.any((w) => w.uuid == widget.suggestion.suggestedWalletUuid)
+              ? widget.suggestion.suggestedWalletUuid
+              : allWallets.firstOrNull?.uuid;
+      _selectedToWallet = assetWallets
+              .any((w) => w.uuid == widget.suggestion.suggestedToWalletUuid)
+          ? widget.suggestion.suggestedToWalletUuid
+          : assetWallets
+              .where((w) => w.uuid != _selectedWallet)
+              .firstOrNull
+              ?.uuid;
+      _selectedCategory = expenses.any(
+              (c) => c.uuid == widget.suggestion.suggestedCategoryUuid)
+          ? widget.suggestion.suggestedCategoryUuid
+          : (_mode == StagedEventActionKind.income
+              ? incomes.firstOrNull?.uuid
+              : expenses.firstOrNull?.uuid);
+      _selectedPersonUuid = activePeople
+              .any((p) => p.uuid == widget.suggestion.suggestedPersonUuid)
+          ? widget.suggestion.suggestedPersonUuid
+          : activePeople.firstOrNull?.uuid;
+    }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final cats = isIncome ? incomes : expenses;
-          if (!cats.any((c) => c.uuid == selectedCategory)) {
-            selectedCategory = cats.firstOrNull?.uuid;
-          }
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              8,
-              18,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const HyperSheetHandle(),
-                  const Text(
+    // Keep mode-specific selections valid as the user switches modes.
+    final activeCats =
+        _mode == StagedEventActionKind.income ? incomes : expenses;
+    if (!activeCats.any((c) => c.uuid == _selectedCategory)) {
+      _selectedCategory = activeCats.firstOrNull?.uuid;
+    }
+    final activeWallets =
+        _mode == StagedEventActionKind.transfer ? assetWallets : allWallets;
+    if (!activeWallets.any((w) => w.uuid == _selectedWallet)) {
+      _selectedWallet = activeWallets.firstOrNull?.uuid;
+    }
+    if (_mode == StagedEventActionKind.transfer &&
+        (_selectedToWallet == null ||
+            _selectedToWallet == _selectedWallet ||
+            !assetWallets.any((w) => w.uuid == _selectedToWallet))) {
+      _selectedToWallet = assetWallets
+          .where((w) => w.uuid != _selectedWallet)
+          .firstOrNull
+          ?.uuid;
+    }
+
+    // Compute automatic rounding adjustment for Collection mode when the alert
+    // is within ±₱5.00 of the selected person's open balance in the same direction.
+    final selectedPersonBal =
+        _selectedPersonUuid != null ? (balByPerson[_selectedPersonUuid!] ?? 0) : 0;
+    final personOpenInDirection = _collectionIsReceiving
+        ? (selectedPersonBal > 0 ? selectedPersonBal : 0)
+        : (selectedPersonBal < 0 ? -selectedPersonBal : 0);
+    final autoRoundingDiff = personOpenInDirection > 0 && alertAmount > 0
+        ? (personOpenInDirection - alertAmount)
+        : 0;
+    final canAutoRound = autoRoundingDiff != 0 &&
+        autoRoundingDiff.abs() <= 500 &&
+        (alertAmount + autoRoundingDiff) > 0;
+
+    final matches = widget.suggestion.existingEntryMatches;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        18,
+        8,
+        18,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const HyperSheetHandle(),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
                     'Review Captured Alert',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    event.rawBody,
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  if (receiptMatches.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(12),
+                ),
+                if (alertAmount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      formatMinor(alertAmount, spec),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Matches an existing Split Receipt',
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.event.rawBody,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+
+            // 1. Existing Entry / Duplicate Matches (Receipts, Collections, Expenses, Transfers)
+            if (matches.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.30),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.link_rounded,
+                          size: 16,
+                          color: Color(0xFF10B981),
+                        ),
+                        SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Already logged? Link instead of duplicating',
                             style: TextStyle(
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                               color: Color(0xFF10B981),
+                              fontSize: 13,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          for (final m in receiptMatches)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(m.title),
-                              subtitle: Text(m.date),
-                              trailing: FilledButton(
-                                onPressed: () async {
-                                  await bridge.confirmStagedEvent(
-                                    event: event,
-                                    linkToExistingEntryUuid: m.entryUuid,
-                                  );
-                                  if (ctx.mounted) Navigator.pop(ctx);
-                                },
-                                child: const Text('Link'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final m in matches.take(3)) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${_matchKindLabel(m.kind)} · ${m.title}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  Text(
+                                    m.differenceMinor == 0
+                                        ? '${m.date} · ${formatMinor(m.amountMinor, spec)} (exact)'
+                                        : '${m.date} · ${formatMinor(m.amountMinor, spec)} (diff ${formatMinor(m.differenceMinor.abs(), spec)})',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                        ],
+                            const SizedBox(width: 8),
+                            if (m.kind == EntryKind.payment &&
+                                m.differenceMinor != 0)
+                              FilledButton.tonal(
+                                onPressed: _saving
+                                    ? null
+                                    : () => _linkExisting(
+                                          bridge,
+                                          m,
+                                          syncAmount: true,
+                                        ),
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text('Link & Sync'),
+                              )
+                            else
+                              FilledButton(
+                                onPressed: _saving
+                                    ? null
+                                    : () => _linkExisting(
+                                          bridge,
+                                          m,
+                                          syncAmount: false,
+                                        ),
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: const Text('Link'),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                  const SizedBox(height: 12),
-                  HyperSegmentedControl<bool>(
-                    selected: isIncome,
-                    segments: const [
-                      HyperSegment(value: false, label: 'Expense'),
-                      HyperSegment(value: true, label: 'Money In'),
-                    ],
-                    onChanged: (v) => setSheetState(() => isIncome = v),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: merchantCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Store or Description',
+                ),
+              ),
+            ],
+
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+
+            // 2. Mode selector: Expense | Money In | Collection | Transfer
+            const SizedBox(height: 12),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final m in StagedEventActionKind.values) ...[
+                    ChoiceChip(
+                      label: Text(_modeLabel(m)),
+                      selected: _mode == m,
+                      onSelected: (_) => setState(() {
+                        _mode = m;
+                        _error = null;
+                      }),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedWallet,
-                    decoration: const InputDecoration(labelText: 'Wallet / Card'),
-                    items: [
-                      for (final w in wallets)
-                        DropdownMenuItem(value: w.uuid, child: Text(w.name)),
-                    ],
-                    onChanged: (v) => setSheetState(() => selectedWallet = v),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedCategory,
-                    decoration: InputDecoration(
-                      labelText: isIncome ? 'Income Type' : 'Category',
-                    ),
-                    items: [
-                      for (final c in cats)
-                        DropdownMenuItem(value: c.uuid, child: Text(c.name)),
-                    ],
-                    onChanged: (v) => setSheetState(() => selectedCategory = v),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      await bridge.confirmStagedEvent(
-                        event: event,
-                        expenseOrIncomeAccountUuid: selectedCategory,
-                        paymentAccountUuid: selectedWallet,
-                        merchantName: merchantCtrl.text.trim(),
-                        isIncome: isIncome,
-                      );
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    icon: const Icon(Icons.check_rounded),
-                    label: const Text('Save to History'),
-                  ),
+                    const SizedBox(width: 8),
+                  ],
                 ],
               ),
             ),
-          );
-        },
+
+            // 3. Mode-specific fields
+            const SizedBox(height: 12),
+            if (_mode == StagedEventActionKind.collection) ...[
+              HyperSegmentedControl<bool>(
+                selected: _collectionIsReceiving,
+                segments: const [
+                  HyperSegment(value: true, label: 'Collect (In)'),
+                  HyperSegment(value: false, label: 'Pay Back (Out)'),
+                ],
+                onChanged: (v) => setState(() => _collectionIsReceiving = v),
+              ),
+              const SizedBox(height: 10),
+              if (activePeople.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'No people added yet. Add someone in the People tab first.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  initialValue: activePeople
+                          .any((p) => p.uuid == _selectedPersonUuid)
+                      ? _selectedPersonUuid
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Collection From / To',
+                  ),
+                  items: [
+                    for (final p in activePeople)
+                      DropdownMenuItem(
+                        value: p.uuid,
+                        child: Text(
+                          () {
+                            final b = balByPerson[p.uuid] ?? 0;
+                            if (b > 0) {
+                              return '${p.name} (owes ${formatMinor(b, spec)})';
+                            }
+                            if (b < 0) {
+                              return '${p.name} (you owe ${formatMinor(-b, spec)})';
+                            }
+                            return p.name;
+                          }(),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _selectedPersonUuid = v),
+                ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    allWallets.any((w) => w.uuid == _selectedWallet)
+                        ? _selectedWallet
+                        : null,
+                decoration: InputDecoration(
+                  labelText:
+                      _collectionIsReceiving ? 'Deposit Into Wallet' : 'Paid From Wallet',
+                ),
+                items: [
+                  for (final w in allWallets)
+                    DropdownMenuItem(value: w.uuid, child: Text(w.name)),
+                ],
+                onChanged: (v) => setState(() => _selectedWallet = v),
+              ),
+              if (canAutoRound) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.secondaryContainer
+                        .withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _closeFullBalanceWithRounding,
+                    onChanged: (v) =>
+                        setState(() => _closeFullBalanceWithRounding = v),
+                    title: Text(
+                      'Close full ${formatMinor(personOpenInDirection, spec)} balance',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    subtitle: Text(
+                      autoRoundingDiff > 0
+                          ? 'Absorbs ${formatMinor(autoRoundingDiff, spec)} rounding difference'
+                          : 'Absorbs ${formatMinor(-autoRoundingDiff, spec)} rounded-up overpayment',
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: _merchantCtrl,
+                decoration: const InputDecoration(labelText: 'Note'),
+              ),
+            ] else if (_mode == StagedEventActionKind.transfer) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Wallet-to-wallet transfers only (excludes credit cards).',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (assetWallets.length < 2)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Add at least 2 asset wallets (Cash, E-Wallet, or Bank) to record a wallet transfer.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                )
+              else ...[
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      assetWallets.any((w) => w.uuid == _selectedWallet)
+                          ? _selectedWallet
+                          : null,
+                  decoration: const InputDecoration(labelText: 'From Wallet'),
+                  items: [
+                    for (final w in assetWallets)
+                      DropdownMenuItem(value: w.uuid, child: Text(w.name)),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _selectedWallet = v;
+                    if (_selectedToWallet == v) {
+                      _selectedToWallet = assetWallets
+                          .where((w) => w.uuid != v)
+                          .firstOrNull
+                          ?.uuid;
+                    }
+                  }),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      assetWallets.any((w) => w.uuid == _selectedToWallet) &&
+                              _selectedToWallet != _selectedWallet
+                          ? _selectedToWallet
+                          : null,
+                  decoration: const InputDecoration(labelText: 'To Wallet'),
+                  items: [
+                    for (final w in assetWallets)
+                      if (w.uuid != _selectedWallet)
+                        DropdownMenuItem(value: w.uuid, child: Text(w.name)),
+                  ],
+                  onChanged: (v) => setState(() => _selectedToWallet = v),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: _merchantCtrl,
+                decoration: const InputDecoration(labelText: 'Note'),
+              ),
+            ] else ...[
+              TextField(
+                controller: _merchantCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Store or Description',
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    allWallets.any((w) => w.uuid == _selectedWallet)
+                        ? _selectedWallet
+                        : null,
+                decoration: const InputDecoration(labelText: 'Wallet / Card'),
+                items: [
+                  for (final w in allWallets)
+                    DropdownMenuItem(value: w.uuid, child: Text(w.name)),
+                ],
+                onChanged: (v) => setState(() => _selectedWallet = v),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    activeCats.any((c) => c.uuid == _selectedCategory)
+                        ? _selectedCategory
+                        : null,
+                decoration: InputDecoration(
+                  labelText: _mode == StagedEventActionKind.income
+                      ? 'Income Type'
+                      : 'Category',
+                ),
+                items: [
+                  for (final c in activeCats)
+                    DropdownMenuItem(value: c.uuid, child: Text(c.name)),
+                ],
+                onChanged: (v) => setState(() => _selectedCategory = v),
+              ),
+            ],
+
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _saving
+                  ? null
+                  : () => _submit(
+                        bridge,
+                        roundingWriteOffMinor:
+                            canAutoRound && _closeFullBalanceWithRounding
+                                ? autoRoundingDiff
+                                : 0,
+                      ),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(
+                switch (_mode) {
+                  StagedEventActionKind.collection => 'Save Collection',
+                  StagedEventActionKind.transfer => 'Save Transfer',
+                  StagedEventActionKind.income => 'Save Money In',
+                  StagedEventActionKind.expense => 'Save to History',
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
-  merchantCtrl.dispose();
+  }
+
+  Future<void> _linkExisting(
+    NotificationCaptureBridgeContract bridge,
+    StagedEventReceiptMatch match, {
+    required bool syncAmount,
+  }) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await bridge.confirmStagedEvent(
+        event: widget.event,
+        linkToExistingEntryUuid: match.entryUuid,
+        syncMatchedEntryAmount: syncAmount,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _submit(
+    NotificationCaptureBridgeContract bridge, {
+    required int roundingWriteOffMinor,
+  }) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await bridge.confirmStagedEvent(
+        event: widget.event,
+        expenseOrIncomeAccountUuid: _selectedCategory,
+        paymentAccountUuid: _selectedWallet,
+        transferToAccountUuid: _selectedToWallet,
+        merchantName: _merchantCtrl.text.trim(),
+        isIncome: _mode == StagedEventActionKind.income,
+        isTransfer: _mode == StagedEventActionKind.transfer,
+        isCollection: _mode == StagedEventActionKind.collection,
+        collectionIsReceiving: _collectionIsReceiving,
+        collectionPersonUuid: _selectedPersonUuid,
+        collectionRoundingWriteOffMinor: roundingWriteOffMinor,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _saving = false;
+        });
+      }
+    }
+  }
 }
 
 class _PendingAlertCard extends StatelessWidget {

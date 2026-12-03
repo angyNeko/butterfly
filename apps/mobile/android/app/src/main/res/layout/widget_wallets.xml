@@ -7,11 +7,11 @@
     android:orientation="vertical"
     android:padding="8dp">
 
-    <!-- HyperOS Hero Bento Header Tile: Monthly Due + In Badge -->
+    <!-- Electric Azure Glass Header: Liquid Wallets Total + Collect/Owe Badge -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/widget_bento_tile"
+        android:background="@drawable/widget_tile_azure"
         android:orientation="vertical"
         android:paddingLeft="10dp"
         android:paddingTop="7dp"
@@ -25,15 +25,15 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/widget_wallets_due_label"
+                android:id="@+id/widget_wallets_header_label"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:letterSpacing="0.06"
+                android:letterSpacing="0.08"
                 android:maxLines="1"
-                android:text="DUE THIS MONTH"
-                android:textColor="#99FFFFFF"
+                android:text="WALLETS"
+                android:textColor="#B8FFFFFF"
                 android:textSize="8.5sp"
                 android:textStyle="bold" />
 
@@ -48,14 +48,14 @@
                 android:paddingTop="1.5dp"
                 android:paddingRight="6dp"
                 android:paddingBottom="1.5dp"
-                android:text="In ₱0"
-                android:textColor="#34D399"
-                android:textSize="9sp"
+                android:text="Collect ₱0"
+                android:textColor="#4ADE80"
+                android:textSize="8.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/widget_wallets_owed_total"
+            android:id="@+id/widget_wallets_total"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
@@ -63,11 +63,11 @@
             android:maxLines="1"
             android:text="₱0.00"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
+            android:textSize="17.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Nested Mini Bento Wallet Pills (up to 3) -->
+    <!-- Nested Glass Wallet & Card Rows (up to 3) -->
     <LinearLayout
         android:id="@+id/wallet_row_0"
         android:layout_width="match_parent"
@@ -88,8 +88,8 @@
 
             <ImageView
                 android:id="@+id/wallet_dot_0"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="Wallet color" />
 
@@ -108,6 +108,7 @@
                 android:id="@+id/wallet_amount_0"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginLeft="4dp"
                 android:text="₱0"
                 android:textColor="#FFFFFF"
                 android:textSize="10.5sp"
@@ -147,8 +148,8 @@
 
             <ImageView
                 android:id="@+id/wallet_dot_1"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="Wallet color" />
 
@@ -166,6 +167,7 @@
                 android:id="@+id/wallet_amount_1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginLeft="4dp"
                 android:textColor="#FFFFFF"
                 android:textSize="10.5sp"
                 android:textStyle="bold" />
@@ -204,8 +206,8 @@
 
             <ImageView
                 android:id="@+id/wallet_dot_2"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="Wallet color" />
 
@@ -223,6 +225,7 @@
                 android:id="@+id/wallet_amount_2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginLeft="4dp"
                 android:textColor="#FFFFFF"
                 android:textSize="10.5sp"
                 android:textStyle="bold" />

@@ -500,21 +500,20 @@ class DriftLedgerRepository implements LedgerRepository {
           'Payment amount must be positive.',
         );
       }
-      if (roundingWriteOffMinor < 0) {
-        throw const InvalidPostingException(
-          'Rounding write-off cannot be negative.',
-        );
-      }
-
       final currency = currencyCode.toUpperCase();
       final totalSettled = amountMinor + roundingWriteOffMinor;
+      if (totalSettled <= 0) {
+        throw const InvalidPostingException(
+          'Net settled amount after rounding adjustment must be positive.',
+        );
+      }
       final sysAr = await _requireSystemAccount(
         SystemAccountCodes.accountsReceivable,
       );
       final sysAp = await _requireSystemAccount(
         SystemAccountCodes.accountsPayable,
       );
-      final sysRounding = roundingWriteOffMinor > 0
+      final sysRounding = roundingWriteOffMinor != 0
           ? await _requireSystemAccount(SystemAccountCodes.roundingVariance)
           : null;
 
@@ -532,6 +531,14 @@ class DriftLedgerRepository implements LedgerRepository {
             PostingDraft.debit(
               accountUuid: sysRounding!.uuid,
               amountMinor: roundingWriteOffMinor,
+              currencyCode: currency,
+            ),
+          );
+        } else if (roundingWriteOffMinor < 0) {
+          postings.add(
+            PostingDraft.credit(
+              accountUuid: sysRounding!.uuid,
+              amountMinor: -roundingWriteOffMinor,
               currencyCode: currency,
             ),
           );
@@ -553,6 +560,15 @@ class DriftLedgerRepository implements LedgerRepository {
             currencyCode: currency,
           ),
         );
+        if (roundingWriteOffMinor < 0) {
+          postings.add(
+            PostingDraft.debit(
+              accountUuid: sysRounding!.uuid,
+              amountMinor: -roundingWriteOffMinor,
+              currencyCode: currency,
+            ),
+          );
+        }
         postings.add(
           PostingDraft.credit(
             accountUuid: accountUuid,

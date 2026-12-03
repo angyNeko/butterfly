@@ -201,6 +201,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
   }
 
   void _handleWidgetAction(String action) {
+    final nav = _navKey.currentState;
     switch (action) {
       case MobileHomeWidgetActions.openHome:
         ref.read(compactTabProvider.notifier).selectTab(CompactTabs.home);
@@ -208,11 +209,29 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
       case MobileHomeWidgetActions.openFinance:
         ref.read(compactTabProvider.notifier).selectTab(CompactTabs.finance);
         break;
+      case MobileHomeWidgetActions.openPeople:
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.people);
+        break;
       case MobileHomeWidgetActions.scanReceipt:
-        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.transactions);
+        if (nav != null) {
+          unawaited(
+            nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => const CompactReceiptDetailScreen(),
+              ),
+            ),
+          );
+        } else {
+          ref
+              .read(compactTabProvider.notifier)
+              .selectTab(CompactTabs.transactions);
+        }
         break;
       case MobileHomeWidgetActions.addTransaction:
-        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.transactions);
+        ref.read(compactTabProvider.notifier).selectTab(CompactTabs.home);
+        if (nav != null) {
+          unawaited(showEntryComposerSheet(nav.context, ref));
+        }
         break;
     }
   }

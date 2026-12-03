@@ -25,7 +25,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
-            android:text="75%"
+            android:text="42%"
             android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -48,7 +48,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="₱527"
+                android:text="₱420"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -58,7 +58,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="4dp"
                 android:maxLines="1"
-                android:text="/ ₱700"
+                android:text="/ ₱1k"
                 android:textColor="#99FFFFFF"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -67,8 +67,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:maxLines="1"
-            android:text="₱173 left!"
-            android:textColor="#FACC15"
+            android:text="₱580 left"
+            android:textColor="#4ADE80"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -76,8 +76,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:maxLines="1"
-            android:text="Due Dec · ₱2.4k"
-            android:textColor="#B3FFFFFF"
+            android:text="7d avg · ₱485"
+            android:textColor="#B8FFFFFF"
             android:textSize="9.5sp" />
     </LinearLayout>
 </LinearLayout>

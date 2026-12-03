@@ -9,7 +9,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/widget_bento_tile"
+        android:background="@drawable/widget_tile_azure"
         android:orientation="vertical"
         android:paddingLeft="10dp"
         android:paddingTop="7dp"
@@ -26,10 +26,10 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:letterSpacing="0.06"
+                android:letterSpacing="0.08"
                 android:maxLines="1"
-                android:text="DUE · DEC"
-                android:textColor="#99FFFFFF"
+                android:text="WALLETS"
+                android:textColor="#B8FFFFFF"
                 android:textSize="8.5sp"
                 android:textStyle="bold" />
 
@@ -42,9 +42,9 @@
                 android:paddingTop="1.5dp"
                 android:paddingRight="6dp"
                 android:paddingBottom="1.5dp"
-                android:text="In ₱460"
-                android:textColor="#34D399"
-                android:textSize="9sp"
+                android:text="Collect ₱460"
+                android:textColor="#4ADE80"
+                android:textSize="8.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -53,9 +53,9 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
             android:maxLines="1"
-            android:text="₱2,450.00"
+            android:text="₱14,250.00"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
+            android:textSize="17.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -77,8 +77,8 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="GoTyme"
                 android:src="@drawable/widget_preview_dot_teal" />
@@ -95,7 +95,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="₱461"
+                android:text="₱8.4k"
                 android:textColor="#FFFFFF"
                 android:textSize="10.5sp"
                 android:textStyle="bold" />
@@ -120,8 +120,8 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="Maya"
                 android:src="@drawable/widget_preview_dot_green" />
@@ -172,8 +172,8 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="8dp"
-                android:layout_height="8dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
                 android:layout_marginRight="6dp"
                 android:contentDescription="GCash"
                 android:src="@drawable/widget_preview_dot_blue" />
@@ -190,7 +190,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="₱1.2k"
+                android:text="₱5.8k"
                 android:textColor="#FFFFFF"
                 android:textSize="10.5sp"
                 android:textStyle="bold" />

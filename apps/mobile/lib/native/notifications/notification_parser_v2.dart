@@ -203,8 +203,10 @@ class NotificationParserV2 {
     'mayasavings',
     'maya wallet',
     'transferred to your',
-    'credit card payment',
-    'payment received',
+    'moved to your',
+    'moved to savings',
+    'own account',
+    'wallet transfer',
   ];
 
   static final RegExp _trailingBoilerplateRegex = RegExp(
@@ -292,10 +294,14 @@ class NotificationParserV2 {
 
     final lower = combined.toLowerCase();
     final isIncome = _incomeKeywords.any(lower.contains);
-    final isTransfer = _transferKeywords.any(lower.contains) &&
+    final mentionsCreditCard = lower.contains('credit card');
+    // Wallet-to-wallet transfers only — never auto-classify credit card payments as transfers.
+    final isTransfer = !mentionsCreditCard &&
+        _transferKeywords.any(lower.contains) &&
         (lower.contains('savings') ||
-            lower.contains('credit card') ||
-            lower.contains('to your'));
+            lower.contains('to your') ||
+            lower.contains('own account') ||
+            lower.contains('wallet transfer'));
 
     final merchantLabel = _extractMerchant(raw, effectivePkg);
     final normMerchant = normalizeMerchant(merchantLabel);

@@ -183,7 +183,7 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
       slivers: [
         if (widget.showBackButton)
           HyperSliverAppBar(
-            title: 'Bills & Recurring',
+            title: 'Bills & Dues',
             actions: [
               Padding(
                 padding: const EdgeInsets.only(right: 12),

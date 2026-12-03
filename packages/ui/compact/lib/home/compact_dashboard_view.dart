@@ -10,6 +10,7 @@ import '../ledger/compact_ledger_view.dart';
 import '../ledger/entry_composer_sheet.dart';
 import '../ledger/entry_detail_sheet.dart';
 import '../manage/compact_notifications_screen.dart';
+import '../manage/manage_sections.dart';
 import '../navigation.dart';
 import '../people/compact_people_view.dart';
 import '../receipts/compact_receipts_view.dart';
@@ -17,10 +18,12 @@ import '../shared/ui_helpers.dart';
 
 /// Compact Home Dashboard (Tab 0):
 /// Focused strictly on today's operational loop:
-/// 1. **Daily Spending** (today's spending gauge + daily limit / left today / 7-day avg)
+/// 1. **Swipeable Graphs Row** (Daily Spending gauge <-> Spending by Category
+///    donut with Daily / Actual toggle)
 /// 2. **Transaction Confirmation** (captured bank/e-wallet alerts waiting for review)
-/// 3. **Items to Collect** (friends who currently owe you money)
-/// 4. **Recent Activity** (today only, max 5 shown, with link to full Activities)
+/// 3. **Wallets & Cards** (summary banner + horizontal carousel of wallets/cards)
+/// 4. **Collect & Repay** (summary banner + horizontal carousel of open AR/AP balances)
+/// 5. **Recent Activity** (today only, max 5 shown, with link to full Activities)
 class CompactDashboardView extends ConsumerStatefulWidget {
   const CompactDashboardView({super.key});
 
@@ -45,6 +48,15 @@ const List<Color> _homeCategoryPalette = [
 class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
   bool _scanning = false;
   late DateTime _categoryDay = _dateOnly(DateTime.now());
+  bool _categoryActualSpend = false;
+  late final PageController _heroPageCtrl = PageController();
+  int _heroPage = 0;
+
+  @override
+  void dispose() {
+    _heroPageCtrl.dispose();
+    super.dispose();
+  }
 
   static DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
@@ -53,6 +65,15 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     final next = _categoryDay.add(Duration(days: delta));
     if (next.isAfter(today)) return;
     setState(() => _categoryDay = next);
+  }
+
+  void _goToHeroPage(int index) {
+    if (!_heroPageCtrl.hasClients) return;
+    _heroPageCtrl.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Future<void> _scanStatusBar() async {
@@ -110,6 +131,27 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     final isSelectedDayToday = _categoryDay == todayDate;
 
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final accountBalances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final accountGroups =
+        ref.watch(accountGroupsProvider).asData?.value ?? const [];
+    final groupById = {for (final g in accountGroups) g.uuid: g};
+    final assetWallets = accountBalances
+        .where(
+          (b) => !b.account.isSystem && b.account.nature == AccountNature.asset,
+        )
+        .toList();
+    final liabilityCards = accountBalances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              b.account.nature == AccountNature.liability,
+        )
+        .toList();
+    final walletCards = [...assetWallets, ...liabilityCards];
+    final liquidTotalMinor = assetWallets
+        .where((b) => b.account.currencyCode == spec.code)
+        .fold<int>(0, (s, b) => s + b.balanceMinor);
     final todayFeedRaw = ref
             .watch(
               activityFeedProvider(
@@ -133,17 +175,37 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                 .asData
                 ?.value ??
             const []);
+    final selectedDayDailySpend = isSelectedDayToday
+        ? todaySpend
+        : ref
+            .watch(
+              dailySpendProvider(
+                DateRange(
+                  startDate: selectedDayIso,
+                  endDate: selectedDayIso,
+                ),
+              ),
+            )
+            .asData
+            ?.value;
 
-    // Daily spending derived stats
+    // Daily spending derived stats (filtered by daily-budget rules)
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
     final limitMinor = prefs.dailySpendLimitMinor;
     final remainingMinor = limitMinor - spentTodayMinor;
-    final weekTotal = weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
+    final weekTotal =
+        weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
     final weekAvg = (weekTotal / 7).round();
 
-    // Spending per category for `_categoryDay`
+    // Spending per category for `_categoryDay` — Daily (budget-filtered) vs Actual (unfiltered)
     final accById = {for (final a in accounts) a.uuid: a};
-    final daySpendByCatUuid = <String, int>{};
+    final filteredDayByCatUuid = <String, int>{};
+    for (final e
+        in (selectedDayDailySpend?.byAccountUuidMinor ?? const <String, int>{})
+            .entries) {
+      if (e.value > 0) filteredDayByCatUuid[e.key] = e.value;
+    }
+    final actualDayByCatUuid = <String, int>{};
     for (final e in selectedDayFeedRaw) {
       if (e.entry.status != EntryStatus.posted ||
           e.entry.reversedEntryUuid != null) {
@@ -157,13 +219,23 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             acc.taxTag == TaxTag.none &&
             acc.code != SystemAccountCodes.roundingVariance) {
           final exp = p.debitMinor - p.creditMinor;
-          if (exp > 0) {
-            daySpendByCatUuid[acc.uuid] =
-                (daySpendByCatUuid[acc.uuid] ?? 0) + exp;
+          if (exp != 0) {
+            actualDayByCatUuid[acc.uuid] =
+                (actualDayByCatUuid[acc.uuid] ?? 0) + exp;
           }
         }
       }
     }
+    actualDayByCatUuid.removeWhere((_, v) => v <= 0);
+
+    final dailyDayTotalMinor =
+        filteredDayByCatUuid.values.fold<int>(0, (s, v) => s + v);
+    final actualDayTotalMinor =
+        actualDayByCatUuid.values.fold<int>(0, (s, v) => s + v);
+    final excludedSelectedDayMinor = actualDayTotalMinor - dailyDayTotalMinor;
+
+    final daySpendByCatUuid =
+        _categoryActualSpend ? actualDayByCatUuid : filteredDayByCatUuid;
     final selectedDayTotalMinor =
         daySpendByCatUuid.values.fold<int>(0, (s, v) => s + v);
     final sortedDayCats = daySpendByCatUuid.entries.toList()
@@ -196,16 +268,18 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             ? 'Yesterday · $dayShortLabel'
             : '$dayShortLabel, ${_categoryDay.year}');
 
-    // Items to collect (friends who owe me money, sorted highest first)
+    // Open Collect & Repay balances (friends who owe me first, then friends I owe)
     final toCollect = peopleBalances
         .where((b) => b.netMinor > 0)
         .toList()
       ..sort((a, b) => b.netMinor.compareTo(a.netMinor));
-    final totalToCollect =
-        toCollect.fold<int>(0, (s, b) => s + b.netMinor);
-    final totalIOwe = peopleBalances
+    final toRepay = peopleBalances
         .where((b) => b.netMinor < 0)
-        .fold<int>(0, (s, b) => s + (-b.netMinor));
+        .toList()
+      ..sort((a, b) => a.netMinor.compareTo(b.netMinor));
+    final openSettlements = [...toCollect, ...toRepay];
+    final totalToCollect = toCollect.fold<int>(0, (s, b) => s + b.netMinor);
+    final totalIOwe = toRepay.fold<int>(0, (s, b) => s + (-b.netMinor));
 
     // Recent activity strictly for today, max 5 shown
     final todayPosted = todayFeedRaw
@@ -240,326 +314,579 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
               ),
             ],
           ),
+          // 1. SWIPEABLE GRAPHS HERO ROW (Daily Spending Gauge <-> Spending by Category Donut)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 332,
+                    child: PageView(
+                      controller: _heroPageCtrl,
+                      onPageChanged: (idx) => setState(() => _heroPage = idx),
+                      children: [
+                        // Slide 0: Daily Spending Speedometer Gauge
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                HyperTokens.cardRadius,
+                              ),
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Color(0xFF0F172A),
+                                  Color(0xFF1E293B),
+                                  Color(0xFF1E1B4B),
+                                ],
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.22),
+                                  blurRadius: 24,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'DAILY SPENDING',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style:
+                                            theme.textTheme.labelSmall?.copyWith(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.70),
+                                          letterSpacing: 0.9,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    GestureDetector(
+                                      onTap: () =>
+                                          showEntryComposerSheet(context, ref),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.add_rounded,
+                                              size: 14,
+                                              color: Colors.white,
+                                            ),
+                                            SizedBox(width: 3),
+                                            Text(
+                                              'Log',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                DailySpendGaugeChart(
+                                  spentTodayMinor: spentTodayMinor,
+                                  dailyLimitMinor: limitMinor,
+                                  currency: spec,
+                                  onDarkHero: true,
+                                  onEditLimit: () =>
+                                      _editDailyLimit(context, ref, prefs, spec),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.12),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: _HeroStat(
+                                          label: remainingMinor >= 0
+                                              ? 'Left Today'
+                                              : 'Over Limit',
+                                          value: formatMinor(
+                                            remainingMinor.abs(),
+                                            spec,
+                                          ),
+                                          valueColor: remainingMinor >= 0
+                                              ? const Color(0xFF4ADE80)
+                                              : const Color(0xFFF87171),
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 1,
+                                        height: 28,
+                                        color: Colors.white
+                                            .withValues(alpha: 0.14),
+                                      ),
+                                      Expanded(
+                                        child: _HeroStat(
+                                          label: 'Daily Limit',
+                                          value: formatMinor(limitMinor, spec),
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 1,
+                                        height: 28,
+                                        color: Colors.white
+                                            .withValues(alpha: 0.14),
+                                      ),
+                                      Expanded(
+                                        child: _HeroStat(
+                                          label: '7-Day Avg',
+                                          value: formatMinor(weekAvg, spec),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // Slide 1: Spending by Category Donut (Daily vs Actual toggle)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                HyperTokens.cardRadius,
+                              ),
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  Color(0xFF0F172A),
+                                  Color(0xFF1E293B),
+                                  Color(0xFF1E1B4B),
+                                ],
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.22),
+                                  blurRadius: 24,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'SPENDING BY CATEGORY',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style:
+                                            theme.textTheme.labelSmall?.copyWith(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.70),
+                                          letterSpacing: 0.9,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.10),
+                                        borderRadius: BorderRadius.circular(99),
+                                        border: Border.all(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.14),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(99),
+                                            onTap: () => _shiftCategoryDay(-1),
+                                            child: const Padding(
+                                              padding: EdgeInsets.all(4),
+                                              child: Icon(
+                                                Icons.chevron_left_rounded,
+                                                size: 16,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                            ),
+                                            child: Text(
+                                              selectedDayLabel,
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(99),
+                                            onTap: isSelectedDayToday
+                                                ? null
+                                                : () => _shiftCategoryDay(1),
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(4),
+                                              child: Icon(
+                                                Icons.chevron_right_rounded,
+                                                size: 16,
+                                                color: isSelectedDayToday
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.28)
+                                                    : Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    _HeroCategoryModeToggle(
+                                      isActual: _categoryActualSpend,
+                                      onChanged: (actual) => setState(
+                                        () => _categoryActualSpend = actual,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _categoryActualSpend
+                                            ? (excludedSelectedDayMinor > 0
+                                                ? '+${formatMinor(excludedSelectedDayMinor, spec)} excl.'
+                                                : 'All unfiltered')
+                                            : 'Daily budget only',
+                                        textAlign: TextAlign.right,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style:
+                                            theme.textTheme.labelSmall?.copyWith(
+                                          color: _categoryActualSpend &&
+                                                  excludedSelectedDayMinor > 0
+                                              ? const Color(0xFFFDE68A)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.62),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Expanded(
+                                  child: dayCategoryItems.isEmpty
+                                      ? Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            CategoryDonutChart(
+                                              categories: const [],
+                                              centerAmountLabel:
+                                                  formatMinor(0, spec),
+                                              centerSubtitle: isSelectedDayToday
+                                                  ? 'Today'
+                                                  : dayShortLabel,
+                                              size: 120,
+                                              onDarkHero: true,
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              _categoryActualSpend
+                                                  ? (isSelectedDayToday
+                                                      ? 'No spending logged today yet'
+                                                      : 'No spending logged on $dayShortLabel')
+                                                  : (isSelectedDayToday
+                                                      ? 'No daily-budget spend today'
+                                                      : 'No daily-budget spend on $dayShortLabel'),
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              _categoryActualSpend
+                                                  ? 'All expenses logged on this day appear here.'
+                                                  : 'Switch to Actual to include excluded bills & tags.',
+                                              textAlign: TextAlign.center,
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.65),
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            CategoryDonutChart(
+                                              categories: [
+                                                for (final d
+                                                    in dayCategoryItems)
+                                                  d.item,
+                                              ],
+                                              centerAmountLabel: formatMinor(
+                                                selectedDayTotalMinor,
+                                                spec,
+                                              ),
+                                              centerSubtitle: isSelectedDayToday
+                                                  ? 'Today'
+                                                  : dayShortLabel,
+                                              size: 142,
+                                              onDarkHero: true,
+                                            ),
+                                            const SizedBox(width: 14),
+                                            Expanded(
+                                              child: ListView.separated(
+                                                primary: false,
+                                                padding: EdgeInsets.zero,
+                                                itemCount:
+                                                    dayCategoryItems.length,
+                                                separatorBuilder: (_, _) =>
+                                                    Divider(
+                                                  height: 1,
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.10),
+                                                ),
+                                                itemBuilder: (context, i) {
+                                                  final entry =
+                                                      dayCategoryItems[i];
+                                                  return InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      8,
+                                                    ),
+                                                    onTap: () => Navigator.of(
+                                                      context,
+                                                    ).push(
+                                                      MaterialPageRoute<void>(
+                                                        builder: (_) =>
+                                                            CompactActivitiesScreen(
+                                                          initialAccountUuid:
+                                                              entry.uuid,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        vertical: 8,
+                                                        horizontal: 2,
+                                                      ),
+                                                      child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Row(
+                                                            children: [
+                                                              Container(
+                                                                width: 9,
+                                                                height: 9,
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: entry
+                                                                      .item
+                                                                      .color,
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 7,
+                                                              ),
+                                                              Expanded(
+                                                                child: Text(
+                                                                  entry.item
+                                                                      .label,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: theme
+                                                                      .textTheme
+                                                                      .labelMedium
+                                                                      ?.copyWith(
+                                                                    color: Colors
+                                                                        .white,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 2,
+                                                          ),
+                                                          Padding(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .only(
+                                                              left: 16,
+                                                            ),
+                                                            child: Row(
+                                                              children: [
+                                                                Text(
+                                                                  formatMinor(
+                                                                    entry.item
+                                                                        .amountMinor,
+                                                                    spec,
+                                                                  ),
+                                                                  style: theme
+                                                                      .textTheme
+                                                                      .labelSmall
+                                                                      ?.copyWith(
+                                                                    color: Colors
+                                                                        .white
+                                                                        .withValues(
+                                                                      alpha:
+                                                                          0.90,
+                                                                    ),
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w800,
+                                                                    fontFeatures:
+                                                                        const [
+                                                                      FontFeature
+                                                                          .tabularFigures(),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(
+                                                                  width: 6,
+                                                                ),
+                                                                Text(
+                                                                  '${(entry.item.shareFraction * 100).round()}%',
+                                                                  style: theme
+                                                                      .textTheme
+                                                                      .labelSmall
+                                                                      ?.copyWith(
+                                                                    color: Colors
+                                                                        .white
+                                                                        .withValues(
+                                                                      alpha:
+                                                                          0.55,
+                                                                    ),
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w600,
+                                                                    fontFeatures:
+                                                                        const [
+                                                                      FontFeature
+                                                                          .tabularFigures(),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        _HeroPagerChip(
+                          label: 'Daily Limit',
+                          selected: _heroPage == 0,
+                          onTap: () => _goToHeroPage(0),
+                        ),
+                        _HeroPagerChip(
+                          label: 'By Category',
+                          selected: _heroPage == 1,
+                          onTap: () => _goToHeroPage(1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
               16,
-              4,
+              14,
               16,
               HyperTokens.floatingNavClearance,
             ),
             sliver: SliverList.list(
               children: [
-                // 1. DAILY SPENDING HERO
-                Container(
-                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(HyperTokens.cardRadius),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFF0F172A),
-                        Color(0xFF1E293B),
-                        Color(0xFF1E1B4B),
-                      ],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'DAILY SPENDING',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.70),
-                                letterSpacing: 0.9,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: () => showEntryComposerSheet(context, ref),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.add_rounded,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                  SizedBox(width: 3),
-                                  Text(
-                                    'Log',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      DailySpendGaugeChart(
-                        spentTodayMinor: spentTodayMinor,
-                        dailyLimitMinor: limitMinor,
-                        currency: spec,
-                        onDarkHero: true,
-                        onEditLimit: () =>
-                            _editDailyLimit(context, ref, prefs, spec),
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.12),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _HeroStat(
-                                label: remainingMinor >= 0
-                                    ? 'Left Today'
-                                    : 'Over Limit',
-                                value: formatMinor(remainingMinor.abs(), spec),
-                                valueColor: remainingMinor >= 0
-                                    ? const Color(0xFF4ADE80)
-                                    : const Color(0xFFF87171),
-                              ),
-                            ),
-                            Container(
-                              width: 1,
-                              height: 28,
-                              color: Colors.white.withValues(alpha: 0.14),
-                            ),
-                            Expanded(
-                              child: _HeroStat(
-                                label: 'Daily Limit',
-                                value: formatMinor(limitMinor, spec),
-                              ),
-                            ),
-                            Container(
-                              width: 1,
-                              height: 28,
-                              color: Colors.white.withValues(alpha: 0.14),
-                            ),
-                            Expanded(
-                              child: _HeroStat(
-                                label: '7-Day Avg',
-                                value: formatMinor(weekAvg, spec),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-
-                // 2. DAILY SPENDING BY CATEGORY (for selected day, defaults to Today)
-                Row(
-                  children: [
-                    const Expanded(
-                      child: HyperSectionLabel('SPENDING BY CATEGORY'),
-                    ),
-                    Text(
-                      formatMinor(selectedDayTotalMinor, spec),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                HyperGlassCard(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Previous day',
-                            icon: const Icon(
-                              Icons.chevron_left_rounded,
-                              size: 20,
-                            ),
-                            onPressed: () => _shiftCategoryDay(-1),
-                          ),
-                          Expanded(
-                            child: Text(
-                              selectedDayLabel,
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Next day',
-                            icon: const Icon(
-                              Icons.chevron_right_rounded,
-                              size: 20,
-                            ),
-                            onPressed: isSelectedDayToday
-                                ? null
-                                : () => _shiftCategoryDay(1),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (dayCategoryItems.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.pie_chart_outline_rounded,
-                                size: 34,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                isSelectedDayToday
-                                    ? 'No spending logged today yet'
-                                    : 'No spending logged on $dayShortLabel',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Expenses you log on this day will appear here by category.',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      else ...[
-                        Center(
-                          child: CategoryDonutChart(
-                            categories: [
-                              for (final d in dayCategoryItems) d.item,
-                            ],
-                            centerAmountLabel:
-                                formatMinor(selectedDayTotalMinor, spec),
-                            centerSubtitle:
-                                isSelectedDayToday ? 'Today' : dayShortLabel,
-                            size: 164,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        for (var i = 0; i < dayCategoryItems.length; i++) ...[
-                          if (i > 0) const Divider(height: 1),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => CompactActivitiesScreen(
-                                  initialAccountUuid: dayCategoryItems[i].uuid,
-                                ),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 10,
-                                horizontal: 4,
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 11,
-                                    height: 11,
-                                    decoration: BoxDecoration(
-                                      color: dayCategoryItems[i].item.color,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      dayCategoryItems[i].item.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style:
-                                          theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${(dayCategoryItems[i].item.shareFraction * 100).round()}%',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    formatMinor(
-                                      dayCategoryItems[i].item.amountMinor,
-                                      spec,
-                                    ),
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
 
                 // 3. TRANSACTION CONFIRMATION (captured alerts waiting review)
                 if (capabilities.supportsNotificationCapture ||
@@ -698,10 +1025,95 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                   const SizedBox(height: 18),
                 ],
 
-                // 3. ITEMS TO COLLECT (friends who owe me money)
+                // 3. WALLETS & CARDS (summary nav banner + horizontal carousel)
                 Row(
                   children: [
-                    const Expanded(child: HyperSectionLabel('ITEMS TO COLLECT')),
+                    const Expanded(child: HyperSectionLabel('WALLETS')),
+                    TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CompactAccountsManageScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: const Text('Edit'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                _HomeSummaryBanner(
+                  icon: Icons.account_balance_wallet_rounded,
+                  color: theme.colorScheme.primary,
+                  title: 'Wallets & Cards',
+                  subtitle: walletCards.isEmpty
+                      ? 'Set up cash, banks, e-wallets & cards'
+                      : [
+                          if (assetWallets.isNotEmpty)
+                            '${assetWallets.length} ${assetWallets.length == 1 ? 'wallet' : 'wallets'}',
+                          if (liabilityCards.isNotEmpty)
+                            '${liabilityCards.length} ${liabilityCards.length == 1 ? 'card' : 'cards'}',
+                        ].join(' · '),
+                  trailingAmount: walletCards.isEmpty
+                      ? null
+                      : formatMinor(liquidTotalMinor, spec),
+                  trailingAmountColor: liquidTotalMinor < 0
+                      ? const Color(0xFFF59E0B)
+                      : null,
+                  onTap: () {
+                    if (walletCards.isEmpty) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CompactAccountsManageScreen(),
+                        ),
+                      );
+                    } else {
+                      ref
+                          .read(compactTabProvider.notifier)
+                          .selectTab(CompactTabs.finance);
+                    }
+                  },
+                ),
+                if (walletCards.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 164,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: walletCards.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, index) {
+                        final bal = walletCards[index];
+                        final cardSpec = resolveCurrencySpec(
+                          currencies,
+                          bal.account.currencyCode,
+                        );
+                        final groupName =
+                            groupById[bal.account.accountGroupUuid]?.name ??
+                                (bal.account.nature == AccountNature.liability
+                                    ? 'Credit Card'
+                                    : 'Wallet');
+                        return CompactWalletCarouselCard(
+                          bal: bal,
+                          spec: cardSpec,
+                          groupLabel: groupName,
+                          onTap: () => showAccountLedgerSheet(
+                            context,
+                            ref,
+                            bal,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+
+                // 4. COLLECT & REPAY (summary nav banner + horizontal carousel)
+                Row(
+                  children: [
+                    const Expanded(child: HyperSectionLabel('COLLECT & REPAY')),
                     TextButton(
                       onPressed: () => ref
                           .read(compactTabProvider.notifier)
@@ -713,144 +1125,74 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                     ),
                   ],
                 ),
-                HyperGlassCard(
-                  tintColor: const Color(0xFF10B981),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: const Color(0xFF10B981)
-                                  .withValues(alpha: 0.16),
-                              foregroundColor: const Color(0xFF10B981),
-                              child: const Icon(
-                                Icons.payments_outlined,
-                                size: 19,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Total to Collect',
-                                    style: theme.textTheme.labelMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    toCollect.isEmpty
-                                        ? 'Everyone is all settled'
-                                        : '${toCollect.length} ${toCollect.length == 1 ? 'person owes' : 'people owe'} you',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              formatMinor(totalToCollect, spec),
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: totalToCollect > 0
-                                    ? const Color(0xFF10B981)
-                                    : theme.colorScheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (toCollect.isNotEmpty) ...[
-                        const Divider(height: 1),
-                        for (var i = 0; i < toCollect.take(5).length; i++) ...[
-                          if (i > 0) const Divider(height: 1),
-                          _HomeCollectRow(
-                            bal: toCollect[i],
-                            spec: resolveCurrencySpec(
-                              currencies,
-                              toCollect[i].currencyCode,
-                            ),
-                            onTap: () => showPersonArApDetailSheet(
-                              context,
-                              ref,
-                              toCollect[i],
-                            ),
-                            onCollect: () => showSettlementSheet(
-                              context,
-                              ref,
-                              personBalance: toCollect[i],
-                            ),
-                          ),
-                        ],
-                        if (toCollect.length > 5) ...[
-                          const Divider(height: 1),
-                          ListTile(
-                            dense: true,
-                            title: Text(
-                              '+${toCollect.length - 5} more in People',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            onTap: () => ref
-                                .read(compactTabProvider.notifier)
-                                .selectTab(CompactTabs.people),
-                          ),
-                        ],
-                      ],
-                      if (totalIOwe > 0) ...[
-                        const Divider(height: 1),
-                        InkWell(
-                          onTap: () => ref
-                              .read(compactTabProvider.notifier)
-                              .selectTab(CompactTabs.people),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'You also owe friends',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                Text(
-                                  formatMinor(totalIOwe, spec),
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color: const Color(0xFFEF4444),
-                                    fontWeight: FontWeight.w800,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                _HomeSummaryBanner(
+                  icon: Icons.payments_outlined,
+                  color: totalIOwe > totalToCollect
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFF10B981),
+                  title: 'Collect & Repayment',
+                  subtitle: openSettlements.isEmpty
+                      ? 'Everyone is all settled'
+                      : [
+                          if (toCollect.isNotEmpty)
+                            '${toCollect.length} to collect',
+                          if (toRepay.isNotEmpty)
+                            '${toRepay.length} to repay',
+                        ].join(' · '),
+                  trailingAmount: toCollect.isNotEmpty
+                      ? formatMinor(totalToCollect, spec)
+                      : (toRepay.isNotEmpty
+                          ? formatMinor(totalIOwe, spec)
+                          : formatMinor(0, spec)),
+                  trailingAmountColor: toCollect.isNotEmpty
+                      ? const Color(0xFF10B981)
+                      : (toRepay.isNotEmpty
+                          ? const Color(0xFFEF4444)
+                          : theme.colorScheme.onSurfaceVariant),
+                  secondaryTrailingAmount:
+                      toCollect.isNotEmpty && toRepay.isNotEmpty
+                          ? 'Owe ${formatMinor(totalIOwe, spec)}'
+                          : null,
+                  secondaryTrailingColor: const Color(0xFFEF4444),
+                  onTap: () => ref
+                      .read(compactTabProvider.notifier)
+                      .selectTab(CompactTabs.people),
                 ),
+                if (openSettlements.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 164,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: openSettlements.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, index) {
+                        final bal = openSettlements[index];
+                        final personSpec = resolveCurrencySpec(
+                          currencies,
+                          bal.currencyCode,
+                        );
+                        return _CollectRepayCarouselCard(
+                          bal: bal,
+                          spec: personSpec,
+                          onTap: () => showPersonArApDetailSheet(
+                            context,
+                            ref,
+                            bal,
+                          ),
+                          onSettle: () => showSettlementSheet(
+                            context,
+                            ref,
+                            personBalance: bal,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
 
-                // 4. RECENT ACTIVITY (FOR TODAY, MAX 5 SHOWN)
+                // 5. RECENT ACTIVITY (FOR TODAY, MAX 5 SHOWN)
                 Row(
                   children: [
                     const Expanded(child: HyperSectionLabel('TODAY\'S ACTIVITY')),
@@ -962,42 +1304,130 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     AppPreferences prefs,
     CurrencySpec spec,
   ) async {
-    final ctrl = TextEditingController(
-      text: editableMajor(prefs.dailySpendLimitMinor, spec),
-    );
-    await showDialog<void>(
+    final minor = await showDialog<int>(
       context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('Daily Spend Limit'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'Daily Limit (${spec.code})',
-            prefixText: '${spec.symbol} ',
+      builder: (_) => _DailyLimitDialog(
+        initialMinor: prefs.dailySpendLimitMinor,
+        spec: spec,
+      ),
+    );
+    if (minor != null && minor > 0) {
+      await ref
+          .read(appPreferencesRepositoryProvider)
+          .update((p) => p.copyWith(dailySpendLimitMinor: minor));
+    }
+  }
+}
+
+class _DailyLimitDialog extends StatefulWidget {
+  final int initialMinor;
+  final CurrencySpec spec;
+
+  const _DailyLimitDialog({
+    required this.initialMinor,
+    required this.spec,
+  });
+
+  @override
+  State<_DailyLimitDialog> createState() => _DailyLimitDialogState();
+}
+
+class _DailyLimitDialogState extends State<_DailyLimitDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: editableMajor(widget.initialMinor, widget.spec),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Daily Spend Limit'),
+      content: TextField(
+        controller: _ctrl,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: 'Daily Limit (${widget.spec.code})',
+          prefixText: '${widget.spec.symbol} ',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final minor = parseMinorInput(_ctrl.text, widget.spec);
+            Navigator.pop(context, minor);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroCategoryModeToggle extends StatelessWidget {
+  final bool isActual;
+  final ValueChanged<bool> onChanged;
+
+  const _HeroCategoryModeToggle({
+    required this.isActual,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget pill(String label, bool active, VoidCallback onTap) {
+      return GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active
+                  ? const Color(0xFF0F172A)
+                  : Colors.white.withValues(alpha: 0.72),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dCtx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final minor = parseMinorInput(ctrl.text, spec);
-              if (minor != null && minor > 0) {
-                await ref
-                    .read(appPreferencesRepositoryProvider)
-                    .update((p) => p.copyWith(dailySpendLimitMinor: minor));
-              }
-              if (dCtx.mounted) Navigator.pop(dCtx);
-            },
-            child: const Text('Save'),
-          ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          pill('Daily', !isActual, () => onChanged(false)),
+          pill('Actual', isActual, () => onChanged(true)),
         ],
       ),
     );
-    ctrl.dispose();
   }
 }
 
@@ -1085,58 +1515,264 @@ class _HomePendingAlertTile extends StatelessWidget {
   }
 }
 
-class _HomeCollectRow extends StatelessWidget {
-  final PersonBalance bal;
-  final CurrencySpec spec;
+class _HomeSummaryBanner extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final String? trailingAmount;
+  final Color? trailingAmountColor;
+  final String? secondaryTrailingAmount;
+  final Color? secondaryTrailingColor;
   final VoidCallback onTap;
-  final VoidCallback onCollect;
 
-  const _HomeCollectRow({
-    required this.bal,
-    required this.spec,
+  const _HomeSummaryBanner({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
     required this.onTap,
-    required this.onCollect,
+    this.trailingAmount,
+    this.trailingAmountColor,
+    this.secondaryTrailingAmount,
+    this.secondaryTrailingColor,
   });
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return HyperGlassCard(
+      tintColor: color,
+      borderRadius: HyperTokens.compactRadius,
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: color.withValues(alpha: 0.16),
+            foregroundColor: color,
+            child: Icon(icon, size: 19),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (trailingAmount != null) ...[
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  trailingAmount!,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    color: trailingAmountColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (secondaryTrailingAmount != null)
+                  Text(
+                    secondaryTrailingAmount!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 10,
+                      color: secondaryTrailingColor ??
+                          theme.colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(width: 4),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CollectRepayCarouselCard extends StatelessWidget {
+  final PersonBalance bal;
+  final CurrencySpec spec;
+  final VoidCallback onTap;
+  final VoidCallback onSettle;
+
+  const _CollectRepayCarouselCard({
+    required this.bal,
+    required this.spec,
+    required this.onTap,
+    required this.onSettle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final p = bal.person;
+    final isCollect = bal.netMinor > 0;
+    final accentColor =
+        isCollect ? const Color(0xFF10B981) : const Color(0xFFEF4444);
     final avatarColor = colorFromHex(
       p.avatarColor,
       fallback: avatarColorForName(p.name),
     );
-    return ListTile(
-      dense: true,
-      onTap: onTap,
-      leading: CircleAvatar(
-        radius: 17,
-        backgroundColor: avatarColor.withValues(alpha: 0.20),
-        foregroundColor: avatarColor,
-        child: Text(
-          p.name.isEmpty ? '?' : p.name[0].toUpperCase(),
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+    final isNetted = bal.receivableMinor > 0 && bal.payableMinor > 0;
+    final subtitleText = isNetted
+        ? (isCollect ? 'Net receivable' : 'Net payable')
+        : (isCollect ? 'Owes you' : 'You owe');
+
+    return SizedBox(
+      width: 196,
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(13),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: avatarColor.withValues(alpha: 0.20),
+                  foregroundColor: avatarColor,
+                  child: Text(
+                    p.name.isEmpty ? '?' : p.name[0].toUpperCase(),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    isCollect ? 'Owes me' : 'I owe',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: accentColor,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              p.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              subtitleText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMinor(bal.netMinor.abs(), spec),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: accentColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  spec.code,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Material(
+              color: accentColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: onSettle,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        isCollect
+                            ? Icons.south_west_rounded
+                            : Icons.north_east_rounded,
+                        size: 13,
+                        color: accentColor,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        isCollect ? 'Collect' : 'Repay',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: accentColor,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
-      title: Text(
-        p.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w700),
-      ),
-      subtitle: Text(
-        'Owes me ${formatMinor(bal.netMinor, spec)}',
-        style: const TextStyle(
-          color: Color(0xFF10B981),
-          fontWeight: FontWeight.w700,
-          fontFeatures: [FontFeature.tabularFigures()],
-        ),
-      ),
-      trailing: FilledButton.tonal(
-        onPressed: onCollect,
-        style: FilledButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-        ),
-        child: const Text('Collect'),
       ),
     );
   }
@@ -1184,6 +1820,65 @@ class _HeroStat extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HeroPagerChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _HeroPagerChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bgColor = selected
+        ? theme.colorScheme.primary
+        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.65);
+    final fgColor = selected
+        ? theme.colorScheme.onPrimary
+        : theme.colorScheme.onSurfaceVariant;
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(99),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: selected ? 14 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: fgColor,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: fgColor,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

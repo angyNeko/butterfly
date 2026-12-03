@@ -22,36 +22,36 @@
             android:gravity="center_vertical"
             android:orientation="vertical"
             android:paddingLeft="9dp"
-            android:paddingTop="6dp"
+            android:paddingTop="5dp"
             android:paddingRight="9dp"
-            android:paddingBottom="6dp">
+            android:paddingBottom="5dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.07"
                 android:maxLines="1"
-                android:text="TODAY"
-                android:textColor="#8CFFFFFF"
-                android:textSize="8.5sp"
+                android:text="DAILY SPEND"
+                android:textColor="#99FFFFFF"
+                android:textSize="8sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="₱527"
+                android:text="₱420"
                 android:textColor="#FFFFFF"
-                android:textSize="17sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="₱173 left!"
-                android:textColor="#FACC15"
-                android:textSize="9.5sp"
+                android:text="₱580 left"
+                android:textColor="#4ADE80"
+                android:textSize="9sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -60,29 +60,29 @@
             android:layout_height="0dp"
             android:layout_marginTop="5dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_bento_tile"
+            android:background="@drawable/widget_tile_emerald"
             android:gravity="center_vertical"
             android:orientation="vertical"
             android:paddingLeft="9dp"
-            android:paddingTop="6dp"
+            android:paddingTop="5dp"
             android:paddingRight="9dp"
-            android:paddingBottom="6dp">
+            android:paddingBottom="5dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.07"
                 android:maxLines="1"
-                android:text="DUE · DEC"
-                android:textColor="#8CFFFFFF"
-                android:textSize="8.5sp"
+                android:text="COLLECT"
+                android:textColor="#B8FFFFFF"
+                android:textSize="8sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="₱2.4k"
+                android:text="₱460"
                 android:textColor="#FFFFFF"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -91,9 +91,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="In ₱460"
-                android:textColor="#34D399"
-                android:textSize="9.5sp"
+                android:text="2 people"
+                android:textColor="#4ADE80"
+                android:textSize="9sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -104,28 +104,44 @@
         android:layout_height="match_parent"
         android:layout_marginLeft="5dp"
         android:layout_marginRight="5dp"
-        android:layout_weight="1.15"
+        android:layout_weight="1.12"
         android:background="@drawable/widget_bento_tile"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="6dp">
 
-        <ImageView
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:contentDescription="Daily spend speedometer preview"
-            android:scaleType="fitCenter"
-            android:src="@drawable/widget_preview_speedometer" />
+            android:layout_weight="1">
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="Daily limit gauge preview"
+                android:scaleType="fitCenter"
+                android:src="@drawable/widget_preview_speedometer" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:gravity="center"
+                android:paddingBottom="6dp"
+                android:text="42%"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </FrameLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:maxLines="1"
-            android:text="75% · Limit"
-            android:textColor="#B8FFFFFF"
-            android:textSize="9.5sp"
+            android:text="Daily Limit"
+            android:textColor="#A6FFFFFF"
+            android:textSize="9sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -133,13 +149,13 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1.15"
+        android:layout_weight="1.18"
         android:orientation="vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1.35"
+            android:layout_weight="1.38"
             android:background="@drawable/widget_bento_tile"
             android:gravity="center_vertical"
             android:orientation="vertical"
@@ -148,26 +164,43 @@
             android:paddingRight="9dp"
             android:paddingBottom="6dp">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:letterSpacing="0.07"
-                android:maxLines="1"
-                android:text="WALLETS"
-                android:textColor="#8CFFFFFF"
-                android:textSize="8.5sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.07"
+                    android:maxLines="1"
+                    android:text="WALLETS"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="8sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="₱14.3k"
+                    android:textColor="#60A5FA"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="5dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <ImageView
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
+                    android:layout_width="9dp"
+                    android:layout_height="9dp"
                     android:layout_marginRight="5dp"
                     android:contentDescription="GoTyme"
                     android:src="@drawable/widget_preview_dot_teal" />
@@ -178,14 +211,14 @@
                     android:layout_weight="1"
                     android:maxLines="1"
                     android:text="GoTyme"
-                    android:textColor="#D9FFFFFF"
+                    android:textColor="#E6FFFFFF"
                     android:textSize="9.5sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginLeft="4dp"
-                    android:text="₱461"
+                    android:text="₱8.4k"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
@@ -199,8 +232,8 @@
                 android:orientation="horizontal">
 
                 <ImageView
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
+                    android:layout_width="9dp"
+                    android:layout_height="9dp"
                     android:layout_marginRight="5dp"
                     android:contentDescription="Maya"
                     android:src="@drawable/widget_preview_dot_green" />
@@ -210,15 +243,15 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:maxLines="1"
-                    android:text="Maya"
-                    android:textColor="#D9FFFFFF"
+                    android:text="GCash"
+                    android:textColor="#E6FFFFFF"
                     android:textSize="9.5sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginLeft="4dp"
-                    android:text="₱1.8k"
+                    android:text="₱5.8k"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp"
                     android:textStyle="bold" />
@@ -229,7 +262,7 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginTop="5dp"
-            android:layout_weight="0.65"
+            android:layout_weight="0.62"
             android:orientation="horizontal">
 
             <TextView
@@ -239,8 +272,8 @@
                 android:background="@drawable/widget_btn_hyperos_light"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="Receipt"
-                android:textColor="#0B0D12"
+                android:text="+ Log"
+                android:textColor="#0F172A"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
 
@@ -252,7 +285,7 @@
                 android:background="@drawable/widget_btn_hyperos_dark"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="+ Add"
+                android:text="Split"
                 android:textColor="#FFFFFF"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />

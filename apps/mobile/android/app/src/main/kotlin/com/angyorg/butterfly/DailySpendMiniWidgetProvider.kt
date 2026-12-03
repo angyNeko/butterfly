@@ -7,13 +7,14 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.RemoteViews
 
 /**
- * Adaptive 2x1 / 1x2 compact HyperOS widget showing the color-changing
- * half-circle daily spend gauge, Today's spend, limit remaining, and
- * current-month due bills.
+ * Adaptive 2x1 / 1x2 compact slate-indigo glass widget showing the glowing
+ * daily spend ring gauge, today's spend & limit status, and either 5-day
+ * upcoming bills due (when present) or 7-day average spend.
  */
 class DailySpendMiniWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -70,12 +71,9 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
             val pct = WidgetDataStore.resolveDailyPercent(snapshot, ratio)
             val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio > 1.0001
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
-            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
-            val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {
-                snapshot.optString("monthlyDueCompact", "₱0")
-            } else {
-                snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
-            }
+            val avgCompact = snapshot?.optString("avgCompact", "₱0") ?: "₱0"
+            val dueSoonCount = snapshot?.optInt("dueSoonCount", 0) ?: 0
+            val dueSoonCompact = snapshot?.optString("dueSoonCompact", "₱0") ?: "₱0"
 
             val bgRes = if (isTall) {
                 if (isOver) R.drawable.widget_bg_hyperos_frame_over
@@ -97,13 +95,13 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
 
             val statusColor = WidgetDataStore.gaugeColorForRatio(ratio)
             if (isTall) {
-                val duePrefix = if (monthLabel.isNotEmpty()) "Due $monthLabel" else "Due"
-                views.setTextViewText(R.id.widget_mini_sub, "$duePrefix $dueCompact")
+                views.setTextViewText(R.id.widget_mini_sub, statusText)
+                views.setTextColor(R.id.widget_mini_sub, statusColor)
                 views.setOnClickPendingIntent(
                     R.id.widget_mini_scan,
                     WidgetDataStore.buildLaunchIntent(
                         context,
-                        WidgetDataStore.ACTION_SCAN_RECEIPT,
+                        WidgetDataStore.ACTION_ADD_TRANSACTION,
                         7302
                     )
                 )
@@ -111,12 +109,13 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_mini_limit, "/ $limitCompact")
                 views.setTextViewText(R.id.widget_mini_sub, statusText)
                 views.setTextColor(R.id.widget_mini_sub, statusColor)
-                val dueText = if (monthLabel.isNotEmpty()) {
-                    "Due $monthLabel · $dueCompact"
+                if (dueSoonCount > 0) {
+                    views.setTextViewText(R.id.widget_mini_due, "Due 5d · $dueSoonCompact")
+                    views.setTextColor(R.id.widget_mini_due, Color.parseColor("#FDE68A"))
                 } else {
-                    "Due · $dueCompact"
+                    views.setTextViewText(R.id.widget_mini_due, "7d avg · $avgCompact")
+                    views.setTextColor(R.id.widget_mini_due, Color.parseColor("#B8FFFFFF"))
                 }
-                views.setTextViewText(R.id.widget_mini_due, dueText)
             }
 
             views.setOnClickPendingIntent(

@@ -24,9 +24,9 @@ import kotlin.math.sin
 
 /**
  * Persists the compact JSON snapshot pushed from Flutter so HyperOS / Android
- * home screen widgets (`2x2` Daily Spend Gauge, `2x2` Due & Wallets, and
- * `2x1`/`1x2` Mini) can render live half-circle gauges and balances without
- * waking Flutter.
+ * home screen widgets (`2x2` Daily Spending, `2x2` Wallets & Collect,
+ * `2x1`/`1x2` Daily Spend Pill, and `4x2` Bento Dashboard) can render live
+ * slate-indigo glass gauges and balances without waking Flutter.
  */
 object WidgetDataStore {
     private const val PREFS_NAME = "butterfly_widget_prefs"
@@ -35,6 +35,7 @@ object WidgetDataStore {
     const val EXTRA_WIDGET_ACTION = "com.angyorg.butterfly.EXTRA_WIDGET_ACTION"
     const val ACTION_OPEN_HOME = "open_home"
     const val ACTION_OPEN_FINANCE = "open_finance"
+    const val ACTION_OPEN_PEOPLE = "open_people"
     const val ACTION_SCAN_RECEIPT = "scan_receipt"
     const val ACTION_ADD_TRANSACTION = "add_transaction"
 
@@ -120,19 +121,34 @@ object WidgetDataStore {
         )
     }
 
+    /**
+     * Color stops aligned with Flutter's `DailySpendGaugeChart`:
+     * `< 50%` Green, `50–79%` Yellow, `80–100%` Red, `> 100%` Rose/Dark Red.
+     */
     fun gaugeColorForRatio(ratio: Double): Int {
         return when {
-            ratio > 1.0001 -> Color.parseColor("#B91C1C") // Darker Red (over budget)
+            ratio > 1.0001 -> Color.parseColor("#F87171") // Rose (over budget, high legibility on dark)
             ratio >= 0.80 -> Color.parseColor("#EF4444") // Red (near/at limit)
             ratio >= 0.50 -> Color.parseColor("#FACC15") // Yellow (mid-budget)
             else -> Color.parseColor("#4ADE80") // Green (on track)
         }
     }
 
+    fun statusBadgeDrawableForRatio(ratio: Double): Int {
+        return when {
+            ratio > 1.0001 || ratio >= 0.80 -> R.drawable.widget_badge_rose
+            ratio >= 0.50 -> R.drawable.widget_badge_amber
+            else -> R.drawable.widget_badge_emerald
+        }
+    }
+
     /**
-     * Renders a crisp 180-degree half-circle daily spend gauge bitmap with a
-     * smooth Green -> Yellow -> Red -> Darker Red (over budget) sweep gradient.
-     * When [centerAmount] is provided, draws the amount inside the arch.
+     * Renders a crisp 180-degree half-circle daily spend arch aligned with
+     * Flutter's `DailySpendGaugeChart`:
+     * - Smooth `#4ADE80 -> #FACC15 -> #EF4444 -> #B91C1C` sweep gradient
+     * - Soft luminous halo glow + white arc tip dot
+     * - Subtle 70% threshold tick
+     * - Crisp centered hero spent amount + `of limit · pct%` subtitle
      */
     fun renderHalfCircleGaugeBitmap(
         ratio: Double,
@@ -148,13 +164,14 @@ object WidgetDataStore {
         val sweepFraction = ratio.coerceIn(0.0, 1.0).toFloat()
         val isOver = ratio > 1.0001
 
-        val radius = min(width / 2f - strokeWidth, height - strokeWidth * 1.1f)
+        val radius = min(width / 2f - strokeWidth * 1.15f, height - strokeWidth * 1.25f)
         val cx = width / 2f
-        val cy = height - strokeWidth * 0.75f
+        val cy = height - strokeWidth * 0.85f
         val rect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
 
+        // Frosted white-alpha arch track matching DailySpendGaugeChart onDarkHero
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2EFFFFFF")
+            color = Color.parseColor("#28FFFFFF")
             style = Paint.Style.STROKE
             this.strokeWidth = strokeWidth
             strokeCap = Paint.Cap.ROUND
@@ -162,17 +179,23 @@ object WidgetDataStore {
         canvas.drawArc(rect, 180f, 180f, false, trackPaint)
 
         if (sweepFraction > 0.005f) {
-            if (isOver) {
-                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(110, 185, 28, 28)
-                    style = Paint.Style.STROKE
-                    this.strokeWidth = strokeWidth + 10f
-                    strokeCap = Paint.Cap.ROUND
-                }
-                canvas.drawArc(rect, 180f, 180f, false, glowPaint)
-            }
+            val activeSweep = 180f * sweepFraction
+            val accent = if (isOver) Color.parseColor("#B91C1C") else gaugeColorForRatio(ratio)
 
-            // Rotate SweepGradient by +90° so the 0°/360° seam sits at 6 o'clock:
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(
+                    if (isOver) 125 else 68,
+                    Color.red(accent),
+                    Color.green(accent),
+                    Color.blue(accent)
+                )
+                style = Paint.Style.STROKE
+                this.strokeWidth = strokeWidth + 10f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(rect, 180f, activeSweep, false, glowPaint)
+
+            // Rotate SweepGradient by +90° so seam is at 6 o'clock:
             // 0.25 = left (0%), 0.50 = top (50%), 0.75 = right (100%).
             val colors = if (isOver) {
                 intArrayOf(
@@ -210,18 +233,28 @@ object WidgetDataStore {
                 this.strokeWidth = strokeWidth
                 strokeCap = Paint.Cap.ROUND
             }
-            canvas.drawArc(rect, 180f, 180f * sweepFraction, false, arcPaint)
+            canvas.drawArc(rect, 180f, activeSweep, false, arcPaint)
+
+            // Bright indicator tip dot at arc head
+            val tipRad = Math.toRadians((180f + activeSweep).toDouble())
+            val tipX = cx + (radius * cos(tipRad)).toFloat()
+            val tipY = cy + (radius * sin(tipRad)).toFloat()
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(tipX, tipY, strokeWidth * 0.28f, dotPaint)
         }
 
-        // Subtle 70% warning-zone marker tick on the arch.
+        // Subtle 70% threshold marker tick
         val warnRad = Math.PI + Math.PI * 0.70
         val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#80FFFFFF")
-            this.strokeWidth = 3f
+            color = Color.parseColor("#75FFFFFF")
+            this.strokeWidth = 2.6f
             strokeCap = Paint.Cap.ROUND
         }
-        val innerR = radius - strokeWidth * 0.55f
-        val outerR = radius + strokeWidth * 0.55f
+        val innerR = radius - strokeWidth * 0.58f
+        val outerR = radius + strokeWidth * 0.58f
         canvas.drawLine(
             cx + (innerR * cos(warnRad)).toFloat(),
             cy + (innerR * sin(warnRad)).toFloat(),
@@ -236,13 +269,14 @@ object WidgetDataStore {
                 isFakeBoldText = true
                 textAlign = Paint.Align.CENTER
                 textSize = when {
-                    centerAmount.length <= 5 -> width * 0.17f
-                    centerAmount.length <= 8 -> width * 0.14f
-                    else -> width * 0.115f
+                    centerAmount.length <= 4 -> width * 0.175f
+                    centerAmount.length <= 6 -> width * 0.155f
+                    centerAmount.length <= 8 -> width * 0.135f
+                    else -> width * 0.112f
                 }
             }
             val amountY = if (!centerSub.isNullOrEmpty()) {
-                cy - radius * 0.24f
+                cy - radius * 0.25f
             } else {
                 cy - radius * 0.08f
             }
@@ -250,9 +284,9 @@ object WidgetDataStore {
 
             if (!centerSub.isNullOrEmpty()) {
                 val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.parseColor("#CCFFFFFF")
+                    color = Color.parseColor("#C7FFFFFF")
                     textAlign = Paint.Align.CENTER
-                    textSize = width * 0.082f
+                    textSize = width * 0.078f
                 }
                 canvas.drawText(centerSub, cx, cy - 2f, subPaint)
             }
@@ -262,9 +296,9 @@ object WidgetDataStore {
     }
 
     /**
-     * HyperOS-inspired 220° Speedometer dial (like HyperOS Dashboard Speed test):
-     * radial inner tick marks, glowing Green -> Yellow -> Coral -> Red sweep arc,
-     * optional crisp indicator needle, and centered hero metric.
+     * Clean 220° luminous Daily Limit dial for the 4x2 Bento Dashboard:
+     * subtle inner radial ticks, glowing Green -> Yellow -> Coral -> Red sweep
+     * arc with white tip dot, and crisp centered hero metric.
      */
     fun renderSpeedometerGaugeBitmap(
         ratio: Double,
@@ -290,8 +324,8 @@ object WidgetDataStore {
 
         // Subtle inner radial tick marks (11 ticks across the 220° arch)
         val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38FFFFFF")
-            this.strokeWidth = 2.5f
+            color = Color.parseColor("#33FFFFFF")
+            this.strokeWidth = 2.4f
             strokeCap = Paint.Cap.ROUND
         }
         val tickInner = radius - strokeWidth * 1.15f
@@ -308,7 +342,7 @@ object WidgetDataStore {
             )
         }
 
-        // Matte dark track
+        // Frosted translucent track
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#26FFFFFF")
             style = Paint.Style.STROKE
@@ -317,14 +351,14 @@ object WidgetDataStore {
         }
         canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint)
 
-        // Active sweep arc with HyperOS ambient glow
+        // Active sweep arc with ambient glow
         if (sweepFraction > 0.005f) {
             val activeSweep = totalSweep * sweepFraction
-            val accentColor = gaugeColorForRatio(ratio)
+            val accentColor = if (isOver) Color.parseColor("#B91C1C") else gaugeColorForRatio(ratio)
 
             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(
-                    if (isOver) 125 else 70,
+                    if (isOver) 125 else 72,
                     Color.red(accentColor),
                     Color.green(accentColor),
                     Color.blue(accentColor)
@@ -384,14 +418,13 @@ object WidgetDataStore {
             canvas.drawCircle(tipX, tipY, strokeWidth * 0.28f, dotPaint)
         }
 
-        // Optional HyperOS speedometer needle (for the 4x2 Bento Dashboard dial)
         if (showNeedle) {
             val needleDeg = startAngle + totalSweep * sweepFraction
             val needleRad = Math.toRadians(needleDeg.toDouble())
-            val needleLen = radius * 0.68f
+            val needleLen = radius * 0.66f
             val needlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#E6FFFFFF")
-                this.strokeWidth = 4.5f
+                this.strokeWidth = 4.2f
                 strokeCap = Paint.Cap.ROUND
             }
             canvas.drawLine(
@@ -409,8 +442,8 @@ object WidgetDataStore {
                 color = Color.WHITE
                 style = Paint.Style.FILL
             }
-            canvas.drawCircle(cx, cy, 8f, hubOuter)
-            canvas.drawCircle(cx, cy, 4f, hubInner)
+            canvas.drawCircle(cx, cy, 7.5f, hubOuter)
+            canvas.drawCircle(cx, cy, 3.8f, hubInner)
         }
 
         if (!centerAmount.isNullOrEmpty()) {
@@ -419,14 +452,14 @@ object WidgetDataStore {
                 isFakeBoldText = true
                 textAlign = Paint.Align.CENTER
                 textSize = when {
-                    centerAmount.length <= 4 -> width * 0.19f
-                    centerAmount.length <= 6 -> width * 0.16f
+                    centerAmount.length <= 4 -> width * 0.21f
+                    centerAmount.length <= 6 -> width * 0.165f
                     centerAmount.length <= 8 -> width * 0.135f
                     else -> width * 0.11f
                 }
             }
             val amountY = if (showNeedle) {
-                cy + radius * 0.56f
+                cy + radius * 0.54f
             } else if (!centerSub.isNullOrEmpty()) {
                 cy + radius * 0.04f
             } else {
@@ -438,9 +471,9 @@ object WidgetDataStore {
                 val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#B8FFFFFF")
                     textAlign = Paint.Align.CENTER
-                    textSize = width * 0.082f
+                    textSize = width * 0.086f
                 }
-                val subY = if (showNeedle) amountY + width * 0.095f else amountY + width * 0.105f
+                val subY = if (showNeedle) amountY + width * 0.095f else amountY + width * 0.12f
                 canvas.drawText(centerSub, cx, subY, subPaint)
             }
         }
@@ -449,8 +482,8 @@ object WidgetDataStore {
     }
 
     /**
-     * HyperOS-inspired chunky circular progress ring (like HyperOS Step Counter
-     * & Dashboard Steps ring) with rounded caps and centered `%` text.
+     * Luminous 270° circular progress ring for the 2x1 / 1x2 Daily Spend Pill
+     * with soft outer glow, white tip dot, and centered `%` text.
      */
     fun renderRingGaugeBitmap(
         ratio: Double,
@@ -464,13 +497,14 @@ object WidgetDataStore {
         val sweepFraction = ratio.coerceIn(0.0, 1.0).toFloat()
         val startAngle = 135f
         val totalSweep = 270f
-        val pad = strokeWidth * 0.85f
+        val pad = strokeWidth * 0.90f
         val rect = RectF(pad, pad, size - pad, size - pad)
         val cx = size / 2f
         val cy = size / 2f
+        val radius = (size - pad * 2f) / 2f
 
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#26FFFFFF")
+            color = Color.parseColor("#28FFFFFF")
             style = Paint.Style.STROKE
             this.strokeWidth = strokeWidth
             strokeCap = Paint.Cap.ROUND
@@ -478,6 +512,7 @@ object WidgetDataStore {
         canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint)
 
         if (sweepFraction > 0.005f) {
+            val activeSweep = totalSweep * sweepFraction
             val accent = gaugeColorForRatio(ratio)
             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(75, Color.red(accent), Color.green(accent), Color.blue(accent))
@@ -485,7 +520,7 @@ object WidgetDataStore {
                 this.strokeWidth = strokeWidth + 6f
                 strokeCap = Paint.Cap.ROUND
             }
-            canvas.drawArc(rect, startAngle, totalSweep * sweepFraction, false, glowPaint)
+            canvas.drawArc(rect, startAngle, activeSweep, false, glowPaint)
 
             val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accent
@@ -493,7 +528,16 @@ object WidgetDataStore {
                 this.strokeWidth = strokeWidth
                 strokeCap = Paint.Cap.ROUND
             }
-            canvas.drawArc(rect, startAngle, totalSweep * sweepFraction, false, arcPaint)
+            canvas.drawArc(rect, startAngle, activeSweep, false, arcPaint)
+
+            val tipRad = Math.toRadians((startAngle + activeSweep).toDouble())
+            val tipX = cx + (radius * cos(tipRad)).toFloat()
+            val tipY = cy + (radius * sin(tipRad)).toFloat()
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(tipX, tipY, strokeWidth * 0.26f, dotPaint)
         }
 
         val pctText = "$pct%"
@@ -501,7 +545,7 @@ object WidgetDataStore {
             color = Color.WHITE
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
-            textSize = if (pctText.length >= 4) size * 0.24f else size * 0.29f
+            textSize = if (pctText.length >= 4) size * 0.23f else size * 0.28f
         }
         val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(pctText, cx, textY, textPaint)
@@ -510,9 +554,10 @@ object WidgetDataStore {
     }
 
     /**
-     * Renders a crisp brand-colored indicator dot for wallet/card bento rows.
+     * Renders a crisp brand-colored tinted halo badge for wallet/card rows,
+     * echoing the circular tinted wallet icons in the redesigned Home & Finance screens.
      */
-    fun renderColorDotBitmap(colorInt: Int, size: Int = 20): Bitmap {
+    fun renderColorDotBitmap(colorInt: Int, size: Int = 28): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val cx = size / 2f
@@ -520,14 +565,14 @@ object WidgetDataStore {
 
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(
-                64,
+                68,
                 Color.red(colorInt),
                 Color.green(colorInt),
                 Color.blue(colorInt)
             )
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, size * 0.46f, haloPaint)
+        canvas.drawCircle(cx, cy, size * 0.48f, haloPaint)
 
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(
@@ -538,14 +583,14 @@ object WidgetDataStore {
             )
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, size * 0.30f, corePaint)
+        canvas.drawCircle(cx, cy, size * 0.29f, corePaint)
         return bitmap
     }
 }
 
 /**
  * Thread-safe single-slot handoff for deep-link actions triggered by tapping
- * a home screen widget button (e.g. Scan Receipt or + Expense).
+ * a home screen widget button (e.g. + Log or Split Receipt).
  */
 object WidgetActionHandoff {
     @Volatile

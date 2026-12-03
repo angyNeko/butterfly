@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- HyperOS 2x1 full-capsule dark obsidian pill -->
+    <!-- Deep Slate-Indigo 2x1 full-capsule pill -->
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:angle="270"
-                android:startColor="#F2171B26"
-                android:endColor="#FA0C0E14" />
+                android:angle="315"
+                android:startColor="#F70F172A"
+                android:centerColor="#F71E293B"
+                android:endColor="#FA1E1B4B" />
             <corners android:radius="999dp" />
         </shape>
     </item>
@@ -14,12 +15,12 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:startColor="#1CFFFFFF"
+                android:startColor="#1EFFFFFF"
                 android:endColor="#00FFFFFF" />
             <corners android:radius="999dp" />
             <stroke
                 android:width="1dp"
-                android:color="#29FFFFFF" />
+                android:color="#2BFFFFFF" />
         </shape>
     </item>
 </layer-list>

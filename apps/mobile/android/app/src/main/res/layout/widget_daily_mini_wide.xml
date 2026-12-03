@@ -11,7 +11,7 @@
     android:paddingRight="16dp"
     android:paddingBottom="6dp">
 
-    <!-- HyperOS chunky circular ring gauge with centered % -->
+    <!-- Luminous 270° circular spend ring with centered % -->
     <ImageView
         android:id="@+id/widget_mini_gauge"
         android:layout_width="46dp"
@@ -19,7 +19,7 @@
         android:contentDescription="Daily spend ring gauge"
         android:scaleType="fitCenter" />
 
-    <!-- Hero Today Spend, Status & Monthly Due stacked cleanly -->
+    <!-- Today's Daily Spend, Limit Status & 7d Avg / 5-Day Due -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -73,8 +73,8 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Due · ₱0"
-            android:textColor="#B3FFFFFF"
+            android:text="7d avg · ₱0"
+            android:textColor="#B8FFFFFF"
             android:textSize="9.5sp" />
     </LinearLayout>
 </LinearLayout>

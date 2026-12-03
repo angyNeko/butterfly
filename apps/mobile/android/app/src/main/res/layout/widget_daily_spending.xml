@@ -4,13 +4,14 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_hyperos_frame"
+    android:gravity="center_horizontal"
     android:orientation="vertical"
     android:paddingLeft="11dp"
     android:paddingTop="10dp"
     android:paddingRight="11dp"
-    android:paddingBottom="10dp">
+    android:paddingBottom="9dp">
 
-    <!-- HyperOS Header: Eyebrow + Pill CTA -->
+    <!-- Header matching in-app Home DAILY SPENDING Hero card -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -25,83 +26,132 @@
             android:ellipsize="end"
             android:letterSpacing="0.08"
             android:maxLines="1"
-            android:text="TODAY"
-            android:textColor="#A6FFFFFF"
-            android:textSize="9.5sp"
+            android:text="DAILY SPENDING"
+            android:textColor="#B3FFFFFF"
+            android:textSize="8.5sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/widget_btn_scan"
+            android:id="@+id/widget_btn_log"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_btn_hyperos_light"
+            android:background="@drawable/widget_btn_hyperos_dark"
             android:paddingLeft="9dp"
-            android:paddingTop="3dp"
+            android:paddingTop="2.5dp"
             android:paddingRight="9dp"
-            android:paddingBottom="3dp"
-            android:text="+ Receipt"
-            android:textColor="#0B0D12"
+            android:paddingBottom="2.5dp"
+            android:text="+ Log"
+            android:textColor="#FFFFFF"
             android:textSize="9.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- HyperOS 220° Speedometer Gauge with radial ticks & glowing sweep -->
+    <!-- 180° Half-Circle Arch Gauge matching DailySpendGaugeChart -->
     <ImageView
         android:id="@+id/widget_gauge_image"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="2dp"
         android:layout_weight="1"
-        android:contentDescription="Daily spending speedometer gauge"
+        android:contentDescription="Daily spending arch gauge"
         android:scaleType="fitCenter" />
 
-    <!-- Color-coded limit status -->
+    <!-- Color-coded rounded status pill -->
     <TextView
         android:id="@+id/widget_status_text"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:background="@drawable/widget_badge_emerald"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
+        android:paddingLeft="9dp"
+        android:paddingTop="2dp"
+        android:paddingRight="9dp"
+        android:paddingBottom="2dp"
         android:text="₱1k left"
-        android:textColor="#4ADE80"
-        android:textSize="10.5sp"
+        android:textColor="#FFFFFF"
+        android:textSize="9.5sp"
         android:textStyle="bold" />
 
-    <!-- Nested HyperOS Bento Footer Tile: Monthly Due -->
+    <!-- Frosted Glass Bottom Stat Bar matching Home Hero card -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/widget_bento_tile_sm"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="9dp"
-        android:paddingTop="5dp"
-        android:paddingRight="9dp"
-        android:paddingBottom="5dp">
+        android:paddingLeft="6dp"
+        android:paddingTop="4dp"
+        android:paddingRight="6dp"
+        android:paddingBottom="4dp">
 
-        <TextView
-            android:id="@+id/widget_owed_label"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Due"
-            android:textColor="#A6FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/widget_owed_amount"
-            android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/widget_stat_left_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="7-Day Avg"
+                android:textColor="#99FFFFFF"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_stat_left_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="₱0"
+                android:textColor="#FFFFFF"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="18dp"
+            android:background="#22FFFFFF" />
+
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="₱0"
-            android:textColor="#FFFFFF"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_stat_right_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Month"
+                android:textColor="#99FFFFFF"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_stat_right_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="₱0"
+                android:textColor="#FFFFFF"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

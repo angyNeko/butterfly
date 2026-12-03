@@ -7,13 +7,16 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 
 /**
- * HyperOS / Android 2x2 stackable home screen widget showing Total Amount Owed,
- * To Collect, and up to 3 live wallet/card rows (stacks directly with the 2x2
- * Daily Spend Gauge widget on HyperOS).
+ * 2x2 stackable Home Screen widget aligned with the redesigned Home & Finance
+ * Wallets + Collect & Repay experience:
+ * - Electric azure glass hero header showing live liquid wallet total
+ * - Smart Collect / Owe / Wallets status pill (taps straight to People when active)
+ * - Up to 3 pinned wallets/cards with brand halo badges & CC utilization bars
  */
 class WalletsWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -71,19 +74,65 @@ class WalletsWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_wallets)
             val snapshot = WidgetDataStore.loadSnapshot(context)
 
-            val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
-            val dueFormatted = if (snapshot?.has("monthlyDueFormatted") == true) {
-                snapshot.optString("monthlyDueFormatted", "₱0.00")
-            } else {
-                snapshot?.optString("totalOwedFormatted", "₱0.00") ?: "₱0.00"
-            }
+            val liquidFormatted = snapshot?.optString("liquidTotalFormatted", "₱0.00") ?: "₱0.00"
+            val toCollectMinor = snapshot?.optInt("toCollectMinor", 0) ?: 0
+            val youOweMinor = snapshot?.optInt("youOweMinor", 0) ?: 0
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
-            views.setTextViewText(
-                R.id.widget_wallets_due_label,
-                if (monthLabel.isNotEmpty()) "DUE · ${monthLabel.uppercase()}" else "DUE THIS MONTH"
+            val youOweCompact = snapshot?.optString("youOweCompact", "₱0") ?: "₱0"
+            val walletCount = (snapshot?.optInt("assetWalletCount", 0) ?: 0) +
+                (snapshot?.optInt("cardCount", 0) ?: 0)
+
+            views.setTextViewText(R.id.widget_wallets_header_label, "WALLETS")
+            views.setTextViewText(R.id.widget_wallets_total, liquidFormatted)
+
+            val openFinanceIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_OPEN_FINANCE,
+                7201
             )
-            views.setTextViewText(R.id.widget_wallets_owed_total, dueFormatted)
-            views.setTextViewText(R.id.widget_wallets_collect, "In $toCollectCompact")
+            val openPeopleIntent = WidgetDataStore.buildLaunchIntent(
+                context,
+                WidgetDataStore.ACTION_OPEN_PEOPLE,
+                7202
+            )
+
+            when {
+                toCollectMinor > 0 -> {
+                    views.setTextViewText(R.id.widget_wallets_collect, "Collect $toCollectCompact")
+                    views.setInt(
+                        R.id.widget_wallets_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_badge_emerald
+                    )
+                    views.setTextColor(R.id.widget_wallets_collect, Color.parseColor("#4ADE80"))
+                    views.setOnClickPendingIntent(R.id.widget_wallets_collect, openPeopleIntent)
+                }
+                youOweMinor > 0 -> {
+                    views.setTextViewText(R.id.widget_wallets_collect, "Owe $youOweCompact")
+                    views.setInt(
+                        R.id.widget_wallets_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_badge_rose
+                    )
+                    views.setTextColor(R.id.widget_wallets_collect, Color.parseColor("#F87171"))
+                    views.setOnClickPendingIntent(R.id.widget_wallets_collect, openPeopleIntent)
+                }
+                else -> {
+                    val countLabel = when {
+                        walletCount == 1 -> "1 account"
+                        walletCount > 1 -> "$walletCount accounts"
+                        else -> "Synced"
+                    }
+                    views.setTextViewText(R.id.widget_wallets_collect, countLabel)
+                    views.setInt(
+                        R.id.widget_wallets_collect,
+                        "setBackgroundResource",
+                        R.drawable.widget_badge_azure
+                    )
+                    views.setTextColor(R.id.widget_wallets_collect, Color.parseColor("#93C5FD"))
+                    views.setOnClickPendingIntent(R.id.widget_wallets_collect, openFinanceIntent)
+                }
+            }
 
             val accounts = snapshot?.optJSONArray("accounts")
             val count = accounts?.length() ?: 0
@@ -95,7 +144,7 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                     val isCard = acc?.optBoolean("isCreditCard", false) ?: false
                     val hasLimit = acc?.optBoolean("hasLimit", false) ?: false
                     val utilPct = acc?.optInt("utilizationPercent", 0) ?: 0
-                    val colorVal = acc?.optInt("colorValue", 0xFF38BDF8.toInt()) ?: 0xFF38BDF8.toInt()
+                    val colorVal = acc?.optInt("colorValue", 0xFF4C9AFF.toInt()) ?: 0xFF4C9AFF.toInt()
 
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
@@ -116,7 +165,7 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                     WidgetDataStore.setGaugeBitmap(
                         views,
                         dotIds[0],
-                        WidgetDataStore.renderColorDotBitmap(0xFF38BDF8.toInt())
+                        WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
                     )
                     views.setTextViewText(nameIds[0], "Open app to sync")
                     views.setTextViewText(amountIds[0], "")
@@ -126,11 +175,6 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            val openFinanceIntent = WidgetDataStore.buildLaunchIntent(
-                context,
-                WidgetDataStore.ACTION_OPEN_FINANCE,
-                7201
-            )
             views.setOnClickPendingIntent(R.id.widget_wallets_root, openFinanceIntent)
 
             manager.updateAppWidget(appWidgetId, views)

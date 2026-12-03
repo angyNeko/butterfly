@@ -280,49 +280,628 @@ class MobileNotificationCaptureService
     return insertedCount;
   }
 
+  static int _roundingToleranceMinor(int amountMinor) {
+    final pct = (amountMinor * 0.02).round();
+    return pct > 500 ? pct : 500;
+  }
+
+  static String _fmtIsoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  ParsedNotificationV2? _parseStagedEvent(StagedEvent event) {
+    return NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: event.androidPackage,
+        title: event.rawTitle,
+        text: event.rawBody,
+        postTimeMillis: event.receivedAt,
+        notificationKey: event.notificationKey,
+      ),
+      defaultCurrencyCode: event.parsedCurrency ?? 'PHP',
+    );
+  }
+
+  /// Extracts the cash/wallet movement (amount + direction + wallet UUID) of a
+  /// posted ledger entry so e-wallet notifications can be matched apples-to-apples
+  /// against receipts, collection payments, expenses, income, or transfers.
+  ({int amountMinor, bool isInflow, String? accountUuid})? _entryCashMovement(
+    EntryWithDetails detail,
+    Map<String, LedgerAccount> accById,
+    String currency,
+  ) {
+    var inflow = 0;
+    var outflow = 0;
+    String? inflowAcc;
+    String? outflowAcc;
+
+    for (final p in detail.postings) {
+      if (p.currencyCode.toUpperCase() != currency) continue;
+      final acc = accById[p.accountUuid];
+      if (acc == null || acc.isSystem) continue;
+      if (acc.nature == AccountNature.asset ||
+          acc.nature == AccountNature.liability) {
+        if (p.debitMinor > 0) {
+          inflow += p.debitMinor;
+          inflowAcc ??= acc.uuid;
+        }
+        if (p.creditMinor > 0) {
+          outflow += p.creditMinor;
+          outflowAcc ??= acc.uuid;
+        }
+      }
+    }
+
+    if (detail.entry.kind == EntryKind.transfer) {
+      final amt = outflow > 0 ? outflow : inflow;
+      if (amt <= 0) return null;
+      return (amountMinor: amt, isInflow: false, accountUuid: outflowAcc ?? inflowAcc);
+    }
+    if (outflow > 0 && inflow == 0) {
+      return (amountMinor: outflow, isInflow: false, accountUuid: outflowAcc);
+    }
+    if (inflow > 0 && outflow == 0) {
+      return (amountMinor: inflow, isInflow: true, accountUuid: inflowAcc);
+    }
+    // Entries with no wallet/card movement (e.g. a receipt paid by someone
+    // else -> DR Expense / CR SYS_AP) cannot correspond to your e-wallet alert.
+    return null;
+  }
+
   @override
   Future<List<StagedEventReceiptMatch>> findReceiptMatches(
     StagedEvent event,
   ) async {
     final amount = event.parsedAmountMinor;
     if (amount == null || amount <= 0) return const [];
+    final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
+    final tolerance = _roundingToleranceMinor(amount);
+    final parsed = _parseStagedEvent(event);
+    final alertIsIncome = parsed?.isIncome ?? false;
+    final alertIsTransfer = parsed?.isTransfer ?? false;
+
     final eventDate = DateTime.fromMillisecondsSinceEpoch(event.receivedAt);
     final start = eventDate.subtract(const Duration(days: 3));
     final end = eventDate.add(const Duration(days: 2));
-    String fmt(DateTime d) =>
-        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final accounts = await DriftAccountRepository(db).watchAll().first;
+    final accById = {for (final a in accounts) a.uuid: a};
+    final people = await DriftPersonRepository(db).watchAll().first;
+    final personById = {for (final p in people) p.uuid: p};
 
     final feed = await ledgerRepo
         .watchActivityFeed(
           ActivityFilter(
-            kind: EntryKind.receipt,
-            startDate: fmt(start),
-            endDate: fmt(end),
+            startDate: _fmtIsoDate(start),
+            endDate: _fmtIsoDate(end),
           ),
         )
         .first;
 
     final matches = <StagedEventReceiptMatch>[];
     for (final detail in feed) {
-      if (detail.entry.status != EntryStatus.posted) continue;
-      final totalMinor = detail.totalDebitMinor;
-      // Match within ±50 centavos tolerance for rounding differences.
-      if ((totalMinor - amount).abs() <= 50) {
-        matches.add(
-          StagedEventReceiptMatch(
-            entryUuid: detail.entry.uuid,
-            title: detail.entry.memo ?? detail.merchantName ?? 'Split Receipt',
-            date: detail.entry.date,
-            amountMinor: totalMinor,
-            currencyCode:
-                detail.postings.firstOrNull?.currencyCode ??
-                    event.parsedCurrency ??
-                    'PHP',
-          ),
-        );
+      if (detail.entry.status != EntryStatus.posted ||
+          detail.entry.reversedEntryUuid != null) {
+        continue;
+      }
+      final kind = detail.entry.kind;
+      if (kind != EntryKind.receipt &&
+          kind != EntryKind.payment &&
+          kind != EntryKind.expense &&
+          kind != EntryKind.income &&
+          kind != EntryKind.transfer) {
+        continue;
+      }
+      // Skip entries already linked to this exact notification.
+      if (detail.entry.externalRef == 'notif:${event.uuid}') continue;
+
+      final movement = _entryCashMovement(detail, accById, currency);
+      if (movement == null || movement.amountMinor <= 0) continue;
+
+      // Enforce direction compatibility except for receipts/transfers where
+      // bank alert phrasing can occasionally be ambiguous.
+      if (kind == EntryKind.payment ||
+          kind == EntryKind.expense ||
+          kind == EntryKind.income) {
+        if (!alertIsTransfer && movement.isInflow != alertIsIncome) {
+          continue;
+        }
+      }
+
+      final diff = amount - movement.amountMinor;
+      if (diff.abs() > tolerance) continue;
+
+      String? personUuid;
+      String? personName;
+      if (kind == EntryKind.payment) {
+        for (final p in detail.postings) {
+          if (p.personUuid != null) {
+            personUuid = p.personUuid;
+            personName = personById[p.personUuid]?.name;
+            break;
+          }
+        }
+      }
+
+      matches.add(
+        StagedEventReceiptMatch(
+          entryUuid: detail.entry.uuid,
+          title: detail.entry.memo ??
+              detail.merchantName ??
+              (kind == EntryKind.payment
+                  ? (personName != null
+                      ? 'Collection · $personName'
+                      : 'Collection Payment')
+                  : kind == EntryKind.receipt
+                      ? 'Split Receipt'
+                      : kind == EntryKind.transfer
+                          ? 'Wallet Transfer'
+                          : 'Transaction'),
+          date: detail.entry.date,
+          amountMinor: movement.amountMinor,
+          currencyCode: currency,
+          kind: kind,
+          differenceMinor: diff,
+          personUuid: personUuid,
+          personName: personName,
+          accountUuid: movement.accountUuid,
+        ),
+      );
+    }
+
+    int kindPriority(EntryKind k) => switch (k) {
+          EntryKind.payment => 0,
+          EntryKind.receipt => 1,
+          EntryKind.transfer => 2,
+          EntryKind.expense || EntryKind.income => 3,
+          _ => 4,
+        };
+
+    matches.sort((a, b) {
+      final byDiff = a.differenceMinor.abs().compareTo(b.differenceMinor.abs());
+      if (byDiff != 0) return byDiff;
+      return kindPriority(a.kind).compareTo(kindPriority(b.kind));
+    });
+    return matches;
+  }
+
+  @override
+  Future<StagedEventReviewSuggestion> prepareStagedEventReview(
+    StagedEvent event,
+  ) async {
+    final amount = event.parsedAmountMinor ?? 0;
+    final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
+    final parsed = _parseStagedEvent(event);
+    final rawHaystack = '${event.rawTitle} ${event.rawBody}'.toLowerCase();
+
+    final accounts = await DriftAccountRepository(db).watchAll().first;
+    final matchedWallet = parsed == null
+        ? null
+        : NotificationParserV2.matchAccount(
+            parsed: parsed,
+            rawText: '${event.rawTitle} ${event.rawBody}',
+            accounts: accounts,
+            resolvedProviderUuid: event.resolvedProviderUuid,
+          );
+
+    // Resolve default category from merchant if available.
+    String? suggestedCategoryUuid;
+    String? suggestedMerchantName = parsed?.merchantLabel;
+    if (event.resolvedMerchantUuid != null) {
+      final m = await merchantRepo.getByUuid(event.resolvedMerchantUuid!);
+      if (m != null) {
+        suggestedCategoryUuid = m.defaultExpenseAccountUuid;
+        suggestedMerchantName = m.name;
       }
     }
-    return matches;
+
+    final existingMatches = await findReceiptMatches(event);
+
+    // Score non-self people for a Collection suggestion using:
+    // 1. Saved `person_channels` (senderAlias / accountNumber)
+    // 2. Person name match in notification text
+    // 3. Open AR/AP balance closeness within rounding tolerance
+    final personRepo = DriftPersonRepository(db);
+    final peopleBalances =
+        await ledgerRepo.watchPeopleBalances(currencyCode: currency).first;
+    final balByPerson = {
+      for (final b in peopleBalances) b.person.uuid: b.netMinor,
+    };
+    final allPeople = (await personRepo.watchAll().first)
+        .where((p) => !p.isSelf && !p.archived)
+        .toList();
+    final channelRows = await (db.select(db.personChannels)
+          ..where((t) => t.deletedAt.isNull()))
+        .get();
+    final channelsByPerson = <String, List<PersonChannelRow>>{};
+    for (final ch in channelRows) {
+      channelsByPerson.putIfAbsent(ch.personUuid, () => []).add(ch);
+    }
+
+    final alertIsIncome = parsed?.isIncome ?? false;
+    final tolerance = amount > 0 ? _roundingToleranceMinor(amount) : 0;
+
+    Person? bestPerson;
+    var bestScore = 0;
+    int? bestPersonBal;
+
+    for (final person in allPeople) {
+      var score = 0;
+      final bal = balByPerson[person.uuid] ?? 0;
+
+      // Channel alias / account number match
+      final channels = channelsByPerson[person.uuid] ?? const [];
+      for (final ch in channels) {
+        final alias = ch.senderAlias?.trim().toLowerCase() ?? '';
+        final acctNum = ch.accountNumber.trim().toLowerCase();
+        if (alias.length >= 3 && rawHaystack.contains(alias)) {
+          score += 60;
+        }
+        if (acctNum.length >= 4 && rawHaystack.contains(acctNum)) {
+          score += 50;
+        }
+      }
+
+      // Person name match
+      final nameLower = person.name.trim().toLowerCase();
+      if (nameLower.length >= 3 && rawHaystack.contains(nameLower)) {
+        score += 45;
+      } else {
+        final tokens = nameLower
+            .split(RegExp(r'\s+'))
+            .where((t) => t.length >= 3)
+            .toList();
+        if (tokens.isNotEmpty && tokens.any(rawHaystack.contains)) {
+          score += 25;
+        }
+      }
+
+      // Open balance match in matching direction (positive = owes me, negative = I owe)
+      final directionMatches =
+          (alertIsIncome && bal > 0) || (!alertIsIncome && bal < 0);
+      if (amount > 0 && directionMatches) {
+        final diff = (bal.abs() - amount).abs();
+        if (diff == 0) {
+          score += 50;
+        } else if (diff <= tolerance) {
+          score += 40;
+        } else {
+          // Also check individual open split postings for this person.
+          final openItems =
+              await ledgerRepo.watchOpenReceivablesForPerson(person.uuid).first;
+          final matchingOpen = openItems.any(
+            (o) =>
+                o.isReceivable == alertIsIncome &&
+                (o.remainingMinor - amount).abs() <= tolerance,
+          );
+          if (matchingOpen) score += 38;
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestPerson = person;
+        bestPersonBal = bal;
+      }
+    }
+
+    // Wallet-to-wallet transfer destination suggestion (assets ONLY, never credit cards).
+    final assetWallets = accounts
+        .where(
+          (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
+        )
+        .toList();
+    String? suggestedToWalletUuid;
+    if (parsed?.isTransfer == true && assetWallets.length >= 2) {
+      final others =
+          assetWallets.where((a) => a.uuid != matchedWallet?.uuid).toList();
+      final byText = others
+          .where((a) => rawHaystack.contains(a.name.trim().toLowerCase()))
+          .firstOrNull;
+      suggestedToWalletUuid = byText?.uuid ?? others.firstOrNull?.uuid;
+    }
+
+    StagedEventActionKind suggestedAction;
+    if (bestPerson != null && bestScore >= 38) {
+      suggestedAction = StagedEventActionKind.collection;
+    } else if (parsed?.isTransfer == true &&
+        (matchedWallet == null || matchedWallet.nature == AccountNature.asset)) {
+      suggestedAction = StagedEventActionKind.transfer;
+    } else if (alertIsIncome) {
+      suggestedAction = StagedEventActionKind.income;
+    } else {
+      suggestedAction = StagedEventActionKind.expense;
+    }
+
+    return StagedEventReviewSuggestion(
+      suggestedAction: suggestedAction,
+      collectionIsReceiving: alertIsIncome,
+      suggestedWalletUuid: matchedWallet?.uuid,
+      suggestedToWalletUuid: suggestedToWalletUuid,
+      suggestedCategoryUuid: suggestedCategoryUuid,
+      suggestedMerchantName: suggestedMerchantName,
+      suggestedPersonUuid: bestScore >= 25 ? bestPerson?.uuid : null,
+      suggestedPersonName: bestScore >= 25 ? bestPerson?.name : null,
+      suggestedPersonBalanceMinor: bestScore >= 25 ? bestPersonBal : null,
+      existingEntryMatches: existingMatches,
+    );
+  }
+
+  @override
+  Future<List<CollectionAlertConflict>> findCollectionAlertConflicts({
+    required String personUuid,
+    required int expectedAmountMinor,
+    required bool isReceiving,
+    required String currencyCode,
+  }) async {
+    if (expectedAmountMinor <= 0) return const [];
+    final currency = currencyCode.toUpperCase();
+    final tolerance = _roundingToleranceMinor(expectedAmountMinor);
+    final now = DateTime.now();
+    final pendingCutoffMs =
+        now.subtract(const Duration(days: 5)).millisecondsSinceEpoch;
+
+    final accounts = await DriftAccountRepository(db).watchAll().first;
+    final accById = {for (final a in accounts) a.uuid: a};
+
+    final personRepo = DriftPersonRepository(db);
+    final person = await personRepo.getByUuid(personUuid);
+    final channelRows = await (db.select(db.personChannels)
+          ..where(
+            (t) => t.personUuid.equals(personUuid) & t.deletedAt.isNull(),
+          ))
+        .get();
+
+    bool textMentionsPerson(String text) {
+      final lower = text.toLowerCase();
+      if (person != null) {
+        final nameLower = person.name.trim().toLowerCase();
+        if (nameLower.length >= 3 && lower.contains(nameLower)) return true;
+        final tokens = nameLower
+            .split(RegExp(r'\s+'))
+            .where((t) => t.length >= 3);
+        if (tokens.any(lower.contains)) return true;
+      }
+      for (final ch in channelRows) {
+        final alias = ch.senderAlias?.trim().toLowerCase() ?? '';
+        if (alias.length >= 3 && lower.contains(alias)) return true;
+        final acctNum = ch.accountNumber.trim().toLowerCase();
+        if (acctNum.length >= 4 && lower.contains(acctNum)) return true;
+      }
+      return false;
+    }
+
+    final conflicts = <CollectionAlertConflict>[];
+
+    // Check A: Pending e-wallet alerts (not yet confirmed)
+    final pendingEvents =
+        await stagedEventRepo.watchAll(status: StagedEventStatus.pending).first;
+    for (final ev in pendingEvents) {
+      if (ev.receivedAt < pendingCutoffMs) continue;
+      final amt = ev.parsedAmountMinor;
+      if (amt == null || amt <= 0) continue;
+      final evCcy = (ev.parsedCurrency ?? 'PHP').toUpperCase();
+      if (evCcy != currency) continue;
+
+      final parsed = _parseStagedEvent(ev);
+      if (parsed != null && !parsed.isTransfer && parsed.isIncome != isReceiving) {
+        continue;
+      }
+      final diff = (amt - expectedAmountMinor).abs();
+      final mentions = textMentionsPerson('${ev.rawTitle} ${ev.rawBody}');
+      if (diff > tolerance && !mentions) continue;
+
+      final matchedWallet = parsed == null
+          ? null
+          : NotificationParserV2.matchAccount(
+              parsed: parsed,
+              rawText: '${ev.rawTitle} ${ev.rawBody}',
+              accounts: accounts,
+              resolvedProviderUuid: ev.resolvedProviderUuid,
+            );
+      final dt = DateTime.fromMillisecondsSinceEpoch(ev.receivedAt);
+
+      conflicts.add(
+        CollectionAlertConflict(
+          pendingEvent: ev,
+          alertAmountMinor: amt,
+          currencyCode: evCcy,
+          suggestedAccountUuid: matchedWallet?.uuid,
+          title: ev.rawTitle,
+          subtitle: ev.rawBody,
+          date: _fmtIsoDate(dt),
+        ),
+      );
+    }
+
+    // Check B: Recently confirmed `notif:*` Expense/Income entries (last 3 days)
+    final startIso = _fmtIsoDate(now.subtract(const Duration(days: 3)));
+    final endIso = _fmtIsoDate(now.add(const Duration(days: 1)));
+    final recentFeed = await ledgerRepo
+        .watchActivityFeed(
+          ActivityFilter(startDate: startIso, endDate: endIso),
+        )
+        .first;
+    final confirmedStaged = await stagedEventRepo
+        .watchAll(status: StagedEventStatus.confirmed)
+        .first;
+    final stagedByLinkedEntry = {
+      for (final s in confirmedStaged)
+        if (s.linkedEntryUuid != null) s.linkedEntryUuid!: s,
+    };
+
+    for (final detail in recentFeed) {
+      if (detail.entry.status != EntryStatus.posted ||
+          detail.entry.reversedEntryUuid != null) {
+        continue;
+      }
+      final ext = detail.entry.externalRef ?? '';
+      if (!ext.startsWith('notif:')) continue;
+      final kind = detail.entry.kind;
+      if (kind != EntryKind.expense && kind != EntryKind.income) continue;
+
+      final movement = _entryCashMovement(detail, accById, currency);
+      if (movement == null || movement.amountMinor <= 0) continue;
+      if (movement.isInflow != isReceiving) continue;
+
+      final diff = (movement.amountMinor - expectedAmountMinor).abs();
+      final mentions = textMentionsPerson(
+        '${detail.entry.memo ?? ''} ${detail.merchantName ?? ''}',
+      );
+      if (diff > tolerance && !mentions) continue;
+
+      final stagedUuid = stagedByLinkedEntry[detail.entry.uuid]?.uuid ??
+          (ext.length > 6 ? ext.substring(6) : null);
+
+      conflicts.add(
+        CollectionAlertConflict(
+          confirmedAlertEntry: detail,
+          confirmedStagedEventUuid: stagedUuid,
+          alertAmountMinor: movement.amountMinor,
+          currencyCode: currency,
+          suggestedAccountUuid: movement.accountUuid,
+          title: detail.entry.memo ?? detail.merchantName ?? 'Confirmed Alert',
+          subtitle: 'Already logged via notification on ${detail.entry.date}',
+          date: detail.entry.date,
+        ),
+      );
+    }
+
+    conflicts.sort((a, b) {
+      // Pending alerts first, then closest amount match
+      if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
+      final dA = (a.alertAmountMinor - expectedAmountMinor).abs();
+      final dB = (b.alertAmountMinor - expectedAmountMinor).abs();
+      return dA.compareTo(dB);
+    });
+    return conflicts;
+  }
+
+  Future<void> _learnPersonSenderAlias({
+    required String personUuid,
+    required StagedEvent event,
+  }) async {
+    final providerUuid = event.resolvedProviderUuid;
+    if (providerUuid == null || providerUuid.isEmpty) return;
+    final parsed = _parseStagedEvent(event);
+    final rawLabel = (parsed?.merchantLabel ?? event.rawTitle).trim();
+    if (rawLabel.length < 3) return;
+    final lower = rawLabel.toLowerCase();
+    // Skip generic bank/e-wallet app titles so we don't pollute aliases.
+    const generic = {
+      'maya',
+      'paymaya',
+      'gcash',
+      'bpi',
+      'bdo',
+      'seabank',
+      'gotyme',
+      'unionbank',
+      'google wallet',
+      'money received',
+      'payment successful',
+      'transfer successful',
+    };
+    if (generic.contains(lower)) return;
+
+    final existing = await (db.select(db.personChannels)
+          ..where(
+            (t) =>
+                t.personUuid.equals(personUuid) &
+                t.deletedAt.isNull(),
+          ))
+        .get();
+    final alreadyHas = existing.any(
+      (c) => (c.senderAlias?.trim().toLowerCase() ?? '') == lower,
+    );
+    if (alreadyHas) return;
+
+    await DriftPersonRepository(db).upsertChannel(
+      PersonChannel(
+        uuid: newUuidV7(),
+        personUuid: personUuid,
+        providerUuid: providerUuid,
+        accountNumber: '',
+        accountName: rawLabel,
+        senderAlias: rawLabel,
+        sync: SyncMeta(updatedAt: nowEpochMs()),
+      ),
+    );
+  }
+
+  @override
+  Future<String> settleCollectionFromConflict({
+    required CollectionAlertConflict conflict,
+    required String date,
+    required String personUuid,
+    required String accountUuid,
+    required int amountMinor,
+    required String currencyCode,
+    required bool isReceiving,
+    int roundingWriteOffMinor = 0,
+    String? targetPostingUuid,
+    String? memo,
+  }) async {
+    if (conflict.pendingEvent != null) {
+      final ev = conflict.pendingEvent!;
+      final entryUuid = await ledgerRepo.postFriendPayment(
+        date: date,
+        personUuid: personUuid,
+        accountUuid: accountUuid,
+        amountMinor: amountMinor,
+        currencyCode: currencyCode,
+        isReceivingFromFriend: isReceiving,
+        roundingWriteOffMinor: roundingWriteOffMinor,
+        targetPostingUuid: targetPostingUuid,
+        memo: memo,
+        externalRef: 'notif:${ev.uuid}',
+      );
+      await stagedEventRepo.updateStatus(
+        ev.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: entryUuid,
+      );
+      await _learnPersonSenderAlias(personUuid: personUuid, event: ev);
+      return entryUuid;
+    }
+
+    if (conflict.confirmedAlertEntry != null) {
+      final existingEntry = conflict.confirmedAlertEntry!.entry;
+      // Atomically void the duplicate Expense/Income alert entry, then post
+      // the single Collection payment with exact wallet amount + rounding.
+      await ledgerRepo.voidAndRepost(existingEntry.uuid);
+      final newEntryUuid = await ledgerRepo.postFriendPayment(
+        date: date,
+        personUuid: personUuid,
+        accountUuid: accountUuid,
+        amountMinor: amountMinor,
+        currencyCode: currencyCode,
+        isReceivingFromFriend: isReceiving,
+        roundingWriteOffMinor: roundingWriteOffMinor,
+        targetPostingUuid: targetPostingUuid,
+        memo: memo,
+        externalRef: existingEntry.externalRef,
+      );
+      if (conflict.confirmedStagedEventUuid != null) {
+        await stagedEventRepo.updateStatus(
+          conflict.confirmedStagedEventUuid!,
+          StagedEventStatus.confirmed,
+          linkedEntryUuid: newEntryUuid,
+        );
+      }
+      return newEntryUuid;
+    }
+
+    return ledgerRepo.postFriendPayment(
+      date: date,
+      personUuid: personUuid,
+      accountUuid: accountUuid,
+      amountMinor: amountMinor,
+      currencyCode: currencyCode,
+      isReceivingFromFriend: isReceiving,
+      roundingWriteOffMinor: roundingWriteOffMinor,
+      targetPostingUuid: targetPostingUuid,
+      memo: memo,
+    );
   }
 
   @override
@@ -334,16 +913,72 @@ class MobileNotificationCaptureService
     String? merchantName,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCollection = false,
+    bool collectionIsReceiving = true,
+    String? collectionPersonUuid,
+    int collectionRoundingWriteOffMinor = 0,
     String? linkToExistingEntryUuid,
+    bool syncMatchedEntryAmount = false,
   }) async {
-    // One-tap Receipt match reconciliation: link without creating duplicate posting!
+    // One-tap reconciliation link to an existing entry (zero duplicates!).
     if (linkToExistingEntryUuid != null && linkToExistingEntryUuid.isNotEmpty) {
+      var finalLinkedUuid = linkToExistingEntryUuid;
+      final alertAmount = event.parsedAmountMinor ?? 0;
+
+      if (syncMatchedEntryAmount && alertAmount > 0) {
+        final existing =
+            await ledgerRepo.watchEntryDetails(linkToExistingEntryUuid).first;
+        if (existing != null &&
+            existing.entry.status == EntryStatus.posted &&
+            existing.entry.kind == EntryKind.payment) {
+          final accounts = await DriftAccountRepository(db).watchAll().first;
+          final accById = {for (final a in accounts) a.uuid: a};
+          final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
+          final movement = _entryCashMovement(existing, accById, currency);
+
+          // Locate AR/AP settled total & person from the existing payment.
+          String? personUuid;
+          var oldSettledTotal = 0;
+          for (final p in existing.postings) {
+            if (p.personUuid != null) {
+              personUuid = p.personUuid;
+              oldSettledTotal = p.creditMinor > 0 ? p.creditMinor : p.debitMinor;
+              break;
+            }
+          }
+
+          if (movement != null &&
+              movement.accountUuid != null &&
+              personUuid != null &&
+              oldSettledTotal > 0 &&
+              movement.amountMinor != alertAmount) {
+            final newRounding = oldSettledTotal - alertAmount;
+            await ledgerRepo.voidAndRepost(linkToExistingEntryUuid);
+            finalLinkedUuid = await ledgerRepo.postFriendPayment(
+              date: existing.entry.date,
+              personUuid: personUuid,
+              accountUuid: movement.accountUuid!,
+              amountMinor: alertAmount,
+              currencyCode: currency,
+              isReceivingFromFriend: movement.isInflow,
+              roundingWriteOffMinor: newRounding,
+              memo: existing.entry.memo,
+              externalRef: 'notif:${event.uuid}',
+            );
+            await _learnPersonSenderAlias(
+              personUuid: personUuid,
+              event: event,
+            );
+          }
+        }
+      }
+
       await stagedEventRepo.updateStatus(
         event.uuid,
         StagedEventStatus.confirmed,
-        linkedEntryUuid: linkToExistingEntryUuid,
+        linkedEntryUuid: finalLinkedUuid,
       );
-      return linkToExistingEntryUuid;
+      return finalLinkedUuid;
     }
 
     final amount = event.parsedAmountMinor ?? 0;
@@ -352,14 +987,85 @@ class MobileNotificationCaptureService
     }
     final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
     final d = DateTime.fromMillisecondsSinceEpoch(event.receivedAt);
-    final dateIso =
-        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final dateIso = _fmtIsoDate(d);
 
     String? merchantUuid = event.resolvedMerchantUuid;
     final cleanMerchant = (merchantName ?? event.rawTitle).trim();
 
-    // Learn merchant alias STRICTLY on user Confirm!
-    if (cleanMerchant.isNotEmpty && !isTransfer) {
+    // Collection settlement (reimbursements / friends AR & AP)
+    if (isCollection) {
+      if (collectionPersonUuid == null ||
+          collectionPersonUuid.isEmpty ||
+          paymentAccountUuid == null ||
+          paymentAccountUuid.isEmpty) {
+        throw const InvalidPostingException(
+          'Select both a person and a wallet for a collection.',
+        );
+      }
+      final entryUuid = await ledgerRepo.postFriendPayment(
+        date: dateIso,
+        personUuid: collectionPersonUuid,
+        accountUuid: paymentAccountUuid,
+        amountMinor: amount,
+        currencyCode: currency,
+        isReceivingFromFriend: collectionIsReceiving,
+        roundingWriteOffMinor: collectionRoundingWriteOffMinor,
+        memo: cleanMerchant.isEmpty
+            ? (collectionIsReceiving ? 'Collection received' : 'Collection paid')
+            : cleanMerchant,
+        externalRef: 'notif:${event.uuid}',
+      );
+      await stagedEventRepo.updateStatus(
+        event.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: entryUuid,
+      );
+      await _learnPersonSenderAlias(
+        personUuid: collectionPersonUuid,
+        event: event,
+      );
+      return entryUuid;
+    }
+
+    // Wallet-to-wallet transfer ONLY (explicitly rejects credit cards / liabilities)
+    if (isTransfer) {
+      if (paymentAccountUuid == null ||
+          transferToAccountUuid == null ||
+          paymentAccountUuid == transferToAccountUuid) {
+        throw const InvalidPostingException(
+          'Select two different wallets for a transfer.',
+        );
+      }
+      final accountRepo = DriftAccountRepository(db);
+      final fromAcc = await accountRepo.getByUuid(paymentAccountUuid);
+      final toAcc = await accountRepo.getByUuid(transferToAccountUuid);
+      if (fromAcc == null ||
+          toAcc == null ||
+          fromAcc.nature != AccountNature.asset ||
+          toAcc.nature != AccountNature.asset) {
+        throw const InvalidPostingException(
+          'Transfers are only for wallet-to-wallet movements, not credit card payments.',
+        );
+      }
+      final entryUuid = await ledgerRepo.postTransfer(
+        date: dateIso,
+        fromAccountUuid: paymentAccountUuid,
+        toAccountUuid: transferToAccountUuid,
+        amountMinor: amount,
+        currencyCode: currency,
+        memo: cleanMerchant.isEmpty ? 'Wallet Transfer' : cleanMerchant,
+        externalRef: 'notif:${event.uuid}',
+      );
+      await stagedEventRepo.updateStatus(
+        event.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: entryUuid,
+      );
+      return entryUuid;
+    }
+
+    // Learn merchant alias STRICTLY on user Confirm for Expense / Money In!
+    if (cleanMerchant.isNotEmpty) {
       final existingMerchants = await merchantRepo.watchAll().first;
       final matchedMerchant = existingMerchants
           .where((m) => m.name.toLowerCase() == cleanMerchant.toLowerCase())
@@ -393,22 +1099,7 @@ class MobileNotificationCaptureService
     }
 
     late final String entryUuid;
-    if (isTransfer) {
-      if (paymentAccountUuid == null || transferToAccountUuid == null) {
-        throw const InvalidPostingException(
-          'Select both From and To wallets for a transfer.',
-        );
-      }
-      entryUuid = await ledgerRepo.postTransfer(
-        date: dateIso,
-        fromAccountUuid: paymentAccountUuid,
-        toAccountUuid: transferToAccountUuid,
-        amountMinor: amount,
-        currencyCode: currency,
-        memo: cleanMerchant.isEmpty ? 'Transfer' : cleanMerchant,
-        externalRef: 'notif:${event.uuid}',
-      );
-    } else if (isIncome) {
+    if (isIncome) {
       if (paymentAccountUuid == null || expenseOrIncomeAccountUuid == null) {
         throw const InvalidPostingException(
           'Select a wallet and income category.',

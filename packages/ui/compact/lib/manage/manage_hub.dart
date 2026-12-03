@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../schedules/compact_schedules_view.dart';
 import 'compact_notifications_screen.dart';
 import 'manage_sections.dart';
 
@@ -15,6 +16,7 @@ class CompactManageHub extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final now = DateTime.now();
     final accountsCount =
         ref.watch(accountsProvider).asData?.value.length ?? 0;
     final providersCount =
@@ -27,6 +29,15 @@ class CompactManageHub extends ConsumerWidget {
         ref.watch(currenciesProvider).asData?.value.length ?? 0;
     final cadencesCount =
         ref.watch(scheduleCadencesProvider).asData?.value.length ?? 0;
+    final activeBillsCount =
+        ref.watch(schedulesProvider).asData?.value.length ?? 0;
+    final currentMonthDues = ref
+            .watch(monthlyDuesProvider((year: now.year, month: now.month)))
+            .asData
+            ?.value ??
+        const [];
+    final unpaidDuesCount =
+        currentMonthDues.where((d) => !d.isPaid && !d.isSkipped).length;
     final capabilities = ref.watch(platformCapabilitiesProvider);
 
     void push(Widget page) {
@@ -60,6 +71,22 @@ class CompactManageHub extends ConsumerWidget {
                         subtitle:
                             '$accountsCount items • Wallets, cards, income & categories',
                         onTap: () => push(const CompactAccountsManageScreen()),
+                      ),
+                      const Divider(height: 1),
+                      _HubTile(
+                        icon: Icons.event_repeat_rounded,
+                        color: const Color(0xFF6366F1),
+                        title: 'Bills & Dues',
+                        subtitle: [
+                          if (activeBillsCount > 0) '$activeBillsCount active',
+                          if (unpaidDuesCount > 0)
+                            '$unpaidDuesCount due this month'
+                          else if (activeBillsCount == 0)
+                            'Monthly dues, recurring bills & installments'
+                          else
+                            'All paid this month',
+                        ].join(' • '),
+                        onTap: () => push(const CompactSchedulesScreen()),
                       ),
                       const Divider(height: 1),
                       _HubTile(

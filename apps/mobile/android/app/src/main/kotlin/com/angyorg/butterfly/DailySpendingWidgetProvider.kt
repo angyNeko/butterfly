@@ -7,13 +7,15 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Color
 import android.widget.RemoteViews
 
 /**
- * HyperOS / Android 2x2 stackable home screen widget mirroring the Home screen:
- * - Half-circle daily spending gauge (Green -> Amber -> Orange -> Red when overspent)
- * - Left / Over-limit status label
- * - Total Amount Owed pill + one-tap Scan Receipt button
+ * 2x2 Home Screen widget mirroring the redesigned Home DAILY SPENDING Hero card:
+ * - Slate-indigo hero canvas (warm crimson tint when over limit)
+ * - 180° half-circle arch gauge aligned with `DailySpendGaugeChart`
+ * - Color-coded rounded status pill
+ * - Frosted bottom stat bar (7-Day Avg + 5-Day Due or Month Spend) + one-tap `+ Log`
  */
 class DailySpendingWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -48,14 +50,14 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
             val todayCompact = snapshot?.optString("todayCompact", "₱0") ?: "₱0"
             val limitCompact = snapshot?.optString("dailyLimitCompact", "₱1k") ?: "₱1k"
             val ratio = WidgetDataStore.resolveDailyRatio(snapshot)
+            val pct = WidgetDataStore.resolveDailyPercent(snapshot, ratio)
             val isOver = (snapshot?.optBoolean("isOverLimit", false) ?: false) || ratio > 1.0001
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
+            val avgCompact = snapshot?.optString("avgCompact", "₱0") ?: "₱0"
             val monthLabel = snapshot?.optString("monthLabel", "") ?: ""
-            val dueCompact = if (snapshot?.has("monthlyDueCompact") == true) {
-                snapshot.optString("monthlyDueCompact", "₱0")
-            } else {
-                snapshot?.optString("totalOwedCompact", "₱0") ?: "₱0"
-            }
+            val monthCompact = snapshot?.optString("monthCompact", "₱0") ?: "₱0"
+            val dueSoonCount = snapshot?.optInt("dueSoonCount", 0) ?: 0
+            val dueSoonCompact = snapshot?.optString("dueSoonCompact", "₱0") ?: "₱0"
 
             views.setInt(
                 R.id.widget_daily_root,
@@ -64,31 +66,47 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
                 else R.drawable.widget_bg_hyperos_frame
             )
 
-            val gaugeBitmap = WidgetDataStore.renderSpeedometerGaugeBitmap(
+            val gaugeBitmap = WidgetDataStore.renderHalfCircleGaugeBitmap(
                 ratio = ratio,
-                width = 320,
-                height = 230,
+                width = 340,
+                height = 196,
                 strokeWidth = 22f,
                 centerAmount = todayCompact,
-                centerSub = "/ $limitCompact",
-                showNeedle = false
+                centerSub = "of $limitCompact · $pct%"
             )
             WidgetDataStore.setGaugeBitmap(views, R.id.widget_gauge_image, gaugeBitmap)
+
             views.setTextViewText(R.id.widget_status_text, statusText)
-            views.setTextViewText(
-                R.id.widget_owed_label,
-                if (monthLabel.isNotEmpty()) "Due · $monthLabel" else "Due"
+            views.setInt(
+                R.id.widget_status_text,
+                "setBackgroundResource",
+                WidgetDataStore.statusBadgeDrawableForRatio(ratio)
             )
-            views.setTextViewText(R.id.widget_owed_amount, dueCompact)
-            views.setTextColor(R.id.widget_status_text, WidgetDataStore.gaugeColorForRatio(ratio))
+            views.setTextColor(R.id.widget_status_text, Color.WHITE)
+
+            // Frosted bottom stat bar: 7-Day Avg | Due 5d (when upcoming unpaid dues exist) or Month
+            views.setTextViewText(R.id.widget_stat_left_label, "7-Day Avg")
+            views.setTextViewText(R.id.widget_stat_left_value, avgCompact)
+            if (dueSoonCount > 0) {
+                views.setTextViewText(R.id.widget_stat_right_label, "Due 5d ($dueSoonCount)")
+                views.setTextViewText(R.id.widget_stat_right_value, dueSoonCompact)
+                views.setTextColor(R.id.widget_stat_right_value, Color.parseColor("#FDE68A"))
+            } else {
+                views.setTextViewText(
+                    R.id.widget_stat_right_label,
+                    if (monthLabel.isNotEmpty()) monthLabel else "Month"
+                )
+                views.setTextViewText(R.id.widget_stat_right_value, monthCompact)
+                views.setTextColor(R.id.widget_stat_right_value, Color.WHITE)
+            }
 
             views.setOnClickPendingIntent(
                 R.id.widget_daily_root,
                 WidgetDataStore.buildLaunchIntent(context, WidgetDataStore.ACTION_OPEN_HOME, 7101)
             )
             views.setOnClickPendingIntent(
-                R.id.widget_btn_scan,
-                WidgetDataStore.buildLaunchIntent(context, WidgetDataStore.ACTION_SCAN_RECEIPT, 7102)
+                R.id.widget_btn_log,
+                WidgetDataStore.buildLaunchIntent(context, WidgetDataStore.ACTION_ADD_TRANSACTION, 7102)
             )
 
             manager.updateAppWidget(appWidgetId, views)

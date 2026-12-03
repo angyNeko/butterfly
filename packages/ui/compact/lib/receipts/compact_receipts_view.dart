@@ -462,175 +462,27 @@ class _CompactReceiptDetailScreenState
     _EditableReceiptLine? existingLine,
     int? existingIndex,
   }) async {
-    final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
-    final nameCtrl = TextEditingController(text: existingLine?.name ?? '');
-    final totalCtrl = TextEditingController(
-      text: existingLine != null
-          ? editableMajor(existingLine.lineTotalMinor, spec)
-          : '',
-    );
-    final qtyCtrl = TextEditingController(
-      text: existingLine != null ? existingLine.qty.toString() : '1',
-    );
-    final compCtrl = TextEditingController(
-      text: existingLine?.components.join(', ') ?? '',
-    );
-    var catUuid = existingLine?.expenseAccountUuid ??
-        expenseAccounts.firstOrNull?.uuid;
-    final assignees = existingLine != null
-        ? Set<String>.from(existingLine.assigneePersonUuids)
-        : <String>{self.uuid};
-
-    final saved = await showModalBottomSheet<bool>(
+    if (people.isEmpty) return;
+    final result = await showModalBottomSheet<_EditableReceiptLine>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            4,
-            18,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const HyperSheetHandle(),
-                Text(
-                  existingLine == null ? 'Add Receipt Item' : 'Edit Receipt Item',
-                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Item Name',
-                    hintText: 'e.g. Unli Pork Set, Iced Latte',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: totalCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: 'Line Total (${spec.code})',
-                          prefixText: '${spec.symbol} ',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: qtyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(labelText: 'Qty'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue:
-                      expenseAccounts.any((a) => a.uuid == catUuid)
-                          ? catUuid
-                          : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Expense Category Override',
-                  ),
-                  items: [
-                    for (final a in expenseAccounts)
-                      DropdownMenuItem(value: a.uuid, child: Text(a.name)),
-                  ],
-                  onChanged: (v) => setSheetState(() => catUuid = v),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: compCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Bundle Components (optional, comma-separated)',
-                    hintText: 'e.g. Steamed Rice, Iced Tea',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const HyperSectionLabel('SPLIT ASSIGNEES'),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final p in people)
-                      FilterChip(
-                        label: Text(p.isSelf ? 'Me' : p.name),
-                        selected: assignees.contains(p.uuid),
-                        onSelected: (sel) => setSheetState(() {
-                          if (sel) {
-                            assignees.add(p.uuid);
-                          } else if (assignees.length > 1) {
-                            assignees.remove(p.uuid);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                FilledButton(
-                  onPressed: () {
-                    final name = nameCtrl.text.trim();
-                    final minor = parseMinorInput(totalCtrl.text, spec);
-                    if (name.isEmpty ||
-                        minor == null ||
-                        minor <= 0 ||
-                        catUuid == null ||
-                        assignees.isEmpty) {
-                      return;
-                    }
-                    final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
-                    final comps = compCtrl.text
-                        .split(',')
-                        .map((s) => s.trim())
-                        .where((s) => s.isNotEmpty)
-                        .toList();
-                    final next = _EditableReceiptLine(
-                      name: name,
-                      qty: qty > 0 ? qty : 1.0,
-                      lineTotalMinor: minor,
-                      expenseAccountUuid: catUuid!,
-                      assignees: assignees,
-                      components: comps,
-                    );
-                    if (existingIndex != null) {
-                      _lines[existingIndex] = next;
-                    } else {
-                      _lines.add(next);
-                    }
-                    Navigator.pop(ctx, true);
-                  },
-                  child: const Text('Save Line Item'),
-                ),
-              ],
-            ),
-          ),
-        ),
+      builder: (_) => _ReceiptLineItemSheet(
+        expenseAccounts: expenseAccounts,
+        people: people,
+        spec: spec,
+        existingLine: existingLine,
       ),
     );
-
-    nameCtrl.dispose();
-    totalCtrl.dispose();
-    qtyCtrl.dispose();
-    compCtrl.dispose();
-    if (saved == true && mounted) setState(() {});
+    if (result != null && mounted) {
+      setState(() {
+        if (existingIndex != null) {
+          _lines[existingIndex] = result;
+        } else {
+          _lines.add(result);
+        }
+      });
+    }
   }
 
   Future<void> _saveReceipt({
@@ -863,6 +715,7 @@ class _CompactReceiptDetailScreenState
                         ),
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String?>(
+                          isExpanded: true,
                           initialValue: _merchantUuid,
                           decoration: const InputDecoration(
                             labelText: 'Merchant (optional)',
@@ -875,13 +728,17 @@ class _CompactReceiptDetailScreenState
                             for (final m in merchants)
                               DropdownMenuItem<String?>(
                                 value: m.uuid,
-                                child: Text(m.name),
+                                child: Text(
+                                  m.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                           ],
                           onChanged: (v) => setState(() => _merchantUuid = v),
                         ),
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String>(
+                          isExpanded: true,
                           initialValue:
                               people.any((p) => p.uuid == _payerPersonUuid)
                                   ? _payerPersonUuid
@@ -893,7 +750,10 @@ class _CompactReceiptDetailScreenState
                             for (final p in people)
                               DropdownMenuItem(
                                 value: p.uuid,
-                                child: Text(p.isSelf ? 'Me' : p.name),
+                                child: Text(
+                                  p.isSelf ? 'Me' : p.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                           ],
                           onChanged: (v) =>
@@ -902,6 +762,7 @@ class _CompactReceiptDetailScreenState
                         if (isSelfPayer) ...[
                           const SizedBox(height: 10),
                           DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: liquid
                                     .any((a) => a.uuid == _paymentAccountUuid)
                                 ? _paymentAccountUuid
@@ -913,7 +774,10 @@ class _CompactReceiptDetailScreenState
                               for (final a in liquid)
                                 DropdownMenuItem(
                                   value: a.uuid,
-                                  child: Text('${a.name} (${a.currencyCode})'),
+                                  child: Text(
+                                    '${a.name} (${a.currencyCode})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                             ],
                             onChanged: (v) =>
@@ -1124,6 +988,229 @@ class _CompactReceiptDetailScreenState
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReceiptLineItemSheet extends StatefulWidget {
+  final List<LedgerAccount> expenseAccounts;
+  final List<Person> people;
+  final CurrencySpec spec;
+  final _EditableReceiptLine? existingLine;
+
+  const _ReceiptLineItemSheet({
+    required this.expenseAccounts,
+    required this.people,
+    required this.spec,
+    this.existingLine,
+  });
+
+  @override
+  State<_ReceiptLineItemSheet> createState() => _ReceiptLineItemSheetState();
+}
+
+class _ReceiptLineItemSheetState extends State<_ReceiptLineItemSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _totalCtrl;
+  late final TextEditingController _qtyCtrl;
+  late final TextEditingController _compCtrl;
+  String? _catUuid;
+  late final Set<String> _assignees;
+  late final Person _self;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingLine;
+    _self = widget.people.where((p) => p.isSelf).firstOrNull ??
+        widget.people.first;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _totalCtrl = TextEditingController(
+      text: existing != null
+          ? editableMajor(existing.lineTotalMinor, widget.spec)
+          : '',
+    );
+    _qtyCtrl = TextEditingController(
+      text: existing != null ? existing.qty.toString() : '1',
+    );
+    _compCtrl = TextEditingController(
+      text: existing?.components.join(', ') ?? '',
+    );
+    _catUuid = existing?.expenseAccountUuid ??
+        widget.expenseAccounts.firstOrNull?.uuid;
+    _assignees = existing != null
+        ? Set<String>.from(existing.assigneePersonUuids)
+        : <String>{_self.uuid};
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _totalCtrl.dispose();
+    _qtyCtrl.dispose();
+    _compCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = _assignees.length == widget.people.length;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        18,
+        4,
+        18,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const HyperSheetHandle(),
+            Text(
+              widget.existingLine == null
+                  ? 'Add Receipt Item'
+                  : 'Edit Receipt Item',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Item Name',
+                hintText: 'e.g. Unli Pork Set, Iced Latte',
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _totalCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Line Total (${widget.spec.code})',
+                      prefixText: '${widget.spec.symbol} ',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _qtyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(labelText: 'Qty'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue:
+                  widget.expenseAccounts.any((a) => a.uuid == _catUuid)
+                      ? _catUuid
+                      : null,
+              decoration: const InputDecoration(
+                labelText: 'Expense Category Override',
+              ),
+              items: [
+                for (final a in widget.expenseAccounts)
+                  DropdownMenuItem(
+                    value: a.uuid,
+                    child: Text(a.name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _catUuid = v),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _compCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Bundle Components (optional, comma-separated)',
+                hintText: 'e.g. Steamed Rice, Iced Tea',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Expanded(child: HyperSectionLabel('SPLIT ASSIGNEES')),
+                if (widget.people.length > 1)
+                  TextButton(
+                    onPressed: () => setState(() {
+                      if (allSelected) {
+                        _assignees
+                          ..clear()
+                          ..add(_self.uuid);
+                      } else {
+                        _assignees
+                          ..clear()
+                          ..addAll(widget.people.map((p) => p.uuid));
+                      }
+                    }),
+                    child: Text(allSelected ? 'Only Me' : 'Select All'),
+                  ),
+              ],
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final p in widget.people)
+                  FilterChip(
+                    label: Text(p.isSelf ? 'Me' : p.name),
+                    selected: _assignees.contains(p.uuid),
+                    onSelected: (sel) => setState(() {
+                      if (sel) {
+                        _assignees.add(p.uuid);
+                      } else if (_assignees.length > 1) {
+                        _assignees.remove(p.uuid);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: () {
+                final name = _nameCtrl.text.trim();
+                final minor = parseMinorInput(_totalCtrl.text, widget.spec);
+                if (name.isEmpty ||
+                    minor == null ||
+                    minor <= 0 ||
+                    _catUuid == null ||
+                    _assignees.isEmpty) {
+                  return;
+                }
+                final qty = double.tryParse(_qtyCtrl.text.trim()) ?? 1.0;
+                final comps = _compCtrl.text
+                    .split(',')
+                    .map((s) => s.trim())
+                    .where((s) => s.isNotEmpty)
+                    .toList();
+                final next = _EditableReceiptLine(
+                  name: name,
+                  qty: qty > 0 ? qty : 1.0,
+                  lineTotalMinor: minor,
+                  expenseAccountUuid: _catUuid!,
+                  assignees: _assignees,
+                  components: comps,
+                );
+                Navigator.pop(context, next);
+              },
+              child: const Text('Save Line Item'),
             ),
           ],
         ),

@@ -1,26 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- HyperOS crimson-obsidian over-budget shell -->
+    <!-- Crimson-Indigo over-limit shell -->
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:angle="270"
-                android:startColor="#F5271116"
-                android:endColor="#FA10080B" />
-            <corners android:radius="26dp" />
+                android:angle="315"
+                android:startColor="#F72A1019"
+                android:centerColor="#F7231526"
+                android:endColor="#FA1E1B4B" />
+            <corners android:radius="24dp" />
         </shape>
     </item>
-    <!-- Warm crimson rim glow -->
+    <!-- Warm crimson specular highlight + rose rim -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
                 android:startColor="#29EF4444"
                 android:endColor="#00EF4444" />
-            <corners android:radius="26dp" />
+            <corners android:radius="24dp" />
             <stroke
                 android:width="1dp"
-                android:color="#55EF4444" />
+                android:color="#59F87171" />
         </shape>
     </item>
 </layer-list>

@@ -289,6 +289,7 @@ class TransactionNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationCaptureBridge.setActiveService(this)
+        WidgetDataStore.refreshIfStaleDate(applicationContext)
         Log.i(TAG, "NotificationListener connected")
     }
 
@@ -309,6 +310,7 @@ class TransactionNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        WidgetDataStore.refreshIfStaleDate(applicationContext)
         if (sbn == null) return
         val payloads = extractPayloadsIfRelevant(sbn, allowTestTriggers = true)
         for (payload in payloads) {

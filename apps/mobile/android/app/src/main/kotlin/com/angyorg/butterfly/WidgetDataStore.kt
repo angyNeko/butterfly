@@ -3,7 +3,11 @@
 
 package com.angyorg.butterfly
 
+import android.app.AlarmManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,10 +19,17 @@ import android.graphics.RectF
 import android.graphics.SweepGradient
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.util.Log
 import android.widget.RemoteViews
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -29,8 +40,14 @@ import kotlin.math.sin
  * slate-indigo glass gauges and balances without waking Flutter.
  */
 object WidgetDataStore {
+    private const val TAG = "ButterflyWidgets"
     private const val PREFS_NAME = "butterfly_widget_prefs"
     private const val KEY_SNAPSHOT_JSON = "snapshot_json"
+    private const val KEY_SAVED_AT_MS = "saved_at_ms"
+    private const val KEY_LAST_RENDERED_DATE = "last_rendered_date"
+
+    const val ACTION_MIDNIGHT_REFRESH = "com.angyorg.butterfly.ACTION_WIDGET_MIDNIGHT_REFRESH"
+    private const val MIDNIGHT_ALARM_REQUEST_CODE = 7901
 
     const val EXTRA_WIDGET_ACTION = "com.angyorg.butterfly.EXTRA_WIDGET_ACTION"
     const val ACTION_OPEN_HOME = "open_home"
@@ -39,25 +56,301 @@ object WidgetDataStore {
     const val ACTION_SCAN_RECEIPT = "scan_receipt"
     const val ACTION_ADD_TRANSACTION = "add_transaction"
 
+    @Volatile
+    private var lastRenderedDate: String? = null
+
+    fun currentLocalDateIso(nowMillis: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+
+    fun currentLocalMonthIso(nowMillis: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM", Locale.US).format(Date(nowMillis))
+
+    fun currentLocalMonthLabel(nowMillis: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("MMM", Locale.US).format(Date(nowMillis))
+
     fun saveSnapshot(context: Context, json: String) {
+        val nowMs = System.currentTimeMillis()
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SNAPSHOT_JSON, json)
+            .putLong(KEY_SAVED_AT_MS, nowMs)
             .apply()
+        updateAllWidgets(context)
+    }
+
+    fun updateAllWidgets(context: Context) {
         DailySpendingWidgetProvider.updateAll(context)
         WalletsWidgetProvider.updateAll(context)
         DailySpendMiniWidgetProvider.updateAll(context)
         BentoDashboardWidgetProvider.updateAll(context)
+        markRenderedToday(context)
+        scheduleMidnightRefresh(context)
     }
 
-    fun loadSnapshot(context: Context): JSONObject? {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_SNAPSHOT_JSON, null)
-            ?: return null
+    fun markRenderedToday(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        val today = currentLocalDateIso(nowMillis)
+        if (lastRenderedDate != today) {
+            lastRenderedDate = today
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_RENDERED_DATE, today)
+                .apply()
+        }
+    }
+
+    /**
+     * Ultra-cheap check (single volatile comparison on steady state) that
+     * redraws all active home-screen widgets once the local calendar day rolls
+     * over — ensuring widgets reset to `₱0` immediately on wake/unlock even if
+     * HyperOS/Doze deferred overnight alarms.
+     */
+    fun refreshIfStaleDate(context: Context) {
+        val today = currentLocalDateIso()
+        if (lastRenderedDate == today) return
+
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_LAST_RENDERED_DATE, null) == today) {
+            lastRenderedDate = today
+            return
+        }
+
+        if (hasActiveWidgets(context)) {
+            updateAllWidgets(context)
+        } else {
+            markRenderedToday(context)
+        }
+    }
+
+    fun hasActiveWidgets(context: Context): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        val providers = arrayOf(
+            DailySpendingWidgetProvider::class.java,
+            WalletsWidgetProvider::class.java,
+            DailySpendMiniWidgetProvider::class.java,
+            BentoDashboardWidgetProvider::class.java,
+        )
+        return providers.any { cls ->
+            manager.getAppWidgetIds(ComponentName(context, cls)).isNotEmpty()
+        }
+    }
+
+    /**
+     * Schedules an inexact permission-free alarm shortly after next local
+     * midnight (`00:00:05`) so widgets reset to `₱0` automatically overnight
+     * without requiring `SCHEDULE_EXACT_ALARM` or waking Flutter.
+     */
+    fun scheduleMidnightRefresh(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pendingIntent = buildMidnightPendingIntent(context)
+        if (!hasActiveWidgets(context)) {
+            alarmManager.cancel(pendingIntent)
+            return
+        }
+
+        val nextMidnight = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 5)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    nextMidnight,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.set(
+                    AlarmManager.RTC_WAKEUP,
+                    nextMidnight,
+                    pendingIntent
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to schedule midnight widget refresh", e)
+        }
+    }
+
+    fun cancelMidnightRefreshIfNoWidgets(context: Context) {
+        if (hasActiveWidgets(context)) return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, WidgetMidnightReceiver::class.java).apply {
+            action = ACTION_MIDNIGHT_REFRESH
+        }
+        val existing = PendingIntent.getBroadcast(
+            context,
+            MIDNIGHT_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (existing != null) {
+            alarmManager.cancel(existing)
+            existing.cancel()
+        }
+    }
+
+    private fun buildMidnightPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, WidgetMidnightReceiver::class.java).apply {
+            action = ACTION_MIDNIGHT_REFRESH
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            MIDNIGHT_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun loadSnapshot(context: Context, nowMillis: Long = System.currentTimeMillis()): JSONObject? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SNAPSHOT_JSON, null) ?: return null
+        val savedAtMs = prefs.getLong(KEY_SAVED_AT_MS, 0L)
         return try {
-            JSONObject(raw)
+            val parsed = JSONObject(raw)
+            normalizeSnapshotForDate(
+                snapshot = parsed,
+                todayIso = currentLocalDateIso(nowMillis),
+                todayMonthIso = currentLocalMonthIso(nowMillis),
+                todayMonthLabel = currentLocalMonthLabel(nowMillis),
+                savedAtEpochMs = savedAtMs,
+            )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Rolls daily spending (and month spend / 7-day average when applicable)
+     * forward to `₱0` whenever the cached snapshot is from a previous local
+     * calendar day, while preserving wallet balances and Collect/Repay totals.
+     */
+    internal fun normalizeSnapshotForDate(
+        snapshot: JSONObject,
+        todayIso: String,
+        todayMonthIso: String,
+        todayMonthLabel: String,
+        savedAtEpochMs: Long = 0L,
+    ): JSONObject {
+        val explicitDate = snapshot.optString("snapshotDate", "").trim()
+        val snapshotDate = when {
+            explicitDate.length == 10 -> explicitDate
+            savedAtEpochMs > 0L -> currentLocalDateIso(savedAtEpochMs)
+            else -> ""
+        }
+        if (snapshotDate.isEmpty() || snapshotDate == todayIso) {
+            return snapshot
+        }
+
+        val normalized = JSONObject(snapshot.toString())
+        val sym = normalized.optString("currencySymbol", "").ifEmpty {
+            extractCurrencySymbol(normalized.optString("todayCompact", "₱0"))
+        }
+        val limitCompact = normalized.optString("dailyLimitCompact", "${sym}1k")
+
+        // Reset today's spending gauge & status to 0 for the new calendar day.
+        normalized.put("snapshotDate", todayIso)
+        normalized.put("todayAmount", 0.0)
+        normalized.put("todayCompact", "${sym}0")
+        normalized.put("todayFormatted", "${sym}0.00")
+        normalized.put("dailyRatio", 0.0)
+        normalized.put("dailyPercent", 0)
+        normalized.put("isOverLimit", false)
+        normalized.put("dailyStatusText", "$limitCompact left")
+
+        // Shift the 7-day rolling window forward by the elapsed days.
+        val daysElapsed = daysBetweenIsoDates(snapshotDate, todayIso)
+        if (daysElapsed > 0) {
+            if (daysElapsed >= 7) {
+                normalized.put("avgCompact", "${sym}0")
+                normalized.put("avgFormatted", "${sym}0.00")
+            } else {
+                val last7 = normalized.optJSONArray("last7Days")
+                if (last7 != null && last7.length() > 0) {
+                    val keptCount = (last7.length() - daysElapsed).coerceAtLeast(0)
+                    val startIdx = last7.length() - keptCount
+                    var sum = 0.0
+                    for (i in startIdx until last7.length()) {
+                        val pt = last7.optJSONObject(i)
+                        val amt = pt?.optDouble("amount", 0.0) ?: 0.0
+                        if (!amt.isNaN() && amt > 0.0) {
+                            sum += amt
+                        }
+                    }
+                    val avg = sum / 7.0
+                    normalized.put("avgCompact", compactMoney(avg, sym))
+                    normalized.put("avgFormatted", "$sym${String.format(Locale.US, "%.2f", avg)}")
+                }
+            }
+        }
+
+        // If the calendar month also rolled over (e.g. Dec 31 -> Jan 1), reset month total.
+        val snapshotMonth = normalized.optString("snapshotMonth", "").trim().ifEmpty {
+            snapshotDate.take(7)
+        }
+        if (snapshotMonth != todayMonthIso) {
+            normalized.put("snapshotMonth", todayMonthIso)
+            normalized.put("monthLabel", todayMonthLabel)
+            normalized.put("monthCompact", "${sym}0")
+            normalized.put("monthFormatted", "${sym}0.00")
+        }
+
+        return normalized
+    }
+
+    private fun daysBetweenIsoDates(fromIso: String, toIso: String): Int {
+        val from = parseLocalNoonMillis(fromIso) ?: return 1
+        val to = parseLocalNoonMillis(toIso) ?: return 1
+        return round((to - from) / 86_400_000.0).toInt()
+    }
+
+    private fun parseLocalNoonMillis(iso: String): Long? {
+        val parts = iso.split("-")
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, y)
+            set(Calendar.MONTH, m - 1)
+            set(Calendar.DAY_OF_MONTH, d)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    private fun extractCurrencySymbol(text: String): String {
+        val trimmed = text.trim()
+        val start = if (trimmed.startsWith("-")) 1 else 0
+        val sb = StringBuilder()
+        for (i in start until trimmed.length) {
+            val c = trimmed[i]
+            if (c.isDigit() || c == '.' || c == ',' || c == ' ') break
+            sb.append(c)
+        }
+        return sb.toString().ifEmpty { "₱" }
+    }
+
+    private fun compactMoney(amount: Double, symbol: String): String {
+        val absVal = abs(amount)
+        val sign = if (amount < 0) "-" else ""
+        if (absVal >= 100000.0) {
+            return "$sign$symbol${String.format(Locale.US, "%.0f", absVal / 1000.0)}k"
+        }
+        if (absVal >= 1000.0) {
+            val fixed = String.format(Locale.US, "%.1f", absVal / 1000.0)
+            val txt = if (fixed.endsWith(".0")) fixed.dropLast(2) else fixed
+            return "$sign$symbol${txt}k"
+        }
+        val rounded = round(absVal)
+        return if (abs(absVal - rounded) < 0.005) {
+            "$sign$symbol${rounded.toLong()}"
+        } else {
+            "$sign$symbol${String.format(Locale.US, "%.2f", absVal)}"
         }
     }
 
@@ -606,5 +899,31 @@ object WidgetActionHandoff {
         val current = pendingAction
         pendingAction = null
         return current
+    }
+}
+
+/**
+ * Refreshes all active home-screen widgets when the local calendar day rolls
+ * over (via scheduled midnight alarm, `ACTION_DATE_CHANGED`, clock/timezone
+ * changes, or device reboot) so daily spend resets to `₱0` automatically
+ * without needing to launch Flutter.
+ */
+class WidgetMidnightReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        when (action) {
+            WidgetDataStore.ACTION_MIDNIGHT_REFRESH,
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (WidgetDataStore.hasActiveWidgets(context)) {
+                    WidgetDataStore.updateAllWidgets(context)
+                } else {
+                    WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
+                }
+            }
+        }
     }
 }

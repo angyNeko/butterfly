@@ -25,6 +25,18 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateWidget(context, appWidgetManager, appWidgetId)
         }
+        WidgetDataStore.markRenderedToday(context)
+        WidgetDataStore.scheduleMidnightRefresh(context)
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetDataStore.scheduleMidnightRefresh(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -34,6 +46,7 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         updateWidget(context, appWidgetManager, appWidgetId)
+        WidgetDataStore.markRenderedToday(context)
     }
 
     companion object {

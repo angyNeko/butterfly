@@ -26,6 +26,18 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateWidget(context, appWidgetManager, appWidgetId)
         }
+        WidgetDataStore.markRenderedToday(context)
+        WidgetDataStore.scheduleMidnightRefresh(context)
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetDataStore.scheduleMidnightRefresh(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
     }
 
     companion object {

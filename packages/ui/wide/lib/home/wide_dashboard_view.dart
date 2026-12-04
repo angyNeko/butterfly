@@ -36,7 +36,8 @@ class WideDashboardView extends ConsumerStatefulWidget {
 }
 
 class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
-  late DateTime _categoryDay = _dateOnly(DateTime.now());
+  late DateTime _lastKnownToday = _dateOnly(DateTime.now());
+  late DateTime _categoryDay = _lastKnownToday;
   bool _categoryActualSpend = false;
 
   static DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
@@ -51,7 +52,15 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    ref.watch(currentLocalDateProvider);
     final now = DateTime.now();
+    final todayDate = _dateOnly(now);
+    if (todayDate != _lastKnownToday) {
+      if (_categoryDay == _lastKnownToday) {
+        _categoryDay = todayDate;
+      }
+      _lastKnownToday = todayDate;
+    }
     final todayIso = formatIsoDate(now);
     final sevenDaysStart = formatIsoDate(now.subtract(const Duration(days: 6)));
 
@@ -82,7 +91,6 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
         const [];
     final peopleBalances =
         ref.watch(peopleBalancesProvider).asData?.value ?? const [];
-    final todayDate = _dateOnly(now);
     final selectedDayIso = formatIsoDate(_categoryDay);
     final isSelectedDayToday = _categoryDay == todayDate;
 

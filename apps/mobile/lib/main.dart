@@ -156,14 +156,18 @@ class ButterflyMobileApp extends ConsumerStatefulWidget {
   ConsumerState<ButterflyMobileApp> createState() => _ButterflyMobileAppState();
 }
 
-class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
+class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  Timer? _midnightTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     MobileShareIntentBridge.setOnSharedImage(_handleSharedReceiptImage);
     MobileHomeWidgetBridge.setOnWidgetAction(_handleWidgetAction);
+    _scheduleMidnightRollover();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_drainColdStartIntents());
     });
@@ -171,9 +175,34 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp> {
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     MobileShareIntentBridge.clearOnSharedImage();
     MobileHomeWidgetBridge.clearOnWidgetAction();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
+      _scheduleMidnightRollover();
+    }
+  }
+
+  void _scheduleMidnightRollover() {
+    _midnightTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 2);
+    final delay = nextMidnight.difference(now);
+    _midnightTimer = Timer(
+      delay.isNegative ? const Duration(seconds: 5) : delay,
+      () {
+        if (!mounted) return;
+        ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
+        _scheduleMidnightRollover();
+      },
+    );
   }
 
   Future<void> _drainColdStartIntents() async {

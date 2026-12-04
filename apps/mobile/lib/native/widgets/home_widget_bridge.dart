@@ -180,6 +180,10 @@ class MobileHomeWidgetBridge {
     final avgMinor = (sevenDayTotalMinor / 7).round();
 
     final payload = <String, dynamic>{
+      'snapshotDate': todayIso,
+      'snapshotMonth':
+          '${refNow.year.toString().padLeft(4, '0')}-${refNow.month.toString().padLeft(2, '0')}',
+      'currencySymbol': sym,
       'todayAmount': double.parse(todayAmount.toStringAsFixed(2)),
       'todayFormatted':
           Money(todayMinor, currencySpec.code).format(currencySpec),
@@ -328,6 +332,10 @@ class MobileHomeWidgetBridge {
 final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
   final caps = ref.watch(platformCapabilitiesProvider);
   if (!caps.supportsHomeWidgets) return;
+
+  // Watch the local calendar date so midnight rollover or morning resume
+  // immediately recomputes DateRanges and pushes a fresh ₱0 snapshot.
+  ref.watch(currentLocalDateProvider);
 
   final now = DateTime.now();
   String fmt(DateTime d) =>

@@ -244,3 +244,29 @@ final entryDetailsProvider =
   (ref, entryUuid) =>
       ref.watch(ledgerRepositoryProvider).watchEntryDetails(entryUuid),
 );
+
+/// Tracks the current local calendar date (`YYYY-MM-DD`) so dashboard screens
+/// and home-screen widget sync providers automatically re-evaluate when
+/// midnight passes or when the app resumes on a new day.
+class CurrentLocalDateNotifier extends Notifier<String> {
+  static String formatDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  @override
+  String build() => formatDate(DateTime.now());
+
+  /// Updates state if the local calendar date has changed since last check.
+  bool refreshIfChanged([DateTime? now]) {
+    final latest = formatDate(now ?? DateTime.now());
+    if (latest != state) {
+      state = latest;
+      return true;
+    }
+    return false;
+  }
+}
+
+final currentLocalDateProvider =
+    NotifierProvider<CurrentLocalDateNotifier, String>(
+  CurrentLocalDateNotifier.new,
+);

@@ -12,6 +12,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -28,11 +29,37 @@ import androidx.core.content.ContextCompat
  */
 class BackgroundKeepAliveService : Service() {
 
+    private val wakeDateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            WidgetDataStore.refreshIfStaleDate(context)
+        }
+    }
+    private var wakeDateReceiverRegistered = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                wakeDateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            wakeDateReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to register wake/date widget refresh receiver", e)
+        }
+        WidgetDataStore.refreshIfStaleDate(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -77,6 +104,13 @@ class BackgroundKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        if (wakeDateReceiverRegistered) {
+            try {
+                unregisterReceiver(wakeDateReceiver)
+            } catch (_: Exception) {
+            }
+            wakeDateReceiverRegistered = false
+        }
         isRunning = false
         super.onDestroy()
     }

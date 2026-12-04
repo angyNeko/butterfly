@@ -65,6 +65,7 @@ class MainActivity : FlutterActivity() {
         captureWidgetActionFromIntent(intent)
         deliverSharedImageIfReady()
         deliverWidgetActionIfReady()
+        WidgetDataStore.refreshIfStaleDate(this)
         if (BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE) {
             if (isNotificationAccessGranted()) {
                 NotificationCaptureBridge.requestRebindIfNeeded(this)

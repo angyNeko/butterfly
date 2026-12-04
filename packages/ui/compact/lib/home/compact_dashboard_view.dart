@@ -47,7 +47,8 @@ const List<Color> _homeCategoryPalette = [
 
 class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
   bool _scanning = false;
-  late DateTime _categoryDay = _dateOnly(DateTime.now());
+  late DateTime _lastKnownToday = _dateOnly(DateTime.now());
+  late DateTime _categoryDay = _lastKnownToday;
   bool _categoryActualSpend = false;
   late final PageController _heroPageCtrl = PageController();
   int _heroPage = 0;
@@ -95,7 +96,15 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    ref.watch(currentLocalDateProvider);
     final now = DateTime.now();
+    final todayDate = _dateOnly(now);
+    if (todayDate != _lastKnownToday) {
+      if (_categoryDay == _lastKnownToday) {
+        _categoryDay = todayDate;
+      }
+      _lastKnownToday = todayDate;
+    }
     final todayIso = formatIsoDate(now);
     final sevenDaysStart = formatIsoDate(now.subtract(const Duration(days: 6)));
 
@@ -126,7 +135,6 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
         const [];
     final peopleBalances =
         ref.watch(peopleBalancesProvider).asData?.value ?? const [];
-    final todayDate = _dateOnly(now);
     final selectedDayIso = formatIsoDate(_categoryDay);
     final isSelectedDayToday = _categoryDay == todayDate;
 

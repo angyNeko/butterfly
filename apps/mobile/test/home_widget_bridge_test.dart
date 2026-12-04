@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:butterfly_core/core.dart';
 import 'package:butterfly_mobile/native/widgets/home_widget_bridge.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -146,6 +147,9 @@ void main() {
       );
 
       final data = jsonDecode(raw) as Map<String, dynamic>;
+      expect(data['snapshotDate'], '2026-12-29');
+      expect(data['snapshotMonth'], '2026-12');
+      expect(data['currencySymbol'], '₱');
       expect(data['todayCompact'], '₱420');
       expect(data['dailyPercent'], 42);
       expect(data['dailyStatusText'], '₱580 left');
@@ -168,6 +172,29 @@ void main() {
       expect(accounts, hasLength(2));
       expect((accounts[1] as Map<String, dynamic>)['amountText'], 'Avail ₱16k');
       expect((accounts[1] as Map<String, dynamic>)['utilizationPercent'], 20);
+    },
+  );
+
+  test(
+    'currentLocalDateProvider updates when calendar day rolls over',
+    () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(currentLocalDateProvider.notifier);
+      final initial = container.read(currentLocalDateProvider);
+      expect(initial, matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+
+      // Same date does not emit a change.
+      expect(notifier.refreshIfChanged(DateTime.now()), isFalse);
+
+      // Next calendar day emits a change and updates state.
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      expect(notifier.refreshIfChanged(tomorrow), isTrue);
+      expect(
+        container.read(currentLocalDateProvider),
+        CurrentLocalDateNotifier.formatDate(tomorrow),
+      );
     },
   );
 }

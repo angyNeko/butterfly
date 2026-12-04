@@ -372,6 +372,7 @@ final ocrBridgeProvider = Provider<OcrBridge>(
 
 class NotificationBridgeStatus {
   final bool hasNotificationAccess;
+  final bool isListenerConnected;
   final bool isIgnoringBatteryOptimizations;
   final bool hasPostNotificationPermission;
   final bool isKeepAliveEnabled;
@@ -379,6 +380,7 @@ class NotificationBridgeStatus {
 
   const NotificationBridgeStatus({
     this.hasNotificationAccess = false,
+    this.isListenerConnected = false,
     this.isIgnoringBatteryOptimizations = true,
     this.hasPostNotificationPermission = true,
     this.isKeepAliveEnabled = false,

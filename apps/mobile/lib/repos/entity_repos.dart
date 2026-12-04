@@ -1449,12 +1449,28 @@ class DriftStagedEventRepository implements StagedEventRepository {
     int dedupeWindowMs = 120000,
   }) async {
     return db.transaction(() async {
-      if (event.notificationKey != null &&
-          event.notificationKey!.isNotEmpty &&
-          await existsByNotificationKey(event.notificationKey!)) {
-        return false;
-      }
       final since = event.receivedAt - dedupeWindowMs;
+      if (event.notificationKey != null &&
+          event.notificationKey!.isNotEmpty) {
+        // Apps like Google Messages, Xiaomi/Samsung Messages, and Google Wallet
+        // reuse the exact same notificationKey across distinct transactions.
+        // Only treat a matching notificationKey as a duplicate if it has the
+        // exact same receivedAt (repeat scan of the same status-bar alert) OR
+        // the exact same rawBody within the dedupe window (in-place refresh).
+        final sameInstance = await (db.select(db.stagedEvents)
+              ..where(
+                (t) =>
+                    t.notificationKey.equals(event.notificationKey!) &
+                    (t.receivedAt.equals(event.receivedAt) |
+                        (t.rawBody.equals(event.rawBody) &
+                            t.receivedAt.isBiggerOrEqualValue(since))),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+        if (sameInstance != null) {
+          return false;
+        }
+      }
       if (await existsByDedupeHash(event.dedupeHash, sinceEpochMs: since)) {
         return false;
       }

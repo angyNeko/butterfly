@@ -97,24 +97,72 @@ class NotificationParserV2 {
     'com.samsung.android.messaging',
   };
 
-  static const Map<String, String> _smsSenderToPackage = {
+  // Short 3-4 char sender IDs matched strictly on word boundaries so personal
+  // contacts (e.g. "Mayang", "Grabriel") are never treated as bank SMS.
+  static const Map<String, String> _smsExactWordSenderToPackage = {
     'maya': 'com.paymaya',
-    'paymaya': 'com.paymaya',
-    'mayasavings': 'com.paymaya',
-    'gcash': 'com.globe.gcash.android',
+    'mynt': 'com.globe.gcash.android',
     'bpi': 'com.bpi.ng.mobilebanking',
     'bdo': 'com.bdo.retail',
+    'ubp': 'com.unionbankph.online',
+    'sbol': 'com.securitybank.bbx',
+    'pnb': 'com.pnb.digital',
+    'aub': 'com.aub.mobile',
+    'grab': 'com.grabtaxi.passenger',
+  };
+
+  // Unambiguous compact brand tokens matched on alphanumeric-only sender text.
+  // Ordered with more specific tokens before shorter prefixes (e.g. bdopay
+  // before bdo, shopeepay before shopee).
+  static const Map<String, String> _smsSenderToPackage = {
+    'paymaya': 'com.paymaya',
+    'mayabank': 'com.paymaya',
+    'mayasavings': 'com.paymaya',
+    'mayawallet': 'com.paymaya',
+    'mayacredit': 'com.paymaya',
+    'mayacard': 'com.paymaya',
+    'mayablack': 'com.paymaya',
+    'mayaloan': 'com.paymaya',
+    'mayaph': 'com.paymaya',
+    'gcash': 'com.globe.gcash.android',
+    'bpialert': 'com.bpi.ng.mobilebanking',
+    'bpicards': 'com.bpi.ng.mobilebanking',
+    'bdopay': 'ph.com.bdo.pay',
+    'bdoalert': 'com.bdo.retail',
+    'bdounibank': 'com.bdo.retail',
+    'bdoonline': 'com.bdo.retail',
     'unionbank': 'com.unionbankph.online',
     'seabank': 'ph.seabank.seabank',
+    'maribank': 'ph.seabank.seabank',
     'gotyme': 'ph.com.gotyme',
     'securitybank': 'com.securitybank.bbx',
     'secbank': 'com.securitybank.bbx',
     'atome': 'ph.atome.paylater',
+    'luvit': 'com.wefund.luvit.app',
+    'wefund': 'com.wefund.luvit.app',
     'billease': 'ph.billeasev2.mobile',
+    'homecredit': 'ph.homecredit.capp',
+    'lazpaylater': 'com.lazada.android',
+    'lazada': 'com.lazada.android',
+    'shopeepay': 'com.shopee.ph',
+    'spaylater': 'com.shopee.ph',
+    'shopee': 'com.shopee.ph',
+    'grabpay': 'com.grabtaxi.passenger',
+    'paypal': 'com.paypal.android.p2pmobile',
+    'metrobank': 'ph.com.metrobank.mcc.mbonline',
+    'rcbc': 'com.rcbc.pulz',
+    'eastwest': 'com.eastwestbanker.easyway',
+    'chinabank': 'com.chinabank.mobile',
+    'hsbc': 'com.hsbc.mobilebanking',
+    'citibank': 'com.citi.mobile',
+    'cimb': 'com.cimb.octoph',
+    'tonik': 'com.tonik.mobile',
+    'landbank': 'com.landbank.mobile',
+    'psbank': 'com.psbank.mobile',
   };
 
   static final RegExp _amountRegex = RegExp(
-    r'(₱|\$|€|£|¥|₩|\b(?:PHP|Php|php|USD|Usd|usd|EUR|Eur|eur|GBP|Gbp|gbp|JPY|Jpy|jpy|SGD|Sgd|sgd|AUD|Aud|aud|CAD|Cad|cad|US\$|S\$|A\$|C\$|P(?=\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b',
+    r'(₱|\$|€|£|¥|₩|\b(?:(?:[Pp][Hh][Pp]|[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp]|[Jj][Pp][Yy]|[Ss][Gg][Dd]|[Aa][Uu][Dd]|[Cc][Aa][Dd]|[Kk][Rr][Ww])\.?|US\$|S\$|A\$|C\$|P(?=\.?\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b',
   );
 
   static final RegExp _trailingAmountRegex = RegExp(
@@ -137,6 +185,11 @@ class NotificationParserV2 {
     caseSensitive: false,
   );
 
+  static final RegExp _completedTransactionRegex = RegExp(
+    r'\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted)|(?:payment|purchase|transfer|withdrawal|deposit)\s+of\b|(?:debited|credited)\s+(?:from|to|with)\b)',
+    caseSensitive: false,
+  );
+
   static final RegExp _promoWinRegex = RegExp(r'\bwin\b', caseSensitive: false);
 
   static const List<String> _hardNoiseKeywords = [
@@ -144,6 +197,15 @@ class NotificationParserV2 {
     'new sign-in',
     'new device login',
     'logged in on',
+    'declined',
+    'insufficient balance',
+    'insufficient funds',
+    'payment failed',
+    'transaction failed',
+    'unable to process',
+  ];
+
+  static const List<String> _promoNoiseKeywords = [
     'exclusive promo',
     'promo cashback',
     'cashback',
@@ -161,11 +223,6 @@ class NotificationParserV2 {
     'win up to',
     'claim your voucher',
     'rate your experience',
-    'declined',
-    'insufficient balance',
-    'insufficient funds',
-    'payment failed',
-    'transaction failed',
   ];
 
   static const List<String> _otpNoiseKeywords = [
@@ -181,6 +238,7 @@ class NotificationParserV2 {
     'mpin',
     'do not share this code',
     'never share your otp',
+    'never share this otp',
   ];
 
   static const List<String> _incomeKeywords = [
@@ -246,10 +304,16 @@ class NotificationParserV2 {
   static bool isNoise(String text) {
     final lower = text.toLowerCase();
     if (_hardNoiseKeywords.any(lower.contains)) return true;
-    if (_promoWinRegex.hasMatch(lower)) return true;
+    final hasAmt =
+        _amountRegex.hasMatch(text) || _trailingAmountRegex.hasMatch(text);
     if (_otpNoiseKeywords.any(lower.contains)) {
-      final hasAmt = _amountRegex.hasMatch(text) || _trailingAmountRegex.hasMatch(text);
       if (hasAmt && _transactionalOtpActionRegex.hasMatch(text)) {
+        return false;
+      }
+      return true;
+    }
+    if (_promoNoiseKeywords.any(lower.contains) || _promoWinRegex.hasMatch(lower)) {
+      if (hasAmt && _completedTransactionRegex.hasMatch(text)) {
         return false;
       }
       return true;
@@ -268,9 +332,24 @@ class NotificationParserV2 {
   }
 
   static String? resolveSmsPackage(String senderTitle) {
-    final clean = senderTitle.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final spaced = senderTitle
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (spaced.isEmpty) return null;
+    final compact = spaced.replaceAll(' ', '');
     for (final entry in _smsSenderToPackage.entries) {
-      if (clean.contains(entry.key)) return entry.value;
+      if (compact.contains(entry.key)) return entry.value;
+    }
+    for (final entry in _smsExactWordSenderToPackage.entries) {
+      final token = entry.key;
+      if (spaced == token ||
+          spaced.startsWith('$token ') ||
+          spaced.endsWith(' $token') ||
+          spaced.contains(' $token ')) {
+        return entry.value;
+      }
     }
     return null;
   }
@@ -446,7 +525,7 @@ class NotificationParserV2 {
   }
 
   static String _toCurrencyCode(String? raw, String fallback) {
-    final s = (raw ?? '').trim().toUpperCase();
+    final s = (raw ?? '').trim().replaceAll('.', '').toUpperCase();
     if (s == '₱' || s == 'P' || s == 'PHP') return 'PHP';
     if (s == r'$' || s == r'US$' || s == 'USD') return 'USD';
     if (s == '€' || s == 'EUR') return 'EUR';

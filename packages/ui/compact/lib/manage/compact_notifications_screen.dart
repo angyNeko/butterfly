@@ -115,18 +115,24 @@ class _CompactNotificationsScreenState
                         children: [
                           ListTile(
                             leading: Icon(
-                              _status.hasNotificationAccess
-                                  ? Icons.verified_user_rounded
-                                  : Icons.notifications_off_outlined,
-                              color: _status.hasNotificationAccess
-                                  ? const Color(0xFF10B981)
-                                  : const Color(0xFFF97316),
+                              !_status.hasNotificationAccess
+                                  ? Icons.notifications_off_outlined
+                                  : _status.isListenerConnected
+                                      ? Icons.verified_user_rounded
+                                      : Icons.sync_problem_rounded,
+                              color: !_status.hasNotificationAccess
+                                  ? const Color(0xFFF97316)
+                                  : _status.isListenerConnected
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFF59E0B),
                             ),
                             title: const Text('Notification Access'),
                             subtitle: Text(
-                              _status.hasNotificationAccess
-                                  ? 'Allowed — listening for bank & e-wallet alerts'
-                                  : 'Tap to allow reading payment alerts',
+                              !_status.hasNotificationAccess
+                                  ? 'Tap to allow reading payment alerts'
+                                  : _status.isListenerConnected
+                                      ? 'Connected — listening for bank, e-wallet & SMS alerts'
+                                      : 'Allowed (reconnecting…) — tap Scan or enable Always-On Capture',
                             ),
                             trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                             onTap: () => bridge.openNotificationAccessSettings(),

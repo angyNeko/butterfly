@@ -289,9 +289,14 @@ class CompactProvidersManageScreen extends ConsumerWidget {
                                     '${pkg.androidPackage} (P${pkg.priority})',
                                     style: const TextStyle(fontSize: 11.5),
                                   ),
-                                  onDeleted: () => ref
-                                      .read(providerRepositoryProvider)
-                                      .softDeletePackage(pkg.uuid),
+                                  onDeleted: () async {
+                                    await ref
+                                        .read(providerRepositoryProvider)
+                                        .softDeletePackage(pkg.uuid);
+                                    await ref
+                                        .read(notificationCaptureBridgeProvider)
+                                        .syncMonitoredPackagesFromDb();
+                                  },
                                 ),
                               ActionChip(
                                 avatar: const Icon(Icons.add_rounded, size: 16),

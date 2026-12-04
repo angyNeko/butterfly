@@ -3,6 +3,7 @@
 
 import 'package:butterfly_core/core.dart';
 import 'package:butterfly_mobile/db/app_db.dart';
+import 'package:butterfly_mobile/db/seeder.dart';
 import 'package:butterfly_mobile/repos/ai_config_repo.dart';
 import 'package:butterfly_mobile/repos/entity_repos.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -158,14 +159,121 @@ void main() {
       expect(quince.dayOfMonthSpec, '15,30');
 
       final providers = await providerRepo.watchAll().first;
-      expect(providers.length, 12);
+      expect(providers.length, 17);
 
       final mayaPkg = await providerRepo.resolveByAndroidPackage('com.paymaya');
       final gwalletPkg = await providerRepo
           .resolveByAndroidPackage('com.google.android.apps.walletnfcrel');
+      final sbPkg =
+          await providerRepo.resolveByAndroidPackage('com.securitybank.bbx');
+      final billeasePkg =
+          await providerRepo.resolveByAndroidPackage('ph.billeasev2.mobile');
+      final homeCreditPkg =
+          await providerRepo.resolveByAndroidPackage('ph.homecredit.capp');
+      final bdoPayPkg =
+          await providerRepo.resolveByAndroidPackage('ph.com.bdo.pay');
+      final lazadaPkg =
+          await providerRepo.resolveByAndroidPackage('com.lazada.android');
+      final shopeePkg =
+          await providerRepo.resolveByAndroidPackage('com.shopee.ph');
+      final grabPkg =
+          await providerRepo.resolveByAndroidPackage('com.grabtaxi.passenger');
+      final paypalPkg = await providerRepo
+          .resolveByAndroidPackage('com.paypal.android.p2pmobile');
+      final unionBankPkg =
+          await providerRepo.resolveByAndroidPackage('com.unionbankph.online');
+
       expect(mayaPkg, isNotNull);
       expect(gwalletPkg, isNotNull);
+      expect(sbPkg, isNotNull);
+      expect(billeasePkg, isNotNull);
+      expect(homeCreditPkg, isNotNull);
+      expect(bdoPayPkg, isNotNull);
+      expect(lazadaPkg, isNotNull);
+      expect(shopeePkg, isNotNull);
+      expect(grabPkg, isNotNull);
+      expect(paypalPkg, isNotNull);
+      expect(unionBankPkg, isNotNull);
       expect(mayaPkg!.priority, greaterThan(gwalletPkg!.priority));
+    });
+
+    test('repairDefaultProviderPackages fixes legacy package IDs and adds missing providers idempotently', () async {
+      final providerRepo = DriftProviderRepository(db);
+
+      // Simulate a legacy v2.1/v2.2.0 database with wrong seeded package IDs
+      // and missing UnionBank / Lazada / Shopee / Grab / PayPal / BDO Pay.
+      await (db.update(db.providerPackages)
+            ..where((t) => t.androidPackage.equals('com.securitybank.bbx')))
+          .write(const ProviderPackagesCompanion(
+        androidPackage: Value('com.securitybank.sbol'),
+      ));
+      await (db.update(db.providerPackages)
+            ..where((t) => t.androidPackage.equals('ph.billeasev2.mobile')))
+          .write(const ProviderPackagesCompanion(
+        androidPackage: Value('com.billease.app'),
+      ));
+      await (db.update(db.providerPackages)
+            ..where((t) => t.androidPackage.equals('ph.homecredit.capp')))
+          .write(const ProviderPackagesCompanion(
+        androidPackage: Value('ph.homecredit.myhomecredit'),
+      ));
+      for (final pkg in [
+        'ph.com.bdo.pay',
+        'com.bdo.retail',
+        'com.unionbankph.online',
+        'com.lazada.android',
+        'com.shopee.ph',
+        'com.grabtaxi.passenger',
+        'com.paypal.android.p2pmobile',
+      ]) {
+        await (db.delete(db.providerPackages)
+              ..where((t) => t.androidPackage.equals(pkg)))
+            .go();
+      }
+      for (final name in [
+        'UnionBank',
+        'Lazada / LazPayLater',
+        'Shopee / SPayLater',
+        'Grab / GrabPay',
+        'PayPal',
+      ]) {
+        await (db.delete(db.providers)..where((t) => t.name.equals(name))).go();
+      }
+
+      await repairDefaultProviderPackages(db);
+      // Running twice must remain idempotent.
+      await repairDefaultProviderPackages(db);
+
+      for (final expectedPkg in [
+        'com.securitybank.bbx',
+        'ph.billeasev2.mobile',
+        'ph.homecredit.capp',
+        'ph.com.bdo.pay',
+        'com.bdo.retail',
+        'com.unionbankph.online',
+        'com.lazada.android',
+        'com.shopee.ph',
+        'com.grabtaxi.passenger',
+        'com.paypal.android.p2pmobile',
+      ]) {
+        expect(
+          await providerRepo.resolveByAndroidPackage(expectedPkg),
+          isNotNull,
+          reason: 'Expected repaired package $expectedPkg',
+        );
+      }
+      expect(
+        await providerRepo.resolveByAndroidPackage('com.securitybank.sbol'),
+        isNull,
+      );
+      expect(
+        await providerRepo.resolveByAndroidPackage('com.billease.app'),
+        isNull,
+      );
+      expect(
+        await providerRepo.resolveByAndroidPackage('ph.homecredit.myhomecredit'),
+        isNull,
+      );
     });
   });
 

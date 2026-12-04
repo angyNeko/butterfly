@@ -470,9 +470,14 @@ class _WideProvidersPane extends ConsumerWidget {
                                 '${r.androidPackage} (P${r.priority})',
                                 style: const TextStyle(fontSize: 11),
                               ),
-                              onDeleted: () => ref
-                                  .read(providerRepositoryProvider)
-                                  .softDeletePackage(r.uuid),
+                              onDeleted: () async {
+                                await ref
+                                    .read(providerRepositoryProvider)
+                                    .softDeletePackage(r.uuid);
+                                await ref
+                                    .read(notificationCaptureBridgeProvider)
+                                    .syncMonitoredPackagesFromDb();
+                              },
                             ),
                           ActionChip(
                             label: const Text('+ Pkg'),

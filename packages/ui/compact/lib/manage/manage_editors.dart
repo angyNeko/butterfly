@@ -661,6 +661,9 @@ Future<void> showProviderPackageEditorSheet(
                       priority: int.tryParse(prioCtrl.text.trim()) ?? 100,
                     ),
                   );
+              await ref
+                  .read(notificationCaptureBridgeProvider)
+                  .syncMonitoredPackagesFromDb();
               if (context.mounted) Navigator.pop(context);
             },
             child: const Text('Save Package Route'),

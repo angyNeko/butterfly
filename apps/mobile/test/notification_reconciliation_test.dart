@@ -414,4 +414,137 @@ void main() {
     final updatedEvent = await env.staged.getByUuid(event.uuid);
     expect(updatedEvent?.status, StagedEventStatus.confirmed);
   });
+
+  test(
+      'Reused Google Messages thread notificationKey does not block future Maya SMS while identical scans still dedupe',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    const threadKey =
+        '0|com.google.android.apps.messaging|2|com.google.android.apps.messaging:incoming_message:1|10199';
+    final day1Time = DateTime(2026, 12, 3, 12, 0).millisecondsSinceEpoch;
+    final day2Time = DateTime(2026, 12, 4, 8, 17).millisecondsSinceEpoch;
+
+    // Day 1 Maya SMS staged with Google Messages thread key
+    final day1Line =
+        '{"packageName":"com.google.android.apps.messaging","title":"Maya","text":"You paid PHP250.00 at Jollibee","bigText":"You paid PHP250.00 at Jollibee","postTime":$day1Time,"notificationKey":"$threadKey"}';
+    expect(await env.service.ingestJsonLines([day1Line]), 1);
+
+    // Rescanning the exact same status-bar notification (same key + postTime) must dedupe
+    expect(await env.service.ingestJsonLines([day1Line]), 0);
+
+    // Day 2 Maya SMS reuses the exact same Google Messages thread key with a new postTime & body
+    final day2Line =
+        '{"packageName":"com.google.android.apps.messaging","title":"Maya","text":"You paid PHP120.00 at UL RESEARCH CAFE","bigText":"You paid PHP120.00 at UL RESEARCH CAFE","postTime":$day2Time,"notificationKey":"$threadKey"}';
+    expect(await env.service.ingestJsonLines([day2Line]), 1);
+
+    final pending = await env.staged.watchAll(status: StagedEventStatus.pending).first;
+    expect(pending, hasLength(2));
+    expect(pending.first.parsedAmountMinor, 12000);
+    expect(pending.first.androidPackage, 'com.paymaya');
+  });
+
+  test(
+      'NotificationParserV2 maps all PH bank/wallet SMS senders, parses PhP/Php., and keeps transactions with promo footers',
+      () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    // Previously dropped SMS senders must all resolve cleanly
+    final expectedMappings = <String, String>{
+      'Maya': 'com.paymaya',
+      'MayaPH': 'com.paymaya',
+      'MariBank': 'ph.seabank.seabank',
+      'Luvit': 'com.wefund.luvit.app',
+      'WeFund': 'com.wefund.luvit.app',
+      'Lazada': 'com.lazada.android',
+      'LazPayLater': 'com.lazada.android',
+      'Home Credit': 'ph.homecredit.capp',
+      'ShopeePay': 'com.shopee.ph',
+      'SPayLater': 'com.shopee.ph',
+      'GrabPay': 'com.grabtaxi.passenger',
+      'UBP': 'com.unionbankph.online',
+      'UnionBankPH': 'com.unionbankph.online',
+      'SecurityBankPH': 'com.securitybank.bbx',
+      'SBOL': 'com.securitybank.bbx',
+      'BDO Pay': 'ph.com.bdo.pay',
+      'MetrobankCard': 'ph.com.metrobank.mcc.mbonline',
+      'RCBCBankard': 'com.rcbc.pulz',
+      'EastWest': 'com.eastwestbanker.easyway',
+      'PayPal': 'com.paypal.android.p2pmobile',
+      'CIMB Bank': 'com.cimb.octoph',
+    };
+    for (final entry in expectedMappings.entries) {
+      expect(
+        NotificationParserV2.resolveSmsPackage(entry.key),
+        entry.value,
+        reason: 'SMS sender "${entry.key}" should map to ${entry.value}',
+      );
+    }
+
+    // Personal contact names resembling short tokens must still be rejected
+    expect(NotificationParserV2.resolveSmsPackage('Mayang'), isNull);
+    expect(NotificationParserV2.resolveSmsPackage('Grabriel'), isNull);
+    expect(NotificationParserV2.resolveSmsPackage('Jennifer P.'), isNull);
+
+    // Mixed-case PhP and Php. amounts parse cleanly
+    final bdoParsed = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'BDO Alert',
+        text: 'You paid PhP 1,245.50 at SM Supermarket using your BDO Card ending 4321.',
+        postTimeMillis: now,
+      ),
+    );
+    expect(bdoParsed, isNotNull);
+    expect(bdoParsed!.amountMinor, 124550);
+    expect(bdoParsed.currencyCode, 'PHP');
+    expect(bdoParsed.lastFourDigits, '4321');
+
+    final dotPhpParsed = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'SecurityBankPH',
+        text: 'Your payment of Php. 350.00 at Starbucks was approved.',
+        postTimeMillis: now,
+      ),
+    );
+    expect(dotPhpParsed, isNotNull);
+    expect(dotPhpParsed!.amountMinor, 35000);
+    expect(dotPhpParsed.effectivePackage, 'com.securitybank.bbx');
+
+    // Real payment with promo footer ("cashback" / "win") is KEPT
+    final receiptWithPromo = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'Maya',
+        text: 'You paid PHP120.00 at UL RESEARCH CAFE. Earn up to 10% cashback and win prizes!',
+        postTimeMillis: now,
+      ),
+    );
+    expect(receiptWithPromo, isNotNull);
+    expect(receiptWithPromo!.amountMinor, 12000);
+
+    // Pure promo without completed transaction is STILL dropped
+    final purePromo = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'Maya',
+        text: 'Spend PHP 500.00 this weekend to earn up to PHP 100.00 cashback and win prizes!',
+        postTimeMillis: now,
+      ),
+    );
+    expect(purePromo, isNull);
+
+    // Declined / failed transaction is STILL dropped
+    final declined = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'Maya',
+        text: 'Your payment of PHP 120.00 at UL RESEARCH CAFE was declined due to insufficient balance.',
+        postTimeMillis: now,
+      ),
+    );
+    expect(declined, isNull);
+  });
 }

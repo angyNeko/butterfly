@@ -65,11 +65,15 @@ class MainActivity : FlutterActivity() {
         captureWidgetActionFromIntent(intent)
         deliverSharedImageIfReady()
         deliverWidgetActionIfReady()
-        if (BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE &&
-            NotificationCaptureBridge.isKeepAliveEnabled(this) &&
-            !BackgroundKeepAliveService.isRunning
-        ) {
-            BackgroundKeepAliveService.start(this)
+        if (BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE) {
+            if (isNotificationAccessGranted()) {
+                NotificationCaptureBridge.requestRebindIfNeeded(this)
+            }
+            if (NotificationCaptureBridge.isKeepAliveEnabled(this) &&
+                !BackgroundKeepAliveService.isRunning
+            ) {
+                BackgroundKeepAliveService.start(this)
+            }
         }
     }
 
@@ -162,6 +166,7 @@ class MainActivity : FlutterActivity() {
                         if (!BuildConfig.SUPPORTS_NOTIFICATION_CAPTURE) {
                             when (call.method) {
                                 "isNotificationAccessGranted",
+                                "isListenerConnected",
                                 "isKeepAliveEnabled",
                                 "isKeepAliveRunning",
                                 "setKeepAliveEnabled",
@@ -175,8 +180,15 @@ class MainActivity : FlutterActivity() {
                         }
 
                         when (call.method) {
-                            "isNotificationAccessGranted" ->
-                                result.success(isNotificationAccessGranted())
+                            "isNotificationAccessGranted" -> {
+                                val granted = isNotificationAccessGranted()
+                                if (granted) {
+                                    NotificationCaptureBridge.requestRebindIfNeeded(this)
+                                }
+                                result.success(granted)
+                            }
+                            "isListenerConnected" ->
+                                result.success(NotificationCaptureBridge.isServiceBound())
                             "openNotificationAccessSettings" -> {
                                 openNotificationAccessSettings()
                                 result.success(true)
@@ -218,12 +230,23 @@ class MainActivity : FlutterActivity() {
                                 NotificationCaptureBridge.setEnabledPackages(this, list.toSet())
                                 result.success(true)
                             }
-                            "drainInbox" ->
+                            "drainInbox" -> {
+                                if (isNotificationAccessGranted()) {
+                                    NotificationCaptureBridge.requestRebindIfNeeded(this)
+                                }
                                 result.success(NotificationCaptureBridge.drainInbox(this))
-                            "scanActiveNotifications" ->
-                                result.success(
-                                    NotificationCaptureBridge.scanActiveNotifications(this)
-                                )
+                            }
+                            "scanActiveNotifications" -> {
+                                if (!isNotificationAccessGranted()) {
+                                    result.success(emptyList<String>())
+                                } else {
+                                    NotificationCaptureBridge.scanActiveNotificationsAsync(this) { payloads ->
+                                        runOnUiThread {
+                                            result.success(payloads)
+                                        }
+                                    }
+                                }
+                            }
                             "clearInbox" -> {
                                 NotificationCaptureBridge.clearInbox(this)
                                 result.success(true)

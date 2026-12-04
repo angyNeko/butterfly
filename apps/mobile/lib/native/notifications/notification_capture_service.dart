@@ -6,8 +6,10 @@ import 'dart:io';
 import 'package:butterfly_core/core.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../db/app_db.dart';
+import '../../db/seeder.dart';
 import '../../db/syncable.dart';
 import '../../repos/entity_repos.dart';
 import 'notification_parser_v2.dart';
@@ -41,6 +43,9 @@ class MobileNotificationCaptureService
 
   bool get _isAndroid => Platform.isAndroid;
 
+  static const String _kProviderRepairKey =
+      'butterfly_provider_packages_repaired_v221';
+
   /// Starts listening for live captured notifications and drains any queued
   /// background captures from `notif_inbox.jsonl`.
   Future<void> initializeLiveCapture() async {
@@ -56,6 +61,15 @@ class MobileNotificationCaptureService
         }
       });
     }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_kProviderRepairKey) != true) {
+        await repairDefaultProviderPackages(db);
+        await prefs.setBool(_kProviderRepairKey, true);
+      }
+    } catch (_) {
+      // Best-effort repair; never block live notification capture startup.
+    }
     await syncMonitoredPackagesFromDb();
     final queued = await _drainNativeInbox();
     if (queued.isNotEmpty) {
@@ -69,6 +83,7 @@ class MobileNotificationCaptureService
     try {
       final results = await Future.wait<bool>([
         _invokeBool('isNotificationAccessGranted'),
+        _invokeBool('isListenerConnected'),
         _invokeBool('isIgnoringBatteryOptimizations', fallback: true),
         _invokeBool('hasPostNotificationPermission', fallback: true),
         _invokeBool('isKeepAliveEnabled'),
@@ -76,10 +91,11 @@ class MobileNotificationCaptureService
       ]);
       return NotificationBridgeStatus(
         hasNotificationAccess: results[0],
-        isIgnoringBatteryOptimizations: results[1],
-        hasPostNotificationPermission: results[2],
-        isKeepAliveEnabled: results[3],
-        isKeepAliveRunning: results[4],
+        isListenerConnected: results[1],
+        isIgnoringBatteryOptimizations: results[2],
+        hasPostNotificationPermission: results[3],
+        isKeepAliveEnabled: results[4],
+        isKeepAliveRunning: results[5],
       );
     } catch (_) {
       return const NotificationBridgeStatus();

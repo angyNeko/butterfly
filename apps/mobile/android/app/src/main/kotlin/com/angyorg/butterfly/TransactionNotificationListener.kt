@@ -14,6 +14,9 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Thread-safe bridge between [TransactionNotificationListener] and [MainActivity]
@@ -26,6 +29,7 @@ object NotificationCaptureBridge {
     const val KEY_MERGED_DEFAULTS_V2 = "merged_bnpl_defaults_v2"
     const val KEY_MERGED_DEFAULTS_V3 = "merged_sb_lazada_defaults_v3"
     const val KEY_MERGED_DEFAULTS_V4 = "merged_bank_sms_defaults_v4"
+    const val KEY_MERGED_DEFAULTS_V5 = "merged_ph_wallets_sms_v5"
     const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
     const val KEEP_ALIVE_CHANNEL_ID = "butterfly_keep_alive"
     const val TEST_TRIGGER_CHANNEL_ID = "butterfly_test_trigger"
@@ -33,6 +37,7 @@ object NotificationCaptureBridge {
     private const val INBOX_FILE_NAME = "notif_inbox.jsonl"
 
     private val fileLock = Any()
+    private val connectWaiters = CopyOnWriteArrayList<CountDownLatch>()
 
     @Volatile
     private var liveListener: ((String) -> Unit)? = null
@@ -52,15 +57,22 @@ object NotificationCaptureBridge {
         "com.paymaya",                          // Maya
         "com.google.android.apps.messaging",    // Google Messages (Bank/Card SMS)
         "com.android.mms",                      // System SMS (Bank/Card SMS)
+        "com.samsung.android.messaging",        // Samsung Messages (Bank/Card SMS)
         "com.securitybank.bbx",                 // Security Bank
         "com.lazada.android",                   // Lazada / LazPayLater
+        "com.shopee.ph",                        // Shopee / ShopeePay / SPayLater
+        "com.grabtaxi.passenger",               // Grab / GrabPay
+        "com.paypal.android.p2pmobile",         // PayPal
         "ph.atome.paylater",                    // Atome
         "com.wefund.luvit.app",                 // Luvit
         "ph.billeasev2.mobile",                 // BillEase
+        "ph.homecredit.capp",                   // Home Credit
         "com.bpi.ng.mobilebanking",             // BPI
         "com.bdo.retail",                       // BDO Online
+        "ph.bdo.retail",                        // BDO Digital
+        "ph.com.bdo.pay",                       // BDO Pay
         "com.unionbankph.online",               // UnionBank
-        "ph.seabank.seabank",                   // SeaBank PH
+        "ph.seabank.seabank",                   // SeaBank / MariBank PH
         "ph.com.gotyme",                        // GoTyme Bank
     )
 
@@ -81,12 +93,31 @@ object NotificationCaptureBridge {
         "com.android.mms",
     )
 
+    private val newlyAddedPackagesV5: Set<String> = setOf(
+        "com.samsung.android.messaging",
+        "com.securitybank.bbx",
+        "ph.billeasev2.mobile",
+        "ph.homecredit.capp",
+        "ph.com.bdo.pay",
+        "com.bdo.retail",
+        "com.unionbankph.online",
+        "com.lazada.android",
+        "com.shopee.ph",
+        "com.grabtaxi.passenger",
+        "com.paypal.android.p2pmobile",
+    )
+
     fun setLiveListener(listener: ((String) -> Unit)?) {
         liveListener = listener
     }
 
+    fun isServiceBound(): Boolean = activeService != null
+
     fun setActiveService(service: TransactionNotificationListener) {
         activeService = service
+        for (latch in connectWaiters) {
+            latch.countDown()
+        }
     }
 
     fun clearActiveService(service: TransactionNotificationListener) {
@@ -95,27 +126,60 @@ object NotificationCaptureBridge {
         }
     }
 
+    fun requestRebindIfNeeded(context: Context) {
+        if (activeService != null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(context, TransactionNotificationListener::class.java)
+                )
+            } catch (e: Exception) {
+                Log.w("ButterflyNotif", "requestRebind failed", e)
+            }
+        }
+    }
+
     /**
      * Actively scans notifications currently sitting in the Android status bar
      * through the bound [TransactionNotificationListener] without mutating
-     * `notif_inbox.jsonl`. If the service is currently unbound, requests a
-     * system rebind and returns an empty list.
+     * `notif_inbox.jsonl`. If the listener was unbound (e.g. after HyperOS
+     * OneKeyClean or an OTA update), requests a rebind and waits up to
+     * [rebindTimeoutMs] on a background thread before collecting payloads.
      */
-    fun scanActiveNotifications(context: Context): List<String> {
-        val service = activeService
-        if (service == null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                try {
-                    NotificationListenerService.requestRebind(
-                        ComponentName(context, TransactionNotificationListener::class.java)
-                    )
-                } catch (e: Exception) {
-                    Log.w("ButterflyNotif", "requestRebind during scan failed", e)
-                }
-            }
-            return emptyList()
+    fun scanActiveNotificationsAsync(
+        context: Context,
+        rebindTimeoutMs: Long = 2500L,
+        onComplete: (List<String>) -> Unit,
+    ) {
+        val current = activeService
+        if (current != null) {
+            onComplete(current.collectActiveNotificationPayloads())
+            return
         }
-        return service.collectActiveNotificationPayloads()
+
+        val appContext = context.applicationContext
+        val latch = CountDownLatch(1)
+        connectWaiters.add(latch)
+        requestRebindIfNeeded(appContext)
+
+        Thread({
+            try {
+                if (activeService == null) {
+                    latch.await(rebindTimeoutMs, TimeUnit.MILLISECONDS)
+                }
+                val bound = activeService
+                val payloads = bound?.collectActiveNotificationPayloads() ?: emptyList()
+                onComplete(payloads)
+            } catch (e: Exception) {
+                Log.w("ButterflyNotif", "scanActiveNotificationsAsync interrupted", e)
+                onComplete(emptyList())
+            } finally {
+                connectWaiters.remove(latch)
+            }
+        }, "butterfly-notif-scan").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun getEnabledPackages(context: Context): Set<String> {
@@ -124,7 +188,8 @@ object NotificationCaptureBridge {
         val needsV2 = !prefs.getBoolean(KEY_MERGED_DEFAULTS_V2, false)
         val needsV3 = !prefs.getBoolean(KEY_MERGED_DEFAULTS_V3, false)
         val needsV4 = !prefs.getBoolean(KEY_MERGED_DEFAULTS_V4, false)
-        if (needsV2 || needsV3 || needsV4) {
+        val needsV5 = !prefs.getBoolean(KEY_MERGED_DEFAULTS_V5, false)
+        if (needsV2 || needsV3 || needsV4 || needsV5) {
             val merged = saved.toMutableSet().apply {
                 if (needsV2) {
                     remove("com.gotyme.bank")
@@ -136,12 +201,16 @@ object NotificationCaptureBridge {
                 if (needsV4) {
                     addAll(newlyAddedPackagesV4)
                 }
+                if (needsV5) {
+                    addAll(newlyAddedPackagesV5)
+                }
             }
             prefs.edit()
                 .putStringSet(KEY_ENABLED_PACKAGES, merged)
                 .putBoolean(KEY_MERGED_DEFAULTS_V2, true)
                 .putBoolean(KEY_MERGED_DEFAULTS_V3, true)
                 .putBoolean(KEY_MERGED_DEFAULTS_V4, true)
+                .putBoolean(KEY_MERGED_DEFAULTS_V5, true)
                 .apply()
             return merged
         }
@@ -155,6 +224,7 @@ object NotificationCaptureBridge {
             .putBoolean(KEY_MERGED_DEFAULTS_V2, true)
             .putBoolean(KEY_MERGED_DEFAULTS_V3, true)
             .putBoolean(KEY_MERGED_DEFAULTS_V4, true)
+            .putBoolean(KEY_MERGED_DEFAULTS_V5, true)
             .apply()
     }
 
@@ -240,8 +310,10 @@ class TransactionNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val payload = extractPayloadIfRelevant(sbn, allowTestTriggers = true) ?: return
-        NotificationCaptureBridge.appendEvent(applicationContext, payload)
+        val payloads = extractPayloadsIfRelevant(sbn, allowTestTriggers = true)
+        for (payload in payloads) {
+            NotificationCaptureBridge.appendEvent(applicationContext, payload)
+        }
     }
 
     /**
@@ -259,54 +331,34 @@ class TransactionNotificationListener : NotificationListenerService() {
 
         return active
             .sortedBy { it.postTime }
-            .mapNotNull { sbn ->
-                extractPayloadIfRelevant(sbn, allowTestTriggers = false)
+            .flatMap { sbn ->
+                extractPayloadsIfRelevant(sbn, allowTestTriggers = false)
             }
     }
 
-    private fun extractPayloadIfRelevant(
+    private fun extractPayloadsIfRelevant(
         sbn: StatusBarNotification,
         allowTestTriggers: Boolean,
-    ): String? {
-        val notification = sbn.notification ?: return null
+    ): List<String> {
+        val notification = sbn.notification ?: return emptyList()
 
         // Ignore ongoing notifications (e.g. our own keep-alive notification, music players)
         // and Android group summaries (which duplicate individual notification alerts).
-        if (sbn.isOngoing) return null
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
+        if (sbn.isOngoing) return emptyList()
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return emptyList()
 
         val channelId = notification.channelId ?: ""
-        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return null
+        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return emptyList()
 
         val isTestTrigger = isTrustedDevTestTrigger(sbn, channelId)
-        if (isTestTrigger && !allowTestTriggers) return null
+        if (isTestTrigger && !allowTestTriggers) return emptyList()
 
         val enabledPackages = NotificationCaptureBridge.getEnabledPackages(applicationContext)
         if (!isTestTrigger && !enabledPackages.contains(sbn.packageName)) {
-            return null
+            return emptyList()
         }
 
-        val extras = notification.extras ?: return null
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-            .takeUnless { it.isNullOrEmpty() }
-            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-                .takeUnless { it.isNullOrEmpty() }
-            ?: extractLatestMessagingStyleSender(extras)
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        var bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
-        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
-
-        // Google Messages & Android MessagingStyle SMS notifications store the
-        // full untruncated message inside EXTRA_MESSAGES even when EXTRA_TEXT
-        // is ellipsized on the lock screen / shade.
-        val latestMessagingText = extractLatestMessagingStyleText(extras)
-        if (latestMessagingText.length > bigText.length) {
-            bigText = latestMessagingText
-        }
-
-        // Strict privacy gate for SMS apps: ONLY forward notifications whose
-        // sender title matches a known bank, e-wallet, or BNPL sender ID so
-        // personal conversations are never captured or written to disk.
+        val extras = notification.extras ?: return emptyList()
         val effectivePackage = if (isTestTrigger) {
             val tag = sbn.tag.orEmpty()
             if (tag.startsWith(NotificationCaptureBridge.TEST_TAG_PREFIX)) {
@@ -319,32 +371,154 @@ class TransactionNotificationListener : NotificationListenerService() {
             sbn.packageName
         }
 
-        if (effectivePackage in NotificationCaptureBridge.smsPackages &&
-            !isFinancialSmsSender(title)
-        ) {
-            return null
+        val baseTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            .takeUnless { it.isNullOrEmpty() }
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+                .takeUnless { it.isNullOrEmpty() }
+            ?: ""
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val isSmsPackage = effectivePackage in NotificationCaptureBridge.smsPackages
+
+        // 1. MessagingStyle (Google Messages, Samsung Messages, Xiaomi Messages):
+        // Emit one payload per individual message so earlier unread payment SMS
+        // in the same thread are never hidden by a newer promo/OTP message, and
+        // key each message by its own timestamp so reused thread sbn.keys never
+        // lock out future messages from that sender.
+        val messagingEntries = extractMessagingStyleEntries(extras)
+        if (messagingEntries.isNotEmpty()) {
+            val results = mutableListOf<String>()
+            messagingEntries.forEachIndexed { idx, entry ->
+                val senderTitle = entry.sender.ifEmpty { baseTitle }
+                if (isSmsPackage && !isFinancialSmsSender(senderTitle) && !isFinancialSmsSender(baseTitle)) {
+                    return@forEachIndexed
+                }
+                val body = entry.text
+                if (body.isBlank()) return@forEachIndexed
+                val combined = listOf(senderTitle, body, subText)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
+                if (!isTestTrigger && isNoiseNotification(combined)) {
+                    return@forEachIndexed
+                }
+                val msgTime = if (entry.timeMillis > 0L) entry.timeMillis else sbn.postTime
+                val instanceKey = "${sbn.key}#msg:$msgTime:$idx"
+                results.add(
+                    buildPayloadJson(
+                        effectivePackage = effectivePackage,
+                        title = senderTitle,
+                        text = body,
+                        bigText = body,
+                        subText = subText,
+                        postTime = msgTime,
+                        isTestTrigger = isTestTrigger,
+                        notificationKey = instanceKey,
+                    )
+                )
+            }
+            return results
         }
 
-        val combined = listOf(title, text, bigText, subText)
+        // 2. InboxStyle (stacked bank / e-wallet notifications using EXTRA_TEXT_LINES):
+        val inboxLines = extractInboxStyleLines(extras)
+        if (inboxLines.size > 1) {
+            val results = mutableListOf<String>()
+            inboxLines.forEachIndexed { idx, line ->
+                val senderCandidate = line.substringBefore(':').trim()
+                if (isSmsPackage &&
+                    !isFinancialSmsSender(baseTitle) &&
+                    !isFinancialSmsSender(senderCandidate)
+                ) {
+                    return@forEachIndexed
+                }
+                val combined = listOf(baseTitle, line, subText)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
+                if (!isTestTrigger && isNoiseNotification(combined)) {
+                    return@forEachIndexed
+                }
+                val instanceKey = "${sbn.key}#line:$idx:${sbn.postTime}"
+                results.add(
+                    buildPayloadJson(
+                        effectivePackage = effectivePackage,
+                        title = if (isSmsPackage && !isFinancialSmsSender(baseTitle) && isFinancialSmsSender(senderCandidate)) {
+                            senderCandidate
+                        } else {
+                            baseTitle
+                        },
+                        text = line,
+                        bigText = line,
+                        subText = subText,
+                        postTime = sbn.postTime,
+                        isTestTrigger = isTestTrigger,
+                        notificationKey = instanceKey,
+                    )
+                )
+            }
+            if (results.isNotEmpty()) return results
+        }
+
+        // 3. Standard / BigTextStyle notification:
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+            .ifEmpty { inboxLines.firstOrNull().orEmpty() }
+
+        if (isSmsPackage && !isFinancialSmsSender(baseTitle)) {
+            return emptyList()
+        }
+
+        val combined = listOf(baseTitle, text, bigText, subText)
             .filter { it.isNotEmpty() }
             .joinToString(" ")
-        if (combined.isBlank()) return null
+        if (combined.isBlank()) return emptyList()
 
         if (!isTestTrigger && isNoiseNotification(combined)) {
-            return null
+            return emptyList()
         }
 
-        return JSONObject().apply {
-            put("packageName", effectivePackage)
-            put("title", title)
-            put("text", text)
-            put("bigText", bigText)
-            put("subText", subText)
-            put("postTime", sbn.postTime)
-            put("isTestTrigger", isTestTrigger)
-            put("notificationKey", sbn.key)
-        }.toString()
+        // Include sbn.postTime in the instance key so apps that reuse a fixed
+        // notification ID (e.g. Google Wallet, SMS threads, bank apps) do not
+        // lock out future transactions while repeated scans of the exact same
+        // status-bar notification still dedupe cleanly.
+        val instanceKey = "${sbn.key}@${sbn.postTime}"
+        return listOf(
+            buildPayloadJson(
+                effectivePackage = effectivePackage,
+                title = baseTitle,
+                text = text,
+                bigText = bigText,
+                subText = subText,
+                postTime = sbn.postTime,
+                isTestTrigger = isTestTrigger,
+                notificationKey = instanceKey,
+            )
+        )
     }
+
+    private fun buildPayloadJson(
+        effectivePackage: String,
+        title: String,
+        text: String,
+        bigText: String,
+        subText: String,
+        postTime: Long,
+        isTestTrigger: Boolean,
+        notificationKey: String,
+    ): String = JSONObject().apply {
+        put("packageName", effectivePackage)
+        put("title", title)
+        put("text", text)
+        put("bigText", bigText)
+        put("subText", subText)
+        put("postTime", postTime)
+        put("isTestTrigger", isTestTrigger)
+        put("notificationKey", notificationKey)
+    }.toString()
+
+    private data class MessagingEntry(
+        val sender: String,
+        val text: String,
+        val timeMillis: Long,
+    )
 
     /**
      * Accepts simulated test triggers posted by either this debug app itself
@@ -374,36 +548,40 @@ class TransactionNotificationListener : NotificationListenerService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun extractLatestMessagingStyleText(extras: Bundle): String {
+    private fun extractMessagingStyleEntries(extras: Bundle): List<MessagingEntry> {
         val rawMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
         } else {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        } ?: return ""
-        if (rawMessages.isEmpty()) return ""
-        val last = rawMessages.lastOrNull() as? Bundle ?: return ""
-        return last.getCharSequence("text")?.toString()?.trim().orEmpty()
+        } ?: return emptyList()
+        if (rawMessages.isEmpty()) return emptyList()
+
+        val out = mutableListOf<MessagingEntry>()
+        for (raw in rawMessages) {
+            val bundle = raw as? Bundle ?: continue
+            val text = bundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) continue
+            var sender = ""
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    bundle.getParcelable("sender_person", android.app.Person::class.java)
+                } else {
+                    bundle.getParcelable("sender_person") as? android.app.Person
+                }
+                sender = person?.name?.toString()?.trim().orEmpty()
+            }
+            if (sender.isEmpty()) {
+                sender = bundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+            }
+            val time = bundle.getLong("time", 0L)
+            out.add(MessagingEntry(sender = sender, text = text, timeMillis = time))
+        }
+        return out
     }
 
-    @Suppress("DEPRECATION")
-    private fun extractLatestMessagingStyleSender(extras: Bundle): String {
-        val rawMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
-        } else {
-            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        } ?: return ""
-        if (rawMessages.isEmpty()) return ""
-        val last = rawMessages.lastOrNull() as? Bundle ?: return ""
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                last.getParcelable("sender_person", android.app.Person::class.java)
-            } else {
-                last.getParcelable("sender_person") as? android.app.Person
-            }
-            val personName = person?.name?.toString()?.trim().orEmpty()
-            if (personName.isNotEmpty()) return personName
-        }
-        return last.getCharSequence("sender")?.toString()?.trim().orEmpty()
+    private fun extractInboxStyleLines(extras: Bundle): List<String> {
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES) ?: return emptyList()
+        return lines.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
     }
 
     private fun isFinancialSmsSender(senderTitle: String): Boolean {
@@ -413,35 +591,52 @@ class TransactionNotificationListener : NotificationListenerService() {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (normalized.isEmpty()) return false
-        return FINANCIAL_SMS_SENDERS.any { sender ->
-            normalized == sender ||
-                normalized.startsWith("$sender ") ||
-                normalized.endsWith(" $sender") ||
-                normalized.contains(" $sender ")
+        if (FINANCIAL_SMS_SENDERS.any { sender ->
+                normalized == sender ||
+                    normalized.startsWith("$sender ") ||
+                    normalized.endsWith(" $sender") ||
+                    normalized.contains(" $sender ")
+            }
+        ) {
+            return true
+        }
+        val compact = normalized.replace(" ", "")
+        return FINANCIAL_SMS_COMPACT_TOKENS.any { token ->
+            compact.contains(token)
         }
     }
 
     private fun isNoiseNotification(combinedText: String): Boolean {
         val lower = combinedText.lowercase()
         if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
-        if (PROMO_WIN_WORD_REGEX.containsMatchIn(lower)) return true
         if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
             return !hasTransactionalDetails(combinedText)
+        }
+        if (PROMO_NOISE_KEYWORDS.any { lower.contains(it) } ||
+            PROMO_WIN_WORD_REGEX.containsMatchIn(lower)
+        ) {
+            return !hasCompletedTransactionDetails(combinedText)
         }
         return false
     }
 
+    private fun hasAmount(text: String): Boolean =
+        AMOUNT_REGEX.containsMatchIn(text) || TRAILING_CURRENCY_AMOUNT_REGEX.containsMatchIn(text)
+
     private fun hasTransactionalDetails(text: String): Boolean {
-        val hasAmount = AMOUNT_REGEX.containsMatchIn(text) ||
-            TRAILING_CURRENCY_AMOUNT_REGEX.containsMatchIn(text)
-        if (!hasAmount) return false
+        if (!hasAmount(text)) return false
         return TRANSACTIONAL_OTP_ACTION_REGEX.containsMatchIn(text)
+    }
+
+    private fun hasCompletedTransactionDetails(text: String): Boolean {
+        if (!hasAmount(text)) return false
+        return COMPLETED_TRANSACTION_REGEX.containsMatchIn(text)
     }
 
     companion object {
         private const val TAG = "ButterflyNotif"
         private val AMOUNT_REGEX = Regex(
-            """(₱|\$|€|£|¥|₩|\b(?:PHP|Php|php|USD|Usd|usd|EUR|Eur|eur|GBP|Gbp|gbp|JPY|Jpy|jpy|SGD|Sgd|sgd|AUD|Aud|aud|CAD|Cad|cad|KRW|Krw|krw|US\$|S\$|A\$|C\$|P(?=\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
+            """(₱|\$|€|£|¥|₩|\b(?:(?:[Pp][Hh][Pp]|[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp]|[Jj][Pp][Yy]|[Ss][Gg][Dd]|[Aa][Uu][Dd]|[Cc][Aa][Dd]|[Kk][Rr][Ww])\.?|US\$|S\$|A\$|C\$|P(?=\.?\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
         )
         private val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
             """\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b""",
@@ -449,6 +644,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         )
         private val TRANSACTIONAL_OTP_ACTION_REGEX = Regex(
             """\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in|cashing\s*in)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val COMPLETED_TRANSACTION_REGEX = Regex(
+            """\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted)|(?:payment|purchase|transfer|withdrawal|deposit)\s+of\b|(?:debited|credited)\s+(?:from|to|with)\b)""",
             RegexOption.IGNORE_CASE,
         )
         private val PROMO_WIN_WORD_REGEX = Regex(
@@ -473,6 +672,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             "maya loan",
             "mayaloan",
             "gcash",
+            "mynt",
             "bpi",
             "bpi alert",
             "bpialert",
@@ -485,9 +685,12 @@ class TransactionNotificationListener : NotificationListenerService() {
             "bdounibank",
             "bdo online",
             "bdoonline",
+            "bdo pay",
+            "bdopay",
             "security bank",
             "securitybank",
             "secbank",
+            "sbol",
             "unionbank",
             "union bank",
             "ubp",
@@ -515,15 +718,84 @@ class TransactionNotificationListener : NotificationListenerService() {
             "citibank",
             "home credit",
             "homecredit",
+            "shopee",
             "shopeepay",
             "spaylater",
+            "grab",
             "grabpay",
+            "paypal",
+            "cimb",
+            "cimb bank",
+            "tonik",
+            "landbank",
+            "psbank",
+            "aub",
         )
+        // Unambiguous compact tokens matched without spaces (e.g. UnionBankPH,
+        // SecurityBankPH, RCBCBankard, MetrobankCard, GCashAlert, MayaPH).
+        private val FINANCIAL_SMS_COMPACT_TOKENS = setOf(
+            "paymaya",
+            "mayabank",
+            "mayasavings",
+            "mayawallet",
+            "mayacredit",
+            "mayacard",
+            "mayablack",
+            "mayaloan",
+            "mayaph",
+            "gcash",
+            "bpialert",
+            "bpicards",
+            "bdoalert",
+            "bdounibank",
+            "bdoonline",
+            "bdopay",
+            "securitybank",
+            "secbank",
+            "unionbank",
+            "seabank",
+            "maribank",
+            "gotyme",
+            "atome",
+            "luvit",
+            "wefund",
+            "billease",
+            "lazada",
+            "lazpaylater",
+            "metrobank",
+            "rcbc",
+            "eastwest",
+            "chinabank",
+            "hsbc",
+            "citibank",
+            "homecredit",
+            "shopeepay",
+            "spaylater",
+            "shopee",
+            "grabpay",
+            "paypal",
+            "cimb",
+            "tonik",
+            "landbank",
+            "psbank",
+        )
+        // Always noise regardless of amounts (auth alerts & failed payments).
         private val HARD_NOISE_KEYWORDS = listOf(
             "login alert",
             "new sign-in",
             "new device login",
             "logged in on",
+            "declined",
+            "insufficient balance",
+            "insufficient funds",
+            "payment failed",
+            "transaction failed",
+            "unable to process",
+        )
+        // Marketing/promo indicators — dropped UNLESS the notification also
+        // contains a completed transaction phrase + amount (e.g. a real Maya
+        // receipt that appends an "Earn up to 10% cashback" footer).
+        private val PROMO_NOISE_KEYWORDS = listOf(
             "exclusive promo",
             "promo cashback",
             "cashback",
@@ -541,11 +813,6 @@ class TransactionNotificationListener : NotificationListenerService() {
             "win up to",
             "claim your voucher",
             "rate your experience",
-            "declined",
-            "insufficient balance",
-            "insufficient funds",
-            "payment failed",
-            "transaction failed",
         )
         private val OTP_NOISE_KEYWORDS = listOf(
             "one-time password",

@@ -48,10 +48,57 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
   String? _merchantUuid;
   String? _payerPersonUuid;
   String? _paymentAccountUuid;
+  String? _linkedExpenseUuid;
+  String? _linkedExpenseExternalRef;
   final List<_WideReceiptLine> _lines = [];
   String? _loadedKey;
   bool _saving = false;
   String? _error;
+
+  static int _expenseAmountMinor(
+    EntryWithDetails exp,
+    Map<String, LedgerAccount> accById,
+  ) {
+    final expPosting = exp.postings
+        .where(
+          (p) =>
+              p.debitMinor > 0 &&
+              accById[p.accountUuid]?.nature == AccountNature.expense,
+        )
+        .firstOrNull;
+    return expPosting?.debitMinor ?? exp.totalDebitMinor;
+  }
+
+  static String? _expensePaymentAccountUuid(
+    EntryWithDetails exp,
+    Map<String, LedgerAccount> accById,
+  ) {
+    return exp.postings
+        .where(
+          (p) =>
+              p.creditMinor > 0 &&
+              accById[p.accountUuid]?.isSystem != true,
+        )
+        .firstOrNull
+        ?.accountUuid;
+  }
+
+  void _applyLinkedExpense(
+    EntryWithDetails exp,
+    Map<String, LedgerAccount> accById,
+  ) {
+    _linkedExpenseUuid = exp.entry.uuid;
+    _linkedExpenseExternalRef = exp.entry.externalRef;
+    _date = exp.entry.date;
+    final payUuid = _expensePaymentAccountUuid(exp, accById);
+    if (payUuid != null) _paymentAccountUuid = payUuid;
+    if (_merchantUuid == null && exp.entry.merchantUuid != null) {
+      _merchantUuid = exp.entry.merchantUuid;
+    }
+    if (_memoCtrl.text.trim().isEmpty) {
+      _memoCtrl.text = exp.entry.memo ?? exp.merchantName ?? '';
+    }
+  }
 
   @override
   void dispose() {
@@ -78,6 +125,8 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
       _merchantUuid = null;
       _payerPersonUuid = self?.uuid;
       _paymentAccountUuid = liquid.firstOrNull?.uuid;
+      _linkedExpenseUuid = null;
+      _linkedExpenseExternalRef = null;
       _lines.clear();
       _error = null;
     });
@@ -101,6 +150,8 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
     _date = details.entry.date;
     _memoCtrl.text = details.entry.memo ?? '';
     _merchantUuid = details.entry.merchantUuid;
+    _linkedExpenseUuid = null;
+    _linkedExpenseExternalRef = details.entry.externalRef;
 
     final sysAp = accounts
         .where((a) => a.code == SystemAccountCodes.accountsPayable)
@@ -199,8 +250,12 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
           .toList();
 
       final ledger = ref.read(ledgerRepositoryProvider);
-      if (!_creatingNew && _selectedEntryUuid != null) {
-        await ledger.voidAndRepost(_selectedEntryUuid!);
+      final replaceUuid =
+          (!_creatingNew && _selectedEntryUuid != null)
+              ? _selectedEntryUuid
+              : _linkedExpenseUuid;
+      if (replaceUuid != null) {
+        await ledger.voidAndRepost(replaceUuid);
       }
       final newUuid = await ledger.postReceipt(
         date: _date,
@@ -210,10 +265,18 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
         items: drafts,
         merchantUuid: _merchantUuid,
         memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
+        externalRef: _linkedExpenseExternalRef,
       );
+      if (replaceUuid != null) {
+        await ref
+            .read(stagedEventRepositoryProvider)
+            .relinkEntry(replaceUuid, newUuid);
+      }
       setState(() {
         _creatingNew = false;
         _selectedEntryUuid = newUuid;
+        _linkedExpenseUuid = null;
+        _linkedExpenseExternalRef = null;
         _loadedKey = null;
         _saving = false;
       });
@@ -292,6 +355,44 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
         splitTotals[sorted[i]] = (splitTotals[sorted[i]] ?? 0) + shares[i];
       }
     }
+
+    final nowDt = DateTime.now();
+    final recentExpenses = !_creatingNew
+        ? const <EntryWithDetails>[]
+        : (ref
+                    .watch(
+                      activityFeedProvider(
+                        ActivityFilter(
+                          kind: EntryKind.expense,
+                          startDate: formatIsoDate(
+                            nowDt.subtract(const Duration(days: 14)),
+                          ),
+                          endDate: formatIsoDate(
+                            nowDt.add(const Duration(days: 2)),
+                          ),
+                        ),
+                      ),
+                    )
+                    .asData
+                    ?.value ??
+                const <EntryWithDetails>[])
+            .where(
+              (e) =>
+                  e.entry.status == EntryStatus.posted &&
+                  e.entry.reversedEntryUuid == null,
+            )
+            .toList();
+    final linkedExpense = _linkedExpenseUuid == null
+        ? null
+        : recentExpenses
+            .where((e) => e.entry.uuid == _linkedExpenseUuid)
+            .firstOrNull;
+    final tol = totalMinor <= 0 ? 0 : (totalMinor * 2 ~/ 100).clamp(100, 500);
+    final matchingExpenses = totalMinor <= 0
+        ? const <EntryWithDetails>[]
+        : recentExpenses
+            .where((e) => (_expenseAmountMinor(e, accById) - totalMinor).abs() <= tol)
+            .toList();
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -513,6 +614,80 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                   ),
                                 ),
                               ],
+                              if (_creatingNew && isSelfPayer) ...[
+                                if (linkedExpense != null) ...[
+                                  const SizedBox(height: 10),
+                                  HyperGlassCard(
+                                    tintColor: const Color(0xFF10B981),
+                                    padding: const EdgeInsets.all(12),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.link_rounded,
+                                          size: 18,
+                                          color: Color(0xFF10B981),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Will replace expense: ${linkedExpense.entry.memo ?? linkedExpense.merchantName ?? 'Expense'} (${wideFormatMinor(_expenseAmountMinor(linkedExpense, accById), spec)})',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          onPressed: () => setState(() {
+                                            _linkedExpenseUuid = null;
+                                            _linkedExpenseExternalRef = null;
+                                          }),
+                                          child: const Text('Unlink'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ] else if (matchingExpenses.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  HyperGlassCard(
+                                    tintColor: const Color(0xFF10B981),
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Already logged? Link & replace expense',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF10B981),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        for (final exp
+                                            in matchingExpenses.take(3))
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  '${exp.entry.memo ?? exp.merchantName ?? 'Expense'} · ${exp.entry.date} · ${wideFormatMinor(_expenseAmountMinor(exp, accById), spec)}',
+                                                ),
+                                              ),
+                                              FilledButton.tonal(
+                                                onPressed: () => setState(
+                                                  () => _applyLinkedExpense(
+                                                    exp,
+                                                    accById,
+                                                  ),
+                                                ),
+                                                child: const Text('Link'),
+                                              ),
+                                            ],
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                               const SizedBox(height: 12),
                               Row(
                                 children: [
@@ -527,6 +702,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: DropdownButtonFormField<String?>(
+                                      key: ValueKey(
+                                        'wide_rec_merch_${_loadedKey}_$_linkedExpenseUuid',
+                                      ),
+                                      isExpanded: true,
                                       initialValue: _merchantUuid,
                                       decoration: const InputDecoration(
                                         labelText: 'Merchant',
@@ -539,7 +718,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                         for (final m in merchants)
                                           DropdownMenuItem<String?>(
                                             value: m.uuid,
-                                            child: Text(m.name),
+                                            child: Text(
+                                              m.name,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
                                       ],
                                       onChanged: (v) =>
@@ -553,6 +735,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                 children: [
                                   Expanded(
                                     child: DropdownButtonFormField<String>(
+                                      key: ValueKey(
+                                        'wide_rec_payer_${_loadedKey}_$_linkedExpenseUuid',
+                                      ),
+                                      isExpanded: true,
                                       initialValue: people.any(
                                         (p) => p.uuid == _payerPersonUuid,
                                       )
@@ -565,8 +751,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                         for (final p in people)
                                           DropdownMenuItem(
                                             value: p.uuid,
-                                            child:
-                                                Text(p.isSelf ? 'Me' : p.name),
+                                            child: Text(
+                                              p.isSelf ? 'Me' : p.name,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
                                       ],
                                       onChanged: (v) =>
@@ -577,6 +765,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: DropdownButtonFormField<String>(
+                                        key: ValueKey(
+                                          'wide_rec_payacc_${_loadedKey}_$_linkedExpenseUuid',
+                                        ),
+                                        isExpanded: true,
                                         initialValue: liquid.any(
                                           (a) => a.uuid == _paymentAccountUuid,
                                         )
@@ -589,7 +781,10 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                           for (final a in liquid)
                                             DropdownMenuItem(
                                               value: a.uuid,
-                                              child: Text(a.name),
+                                              child: Text(
+                                                a.name,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
                                             ),
                                         ],
                                         onChanged: (v) => setState(

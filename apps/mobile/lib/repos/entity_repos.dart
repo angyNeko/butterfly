@@ -1400,6 +1400,14 @@ class DriftStagedEventRepository implements StagedEventRepository {
   }
 
   @override
+  Stream<List<StagedEvent>> watchByLinkedEntry(String entryUuid) {
+    final query = db.select(db.stagedEvents)
+      ..where((t) => t.linkedEntryUuid.equals(entryUuid))
+      ..orderBy([(t) => OrderingTerm.desc(t.receivedAt)]);
+    return query.watch().map((rows) => rows.map(_fromRow).toList(growable: false));
+  }
+
+  @override
   Stream<int> watchPendingCount() {
     final countExp = db.stagedEvents.uuid.count();
     final query = db.selectOnly(db.stagedEvents)
@@ -1506,6 +1514,13 @@ class DriftStagedEventRepository implements StagedEventRepository {
       status: Value(status.dbValue),
       linkedEntryUuid: Value(linkedEntryUuid),
     ));
+  }
+
+  @override
+  Future<void> relinkEntry(String fromEntryUuid, String toEntryUuid) async {
+    await (db.update(db.stagedEvents)
+          ..where((t) => t.linkedEntryUuid.equals(fromEntryUuid)))
+        .write(StagedEventsCompanion(linkedEntryUuid: Value(toEntryUuid)));
   }
 }
 

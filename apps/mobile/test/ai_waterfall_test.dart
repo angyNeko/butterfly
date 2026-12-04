@@ -631,4 +631,46 @@ void main() {
     expect(aiCore.textCalls, 1);
     expect(cloudCalls, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
   });
+
+  group('MobileGeminiOcrService.normalizeIsoDate', () {
+    final dec4 = DateTime(2026, 12, 4, 12, 30);
+
+    test('disambiguates DD/MM/YYYY vs MM/DD/YYYY using proximity to today', () {
+      // Pizza Hut Philippines receipt printed 04/12/2026 on Dec 4, 2026
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('04/12/2026', now: dec4),
+        '2026-12-04',
+      );
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('04-12-26', now: dec4),
+        '2026-12-04',
+      );
+      // Unambiguous DD/MM/YYYY
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('25/12/2026', now: dec4),
+        '2026-12-25',
+      );
+    });
+
+    test('self-heals LLM-inverted YYYY-MM-DD when swapped date is within 7 days', () {
+      // Model mistakenly turned 04/12/2026 into 2026-04-12 on Dec 4, 2026
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('2026-04-12', now: dec4),
+        '2026-12-04',
+      );
+      // When actually April 12, keep 2026-04-12
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate(
+          '2026-04-12',
+          now: DateTime(2026, 4, 12),
+        ),
+        '2026-04-12',
+      );
+      // Genuine recent past date whose swap is far away is preserved
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('2026-11-05', now: dec4),
+        '2026-11-05',
+      );
+    });
+  });
 }

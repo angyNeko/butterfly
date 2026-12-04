@@ -214,6 +214,12 @@ final stagedEventsProvider =
       ref.watch(stagedEventRepositoryProvider).watchAll(status: status),
 );
 
+final stagedEventsForEntryProvider =
+    StreamProvider.family<List<StagedEvent>, String>(
+  (ref, entryUuid) =>
+      ref.watch(stagedEventRepositoryProvider).watchByLinkedEntry(entryUuid),
+);
+
 final pendingStagedCountProvider = StreamProvider<int>(
   (ref) => ref.watch(stagedEventRepositoryProvider).watchPendingCount(),
 );

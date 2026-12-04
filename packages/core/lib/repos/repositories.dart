@@ -113,6 +113,7 @@ abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
 /// Local-only Android notification inbox repository (never synced).
 abstract class StagedEventRepository {
   Stream<List<StagedEvent>> watchAll({StagedEventStatus? status});
+  Stream<List<StagedEvent>> watchByLinkedEntry(String entryUuid);
   Stream<int> watchPendingCount();
   Future<StagedEvent?> getByUuid(String uuid);
 
@@ -128,6 +129,11 @@ abstract class StagedEventRepository {
     StagedEventStatus status, {
     String? linkedEntryUuid,
   });
+
+  /// Re-points any staged events linked to [fromEntryUuid] so they reference
+  /// [toEntryUuid] (used when replacing an entry via Edit & Replace or linking
+  /// a Split Receipt to an existing Expense).
+  Future<void> relinkEntry(String fromEntryUuid, String toEntryUuid);
 
   Future<bool> existsByNotificationKey(String notificationKey);
 

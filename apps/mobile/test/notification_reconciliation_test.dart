@@ -547,4 +547,98 @@ void main() {
     );
     expect(declined, isNull);
   });
+
+  test(
+      'StagedEvent watchByLinkedEntry, voidAndRepost auto-relink, and Expense -> Split Receipt relink',
+      () async {
+    final env = await createEnv();
+    addTearDown(env.db.close);
+
+    final today = todayIsoDate();
+    final event = StagedEvent(
+      uuid: newUuidV7(),
+      receivedAt: DateTime.now().millisecondsSinceEpoch,
+      androidPackage: 'com.bpi.ng.mobilebanking',
+      rawTitle: 'BPI Credit Card Purchase',
+      rawBody: 'You spent PHP 1,534.50 at PIZZA HUT with your BPI Rewards Card',
+      parsedAmountMinor: 153450,
+      parsedCurrency: 'PHP',
+      dedupeHash: 'hash-pizzahut-153450',
+    );
+    await env.staged.insertIfNew(event);
+
+    // 1. Confirm bank alert as a full ₱1,534.50 Expense
+    final expUuid = await env.service.confirmStagedEvent(
+      event: event,
+      paymentAccountUuid: env.bpiCard.uuid,
+      expenseOrIncomeAccountUuid: env.food.uuid,
+      merchantName: 'Pizza Hut',
+    );
+
+    final linkedInitial = await env.staged.watchByLinkedEntry(expUuid).first;
+    expect(linkedInitial, hasLength(1));
+    expect(linkedInitial.first.uuid, event.uuid);
+
+    // 2. Edit & Replace via voidAndRepost automatically re-points staged_events
+    final editedUuid = await env.ledger.voidAndRepost(
+      expUuid,
+      replacement: EntryDraft(
+        date: today,
+        kind: EntryKind.expense,
+        memo: 'Pizza Hut Team Lunch',
+        postings: [
+          PostingDraft.debit(
+            accountUuid: env.food.uuid,
+            amountMinor: 153450,
+            currencyCode: 'PHP',
+          ),
+          PostingDraft.credit(
+            accountUuid: env.bpiCard.uuid,
+            amountMinor: 153450,
+            currencyCode: 'PHP',
+          ),
+        ],
+      ),
+    );
+    expect(await env.staged.watchByLinkedEntry(expUuid).first, isEmpty);
+    final linkedAfterEdit =
+        await env.staged.watchByLinkedEntry(editedUuid).first;
+    expect(linkedAfterEdit, hasLength(1));
+    expect(linkedAfterEdit.first.uuid, event.uuid);
+
+    // 3. Replace Expense with Split Receipt (Me + Alice + Diego = ₱511.50 each)
+    await env.ledger.voidAndRepost(editedUuid);
+    final splitUuid = await env.ledger.postReceipt(
+      date: today,
+      payerPersonUuid: env.me.uuid,
+      paymentAccountUuid: env.bpiCard.uuid,
+      currencyCode: 'PHP',
+      memo: 'Pizza Hut Split',
+      items: [
+        ReceiptItemDraft(
+          name: 'Pizza Bundle',
+          qty: 1,
+          unitPriceMinor: 153450,
+          lineTotalMinor: 153450,
+          expenseAccountUuid: env.food.uuid,
+          assigneePersonUuids: [env.me.uuid, env.alice.uuid, env.diego.uuid],
+        ),
+      ],
+    );
+    await env.staged.relinkEntry(editedUuid, splitUuid);
+
+    expect(await env.staged.watchByLinkedEntry(editedUuid).first, isEmpty);
+    final linkedAfterSplit =
+        await env.staged.watchByLinkedEntry(splitUuid).first;
+    expect(linkedAfterSplit, hasLength(1));
+    expect(linkedAfterSplit.first.rawBody, contains('PIZZA HUT'));
+
+    // Personal food spend is now only my 1/3 share (₱511.50), not full ₱1,534.50!
+    final details = await env.ledger.watchEntryDetails(splitUuid).first;
+    expect(details, isNotNull);
+    final myExpensePostings = details!.postings
+        .where((p) => p.accountUuid == env.food.uuid && p.debitMinor > 0)
+        .fold<int>(0, (s, p) => s + p.debitMinor);
+    expect(myExpensePostings, 51150);
+  });
 }

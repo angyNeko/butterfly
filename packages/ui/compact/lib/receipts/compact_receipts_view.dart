@@ -311,10 +311,12 @@ class _EditableReceiptLine {
 class CompactReceiptDetailScreen extends ConsumerStatefulWidget {
   final String? existingEntryUuid;
   final OcrReceiptResult? prefilledOcr;
+  final String? linkExpenseEntryUuid;
   const CompactReceiptDetailScreen({
     super.key,
     this.existingEntryUuid,
     this.prefilledOcr,
+    this.linkExpenseEntryUuid,
   });
 
   @override
@@ -329,9 +331,13 @@ class _CompactReceiptDetailScreenState
   String? _merchantUuid;
   String? _payerPersonUuid;
   String? _paymentAccountUuid;
+  String? _linkedExpenseUuid;
+  String? _linkedExpenseExternalRef;
+  late OcrReceiptResult? _activeOcr = widget.prefilledOcr;
   final List<_EditableReceiptLine> _lines = [];
   bool _hydrated = false;
   bool _saving = false;
+  bool _scanningOcr = false;
   String? _error;
 
   @override
@@ -340,16 +346,140 @@ class _CompactReceiptDetailScreenState
     super.dispose();
   }
 
+  static int _expenseAmountMinor(
+    EntryWithDetails e,
+    Map<String, LedgerAccount> accById,
+  ) {
+    var outflow = 0;
+    for (final p in e.postings) {
+      final acc = accById[p.accountUuid];
+      if (acc == null) continue;
+      if ((acc.nature == AccountNature.asset ||
+              acc.nature == AccountNature.liability) &&
+          p.creditMinor > 0) {
+        outflow += p.creditMinor;
+      }
+    }
+    return outflow > 0 ? outflow : e.totalDebitMinor;
+  }
+
+  static String? _expensePaymentAccountUuid(
+    EntryWithDetails e,
+    Map<String, LedgerAccount> accById,
+  ) {
+    for (final p in e.postings) {
+      final acc = accById[p.accountUuid];
+      if (acc == null) continue;
+      if ((acc.nature == AccountNature.asset ||
+              acc.nature == AccountNature.liability) &&
+          p.creditMinor > 0) {
+        return acc.uuid;
+      }
+    }
+    return null;
+  }
+
+  static String? _expenseCategoryAccountUuid(
+    EntryWithDetails e,
+    Map<String, LedgerAccount> accById,
+  ) {
+    for (final p in e.postings) {
+      final acc = accById[p.accountUuid];
+      if (acc != null &&
+          acc.nature == AccountNature.expense &&
+          p.debitMinor > 0) {
+        return acc.uuid;
+      }
+    }
+    return null;
+  }
+
+  void _applyOcrLines(
+    OcrReceiptResult ocr, {
+    required Person self,
+    required List<LedgerAccount> accounts,
+    required bool overwriteHeader,
+  }) {
+    if (overwriteHeader) {
+      if (ocr.dateIso != null && ocr.dateIso!.isNotEmpty) {
+        _date = ocr.dateIso!;
+      }
+      if (ocr.storeName != null && ocr.storeName!.isNotEmpty) {
+        _memoCtrl.text = ocr.storeName!;
+      }
+    } else if (_memoCtrl.text.trim().isEmpty &&
+        ocr.storeName != null &&
+        ocr.storeName!.isNotEmpty) {
+      _memoCtrl.text = ocr.storeName!;
+    }
+    final expenses = accounts
+        .where((a) => !a.isSystem && a.nature == AccountNature.expense)
+        .toList();
+    final hint = (ocr.categoryHint ?? '').toLowerCase();
+    final matchedExp = expenses
+            .where(
+              (a) =>
+                  hint.isNotEmpty &&
+                  a.name.toLowerCase().contains(hint),
+            )
+            .firstOrNull ??
+        expenses.firstOrNull;
+    if (matchedExp != null) {
+      _lines.clear();
+      for (final item in ocr.items) {
+        if (item.unitPriceMinor <= 0) continue;
+        _lines.add(
+          _EditableReceiptLine(
+            name: item.name,
+            qty: item.qty,
+            lineTotalMinor: (item.unitPriceMinor * item.qty).round(),
+            expenseAccountUuid: matchedExp.uuid,
+            assignees: {self.uuid},
+            components: item.components,
+          ),
+        );
+      }
+    }
+  }
+
+  void _applyLinkedExpense(
+    EntryWithDetails expense, {
+    required Map<String, LedgerAccount> accById,
+    bool syncDate = true,
+  }) {
+    _linkedExpenseUuid = expense.entry.uuid;
+    _linkedExpenseExternalRef = expense.entry.externalRef;
+    if (syncDate) {
+      _date = expense.entry.date;
+    }
+    final payUuid = _expensePaymentAccountUuid(expense, accById);
+    if (payUuid != null) {
+      _paymentAccountUuid = payUuid;
+    }
+    if (_merchantUuid == null && expense.entry.merchantUuid != null) {
+      _merchantUuid = expense.entry.merchantUuid;
+    }
+    if (_memoCtrl.text.trim().isEmpty &&
+        (expense.entry.memo?.trim().isNotEmpty ?? false)) {
+      _memoCtrl.text = expense.entry.memo!.trim();
+    }
+  }
+
   void _hydrate({
     required List<Person> people,
     required List<LedgerAccount> accounts,
     EntryWithDetails? existing,
+    EntryWithDetails? initialLinkedExpense,
   }) {
     if (_hydrated || people.isEmpty || accounts.isEmpty) return;
     if (widget.existingEntryUuid != null && existing == null) return;
+    if (widget.linkExpenseEntryUuid != null && initialLinkedExpense == null) {
+      return;
+    }
     _hydrated = true;
 
     final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
+    final accById = {for (final a in accounts) a.uuid: a};
     final liquid = accounts
         .where(
           (a) =>
@@ -358,11 +488,15 @@ class _CompactReceiptDetailScreenState
                   a.nature == AccountNature.liability),
         )
         .toList();
+    final expenses = accounts
+        .where((a) => !a.isSystem && a.nature == AccountNature.expense)
+        .toList();
 
     if (existing != null) {
       _date = existing.entry.date;
       _memoCtrl.text = existing.entry.memo ?? '';
       _merchantUuid = existing.entry.merchantUuid;
+      _linkedExpenseExternalRef = existing.entry.externalRef;
 
       final sysAp = accounts
           .where((a) => a.code == SystemAccountCodes.accountsPayable)
@@ -398,42 +532,182 @@ class _CompactReceiptDetailScreenState
     } else {
       _payerPersonUuid = self.uuid;
       _paymentAccountUuid = liquid.firstOrNull?.uuid;
-      final ocr = widget.prefilledOcr;
-      if (ocr != null) {
-        if (ocr.dateIso != null && ocr.dateIso!.isNotEmpty) {
-          _date = ocr.dateIso!;
-        }
-        if (ocr.storeName != null && ocr.storeName!.isNotEmpty) {
-          _memoCtrl.text = ocr.storeName!;
-        }
-        final expenses = accounts
-            .where((a) => !a.isSystem && a.nature == AccountNature.expense)
-            .toList();
-        final hint = (ocr.categoryHint ?? '').toLowerCase();
-        final matchedExp = expenses
-                .where(
-                  (a) =>
-                      hint.isNotEmpty &&
-                      a.name.toLowerCase().contains(hint),
-                )
-                .firstOrNull ??
-            expenses.firstOrNull;
-        if (matchedExp != null) {
-          for (final item in ocr.items) {
-            if (item.unitPriceMinor <= 0) continue;
+
+      if (initialLinkedExpense != null) {
+        _applyLinkedExpense(
+          initialLinkedExpense,
+          accById: accById,
+          syncDate: true,
+        );
+        if (_activeOcr == null) {
+          final amt = _expenseAmountMinor(initialLinkedExpense, accById);
+          final catUuid =
+              _expenseCategoryAccountUuid(initialLinkedExpense, accById) ??
+                  expenses.firstOrNull?.uuid;
+          if (amt > 0 && catUuid != null) {
             _lines.add(
               _EditableReceiptLine(
-                name: item.name,
-                qty: item.qty,
-                lineTotalMinor: (item.unitPriceMinor * item.qty).round(),
-                expenseAccountUuid: matchedExp.uuid,
+                name: initialLinkedExpense.entry.memo?.trim().isNotEmpty == true
+                    ? initialLinkedExpense.entry.memo!.trim()
+                    : (initialLinkedExpense.merchantName ?? 'Shared Bill'),
+                qty: 1.0,
+                lineTotalMinor: amt,
+                expenseAccountUuid: catUuid,
                 assignees: {self.uuid},
-                components: item.components,
               ),
             );
           }
         }
       }
+
+      final ocr = _activeOcr;
+      if (ocr != null) {
+        _applyOcrLines(
+          ocr,
+          self: self,
+          accounts: accounts,
+          overwriteHeader: initialLinkedExpense == null,
+        );
+      }
+    }
+  }
+
+  Future<void> _scanIntoCurrentSplit({
+    required Person self,
+    required List<LedgerAccount> accounts,
+    required bool fromCamera,
+  }) async {
+    if (_scanningOcr) return;
+    setState(() {
+      _scanningOcr = true;
+      _error = null;
+    });
+    try {
+      final ocr = ref.read(ocrBridgeProvider);
+      final parsed = await ocr.scanReceipt(fromCamera: fromCamera);
+      if (parsed != null && mounted) {
+        setState(() {
+          _activeOcr = parsed;
+          _applyOcrLines(
+            parsed,
+            self: self,
+            accounts: accounts,
+            overwriteHeader: _linkedExpenseUuid == null,
+          );
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _scanningOcr = false);
+    }
+  }
+
+  Future<void> _pickExpenseToLink({
+    required List<EntryWithDetails> recentExpenses,
+    required Map<String, LedgerAccount> accById,
+    required List<CurrencyRecord> currencies,
+  }) async {
+    final picked = await showModalBottomSheet<EntryWithDetails>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, ctrl) => ListView(
+          controller: ctrl,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: [
+            const HyperSheetHandle(),
+            Text(
+              'Link & Replace Existing Expense',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Choose an expense already logged so this split receipt replaces it instead of double-counting your wallet & daily spend.',
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            for (final exp in recentExpenses) ...[
+              Builder(
+                builder: (_) {
+                  final amt = _expenseAmountMinor(exp, accById);
+                  final payUuid = _expensePaymentAccountUuid(exp, accById);
+                  final payName = payUuid == null ? null : accById[payUuid]?.name;
+                  final ccy = exp.postings.firstOrNull?.currencyCode ?? 'PHP';
+                  final eSpec = resolveCurrencySpec(currencies, ccy);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      onTap: () => Navigator.pop(ctx, exp),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  exp.entry.memo ??
+                                      exp.merchantName ??
+                                      'Expense',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    formatHumanDate(exp.entry.date),
+                                    ?payName,
+                                  ].join(' · '),
+                                  style: Theme.of(ctx)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                        color: Theme.of(ctx)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            formatMinor(amt, eSpec),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _applyLinkedExpense(picked, accById: accById, syncDate: true);
+      });
     }
   }
 
@@ -524,10 +798,12 @@ class _CompactReceiptDetailScreenState
 
       final ledger = ref.read(ledgerRepositoryProvider);
       final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
+      final replaceUuid = widget.existingEntryUuid ?? _linkedExpenseUuid;
 
-      if (widget.existingEntryUuid != null) {
-        // Void old receipt and post updated balanced replacement atomically.
-        await ledger.voidAndRepost(widget.existingEntryUuid!);
+      if (replaceUuid != null) {
+        // Void old receipt or linked full-amount expense before posting the
+        // split replacement so wallet & Daily Spend are never double-counted.
+        await ledger.voidAndRepost(replaceUuid);
       }
       final newEntryUuid = await ledger.postReceipt(
         date: _date,
@@ -537,8 +813,15 @@ class _CompactReceiptDetailScreenState
         items: drafts,
         merchantUuid: _merchantUuid,
         memo: memo,
+        externalRef: _linkedExpenseExternalRef,
       );
-      final ocr = widget.prefilledOcr;
+      if (replaceUuid != null) {
+        await ref.read(stagedEventRepositoryProvider).relinkEntry(
+              replaceUuid,
+              newEntryUuid,
+            );
+      }
+      final ocr = _activeOcr;
       if (ocr != null &&
           ocr.attachmentRelativePath != null &&
           ocr.attachmentSha256 != null) {
@@ -555,7 +838,7 @@ class _CompactReceiptDetailScreenState
               ),
             );
       }
-      if (mounted) Navigator.pop(context);
+      if (mounted) Navigator.pop(context, newEntryUuid);
     } catch (e) {
       setState(() {
         _error = e.toString().replaceFirst('Bad state: ', '');
@@ -579,9 +862,21 @@ class _CompactReceiptDetailScreenState
             .watch(entryDetailsProvider(widget.existingEntryUuid!))
             .asData
             ?.value;
+    final initialLinkedExpense = widget.linkExpenseEntryUuid == null
+        ? null
+        : ref
+            .watch(entryDetailsProvider(widget.linkExpenseEntryUuid!))
+            .asData
+            ?.value;
 
-    _hydrate(people: people, accounts: accounts, existing: existing);
+    _hydrate(
+      people: people,
+      accounts: accounts,
+      existing: existing,
+      initialLinkedExpense: initialLinkedExpense,
+    );
 
+    final capabilities = ref.watch(platformCapabilitiesProvider);
     final self = people.where((p) => p.isSelf).firstOrNull;
     final liquid = accounts
         .where(
@@ -608,15 +903,107 @@ class _CompactReceiptDetailScreenState
     final splitMap =
         self == null ? const <String, int>{} : _computePerPersonSplit(self.uuid);
 
+    // Watch recent posted expenses (last 14 days) so creating a Split Receipt
+    // can link & replace an already-logged full expense (e.g. from a bank alert).
+    final nowDt = DateTime.now();
+    final windowStart =
+        formatIsoDate(nowDt.subtract(const Duration(days: 14)));
+    final windowEnd = formatIsoDate(nowDt.add(const Duration(days: 2)));
+    final recentExpenses = widget.existingEntryUuid != null
+        ? const <EntryWithDetails>[]
+        : (ref
+                    .watch(
+                      activityFeedProvider(
+                        ActivityFilter(
+                          kind: EntryKind.expense,
+                          startDate: windowStart,
+                          endDate: windowEnd,
+                        ),
+                      ),
+                    )
+                    .asData
+                    ?.value ??
+                const <EntryWithDetails>[])
+            .where(
+              (e) =>
+                  e.entry.status == EntryStatus.posted &&
+                  e.entry.reversedEntryUuid == null,
+            )
+            .toList();
+
+    final linkedExpenseDetails = _linkedExpenseUuid == null
+        ? null
+        : (initialLinkedExpense?.entry.uuid == _linkedExpenseUuid
+                ? initialLinkedExpense
+                : recentExpenses
+                    .where((e) => e.entry.uuid == _linkedExpenseUuid)
+                    .firstOrNull) ??
+            ref
+                .watch(entryDetailsProvider(_linkedExpenseUuid!))
+                .asData
+                ?.value;
+
+    final toleranceMinor = totalMinor <= 0
+        ? 0
+        : (totalMinor * 2 ~/ 100).clamp(100, 500);
+    final matchingExpenses = totalMinor <= 0
+        ? const <EntryWithDetails>[]
+        : recentExpenses.where((e) {
+            final amt = _expenseAmountMinor(e, accById);
+            return (amt - totalMinor).abs() <= toleranceMinor;
+          }).toList();
+
     return Scaffold(
       body: HyperAmbientCanvas(
         child: CustomScrollView(
           slivers: [
             HyperSliverAppBar(
               title: widget.existingEntryUuid == null
-                  ? 'New Split Receipt'
+                  ? (_linkedExpenseUuid != null
+                      ? 'Split Existing Expense'
+                      : 'New Split Receipt')
                   : 'Receipt Detail',
               actions: [
+                if (widget.existingEntryUuid == null &&
+                    capabilities.supportsGeminiOcr &&
+                    self != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: PopupMenuButton<bool>(
+                      tooltip: 'Scan Receipt with AI',
+                      enabled: !_scanningOcr,
+                      icon: _scanningOcr
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.document_scanner_rounded),
+                      onSelected: (fromCamera) => _scanIntoCurrentSplit(
+                        self: self,
+                        accounts: accounts,
+                        fromCamera: fromCamera,
+                      ),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: true,
+                          child: ListTile(
+                            dense: true,
+                            leading: Icon(Icons.camera_alt_rounded),
+                            title: Text('Scan with Camera'),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: false,
+                          child: ListTile(
+                            dense: true,
+                            leading: Icon(Icons.photo_library_rounded),
+                            title: Text('Import from Gallery'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (widget.existingEntryUuid != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
@@ -636,7 +1023,7 @@ class _CompactReceiptDetailScreenState
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
               sliver: SliverList.list(
                 children: [
-                  if (widget.prefilledOcr?.modelDisplayName != null) ...[
+                  if (_activeOcr?.modelDisplayName != null) ...[
                     HyperGlassCard(
                       tintColor: const Color(0xFF8B5CF6),
                       padding: const EdgeInsets.symmetric(
@@ -653,7 +1040,7 @@ class _CompactReceiptDetailScreenState
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Scanned with ${widget.prefilledOcr!.modelDisplayName}',
+                              'Scanned with ${_activeOcr!.modelDisplayName}',
                               style: theme.textTheme.labelMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -663,6 +1050,203 @@ class _CompactReceiptDetailScreenState
                       ),
                     ),
                     const SizedBox(height: 12),
+                  ],
+                  // Two-way linking banner: replace an already-logged Expense
+                  // so only your personal share counts toward Daily Spending.
+                  if (widget.existingEntryUuid == null && isSelfPayer) ...[
+                    if (linkedExpenseDetails != null) ...[
+                      Builder(
+                        builder: (_) {
+                          final amt = _expenseAmountMinor(
+                            linkedExpenseDetails,
+                            accById,
+                          );
+                          final payUuid = _expensePaymentAccountUuid(
+                            linkedExpenseDetails,
+                            accById,
+                          );
+                          final payName =
+                              payUuid == null ? null : accById[payUuid]?.name;
+                          return HyperGlassCard(
+                            tintColor: const Color(0xFF10B981),
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.link_rounded,
+                                      size: 18,
+                                      color: Color(0xFF10B981),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Expanded(
+                                      child: Text(
+                                        'Will replace existing expense',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF10B981),
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: () => setState(() {
+                                        _linkedExpenseUuid = null;
+                                        _linkedExpenseExternalRef = null;
+                                      }),
+                                      child: const Text('Unlink'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${linkedExpenseDetails.entry.memo ?? linkedExpenseDetails.merchantName ?? 'Expense'} · ${formatMinor(amt, spec)}',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    formatHumanDate(
+                                      linkedExpenseDetails.entry.date,
+                                    ),
+                                    ?payName,
+                                    'Prevents double-counting your wallet & daily spend',
+                                  ].join(' · '),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ] else if (matchingExpenses.isNotEmpty) ...[
+                      HyperGlassCard(
+                        tintColor: const Color(0xFF10B981),
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.link_rounded,
+                                  size: 16,
+                                  color: Color(0xFF10B981),
+                                ),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Already logged? Link & replace expense',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF10B981),
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            for (final exp in matchingExpenses.take(3)) ...[
+                              Builder(
+                                builder: (_) {
+                                  final amt = _expenseAmountMinor(exp, accById);
+                                  final payUuid = _expensePaymentAccountUuid(
+                                    exp,
+                                    accById,
+                                  );
+                                  final payName = payUuid == null
+                                      ? null
+                                      : accById[payUuid]?.name;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                exp.entry.memo ??
+                                                    exp.merchantName ??
+                                                    'Expense',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              Text(
+                                                [
+                                                  formatHumanDate(
+                                                    exp.entry.date,
+                                                  ),
+                                                  formatMinor(amt, spec),
+                                                  ?payName,
+                                                ].join(' · '),
+                                                style: theme
+                                                    .textTheme.labelSmall
+                                                    ?.copyWith(
+                                                  color: theme.colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        FilledButton.tonal(
+                                          style: FilledButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          onPressed: () => setState(() {
+                                            _applyLinkedExpense(
+                                              exp,
+                                              accById: accById,
+                                              syncDate: true,
+                                            );
+                                          }),
+                                          child: const Text('Link'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ] else if (recentExpenses.isNotEmpty) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _pickExpenseToLink(
+                            recentExpenses: recentExpenses,
+                            accById: accById,
+                            currencies: currencies,
+                          ),
+                          icon: const Icon(Icons.link_rounded, size: 17),
+                          label: const Text('Link to an existing expense…'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
                   ],
                   if (_error != null) ...[
                     Container(
@@ -715,6 +1299,9 @@ class _CompactReceiptDetailScreenState
                         ),
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String?>(
+                          key: ValueKey(
+                            'receipt_merchant_${_hydrated}_$_linkedExpenseUuid',
+                          ),
                           isExpanded: true,
                           initialValue: _merchantUuid,
                           decoration: const InputDecoration(
@@ -738,6 +1325,9 @@ class _CompactReceiptDetailScreenState
                         ),
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            'receipt_payer_${_hydrated}_$_linkedExpenseUuid',
+                          ),
                           isExpanded: true,
                           initialValue:
                               people.any((p) => p.uuid == _payerPersonUuid)
@@ -762,6 +1352,9 @@ class _CompactReceiptDetailScreenState
                         if (isSelfPayer) ...[
                           const SizedBox(height: 10),
                           DropdownButtonFormField<String>(
+                            key: ValueKey(
+                              'receipt_payacc_${_hydrated}_$_linkedExpenseUuid',
+                            ),
                             isExpanded: true,
                             initialValue: liquid
                                     .any((a) => a.uuid == _paymentAccountUuid)
@@ -981,9 +1574,11 @@ class _CompactReceiptDetailScreenState
                             ),
                     icon: const Icon(Icons.check_rounded),
                     label: Text(
-                      widget.existingEntryUuid == null
-                          ? 'Save Split Receipt'
-                          : 'Save Changes',
+                      widget.existingEntryUuid != null
+                          ? 'Save Changes'
+                          : _linkedExpenseUuid != null
+                              ? 'Save & Replace Expense'
+                              : 'Save Split Receipt',
                     ),
                   ),
                 ],

@@ -379,6 +379,14 @@ Respond ONLY with JSON:
 }
 ''';
 
+  static String _buildReceiptPrompt({required bool isOnDevice, DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final todayIso =
+        '${ref.year.toString().padLeft(4, '0')}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
+    final base = isOnDevice ? _onDeviceReceiptPrompt : _cloudReceiptPrompt;
+    return '$base\nToday is $todayIso. If the receipt prints an ambiguous numeric date (DD/MM/YYYY or MM/DD/YYYY), choose the valid date on or closest before today.\n';
+  }
+
   final FlutterSecureStorage _secureStorage;
   final ImagePicker _picker;
   final AiCoreClient _aiCore;
@@ -1319,7 +1327,7 @@ Respond ONLY with JSON:
             }
             rawText = await _aiCore.generateFromImage(
               imagePath: saved.destFile.path,
-              prompt: _onDeviceReceiptPrompt,
+              prompt: _buildReceiptPrompt(isOnDevice: true),
               releaseStage: profile.releaseStage,
               preference: profile.preference,
             );
@@ -1331,7 +1339,7 @@ Respond ONLY with JSON:
             rawText = await _cloudImageRunner(
               modelId: item.model.modelId,
               apiKey: apiKey,
-              prompt: _cloudReceiptPrompt,
+              prompt: _buildReceiptPrompt(isOnDevice: false),
               mimeType: saved.mimeType,
               imageBytes: saved.bytes,
             );
@@ -1344,7 +1352,7 @@ Respond ONLY with JSON:
               baseUrl: item.provider.baseUrl ?? '',
               modelId: item.model.modelId,
               apiKey: apiKey,
-              prompt: _cloudReceiptPrompt,
+              prompt: _buildReceiptPrompt(isOnDevice: false),
               mimeType: saved.mimeType,
               imageBytes: saved.bytes,
             );
@@ -1488,7 +1496,7 @@ Respond ONLY with JSON:
       try {
         final onDeviceText = await _aiCore.generateFromImage(
           imagePath: saved.destFile.path,
-          prompt: _onDeviceReceiptPrompt,
+          prompt: _buildReceiptPrompt(isOnDevice: true),
         );
         if (onDeviceText == null || onDeviceText.trim().isEmpty) {
           throw Exception('Empty response from On-Device AI Core.');
@@ -1550,7 +1558,7 @@ Respond ONLY with JSON:
         final text = await _cloudImageRunner(
           modelId: modelId,
           apiKey: apiKey,
-          prompt: _cloudReceiptPrompt,
+          prompt: _buildReceiptPrompt(isOnDevice: false),
           mimeType: saved.mimeType,
           imageBytes: saved.bytes,
         );
@@ -1686,7 +1694,7 @@ Respond ONLY with JSON:
     final totalDueMinor =
         (rawTotal != null && rawTotal > 0) ? (rawTotal * 100).round() : null;
 
-    final parsedDate = _normalizeIsoDate(decoded['receiptDate']?.toString());
+    final parsedDate = normalizeIsoDate(decoded['receiptDate']?.toString());
     final items = <OcrReceiptLine>[];
     if (decoded['items'] is List) {
       for (final rawItem in decoded['items'] as List) {
@@ -1763,20 +1771,86 @@ Respond ONLY with JSON:
     );
   }
 
-  static String? _normalizeIsoDate(String? raw) {
+  /// Normalizes receipt date strings (`YYYY-MM-DD`, `DD/MM/YYYY`, `MM/DD/YYYY`,
+  /// `DD-MM-YY`, etc.) and disambiguates day/month swaps using [now] so PH
+  /// `DD/MM/YYYY` receipts (e.g., `04/12/2026` on Dec 4) don't get misread as
+  /// `2026-04-12`.
+  static String? normalizeIsoDate(String? raw, {DateTime? now}) {
     if (raw == null || raw.trim().isEmpty) return null;
     final clean = raw.trim();
-    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(clean)) return clean;
-    final slash = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(clean);
-    if (slash != null) {
-      final m = int.tryParse(slash.group(1)!) ?? 1;
-      final d = int.tryParse(slash.group(2)!) ?? 1;
-      final y = int.tryParse(slash.group(3)!) ?? DateTime.now().year;
-      return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+
+    String fmt(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    DateTime? validDate(int y, int m, int d) {
+      if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+      final dt = DateTime(y, m, d);
+      if (dt.year != y || dt.month != m || dt.day != d) return null;
+      return dt;
     }
+
+    DateTime pickBest(DateTime a, DateTime b) {
+      final aFuture = a.isAfter(today);
+      final bFuture = b.isAfter(today);
+      if (aFuture != bFuture) return aFuture ? b : a;
+      final diffA = (today.difference(a).inDays).abs();
+      final diffB = (today.difference(b).inDays).abs();
+      return diffB < diffA ? b : a;
+    }
+
+    final isoMatch =
+        RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$').firstMatch(clean);
+    if (isoMatch != null) {
+      final y = int.tryParse(isoMatch.group(1)!);
+      final m = int.tryParse(isoMatch.group(2)!);
+      final d = int.tryParse(isoMatch.group(3)!);
+      if (y != null && m != null && d != null) {
+        final primary = validDate(y, m, d);
+        if (primary != null) {
+          // Self-heal LLM day/month inversion on ambiguous dates (e.g., receipt
+          // printed 04/12/2026 on Dec 4, LLM returned 2026-04-12): if swapping
+          // month & day lands within 7 days of today while the unswapped date
+          // is > 30 days away (or in the future), prefer the swapped date.
+          if (m != d && d <= 12) {
+            final swapped = validDate(y, d, m);
+            if (swapped != null) {
+              final primaryAge = today.difference(primary).inDays;
+              final swappedAge = today.difference(swapped).inDays;
+              final swappedRecent = swappedAge >= 0 && swappedAge <= 7;
+              final primaryFarOrFuture = primaryAge < 0 || primaryAge > 30;
+              if (swappedRecent && primaryFarOrFuture) {
+                return fmt(swapped);
+              }
+            }
+          }
+          return fmt(primary);
+        }
+      }
+    }
+
+    final sepMatch =
+        RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$').firstMatch(clean);
+    if (sepMatch != null) {
+      final p1 = int.tryParse(sepMatch.group(1)!);
+      final p2 = int.tryParse(sepMatch.group(2)!);
+      var y = int.tryParse(sepMatch.group(3)!);
+      if (p1 != null && p2 != null && y != null) {
+        if (y < 100) y += 2000;
+        final asMmDd = validDate(y, p1, p2);
+        final asDdMm = validDate(y, p2, p1);
+        if (asMmDd != null && asDdMm != null) {
+          return fmt(pickBest(asMmDd, asDdMm));
+        }
+        final only = asMmDd ?? asDdMm;
+        if (only != null) return fmt(only);
+      }
+    }
+
     final dt = DateTime.tryParse(clean);
     if (dt == null) return null;
-    return '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    return fmt(dt);
   }
 
   static String _detectMimeType(Uint8List bytes) {

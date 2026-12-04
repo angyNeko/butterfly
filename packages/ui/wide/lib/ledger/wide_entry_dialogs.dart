@@ -18,6 +18,7 @@ Future<String?> showWideEntryDialog(
   WideEntryMode initialMode = WideEntryMode.expense,
   String? preselectedAccountUuid,
   String? replaceEntryUuid,
+  EntryWithDetails? initialDetails,
   String? initialMemo,
   String? initialDate,
 }) {
@@ -34,6 +35,7 @@ Future<String?> showWideEntryDialog(
           initialMode: initialMode,
           preselectedAccountUuid: preselectedAccountUuid,
           replaceEntryUuid: replaceEntryUuid,
+          initialDetails: initialDetails,
           initialMemo: initialMemo,
           initialDate: initialDate,
         ),
@@ -44,8 +46,9 @@ Future<String?> showWideEntryDialog(
 
 class _WidePayslipRow {
   String? accountUuid;
-  final TextEditingController amountCtrl = TextEditingController();
-  _WidePayslipRow({this.accountUuid});
+  final TextEditingController amountCtrl;
+  _WidePayslipRow({this.accountUuid, String initial = ''})
+      : amountCtrl = TextEditingController(text: initial);
   void dispose() => amountCtrl.dispose();
 }
 
@@ -53,6 +56,7 @@ class _WideEntryDialogBody extends ConsumerStatefulWidget {
   final WideEntryMode initialMode;
   final String? preselectedAccountUuid;
   final String? replaceEntryUuid;
+  final EntryWithDetails? initialDetails;
   final String? initialMemo;
   final String? initialDate;
 
@@ -60,6 +64,7 @@ class _WideEntryDialogBody extends ConsumerStatefulWidget {
     required this.initialMode,
     this.preselectedAccountUuid,
     this.replaceEntryUuid,
+    this.initialDetails,
     this.initialMemo,
     this.initialDate,
   });
@@ -82,10 +87,12 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
   String? _toAccountUuid;
   String? _openingAccountUuid;
   String? _merchantUuid;
+  String? _preservedExternalRef;
   final Set<String> _tagUuids = {};
   final List<_WidePayslipRow> _incomeRows = [];
   final List<_WidePayslipRow> _deductionRows = [];
   bool _init = false;
+  String? _hydratedEntryUuid;
   bool _saving = false;
   String? _error;
 
@@ -102,9 +109,13 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
     super.dispose();
   }
 
-  void _initDefaults(List<LedgerAccount> accounts) {
-    if (_init || accounts.isEmpty) return;
-    _init = true;
+  void _initDefaults(
+    List<LedgerAccount> accounts,
+    List<CurrencyRecord> currencies,
+    EntryWithDetails? existing,
+  ) {
+    if (accounts.isEmpty) return;
+
     final user = accounts.where((a) => !a.isSystem).toList();
     final liquid = user
         .where(
@@ -127,31 +138,177 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
         )
         .toList();
 
-    _paymentAccountUuid =
-        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
-    _expenseAccountUuid = expenses.firstOrNull?.uuid;
-    _fromAccountUuid =
-        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
-    _toAccountUuid =
-        liquid.length > 1 ? liquid[1].uuid : liquid.firstOrNull?.uuid;
-    _openingAccountUuid =
-        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+    if (!_init) {
+      _init = true;
+      _paymentAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      _expenseAccountUuid = expenses.firstOrNull?.uuid;
+      _fromAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      _toAccountUuid =
+          liquid.length > 1 ? liquid[1].uuid : liquid.firstOrNull?.uuid;
+      _openingAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
 
-    if (incomes.isNotEmpty) {
-      final gross = incomes
-              .where((a) => a.taxTag == TaxTag.taxableIncome)
-              .firstOrNull ??
-          incomes.first;
-      _incomeRows.add(_WidePayslipRow(accountUuid: gross.uuid));
-      final deMin = incomes
-          .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
-          .firstOrNull;
-      if (deMin != null && deMin.uuid != gross.uuid) {
-        _incomeRows.add(_WidePayslipRow(accountUuid: deMin.uuid));
+      if (incomes.isNotEmpty) {
+        final gross = incomes
+                .where((a) => a.taxTag == TaxTag.taxableIncome)
+                .firstOrNull ??
+            incomes.first;
+        _incomeRows.add(_WidePayslipRow(accountUuid: gross.uuid));
+        final deMin = incomes
+            .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
+            .firstOrNull;
+        if (deMin != null && deMin.uuid != gross.uuid) {
+          _incomeRows.add(_WidePayslipRow(accountUuid: deMin.uuid));
+        }
+      }
+      for (final acc in taxStat.take(4)) {
+        _deductionRows.add(_WidePayslipRow(accountUuid: acc.uuid));
       }
     }
-    for (final acc in taxStat.take(4)) {
-      _deductionRows.add(_WidePayslipRow(accountUuid: acc.uuid));
+
+    if (existing != null && _hydratedEntryUuid != existing.entry.uuid) {
+      _hydratedEntryUuid = existing.entry.uuid;
+      final accById = {for (final a in accounts) a.uuid: a};
+      final ccy = existing.postings.firstOrNull?.currencyCode ?? 'PHP';
+      final spec = wideResolveCurrency(currencies, ccy);
+
+      _date = existing.entry.date;
+      _memoCtrl.text = existing.entry.memo ?? '';
+      _merchantUuid = existing.entry.merchantUuid;
+      _preservedExternalRef = existing.entry.externalRef;
+      _tagUuids
+        ..clear()
+        ..addAll(existing.postings.expand((p) => p.tagUuids));
+
+      switch (_mode) {
+        case WideEntryMode.expense:
+          final expPosting = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .firstOrNull;
+          final payPosting = existing.postings
+              .where((p) => p.creditMinor > 0)
+              .firstOrNull;
+          if (expPosting != null) {
+            _expenseAccountUuid = expPosting.accountUuid;
+            _amountCtrl.text = wideEditableMajor(expPosting.debitMinor, spec);
+          } else if (existing.totalDebitMinor > 0) {
+            _amountCtrl.text =
+                wideEditableMajor(existing.totalDebitMinor, spec);
+          }
+          if (payPosting != null) {
+            _paymentAccountUuid = payPosting.accountUuid;
+          }
+
+        case WideEntryMode.refund:
+          final payPosting = existing.postings
+              .where((p) => p.debitMinor > 0)
+              .firstOrNull;
+          final expPosting = existing.postings
+              .where(
+                (p) =>
+                    p.creditMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .firstOrNull;
+          if (payPosting != null) {
+            _paymentAccountUuid = payPosting.accountUuid;
+            _amountCtrl.text = wideEditableMajor(payPosting.debitMinor, spec);
+          }
+          if (expPosting != null) {
+            _expenseAccountUuid = expPosting.accountUuid;
+          }
+
+        case WideEntryMode.transfer:
+          final toPosting = existing.postings
+              .where((p) => p.debitMinor > 0)
+              .firstOrNull;
+          final fromPosting = existing.postings
+              .where((p) => p.creditMinor > 0)
+              .firstOrNull;
+          if (fromPosting != null) {
+            _fromAccountUuid = fromPosting.accountUuid;
+            _amountCtrl.text =
+                wideEditableMajor(fromPosting.creditMinor, spec);
+          }
+          if (toPosting != null) {
+            _toAccountUuid = toPosting.accountUuid;
+          }
+
+        case WideEntryMode.opening:
+          final targetPosting = existing.postings
+              .where((p) => accById[p.accountUuid]?.isSystem != true)
+              .firstOrNull;
+          if (targetPosting != null) {
+            _openingAccountUuid = targetPosting.accountUuid;
+            final acc = accById[targetPosting.accountUuid];
+            final signedMinor = acc?.nature == AccountNature.liability
+                ? targetPosting.creditMinor - targetPosting.debitMinor
+                : targetPosting.debitMinor - targetPosting.creditMinor;
+            _amountCtrl.text = wideEditableMajor(signedMinor, spec);
+          }
+
+        case WideEntryMode.payslip:
+          final depositPosting = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.asset,
+              )
+              .firstOrNull;
+          if (depositPosting != null) {
+            _paymentAccountUuid = depositPosting.accountUuid;
+          }
+          final existingIncomes = existing.postings
+              .where(
+                (p) =>
+                    p.creditMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.income,
+              )
+              .toList();
+          final existingDeductions = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .toList();
+          if (existingIncomes.isNotEmpty) {
+            for (final r in _incomeRows) {
+              r.dispose();
+            }
+            _incomeRows
+              ..clear()
+              ..addAll(
+                existingIncomes.map(
+                  (p) => _WidePayslipRow(
+                    accountUuid: p.accountUuid,
+                    initial: wideEditableMajor(p.creditMinor, spec),
+                  ),
+                ),
+              );
+          }
+          if (existingDeductions.isNotEmpty) {
+            for (final r in _deductionRows) {
+              r.dispose();
+            }
+            _deductionRows
+              ..clear()
+              ..addAll(
+                existingDeductions.map(
+                  (p) => _WidePayslipRow(
+                    accountUuid: p.accountUuid,
+                    initial: wideEditableMajor(p.debitMinor, spec),
+                  ),
+                ),
+              );
+          }
+      }
     }
   }
 
@@ -199,6 +356,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                 kind: EntryKind.expense,
                 merchantUuid: _merchantUuid,
                 memo: memo,
+                externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
                     accountUuid: _expenseAccountUuid!,
@@ -269,6 +427,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                 kind: EntryKind.income,
                 merchantUuid: _merchantUuid,
                 memo: memo ?? 'Payslip',
+                externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
                     accountUuid: _paymentAccountUuid!,
@@ -324,6 +483,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                     date: _date,
                     kind: EntryKind.transfer,
                     memo: memo,
+                    externalRef: _preservedExternalRef,
                     postings: [
                       PostingDraft.debit(
                         accountUuid: _toAccountUuid!,
@@ -362,6 +522,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
             kind: EntryKind.refund,
             merchantUuid: _merchantUuid,
             memo: memo ?? 'Refund',
+            externalRef: _preservedExternalRef,
             postings: [
               PostingDraft.debit(
                 accountUuid: _paymentAccountUuid!,
@@ -393,6 +554,9 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
           if (minor == null || minor == 0) {
             throw StateError('Enter a non-zero opening balance.');
           }
+          if (widget.replaceEntryUuid != null) {
+            await ledger.voidAndRepost(widget.replaceEntryUuid!);
+          }
           result = await ledger.postOpeningBalance(
             accountUuid: _openingAccountUuid!,
             amountMinor: minor,
@@ -400,6 +564,11 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
             date: _date,
             memo: memo,
           );
+          if (widget.replaceEntryUuid != null) {
+            await ref
+                .read(stagedEventRepositoryProvider)
+                .relinkEntry(widget.replaceEntryUuid!, result);
+          }
       }
 
       if (mounted) Navigator.of(context).pop(result);
@@ -420,8 +589,15 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final existingDetails = widget.initialDetails ??
+        (widget.replaceEntryUuid == null
+            ? null
+            : ref
+                .watch(entryDetailsProvider(widget.replaceEntryUuid!))
+                .asData
+                ?.value);
 
-    _initDefaults(accounts);
+    _initDefaults(accounts, currencies, existingDetails);
 
     final user = accounts.where((a) => !a.isSystem).toList();
     final liquid = user
@@ -536,6 +712,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('wide_exp_$_hydratedEntryUuid'),
                           isExpanded: true,
                           initialValue: expenses
                                   .any((a) => a.uuid == _expenseAccountUuid)
@@ -558,6 +735,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('wide_pay_$_hydratedEntryUuid'),
                           isExpanded: true,
                           initialValue: liquid
                                   .any((a) => a.uuid == _paymentAccountUuid)
@@ -583,6 +761,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String?>(
+                    key: ValueKey('wide_merch_$_hydratedEntryUuid'),
                     initialValue: _merchantUuid,
                     decoration: const InputDecoration(
                       labelText: 'Merchant (optional)',
@@ -625,6 +804,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('wide_from_$_hydratedEntryUuid'),
                           isExpanded: true,
                           initialValue: liquid
                                   .any((a) => a.uuid == _fromAccountUuid)
@@ -645,6 +825,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('wide_to_$_hydratedEntryUuid'),
                           isExpanded: true,
                           initialValue:
                               liquid.any((a) => a.uuid == _toAccountUuid)
@@ -667,6 +848,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                   ),
                 if (_mode == WideEntryMode.opening)
                   DropdownButtonFormField<String>(
+                    key: ValueKey('wide_open_$_hydratedEntryUuid'),
                     initialValue:
                         liquid.any((a) => a.uuid == _openingAccountUuid)
                             ? _openingAccountUuid
@@ -681,12 +863,14 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                   ),
                 if (_mode == WideEntryMode.payslip) ...[
                   DropdownButtonFormField<String>(
+                    key: ValueKey('wide_dep_$_hydratedEntryUuid'),
                     initialValue:
                         assets.any((a) => a.uuid == _paymentAccountUuid)
                             ? _paymentAccountUuid
                             : assets.firstOrNull?.uuid,
-                    decoration:
-                        const InputDecoration(labelText: 'Deposit Bank / Wallet'),
+                    decoration: const InputDecoration(
+                      labelText: 'Deposit Bank / Wallet',
+                    ),
                     items: [
                       for (final a in assets)
                         DropdownMenuItem(value: a.uuid, child: Text(a.name)),
@@ -718,6 +902,9 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                           Expanded(
                             flex: 3,
                             child: DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'wide_inc_${_hydratedEntryUuid}_$i',
+                              ),
                               isExpanded: true,
                               initialValue: incomes.any(
                                 (a) => a.uuid == _incomeRows[i].accountUuid,
@@ -778,6 +965,9 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                           Expanded(
                             flex: 3,
                             child: DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'wide_ded_${_hydratedEntryUuid}_$i',
+                              ),
                               isExpanded: true,
                               initialValue: expenses.any(
                                 (a) => a.uuid == _deductionRows[i].accountUuid,
@@ -879,7 +1069,8 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
   }
 }
 
-/// Centered modal inspecting full Debit/Credit postings with Void & Void+Repost.
+/// Centered modal inspecting Receipt Details / Notification Detail / Summary
+/// and full Debit/Credit Money Flow with Void & Void+Repost.
 Future<void> showWideEntryDetailDialog(
   BuildContext context,
   WidgetRef ref,
@@ -893,28 +1084,95 @@ Future<void> showWideEntryDetailDialog(
         borderRadius: BorderRadius.circular(HyperTokens.sheetRadius),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 680),
+        constraints: const BoxConstraints(maxWidth: 660, maxHeight: 700),
         child: _WideEntryDetailBody(entryUuid: entryUuid),
       ),
     ),
   );
 }
 
-class _WideEntryDetailBody extends ConsumerWidget {
+enum _WideDetailTab { receipt, notification, summary, moneyFlow }
+
+class _WideEntryDetailBody extends ConsumerStatefulWidget {
   final String entryUuid;
   const _WideEntryDetailBody({required this.entryUuid});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_WideEntryDetailBody> createState() =>
+      _WideEntryDetailBodyState();
+}
+
+class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
+  final PageController _pageCtrl = PageController();
+  int _pageIndex = 0;
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _goToPage(int index) {
+    if (_pageIndex == index) return;
+    setState(() => _pageIndex = index);
+    if (_pageCtrl.hasClients) {
+      _pageCtrl.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  List<_WideDetailTab> _resolveTabs(
+    EntryWithDetails details,
+    List<StagedEvent> notifications,
+  ) {
+    final hasReceipt = details.receiptItems.isNotEmpty ||
+        details.entry.kind == EntryKind.receipt;
+    final hasNotif = notifications.isNotEmpty;
+    if (hasReceipt && hasNotif) {
+      return const [
+        _WideDetailTab.receipt,
+        _WideDetailTab.notification,
+        _WideDetailTab.moneyFlow,
+      ];
+    }
+    if (hasReceipt) {
+      return const [_WideDetailTab.receipt, _WideDetailTab.moneyFlow];
+    }
+    if (hasNotif) {
+      return const [_WideDetailTab.notification, _WideDetailTab.moneyFlow];
+    }
+    return const [_WideDetailTab.summary, _WideDetailTab.moneyFlow];
+  }
+
+  String _tabLabel(_WideDetailTab t) => switch (t) {
+        _WideDetailTab.receipt => 'Receipt Details',
+        _WideDetailTab.notification => 'Notification Detail',
+        _WideDetailTab.summary => 'Summary',
+        _WideDetailTab.moneyFlow => 'Money Flow',
+      };
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final detailAsync = ref.watch(entryDetailsProvider(entryUuid));
+    final detailAsync = ref.watch(entryDetailsProvider(widget.entryUuid));
+    final notifications = ref
+            .watch(stagedEventsForEntryProvider(widget.entryUuid))
+            .asData
+            ?.value ??
+        const <StagedEvent>[];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final providers =
+        ref.watch(providersListProvider).asData?.value ?? const [];
     final accById = {for (final a in accounts) a.uuid: a};
     final personById = {for (final p in people) p.uuid: p};
     final tagById = {for (final t in tags) t.uuid: t};
+    final providerById = {for (final p in providers) p.uuid: p};
 
     return detailAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -933,6 +1191,10 @@ class _WideEntryDetailBody extends ConsumerWidget {
             details.postings.fold<int>(0, (s, p) => s + p.debitMinor);
         final totalCr =
             details.postings.fold<int>(0, (s, p) => s + p.creditMinor);
+
+        final tabs = _resolveTabs(details, notifications);
+        final activeIndex = _pageIndex.clamp(0, tabs.length - 1);
+        final self = people.where((p) => p.isSelf).firstOrNull;
 
         return Padding(
           padding: const EdgeInsets.all(22),
@@ -975,98 +1237,367 @@ class _WideEntryDetailBody extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (var i = 0; i < tabs.length; i++)
+                    ChoiceChip(
+                      label: Text(_tabLabel(tabs[i])),
+                      selected: activeIndex == i,
+                      onSelected: (_) => _goToPage(i),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
               Expanded(
-                child: ListView(
-                  children: [
-                    DataTable(
-                      headingRowHeight: 36,
-                      columns: const [
-                        DataColumn(label: Text('Account / Category')),
-                        DataColumn(label: Text('Person / Tags')),
-                        DataColumn(label: Text('In (+)'), numeric: true),
-                        DataColumn(label: Text('Out (-)'), numeric: true),
-                      ],
-                      rows: [
-                        for (final p in details.postings)
-                          DataRow(
-                            cells: [
-                              DataCell(
-                                Text(
-                                  accById[p.accountUuid]?.name ?? p.accountUuid,
+                child: PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: tabs.length,
+                  onPageChanged: (idx) => setState(() => _pageIndex = idx),
+                  itemBuilder: (_, idx) {
+                    switch (tabs[idx]) {
+                      case _WideDetailTab.receipt:
+                        final splitMap = <String, int>{};
+                        var receiptTotal = 0;
+                        for (final item in details.receiptItems) {
+                          receiptTotal += item.lineTotalMinor;
+                          if (item.assigneePersonUuids.isEmpty ||
+                              item.lineTotalMinor <= 0) {
+                            continue;
+                          }
+                          final sorted =
+                              List<String>.from(item.assigneePersonUuids)
+                                ..sort((a, b) {
+                                  if (a == self?.uuid && b != self?.uuid) {
+                                    return -1;
+                                  }
+                                  if (b == self?.uuid && a != self?.uuid) {
+                                    return 1;
+                                  }
+                                  return a.compareTo(b);
+                                });
+                          final shares = Money.splitEvenly(
+                            item.lineTotalMinor,
+                            sorted.length,
+                          );
+                          for (var i = 0; i < sorted.length; i++) {
+                            splitMap[sorted[i]] =
+                                (splitMap[sorted[i]] ?? 0) + shares[i];
+                          }
+                        }
+                        if (receiptTotal == 0) receiptTotal = totalDr;
+                        return ListView(
+                          children: [
+                            HyperGlassCard(
+                              tintColor: const Color(0xFFF97316),
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text(
+                                        'Who Owes What',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        wideFormatMinor(receiptTotal, spec),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (splitMap.isNotEmpty) ...[
+                                    const Divider(height: 14),
+                                    for (final e in splitMap.entries)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 2,
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              personById[e.key]?.isSelf == true
+                                                  ? 'Me (My Spend)'
+                                                  : (personById[e.key]?.name ??
+                                                      'Friend'),
+                                            ),
+                                            Text(
+                                              wideFormatMinor(e.value, spec),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            for (final item in details.receiptItems)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  item.name,
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  [
+                                    if (accById[item.expenseAccountUuid] !=
+                                        null)
+                                      accById[item.expenseAccountUuid]!.name,
+                                    'Split: ${item.assigneePersonUuids.map((id) => personById[id]?.isSelf == true ? 'Me' : (personById[id]?.name ?? '?')).join(', ')}',
+                                  ].join(' · '),
+                                ),
+                                trailing: Text(
+                                  wideFormatMinor(item.lineTotalMinor, spec),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                 ),
                               ),
-                              DataCell(
-                                Text(
-                                  [
-                                    if (p.personUuid != null)
-                                      personById[p.personUuid]?.name ?? 'Person',
-                                    for (final t in p.tagUuids)
-                                      tagById[t]?.name ?? 'Tag',
-                                  ].join(', '),
-                                ),
-                              ),
-                              DataCell(
-                                Text(
-                                  p.debitMinor > 0
-                                      ? wideFormatMinor(
-                                          p.debitMinor,
-                                          wideResolveCurrency(
-                                            currencies,
-                                            p.currencyCode,
+                          ],
+                        );
+
+                      case _WideDetailTab.notification:
+                        return ListView(
+                          children: [
+                            for (final ev in notifications) ...[
+                              HyperGlassCard(
+                                tintColor: const Color(0xFF3B82F6),
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          (ev.resolvedProviderUuid != null
+                                                  ? providerById[
+                                                          ev.resolvedProviderUuid]
+                                                      ?.name
+                                                  : null) ??
+                                              ev.androidPackage,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
                                           ),
-                                        )
-                                      : '—',
-                                ),
-                              ),
-                              DataCell(
-                                Text(
-                                  p.creditMinor > 0
-                                      ? wideFormatMinor(
-                                          p.creditMinor,
-                                          wideResolveCurrency(
-                                            currencies,
-                                            p.currencyCode,
+                                        ),
+                                        if (ev.parsedAmountMinor != null)
+                                          Text(
+                                            wideFormatMinor(
+                                              ev.parsedAmountMinor!,
+                                              wideResolveCurrency(
+                                                currencies,
+                                                ev.parsedCurrency ?? spec.code,
+                                              ),
+                                            ),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                           ),
-                                        )
-                                      : '—',
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    if (ev.rawTitle.trim().isNotEmpty)
+                                      Text(
+                                        ev.rawTitle,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    const SizedBox(height: 4),
+                                    SelectableText(ev.rawBody),
+                                  ],
                                 ),
                               ),
+                              const SizedBox(height: 10),
                             ],
-                          ),
-                        DataRow(
-                          cells: [
-                            const DataCell(
-                              Text(
-                                'Total',
-                                style: TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                            ),
-                            const DataCell(Text('')),
-                            DataCell(
-                              Text(
-                                wideFormatMinor(totalDr, spec),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            DataCell(
-                              Text(
-                                wideFormatMinor(totalCr, spec),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
+                          ],
+                        );
+
+                      case _WideDetailTab.summary:
+                        final cats = details.postings
+                            .map((p) => accById[p.accountUuid])
+                            .whereType<LedgerAccount>()
+                            .where(
+                              (a) =>
+                                  a.nature == AccountNature.expense ||
+                                  a.nature == AccountNature.income,
+                            )
+                            .map((a) => a.name)
+                            .toSet();
+                        final accts = details.postings
+                            .map((p) => accById[p.accountUuid])
+                            .whereType<LedgerAccount>()
+                            .where(
+                              (a) =>
+                                  !a.isSystem &&
+                                  (a.nature == AccountNature.asset ||
+                                      a.nature == AccountNature.liability),
+                            )
+                            .map((a) => a.name)
+                            .toSet();
+                        return ListView(
+                          children: [
+                            HyperGlassCard(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    wideFormatMinor(totalDr, spec),
+                                    style:
+                                        theme.textTheme.headlineSmall?.copyWith(
+                                      fontWeight: FontWeight.w900,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  if (cats.isNotEmpty)
+                                    Text('Category: ${cats.join(', ')}'),
+                                  if (accts.isNotEmpty)
+                                    Text('Account: ${accts.join(' → ')}'),
+                                  if (details.merchantName != null)
+                                    Text('Merchant: ${details.merchantName}'),
+                                  if (entry.memo != null)
+                                    Text('Memo: ${entry.memo}'),
+                                ],
                               ),
                             ),
                           ],
-                        ),
-                      ],
-                    ),
-                  ],
+                        );
+
+                      case _WideDetailTab.moneyFlow:
+                        return ListView(
+                          children: [
+                            DataTable(
+                              headingRowHeight: 36,
+                              columns: const [
+                                DataColumn(label: Text('Account / Category')),
+                                DataColumn(label: Text('Person / Tags')),
+                                DataColumn(label: Text('In (+)'), numeric: true),
+                                DataColumn(
+                                  label: Text('Out (-)'),
+                                  numeric: true,
+                                ),
+                              ],
+                              rows: [
+                                for (final p in details.postings)
+                                  DataRow(
+                                    cells: [
+                                      DataCell(
+                                        Text(
+                                          accById[p.accountUuid]?.name ??
+                                              p.accountUuid,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      DataCell(
+                                        Text(
+                                          [
+                                            if (p.personUuid != null)
+                                              personById[p.personUuid]?.name ??
+                                                  'Person',
+                                            for (final t in p.tagUuids)
+                                              tagById[t]?.name ?? 'Tag',
+                                          ].join(', '),
+                                        ),
+                                      ),
+                                      DataCell(
+                                        Text(
+                                          p.debitMinor > 0
+                                              ? wideFormatMinor(
+                                                  p.debitMinor,
+                                                  wideResolveCurrency(
+                                                    currencies,
+                                                    p.currencyCode,
+                                                  ),
+                                                )
+                                              : '—',
+                                        ),
+                                      ),
+                                      DataCell(
+                                        Text(
+                                          p.creditMinor > 0
+                                              ? wideFormatMinor(
+                                                  p.creditMinor,
+                                                  wideResolveCurrency(
+                                                    currencies,
+                                                    p.currencyCode,
+                                                  ),
+                                                )
+                                              : '—',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                DataRow(
+                                  cells: [
+                                    const DataCell(
+                                      Text(
+                                        'Total',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    const DataCell(Text('')),
+                                    DataCell(
+                                      Text(
+                                        wideFormatMinor(totalDr, spec),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    DataCell(
+                                      Text(
+                                        wideFormatMinor(totalCr, spec),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        );
+                    }
+                  },
                 ),
               ),
               if (canModify) ...[
@@ -1103,6 +1634,7 @@ class _WideEntryDetailBody extends ConsumerWidget {
                           ref,
                           initialMode: mode,
                           replaceEntryUuid: entry.uuid,
+                          initialDetails: details,
                           initialMemo: entry.memo,
                           initialDate: entry.date,
                         );

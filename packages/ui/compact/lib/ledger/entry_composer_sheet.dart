@@ -21,6 +21,7 @@ Future<String?> showEntryComposerSheet(
   ManualEntryMode initialMode = ManualEntryMode.expense,
   String? preselectedAccountUuid,
   String? replaceEntryUuid,
+  EntryWithDetails? initialDetails,
   String? initialMemo,
   String? initialDate,
 }) {
@@ -32,6 +33,7 @@ Future<String?> showEntryComposerSheet(
       initialMode: initialMode,
       preselectedAccountUuid: preselectedAccountUuid,
       replaceEntryUuid: replaceEntryUuid,
+      initialDetails: initialDetails,
       initialMemo: initialMemo,
       initialDate: initialDate,
     ),
@@ -42,6 +44,7 @@ class _EntryComposerSheet extends ConsumerStatefulWidget {
   final ManualEntryMode initialMode;
   final String? preselectedAccountUuid;
   final String? replaceEntryUuid;
+  final EntryWithDetails? initialDetails;
   final String? initialMemo;
   final String? initialDate;
 
@@ -49,6 +52,7 @@ class _EntryComposerSheet extends ConsumerStatefulWidget {
     required this.initialMode,
     this.preselectedAccountUuid,
     this.replaceEntryUuid,
+    this.initialDetails,
     this.initialMemo,
     this.initialDate,
   });
@@ -84,6 +88,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   final List<_PayslipLineRow> _incomeLines = [];
   final List<_PayslipLineRow> _deductionLines = [];
   bool _initializedDefaults = false;
+  String? _hydratedEntryUuid;
+  String? _preservedExternalRef;
   bool _submitting = false;
   String? _error;
 
@@ -100,11 +106,19 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     super.dispose();
   }
 
-  void _initDefaults(List<LedgerAccount> accounts, List<LedgerTag> tags) {
-    if (_initializedDefaults || accounts.isEmpty) return;
-    _initializedDefaults = true;
+  static String _formatEditableMinor(int minor, CurrencySpec spec) =>
+      editableMajor(minor, spec);
+
+  void _initDefaults(
+    List<LedgerAccount> accounts,
+    List<LedgerTag> tags,
+    List<CurrencyRecord> currencies,
+    EntryWithDetails? existing,
+  ) {
+    if (accounts.isEmpty) return;
 
     final userAccounts = accounts.where((a) => !a.isSystem).toList();
+    final byId = {for (final a in accounts) a.uuid: a};
     final liquid = userAccounts
         .where(
           (a) =>
@@ -127,30 +141,209 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
         )
         .toList();
 
-    _paymentAccountUuid =
-        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
-    _expenseAccountUuid = expenses.firstOrNull?.uuid;
-    _fromAccountUuid = widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
-    _toAccountUuid = liquid.length > 1 ? liquid[1].uuid : liquid.firstOrNull?.uuid;
-    _openingAccountUuid =
-        widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+    if (!_initializedDefaults) {
+      _initializedDefaults = true;
+      _paymentAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      _expenseAccountUuid = expenses.firstOrNull?.uuid;
+      _fromAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      _toAccountUuid =
+          liquid.length > 1 ? liquid[1].uuid : liquid.firstOrNull?.uuid;
+      _openingAccountUuid =
+          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
 
-    if (incomes.isNotEmpty) {
-      final gross = incomes
-              .where((a) => a.taxTag == TaxTag.taxableIncome)
-              .firstOrNull ??
-          incomes.first;
-      _incomeLines.add(_PayslipLineRow(accountUuid: gross.uuid));
-      final deMinimis = incomes
-          .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
-          .firstOrNull;
-      if (deMinimis != null && deMinimis.uuid != gross.uuid) {
-        _incomeLines.add(_PayslipLineRow(accountUuid: deMinimis.uuid));
+      if (incomes.isNotEmpty) {
+        final gross = incomes
+                .where((a) => a.taxTag == TaxTag.taxableIncome)
+                .firstOrNull ??
+            incomes.first;
+        _incomeLines.add(_PayslipLineRow(accountUuid: gross.uuid));
+        final deMinimis = incomes
+            .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
+            .firstOrNull;
+        if (deMinimis != null && deMinimis.uuid != gross.uuid) {
+          _incomeLines.add(_PayslipLineRow(accountUuid: deMinimis.uuid));
+        }
+      }
+
+      for (final acc in taxAndStat.take(4)) {
+        _deductionLines.add(_PayslipLineRow(accountUuid: acc.uuid));
       }
     }
 
-    for (final acc in taxAndStat.take(4)) {
-      _deductionLines.add(_PayslipLineRow(accountUuid: acc.uuid));
+    // Hydrate ALL fields from the existing entry when editing & replacing so
+    // changing a single field (e.g. expense category) never requires re-typing.
+    if (existing != null && _hydratedEntryUuid != existing.entry.uuid) {
+      _hydratedEntryUuid = existing.entry.uuid;
+      _preservedExternalRef = existing.entry.externalRef;
+      _date = existing.entry.date;
+      _memoCtrl.text = existing.entry.memo ?? '';
+      _merchantUuid = existing.entry.merchantUuid;
+      _selectedTagUuids.clear();
+
+      final ccy = existing.postings.firstOrNull?.currencyCode ?? 'PHP';
+      final spec = resolveCurrencySpec(currencies, ccy);
+
+      switch (_mode) {
+        case ManualEntryMode.expense:
+          final expPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        byId[p.accountUuid]?.nature == AccountNature.expense,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final payPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.creditMinor > 0 &&
+                        (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                            byId[p.accountUuid]?.nature ==
+                                AccountNature.liability),
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          if (expPosting != null) {
+            _expenseAccountUuid = expPosting.accountUuid;
+            _amountCtrl.text =
+                _formatEditableMinor(expPosting.debitMinor, spec);
+          } else if (payPosting != null) {
+            _amountCtrl.text =
+                _formatEditableMinor(payPosting.creditMinor, spec);
+          }
+          if (payPosting != null) {
+            _paymentAccountUuid = payPosting.accountUuid;
+          }
+          for (final p in existing.postings) {
+            _selectedTagUuids.addAll(p.tagUuids);
+          }
+
+        case ManualEntryMode.refund:
+          final payPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                            byId[p.accountUuid]?.nature ==
+                                AccountNature.liability),
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final expPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.creditMinor > 0 &&
+                        byId[p.accountUuid]?.nature == AccountNature.expense,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          if (payPosting != null) {
+            _paymentAccountUuid = payPosting.accountUuid;
+            _amountCtrl.text =
+                _formatEditableMinor(payPosting.debitMinor, spec);
+          }
+          if (expPosting != null) {
+            _expenseAccountUuid = expPosting.accountUuid;
+          }
+          for (final p in existing.postings) {
+            _selectedTagUuids.addAll(p.tagUuids);
+          }
+
+        case ManualEntryMode.transfer:
+          final toPosting =
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final fromPosting =
+              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          if (fromPosting != null) {
+            _fromAccountUuid = fromPosting.accountUuid;
+            _amountCtrl.text =
+                _formatEditableMinor(fromPosting.creditMinor, spec);
+          }
+          if (toPosting != null) {
+            _toAccountUuid = toPosting.accountUuid;
+          }
+
+        case ManualEntryMode.opening:
+          final targetPosting = existing.postings
+              .where((p) => byId[p.accountUuid]?.isSystem == false)
+              .firstOrNull;
+          if (targetPosting != null) {
+            final acc = byId[targetPosting.accountUuid];
+            _openingAccountUuid = targetPosting.accountUuid;
+            final absMinor = targetPosting.amountMinor;
+            final isPositive = acc == null
+                ? true
+                : (acc.nature.isDebitNormal
+                    ? targetPosting.debitMinor > 0
+                    : targetPosting.creditMinor > 0);
+            _amountCtrl.text = _formatEditableMinor(
+              isPositive ? absMinor : -absMinor,
+              spec,
+            );
+          }
+
+        case ManualEntryMode.payslip:
+          final depositPosting = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                        byId[p.accountUuid]?.nature == AccountNature.liability),
+              )
+              .firstOrNull;
+          if (depositPosting != null) {
+            _paymentAccountUuid = depositPosting.accountUuid;
+          }
+          final incomePostings = existing.postings
+              .where(
+                (p) =>
+                    p.creditMinor > 0 &&
+                    byId[p.accountUuid]?.nature == AccountNature.income,
+              )
+              .toList();
+          if (incomePostings.isNotEmpty) {
+            for (final r in _incomeLines) {
+              r.dispose();
+            }
+            _incomeLines
+              ..clear()
+              ..addAll(
+                incomePostings.map(
+                  (p) => _PayslipLineRow(
+                    accountUuid: p.accountUuid,
+                    initial: _formatEditableMinor(p.creditMinor, spec),
+                  ),
+                ),
+              );
+          }
+          final deductionPostings = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    byId[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .toList();
+          if (deductionPostings.isNotEmpty) {
+            for (final r in _deductionLines) {
+              r.dispose();
+            }
+            _deductionLines
+              ..clear()
+              ..addAll(
+                deductionPostings.map(
+                  (p) => _PayslipLineRow(
+                    accountUuid: p.accountUuid,
+                    initial: _formatEditableMinor(p.debitMinor, spec),
+                  ),
+                ),
+              );
+          }
+          for (final p in existing.postings) {
+            _selectedTagUuids.addAll(p.tagUuids);
+          }
+      }
     }
   }
 
@@ -200,6 +393,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 kind: EntryKind.expense,
                 merchantUuid: _merchantUuid,
                 memo: memo,
+                externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
                     accountUuid: _expenseAccountUuid!,
@@ -275,6 +469,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 kind: EntryKind.income,
                 merchantUuid: _merchantUuid,
                 memo: memo ?? 'Payslip',
+                externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
                     accountUuid: _paymentAccountUuid!,
@@ -330,6 +525,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 date: _date,
                 kind: EntryKind.transfer,
                 memo: memo,
+                externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
                     accountUuid: _toAccountUuid!,
@@ -370,6 +566,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             kind: EntryKind.refund,
             merchantUuid: _merchantUuid,
             memo: memo ?? 'Refund',
+            externalRef: _preservedExternalRef,
             postings: [
               PostingDraft.debit(
                 accountUuid: _paymentAccountUuid!,
@@ -401,6 +598,9 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           if (minor == null || minor == 0) {
             throw StateError('Enter a non-zero opening balance.');
           }
+          if (widget.replaceEntryUuid != null) {
+            await ledger.voidAndRepost(widget.replaceEntryUuid!);
+          }
           resultUuid = await ledger.postOpeningBalance(
             accountUuid: _openingAccountUuid!,
             amountMinor: minor,
@@ -408,6 +608,12 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             date: _date,
             memo: memo,
           );
+          if (widget.replaceEntryUuid != null) {
+            await ref.read(stagedEventRepositoryProvider).relinkEntry(
+                  widget.replaceEntryUuid!,
+                  resultUuid,
+                );
+          }
       }
 
       if (mounted) Navigator.of(context).pop(resultUuid);
@@ -428,8 +634,15 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final existing = widget.initialDetails ??
+        (widget.replaceEntryUuid == null
+            ? null
+            : ref
+                .watch(entryDetailsProvider(widget.replaceEntryUuid!))
+                .asData
+                ?.value);
 
-    _initDefaults(accounts, tags);
+    _initDefaults(accounts, tags, currencies, existing);
 
     final userAccounts = accounts.where((a) => !a.isSystem).toList();
     final liquidAccounts = userAccounts
@@ -564,6 +777,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             if (_mode == ManualEntryMode.expense ||
                 _mode == ManualEntryMode.refund) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('exp_${_hydratedEntryUuid}_$_merchantUuid'),
+                isExpanded: true,
                 initialValue:
                     expenseAccounts.any((a) => a.uuid == _expenseAccountUuid)
                         ? _expenseAccountUuid
@@ -575,12 +790,17 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ),
                 items: [
                   for (final a in expenseAccounts)
-                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(a.name, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (v) => setState(() => _expenseAccountUuid = v),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                key: ValueKey('pay_$_hydratedEntryUuid'),
+                isExpanded: true,
                 initialValue:
                     liquidAccounts.any((a) => a.uuid == _paymentAccountUuid)
                         ? _paymentAccountUuid
@@ -594,14 +814,21 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                   for (final a in liquidAccounts)
                     DropdownMenuItem(
                       value: a.uuid,
-                      child: Text('${a.name} (${a.currencyCode})'),
+                      child: Text(
+                        '${a.name} (${a.currencyCode})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onChanged: (v) => setState(() => _paymentAccountUuid = v),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String?>(
-                initialValue: _merchantUuid,
+                key: ValueKey('mrc_$_hydratedEntryUuid'),
+                isExpanded: true,
+                initialValue: merchants.any((m) => m.uuid == _merchantUuid)
+                    ? _merchantUuid
+                    : null,
                 decoration:
                     const InputDecoration(labelText: 'Merchant (optional)'),
                 items: [
@@ -610,7 +837,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     child: Text('None'),
                   ),
                   for (final m in merchants)
-                    DropdownMenuItem<String?>(value: m.uuid, child: Text(m.name)),
+                    DropdownMenuItem<String?>(
+                      value: m.uuid,
+                      child: Text(m.name, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (v) {
                   setState(() {
@@ -650,6 +880,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             ],
             if (_mode == ManualEntryMode.transfer) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('from_$_hydratedEntryUuid'),
+                isExpanded: true,
                 initialValue:
                     liquidAccounts.any((a) => a.uuid == _fromAccountUuid)
                         ? _fromAccountUuid
@@ -657,12 +889,17 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 decoration: const InputDecoration(labelText: 'From Account'),
                 items: [
                   for (final a in liquidAccounts)
-                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(a.name, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (v) => setState(() => _fromAccountUuid = v),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                key: ValueKey('to_$_hydratedEntryUuid'),
+                isExpanded: true,
                 initialValue:
                     liquidAccounts.any((a) => a.uuid == _toAccountUuid)
                         ? _toAccountUuid
@@ -672,13 +909,18 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ),
                 items: [
                   for (final a in liquidAccounts)
-                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(a.name, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (v) => setState(() => _toAccountUuid = v),
               ),
             ],
             if (_mode == ManualEntryMode.opening) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('open_$_hydratedEntryUuid'),
+                isExpanded: true,
                 initialValue:
                     liquidAccounts.any((a) => a.uuid == _openingAccountUuid)
                         ? _openingAccountUuid
@@ -690,6 +932,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                       value: a.uuid,
                       child: Text(
                         '${a.name} (${a.nature == AccountNature.liability ? "Card / Debt" : "Wallet"})',
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],
@@ -705,6 +948,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             ],
             if (_mode == ManualEntryMode.payslip) ...[
               DropdownButtonFormField<String>(
+                key: ValueKey('dep_$_hydratedEntryUuid'),
+                isExpanded: true,
                 initialValue:
                     assetAccounts.any((a) => a.uuid == _paymentAccountUuid)
                         ? _paymentAccountUuid
@@ -714,7 +959,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ),
                 items: [
                   for (final a in assetAccounts)
-                    DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(a.name, overflow: TextOverflow.ellipsis),
+                    ),
                 ],
                 onChanged: (v) => setState(() => _paymentAccountUuid = v),
               ),

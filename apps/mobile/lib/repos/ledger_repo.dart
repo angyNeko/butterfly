@@ -165,9 +165,14 @@ class DriftLedgerRepository implements LedgerRepository {
         }
       }
 
-      // 3. Optionally post replacement entry inside the same transaction.
+      // 3. Optionally post replacement entry inside the same transaction and
+      // re-point any linked staged notification events to the replacement.
       if (replacement != null) {
-        return _postEntryInTx(replacement);
+        final newUuid = await _postEntryInTx(replacement);
+        await (db.update(db.stagedEvents)
+              ..where((t) => t.linkedEntryUuid.equals(originalEntryUuid)))
+            .write(StagedEventsCompanion(linkedEntryUuid: Value(newUuid)));
+        return newUuid;
       }
       return reversalUuid;
     });

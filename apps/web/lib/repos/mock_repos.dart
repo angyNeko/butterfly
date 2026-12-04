@@ -1419,6 +1419,14 @@ class _MockStagedEventRepo implements StagedEventRepository {
       );
 
   @override
+  Stream<List<StagedEvent>> watchByLinkedEntry(String entryUuid) =>
+      _db._signal.watch(
+        () => _db.stagedEvents.values
+            .where((e) => e.linkedEntryUuid == entryUuid)
+            .toList(),
+      );
+
+  @override
   Stream<int> watchPendingCount() => _db._signal.watch(
         () => _db.stagedEvents.values
             .where((e) => e.status == StagedEventStatus.pending)
@@ -1475,6 +1483,20 @@ class _MockStagedEventRepo implements StagedEventRepository {
       );
       _db._signal.notify();
     }
+  }
+
+  @override
+  Future<void> relinkEntry(String fromEntryUuid, String toEntryUuid) async {
+    var changed = false;
+    for (final entry in _db.stagedEvents.entries.toList()) {
+      if (entry.value.linkedEntryUuid == fromEntryUuid) {
+        _db.stagedEvents[entry.key] = entry.value.copyWith(
+          linkedEntryUuid: toEntryUuid,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _db._signal.notify();
   }
 }
 
@@ -2017,7 +2039,14 @@ class _MockLedgerRepo implements LedgerRepository {
       );
     }
     if (replacement != null) {
-      return _postSync(replacement);
+      final newUuid = _postSync(replacement);
+      for (final e in _db.stagedEvents.entries.toList()) {
+        if (e.value.linkedEntryUuid == originalEntryUuid) {
+          _db.stagedEvents[e.key] = e.value.copyWith(linkedEntryUuid: newUuid);
+        }
+      }
+      _db._signal.notify();
+      return newUuid;
     }
     _db._signal.notify();
     return revUuid;

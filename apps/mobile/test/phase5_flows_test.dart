@@ -616,7 +616,12 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Save Split Receipt'),
       200,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find
+          .descendant(
+            of: find.byType(CompactReceiptDetailScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.tap(find.text('Save Split Receipt'));
     await tester.runAsync(

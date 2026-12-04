@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../manage/manage_editors.dart';
 import '../manage/manage_sections.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../schedules/compact_schedules_view.dart';
@@ -248,6 +249,131 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
       );
     }
 
+    final isDark = theme.brightness == Brightness.dark;
+    final visual = HyperVisualTheme.of(context);
+    final useOledHero = visual.isOled;
+
+    final spendingHeroContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'My Spending • $shortMonthLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: useOledHero
+                      ? const Color(0xFF0A0D12)
+                      : theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: useOledHero
+                    ? Colors.white
+                    : theme.colorScheme.primary.withValues(
+                        alpha: isDark ? 0.20 : 0.12,
+                      ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                isCurrentMonth
+                    ? 'Today ${formatMinor(todaySpendMinor, spec)}'
+                    : '$postedActivityCount txn${postedActivityCount == 1 ? '' : 's'}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: useOledHero
+                      ? const Color(0xFF0A0D12)
+                      : theme.colorScheme.primary,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            formatMinor(totalCategorySpend, spec),
+            style: theme.textTheme.displaySmall?.copyWith(
+              color: useOledHero ? const Color(0xFF0A0D12) : null,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -1.1,
+              height: 1.05,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Divider(
+          height: 1,
+          color: useOledHero
+              ? const Color(0xFF0A0D12).withValues(alpha: 0.12)
+              : null,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _SpendingStatCol(
+                icon: Icons.calendar_today_rounded,
+                iconColor: useOledHero
+                    ? const Color(0xFF0A0D12)
+                    : theme.colorScheme.primary,
+                label: 'Daily Avg',
+                value: formatMinor(dailyAvgMinor, spec),
+                onLightSurface: useOledHero,
+              ),
+            ),
+            Expanded(
+              child: _SpendingStatCol(
+                icon: Icons.arrow_downward_rounded,
+                iconColor: useOledHero
+                    ? const Color(0xFF047857)
+                    : const Color(0xFF10B981),
+                label: 'Income',
+                value: formatMinor(totalIncomeMinor, spec),
+                onLightSurface: useOledHero,
+              ),
+            ),
+            Expanded(
+              child: _SpendingStatCol(
+                icon: Icons.balance_rounded,
+                iconColor: useOledHero
+                    ? const Color(0xFF0A0D12)
+                    : theme.colorScheme.onSurfaceVariant,
+                label: 'Net',
+                value: formatMinor(
+                  netMinor,
+                  spec,
+                  showSign: true,
+                ),
+                valueColor: useOledHero
+                    ? (netMinor > 0
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF0A0D12))
+                    : (netMinor > 0 ? const Color(0xFF10B981) : null),
+                onLightSurface: useOledHero,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
     return HyperAmbientCanvas(
       child: CustomScrollView(
         slivers: [
@@ -256,7 +382,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
             automaticallyImplyLeading: false,
             actions: [
               Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: 8),
                 child: HyperGlassIconButton(
                   icon: const Icon(Icons.event_repeat_rounded, size: 20),
                   tooltip: 'Bills & Dues',
@@ -264,9 +390,9 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.only(right: 12),
+                padding: const EdgeInsets.only(right: 14),
                 child: HyperGlassIconButton(
-                  icon: const Icon(Icons.edit_note_rounded, size: 22),
+                  icon: const Icon(Icons.tune_rounded, size: 20),
                   tooltip: 'Manage Wallets & Cards',
                   onPressed: openManageWallets,
                 ),
@@ -276,7 +402,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
               16,
-              4,
+              2,
               16,
               HyperTokens.floatingNavClearance,
             ),
@@ -315,124 +441,59 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // 2. My Spending Summary Card
-                HyperGlassCard(
-                  tintColor: theme.colorScheme.primary,
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.auto_graph_rounded,
-                            size: 18,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'My Spending • $shortMonthLabel',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.72),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                            child: Text(
-                              isCurrentMonth
-                                  ? 'Today ${formatMinor(todaySpendMinor, spec)}'
-                                  : '$postedActivityCount txn${postedActivityCount == 1 ? '' : 's'}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
+                // 2. Hero Spending Card (PayPal sky-blue block in True OLED;
+                //    Soft Light Glass card in Light & Standard Dark)
+                if (useOledHero)
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(28),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF88D0FF),
+                          Color(0xFF6BC0FF),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        formatMinor(totalCategorySpend, spec),
-                        style: theme.textTheme.headlineLarge?.copyWith(
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.8,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      const Divider(height: 1),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _SpendingStatCol(
-                              icon: Icons.calendar_today_rounded,
-                              iconColor: theme.colorScheme.primary,
-                              label: 'Daily Avg',
-                              value: formatMinor(dailyAvgMinor, spec),
-                            ),
-                          ),
-                          Expanded(
-                            child: _SpendingStatCol(
-                              icon: Icons.arrow_downward_rounded,
-                              iconColor: const Color(0xFF10B981),
-                              label: 'Income',
-                              value: formatMinor(totalIncomeMinor, spec),
-                            ),
-                          ),
-                          Expanded(
-                            child: _SpendingStatCol(
-                              icon: Icons.balance_rounded,
-                              iconColor: const Color(0xFFF59E0B),
-                              label: 'Net',
-                              value: formatMinor(
-                                netMinor,
-                                spec,
-                                showSign: true,
-                              ),
-                              valueColor: netMinor > 0
-                                  ? const Color(0xFF10B981)
-                                  : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    child: spendingHeroContent,
+                  )
+                else
+                  HyperGlassCard(
+                    borderRadius: 28,
+                    tintColor: theme.colorScheme.primary,
+                    elevated: true,
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    child: spendingHeroContent,
                   ),
-                ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 22),
 
-                // 3. Wallets & Cards (read-only carousel; management is on another page)
+                // 3. Wallets & Cards (~30% more compact cards)
                 Row(
                   children: [
-                    const Expanded(child: HyperSectionLabel('WALLETS & CARDS')),
-                    TextButton.icon(
+                    const Expanded(
+                      child: HyperSectionLabel('WALLETS & CARDS'),
+                    ),
+                    TextButton(
                       onPressed: openManageWallets,
-                      icon: const Icon(Icons.tune_rounded, size: 16),
-                      label: const Text('Manage'),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
+                      child: const Text('Manage'),
+                    ),
+                    const SizedBox(width: 4),
+                    HyperGlassIconButton(
+                      icon: const Icon(Icons.add_rounded, size: 20),
+                      size: 36,
+                      tooltip: 'Add Wallet or Card',
+                      onPressed: () => showAccountEditorSheet(context, ref),
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
                 if (walletCards.isEmpty)
                   HyperGlassCard(
                     padding: const EdgeInsets.all(16),
@@ -461,7 +522,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   )
                 else
                   SizedBox(
-                    height: 164,
+                    height: 116,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: walletCards.length,
@@ -475,7 +536,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                         final groupName =
                             groupById[bal.account.accountGroupUuid]?.name ??
                                 (bal.account.nature == AccountNature.liability
-                                    ? 'Credit Card'
+                                    ? 'Credit'
                                     : 'Wallet');
                         return CompactWalletCarouselCard(
                           bal: bal,
@@ -490,22 +551,21 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                       },
                     ),
                   ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 22),
 
                 // 4. Bills & Dues navigation + unpaid bills due within next 5 days
                 Row(
                   children: [
                     const Expanded(child: HyperSectionLabel('BILLS & DUES')),
-                    TextButton.icon(
+                    HyperGlassIconButton(
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      size: 34,
+                      tooltip: 'Add Bill',
                       onPressed: () => showScheduleEditorSheet(context, ref),
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('Add'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 4),
                 _FinanceBillsNavCard(
                   subtitle: upcomingUnpaidDues.isNotEmpty
                       ? [
@@ -549,7 +609,7 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 18),
+                const SizedBox(height: 22),
 
                 // 5. Spending by Category Graph (synced to top Month Selector)
                 Row(
@@ -693,6 +753,7 @@ class _SpendingStatCol extends StatelessWidget {
   final String label;
   final String value;
   final Color? valueColor;
+  final bool onLightSurface;
 
   const _SpendingStatCol({
     required this.icon,
@@ -700,17 +761,23 @@ class _SpendingStatCol extends StatelessWidget {
     required this.label,
     required this.value,
     this.valueColor,
+    this.onLightSurface = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final labelColor = onLightSurface
+        ? const Color(0xFF0A0D12).withValues(alpha: 0.68)
+        : theme.colorScheme.onSurfaceVariant;
+    final effectiveValueColor =
+        valueColor ?? (onLightSurface ? const Color(0xFF0A0D12) : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: iconColor),
+            Icon(icon, size: 13, color: iconColor),
             const SizedBox(width: 4),
             Flexible(
               child: Text(
@@ -718,22 +785,22 @@ class _SpendingStatCol extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
+                  color: labelColor,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: Text(
             value,
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: valueColor,
+              fontWeight: FontWeight.w900,
+              color: effectiveValueColor,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -755,21 +822,26 @@ class _FinanceBillsNavCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const color = Color(0xFF6366F1);
+    final visual = HyperVisualTheme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return HyperGlassCard(
-      tintColor: color,
-      borderRadius: HyperTokens.compactRadius,
-      padding: const EdgeInsets.all(14),
+      borderRadius: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       onTap: onTap,
       child: Row(
         children: [
           CircleAvatar(
-            radius: 18,
-            backgroundColor: color.withValues(alpha: 0.16),
-            foregroundColor: color,
+            radius: 19,
+            backgroundColor: visual.isOled
+                ? Colors.white.withValues(alpha: 0.10)
+                : theme.colorScheme.primary.withValues(
+                    alpha: isDark ? 0.16 : 0.12,
+                  ),
+            foregroundColor:
+                visual.isOled ? Colors.white : theme.colorScheme.primary,
             child: const Icon(Icons.event_repeat_rounded, size: 19),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -890,9 +962,10 @@ class _UpcomingDueTile extends StatelessWidget {
   }
 }
 
-/// Reusable horizontal wallet/card tile styled after the compact card layout
-/// (tinted icon + top-right pill badge, title/subtitle, tabular balance,
-/// and optional credit utilization bar + remaining credit footer).
+/// Reusable horizontal wallet/card tile styled after PayPal's compact dark
+/// matte card rows (~30% smaller footprint: 144×116dp) with miniature card
+/// artwork, masked last-4 subtitle (`Credit ••5018`), tabular balance, and
+/// slim credit utilization indicator.
 class CompactWalletCarouselCard extends StatelessWidget {
   final AccountBalance bal;
   final CurrencySpec spec;
@@ -910,6 +983,7 @@ class CompactWalletCarouselCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final acc = bal.account;
     final color =
         colorFromHex(acc.colorHex, fallback: theme.colorScheme.primary);
@@ -924,126 +998,125 @@ class CompactWalletCarouselCard extends StatelessWidget {
         hasLimit ? (bal.balanceMinor / limit).clamp(0.0, 1.0) : 0.0;
     final utilizationPct =
         hasLimit ? ((bal.balanceMinor / limit) * 100).clamp(0, 999).round() : 0;
-    final badgeColor = isLiability
-        ? (hasLimit && utilization >= 0.8
-            ? const Color(0xFFEF4444)
-            : const Color(0xFFF59E0B))
-        : const Color(0xFF10B981);
     final subtitleText =
         acc.lastFourDigits != null && acc.lastFourDigits!.isNotEmpty
-            ? '•••• ${acc.lastFourDigits} · ${acc.currencyCode}'
-            : (isLiability
-                ? '${acc.currencyCode} · Credit / Debt'
-                : '${acc.currencyCode} · Available');
+            ? '${isLiability ? 'Credit' : groupLabel} ••${acc.lastFourDigits}'
+            : '$groupLabel · ${acc.currencyCode}';
 
     return SizedBox(
-      width: 196,
+      width: 144,
       child: HyperGlassCard(
-        padding: const EdgeInsets.all(13),
+        borderRadius: 20,
+        padding: const EdgeInsets.fromLTRB(11, 10, 11, 9),
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 15,
-                  backgroundColor: color.withValues(alpha: 0.16),
-                  foregroundColor: color,
-                  child: Icon(iconForKey(acc.iconKey), size: 16),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: badgeColor.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        groupLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: badgeColor,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 10,
+                // Mini card artwork thumbnail (PayPal-inspired)
+                Container(
+                  width: 30,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(5),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color.alphaBlend(
+                          Colors.white.withValues(alpha: 0.14),
+                          color,
                         ),
-                      ),
+                        Color.alphaBlend(
+                          Colors.black.withValues(alpha: 0.36),
+                          color,
+                        ),
+                      ],
+                    ),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      iconForKey(acc.iconKey),
+                      size: 11,
+                      color: Colors.white,
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              acc.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            Text(
-              subtitleText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const Spacer(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
+                const SizedBox(width: 6),
                 Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
+                  child: Align(
+                    alignment: Alignment.centerRight,
                     child: Text(
-                      formatMinor(bal.balanceMinor, spec),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: balanceColor,
+                      hasLimit ? '$utilizationPct%' : acc.currencyCode,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: hasLimit && utilization >= 0.8
+                            ? const Color(0xFFEF4444)
+                            : theme.colorScheme.onSurfaceVariant,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
                 ),
-                if (hasLimit) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    '$utilizationPct%',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
               ],
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
+            Text(
+              acc.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                height: 1.15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              subtitleText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 10,
+                height: 1.15,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                formatMinor(bal.balanceMinor, spec),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontSize: 14.5,
+                  height: 1.1,
+                  fontWeight: FontWeight.w900,
+                  color: balanceColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
             if (hasLimit) ...[
+              const SizedBox(height: 4),
               ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
                   value: utilization,
-                  minHeight: 4,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.7),
+                  minHeight: 3,
+                  backgroundColor: isDark
+                      ? Colors.white.withValues(alpha: 0.10)
+                      : Colors.black.withValues(alpha: 0.08),
                   valueColor: AlwaysStoppedAnimation<Color>(
                     utilization >= 0.8 ? const Color(0xFFEF4444) : color,
                   ),
                 ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 2),
               Text(
                 '${formatMinor(avail ?? (limit - bal.balanceMinor), spec)} left',
                 maxLines: 1,
@@ -1053,24 +1126,12 @@ class CompactWalletCarouselCard extends StatelessWidget {
                       ? const Color(0xFFEF4444)
                       : const Color(0xFFF59E0B),
                   fontWeight: FontWeight.w700,
-                  fontSize: 10,
+                  fontSize: 9.5,
+                  height: 1.1,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-            ] else
-              Text(
-                isLiability
-                    ? (bal.balanceMinor > 0 ? 'Balance owed' : 'Paid off')
-                    : (bal.balanceMinor < 0 ? 'Overdrawn' : 'Active wallet'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: isNegativeOrOwed
-                      ? const Color(0xFFF59E0B)
-                      : theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+            ],
           ],
         ),
       ),

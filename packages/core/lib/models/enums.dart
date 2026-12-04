@@ -199,7 +199,8 @@ enum StagedEventStatus {
 enum AppThemePreference {
   system('system'),
   light('light'),
-  dark('dark');
+  dark('dark'),
+  oled('oled');
 
   final String storageValue;
   const AppThemePreference(this.storageValue);

@@ -24,6 +24,7 @@ class ButterflyWebApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
+    final darkTheme = ref.watch(darkThemeProvider);
     final displayName =
         ref.watch(appPreferencesProvider).asData?.value.appDisplayName ??
             'Red Cracker';
@@ -32,7 +33,7 @@ class ButterflyWebApp extends ConsumerWidget {
       title: '$displayName (Web)',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
+      darkTheme: darkTheme,
       themeMode: themeMode,
       home: const WideShell(),
     );

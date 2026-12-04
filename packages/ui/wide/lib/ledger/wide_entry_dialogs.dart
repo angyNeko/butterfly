@@ -1104,6 +1104,7 @@ class _WideEntryDetailBody extends ConsumerStatefulWidget {
 
 class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
   final PageController _pageCtrl = PageController();
+  late String _currentEntryUuid = widget.entryUuid;
   int _pageIndex = 0;
 
   @override
@@ -1122,6 +1123,209 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
         curve: Curves.easeOutCubic,
       );
     }
+  }
+
+  Future<void> _linkToExistingReceipt({
+    required EntryWithDetails details,
+    required List<StagedEvent> notifications,
+    required List<CurrencyRecord> currencies,
+    required CurrencySpec spec,
+  }) async {
+    final ledger = ref.read(ledgerRepositoryProvider);
+    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final receipts = (await ledger
+            .watchActivityFeed(const ActivityFilter(kind: EntryKind.receipt))
+            .first)
+        .where(
+          (r) =>
+              r.entry.status == EntryStatus.posted &&
+              r.entry.reversedEntryUuid == null &&
+              r.entry.uuid != details.entry.uuid,
+        )
+        .toList();
+    if (!mounted) return;
+    final picked = await showDialog<EntryWithDetails>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Link to Existing Split Receipt'),
+        content: SizedBox(
+          width: 460,
+          child: receipts.isEmpty
+              ? const Text('No split receipts posted yet.')
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: receipts.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final r = receipts[i];
+                    final rSpec = wideResolveCurrency(
+                      currencies,
+                      r.postings.firstOrNull?.currencyCode,
+                    );
+                    return ListTile(
+                      onTap: () => Navigator.pop(ctx, r),
+                      title: Text(
+                        r.entry.memo ?? r.merchantName ?? 'Split Receipt',
+                      ),
+                      subtitle: Text(
+                        '${r.entry.date} · ${r.receiptItems.length} item(s)',
+                      ),
+                      trailing: Text(
+                        wideFormatMinor(r.totalDebitMinor, rSpec),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Link & Merge with Split Receipt?'),
+        content: Text(
+          notifications.isNotEmpty
+              ? 'Moves ${notifications.length} notification(s) onto "${picked.entry.memo ?? picked.merchantName ?? 'Split Receipt'}" and cancels this duplicate ${wideFormatMinor(details.totalDebitMinor, spec)} expense.'
+              : 'Cancels this duplicate ${wideFormatMinor(details.totalDebitMinor, spec)} expense and opens "${picked.entry.memo ?? picked.merchantName ?? 'Split Receipt'}".',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Link & Merge'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await stagedRepo.relinkEntry(details.entry.uuid, picked.entry.uuid);
+    await ledger.voidAndRepost(details.entry.uuid);
+    if (!mounted) return;
+    setState(() {
+      _currentEntryUuid = picked.entry.uuid;
+      _pageIndex = 0;
+    });
+    if (_pageCtrl.hasClients) _pageCtrl.jumpToPage(0);
+  }
+
+  Future<void> _linkNotification({
+    required EntryWithDetails details,
+    required Map<String, FinancialProvider> providerById,
+    required List<CurrencyRecord> currencies,
+    required CurrencySpec spec,
+  }) async {
+    final ledger = ref.read(ledgerRepositoryProvider);
+    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final allEvents = (await stagedRepo.watchAll().first)
+        .where((e) => e.linkedEntryUuid != details.entry.uuid)
+        .toList();
+    if (!mounted) return;
+    final picked = await showDialog<StagedEvent>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Link Captured Notification'),
+        content: SizedBox(
+          width: 480,
+          child: allEvents.isEmpty
+              ? const Text('No captured notifications available.')
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: allEvents.length.clamp(0, 30),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final ev = allEvents[i];
+                    final prov = ev.resolvedProviderUuid == null
+                        ? null
+                        : providerById[ev.resolvedProviderUuid];
+                    final evSpec = wideResolveCurrency(
+                      currencies,
+                      ev.parsedCurrency ?? spec.code,
+                    );
+                    return ListTile(
+                      onTap: () => Navigator.pop(ctx, ev),
+                      title: Text(
+                        prov?.name ??
+                            (ev.rawTitle.trim().isNotEmpty
+                                ? ev.rawTitle
+                                : ev.androidPackage),
+                      ),
+                      subtitle: Text(
+                        ev.rawBody,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: ev.parsedAmountMinor != null
+                          ? Text(
+                              wideFormatMinor(ev.parsedAmountMinor!, evSpec),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            )
+                          : null,
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final otherUuid = picked.linkedEntryUuid;
+    final other = otherUuid == null
+        ? null
+        : await ledger.watchEntryDetails(otherUuid).first;
+    final hasActiveOther = other != null &&
+        other.entry.status == EntryStatus.posted &&
+        other.entry.reversedEntryUuid == null &&
+        other.entry.uuid != details.entry.uuid;
+    if (hasActiveOther && mounted) {
+      final cancelDup = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Cancel duplicate linked entry?'),
+          content: Text(
+            'This alert is linked to "${other.entry.memo ?? other.merchantName ?? 'Transaction'}". Cancel that duplicate entry when moving the alert?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Move Alert Only'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Link & Cancel Duplicate'),
+            ),
+          ],
+        ),
+      );
+      if (cancelDup == null || !mounted) return;
+      if (cancelDup) {
+        await stagedRepo.relinkEntry(other.entry.uuid, details.entry.uuid);
+        await ledger.voidAndRepost(other.entry.uuid);
+        return;
+      }
+    }
+    await stagedRepo.updateStatus(
+      picked.uuid,
+      StagedEventStatus.confirmed,
+      linkedEntryUuid: details.entry.uuid,
+    );
   }
 
   List<_WideDetailTab> _resolveTabs(
@@ -1157,12 +1361,15 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final detailAsync = ref.watch(entryDetailsProvider(widget.entryUuid));
+    final detailAsync = ref.watch(entryDetailsProvider(_currentEntryUuid));
     final notifications = ref
-            .watch(stagedEventsForEntryProvider(widget.entryUuid))
+            .watch(stagedEventsForEntryProvider(_currentEntryUuid))
             .asData
             ?.value ??
         const <StagedEvent>[];
+    final allStagedEvents =
+        ref.watch(stagedEventsProvider(null)).asData?.value ??
+            const <StagedEvent>[];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
@@ -1602,9 +1809,40 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
               ),
               if (canModify) ...[
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
+                    if (entry.kind == EntryKind.expense)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _linkToExistingReceipt(
+                          details: details,
+                          notifications: notifications,
+                          currencies: currencies,
+                          spec: spec,
+                        ),
+                        icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                        label: const Text('Link Receipt'),
+                      ),
+                    if (allStagedEvents.length > notifications.length)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _linkNotification(
+                          details: details,
+                          providerById: providerById,
+                          currencies: currencies,
+                          spec: spec,
+                        ),
+                        icon: const Icon(
+                          Icons.notifications_active_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          notifications.isEmpty
+                              ? 'Link Notification'
+                              : 'Link Another Alert',
+                        ),
+                      ),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         foregroundColor: theme.colorScheme.error,
@@ -1618,7 +1856,6 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                       icon: const Icon(Icons.block_rounded, size: 18),
                       label: const Text('Cancel Transaction'),
                     ),
-                    const SizedBox(width: 10),
                     FilledButton.icon(
                       onPressed: () {
                         Navigator.pop(context);

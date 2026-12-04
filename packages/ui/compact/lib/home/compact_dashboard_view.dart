@@ -300,6 +300,33 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     final visibleTodayActivity = todayPosted.take(5).toList();
 
     final notifBridge = ref.read(notificationCaptureBridgeProvider);
+    final visual = HyperVisualTheme.of(context);
+    final isOled = visual.isOled;
+
+    BoxDecoration heroCardDecoration() => BoxDecoration(
+          borderRadius: BorderRadius.circular(HyperTokens.cardRadius),
+          color: isOled ? visual.cardFill : null,
+          gradient: isOled
+              ? null
+              : const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF0F172A),
+                    Color(0xFF1E293B),
+                    Color(0xFF1E1B4B),
+                  ],
+                ),
+          boxShadow: isOled
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+        );
 
     return HyperAmbientCanvas(
       child: CustomScrollView(
@@ -339,27 +366,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(
-                                HyperTokens.cardRadius,
-                              ),
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Color(0xFF0F172A),
-                                  Color(0xFF1E293B),
-                                  Color(0xFF1E1B4B),
-                                ],
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.22),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
-                            ),
+                            decoration: heroCardDecoration(),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
@@ -389,8 +396,10 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                           vertical: 4,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.14),
+                                          color: isOled
+                                              ? const Color(0xFF2C2C30)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.14),
                                           borderRadius:
                                               BorderRadius.circular(99),
                                         ),
@@ -431,12 +440,16 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                     vertical: 10,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.08),
+                                    color: isOled
+                                        ? const Color(0xFF141416)
+                                        : Colors.white.withValues(alpha: 0.08),
                                     borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.12),
-                                    ),
+                                    border: isOled
+                                        ? null
+                                        : Border.all(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.12),
+                                          ),
                                   ),
                                   child: Row(
                                     children: [
@@ -457,8 +470,9 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                       Container(
                                         width: 1,
                                         height: 28,
-                                        color: Colors.white
-                                            .withValues(alpha: 0.14),
+                                        color: Colors.white.withValues(
+                                          alpha: isOled ? 0.08 : 0.14,
+                                        ),
                                       ),
                                       Expanded(
                                         child: _HeroStat(
@@ -469,8 +483,9 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                       Container(
                                         width: 1,
                                         height: 28,
-                                        color: Colors.white
-                                            .withValues(alpha: 0.14),
+                                        color: Colors.white.withValues(
+                                          alpha: isOled ? 0.08 : 0.14,
+                                        ),
                                       ),
                                       Expanded(
                                         child: _HeroStat(
@@ -491,27 +506,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(
-                                HyperTokens.cardRadius,
-                              ),
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Color(0xFF0F172A),
-                                  Color(0xFF1E293B),
-                                  Color(0xFF1E1B4B),
-                                ],
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.22),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
-                            ),
+                            decoration: heroCardDecoration(),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -538,13 +533,17 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                         vertical: 1,
                                       ),
                                       decoration: BoxDecoration(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.10),
+                                        color: isOled
+                                            ? const Color(0xFF141416)
+                                            : Colors.white
+                                                .withValues(alpha: 0.10),
                                         borderRadius: BorderRadius.circular(99),
-                                        border: Border.all(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.14),
-                                        ),
+                                        border: isOled
+                                            ? null
+                                            : Border.all(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.14),
+                                              ),
                                       ),
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
@@ -1086,7 +1085,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                 if (walletCards.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   SizedBox(
-                    height: 164,
+                    height: 116,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: walletCards.length,
@@ -1397,6 +1396,7 @@ class _HeroCategoryModeToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isOled = HyperVisualTheme.of(context).isOled;
     Widget pill(String label, bool active, VoidCallback onTap) {
       return GestureDetector(
         onTap: onTap,
@@ -1404,15 +1404,17 @@ class _HeroCategoryModeToggle extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
+            color: active
+                ? (isOled ? const Color(0xFF2E2E32) : Colors.white)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(99),
           ),
           child: Text(
             label,
             style: TextStyle(
               color: active
-                  ? const Color(0xFF0F172A)
-                  : Colors.white.withValues(alpha: 0.72),
+                  ? (isOled ? Colors.white : const Color(0xFF0F172A))
+                  : Colors.white.withValues(alpha: 0.65),
               fontSize: 11,
               fontWeight: FontWeight.w700,
             ),
@@ -1424,9 +1426,13 @@ class _HeroCategoryModeToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
+        color: isOled
+            ? const Color(0xFF141416)
+            : Colors.white.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        border: isOled
+            ? null
+            : Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1847,9 +1853,14 @@ class _HeroPagerChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final visual = HyperVisualTheme.of(context);
     final bgColor = selected
         ? theme.colorScheme.primary
-        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.65);
+        : (visual.isOled
+            ? visual.cardFill
+            : theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.65,
+              ));
     final fgColor = selected
         ? theme.colorScheme.onPrimary
         : theme.colorScheme.onSurfaceVariant;

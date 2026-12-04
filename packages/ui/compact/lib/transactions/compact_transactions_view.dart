@@ -7,21 +7,96 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/compact_ledger_view.dart';
-import '../ledger/entry_composer_sheet.dart';
 import '../ledger/entry_detail_sheet.dart';
 import '../manage/compact_notifications_screen.dart';
 import '../receipts/compact_receipts_view.dart';
-import '../schedules/compact_schedules_view.dart';
 import '../shared/ui_helpers.dart';
 
 enum _IntakeSection { receipts, recent, alerts }
 
-/// Compact Transactions Tab (Tab 2 — Intake Data Hub):
-/// Centralized place to enter, scan, and import new financial activity:
-/// - **Quick Intake Grid**: Expense, Split Receipt, Scan Receipt (OCR),
-///   Payslip/Income, Transfer, Starting Balance.
-/// - **Split Receipts**, **Recent Intake**, and **Captured Alerts** (on `auto`
-///   flavor) lists right below.
+/// Opens the camera/gallery picker and launches receipt OCR scanning, then
+/// navigates to [CompactReceiptDetailScreen] prefilled with the parsed items.
+Future<void> showReceiptScanSourceSheet(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final choice = await showModalBottomSheet<bool>(
+    context: context,
+    useSafeArea: true,
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const HyperSheetHandle(),
+          ListTile(
+            leading: const Icon(Icons.camera_alt_rounded),
+            title: const Text('Take Photo'),
+            onTap: () => Navigator.pop(ctx, true),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_rounded),
+            title: const Text('Choose from Gallery'),
+            onTap: () => Navigator.pop(ctx, false),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+
+  final messenger = ScaffoldMessenger.of(context);
+  final navigator = Navigator.of(context);
+  try {
+    final ocr = ref.read(ocrBridgeProvider);
+    final status = await ocr.checkEngineStatus();
+    if (!status.canScan) {
+      final hint = status.aiCore == AiCoreAvailability.downloadable
+          ? 'Download On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.'
+          : 'Enable On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.';
+      messenger.showSnackBar(SnackBar(content: Text(hint)));
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Scanning receipt...'),
+          duration: Duration(seconds: 20),
+        ),
+      );
+    final parsed = await ocr.scanReceipt(
+      fromCamera: choice,
+      onProgress: (msg) {
+        if (!context.mounted) return;
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              duration: const Duration(seconds: 20),
+            ),
+          );
+      },
+    );
+    messenger.hideCurrentSnackBar();
+    if (parsed == null || !context.mounted) return;
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => CompactReceiptDetailScreen(prefilledOcr: parsed),
+      ),
+    );
+  } catch (e) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+  }
+}
+
+/// Compact Transactions Tab (Tab 2):
+/// Focused feed of **Split Receipts**, **Recent** activity, and **Captured
+/// Alerts** (on `auto` flavor). New transactions are added via the page-aware
+/// floating action button.
 class CompactTransactionsView extends ConsumerStatefulWidget {
   const CompactTransactionsView({super.key});
 
@@ -34,81 +109,6 @@ class _CompactTransactionsViewState
     extends ConsumerState<CompactTransactionsView> {
   _IntakeSection _section = _IntakeSection.receipts;
   bool _scanningAlerts = false;
-
-  Future<void> _triggerReceiptScan({required bool fromCamera}) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final ocr = ref.read(ocrBridgeProvider);
-      final status = await ocr.checkEngineStatus();
-      if (!status.canScan) {
-        final hint = status.aiCore == AiCoreAvailability.downloadable
-            ? 'Download On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.'
-            : 'Enable On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.';
-        messenger.showSnackBar(SnackBar(content: Text(hint)));
-        return;
-      }
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('Scanning receipt...'),
-            duration: Duration(seconds: 20),
-          ),
-        );
-      final parsed = await ocr.scanReceipt(
-        fromCamera: fromCamera,
-        onProgress: (msg) {
-          if (!mounted) return;
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(msg),
-                duration: const Duration(seconds: 20),
-              ),
-            );
-        },
-      );
-      messenger.hideCurrentSnackBar();
-      if (parsed == null || !mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => CompactReceiptDetailScreen(prefilledOcr: parsed),
-        ),
-      );
-    } catch (e) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Scan failed: $e')));
-    }
-  }
-
-  Future<void> _pickScanSource() async {
-    final choice = await showModalBottomSheet<bool>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const HyperSheetHandle(),
-            ListTile(
-              leading: const Icon(Icons.camera_alt_rounded),
-              title: const Text('Take Photo'),
-              onTap: () => Navigator.pop(ctx, true),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_rounded),
-              title: const Text('Choose from Gallery'),
-              onTap: () => Navigator.pop(ctx, false),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (choice != null) {
-      await _triggerReceiptScan(fromCamera: choice);
-    }
-  }
 
   Future<void> _scanStatusBar() async {
     if (_scanningAlerts) return;
@@ -168,22 +168,22 @@ class _CompactTransactionsViewState
             actions: [
               if (capabilities.supportsGeminiOcr)
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 8),
                   child: HyperGlassIconButton(
                     icon: const Icon(Icons.document_scanner_rounded, size: 20),
                     tooltip: 'Scan Receipt',
-                    onPressed: _pickScanSource,
+                    onPressed: () => showReceiptScanSourceSheet(context, ref),
                   ),
                 ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: HyperGlassIconButton(
-                  icon: const Icon(Icons.add_rounded, size: 22),
-                  tooltip: 'Add Expense',
-                  onPressed: () => showEntryComposerSheet(
-                    context,
-                    ref,
-                    initialMode: ManualEntryMode.expense,
+                  icon: const Icon(Icons.search_rounded, size: 20),
+                  tooltip: 'Search All Activities',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactActivitiesScreen(),
+                    ),
                   ),
                 ),
               ),
@@ -198,96 +198,6 @@ class _CompactTransactionsViewState
             ),
             sliver: SliverList.list(
               children: [
-                const HyperSectionLabel('ADD / INTAKE'),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _IntakeTile(
-                        icon: Icons.shopping_bag_rounded,
-                        label: 'Expense',
-                        color: const Color(0xFFEF4444),
-                        onTap: () => showEntryComposerSheet(
-                          context,
-                          ref,
-                          initialMode: ManualEntryMode.expense,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _IntakeTile(
-                        icon: Icons.receipt_long_rounded,
-                        label: 'Split Receipt',
-                        color: const Color(0xFFF97316),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const CompactReceiptDetailScreen(),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: capabilities.supportsGeminiOcr
-                          ? _IntakeTile(
-                              icon: Icons.document_scanner_rounded,
-                              label: 'Scan Receipt',
-                              color: const Color(0xFF0EA5E9),
-                              onTap: _pickScanSource,
-                            )
-                          : _IntakeTile(
-                              icon: Icons.event_repeat_rounded,
-                              label: 'Add Bill',
-                              color: const Color(0xFF6366F1),
-                              onTap: () => showScheduleEditorSheet(context, ref),
-                            ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _IntakeTile(
-                        icon: Icons.payments_rounded,
-                        label: 'Payslip',
-                        color: const Color(0xFF10B981),
-                        onTap: () => showEntryComposerSheet(
-                          context,
-                          ref,
-                          initialMode: ManualEntryMode.payslip,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _IntakeTile(
-                        icon: Icons.swap_horiz_rounded,
-                        label: 'Transfer',
-                        color: const Color(0xFF3B82F6),
-                        onTap: () => showEntryComposerSheet(
-                          context,
-                          ref,
-                          initialMode: ManualEntryMode.transfer,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _IntakeTile(
-                        icon: Icons.flag_rounded,
-                        label: 'Starting Bal.',
-                        color: const Color(0xFF8B5CF6),
-                        onTap: () => showEntryComposerSheet(
-                          context,
-                          ref,
-                          initialMode: ManualEntryMode.opening,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
                 HyperSegmentedControl<_IntakeSection>(
                   selected: effectiveSection,
                   onChanged: (v) => setState(() => _section = v),
@@ -693,44 +603,6 @@ class _CompactTransactionsViewState
             ),
           ),
       ],
-    );
-  }
-}
-
-class _IntakeTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _IntakeTile({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return HyperGlassCard(
-      borderRadius: HyperTokens.compactRadius,
-      tintColor: color,
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: color, size: 24),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
     );
   }
 }

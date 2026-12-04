@@ -20,6 +20,7 @@ class CompactSettingsScreen extends ConsumerWidget {
         AppThemePreference.system => 'System theme',
         AppThemePreference.light => 'Light mode',
         AppThemePreference.dark => 'Dark mode',
+        AppThemePreference.oled => 'True OLED',
       };
 
   @override
@@ -283,13 +284,28 @@ class _CompactAppearanceSettingsScreenState
                           icon: Icons.dark_mode_rounded,
                           color: const Color(0xFF8B5CF6),
                           title: 'Dark',
-                          subtitle: 'Deep OLED-friendly dark glass',
+                          subtitle: 'Deep twilight dark glass surfaces',
                           selected: prefs.themeMode == AppThemePreference.dark,
                           onTap: () => ref
                               .read(appPreferencesRepositoryProvider)
                               .update(
                                 (p) => p.copyWith(
                                   themeMode: AppThemePreference.dark,
+                                ),
+                              ),
+                        ),
+                        const _InsetDivider(),
+                        _ThemeOptionRow(
+                          icon: Icons.contrast_rounded,
+                          color: const Color(0xFF7BC8FF),
+                          title: 'True OLED',
+                          subtitle: 'Pure #000000 black with matte cards',
+                          selected: prefs.themeMode == AppThemePreference.oled,
+                          onTap: () => ref
+                              .read(appPreferencesRepositoryProvider)
+                              .update(
+                                (p) => p.copyWith(
+                                  themeMode: AppThemePreference.oled,
                                 ),
                               ),
                         ),

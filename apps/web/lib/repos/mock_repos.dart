@@ -1480,6 +1480,7 @@ class _MockStagedEventRepo implements StagedEventRepository {
       _db.stagedEvents[uuid] = existing.copyWith(
         status: status,
         linkedEntryUuid: linkedEntryUuid,
+        clearLinkedEntryUuid: linkedEntryUuid == null,
       );
       _db._signal.notify();
     }

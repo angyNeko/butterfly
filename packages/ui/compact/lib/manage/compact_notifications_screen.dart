@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../receipts/compact_receipts_view.dart';
 import '../shared/ui_helpers.dart';
 
 /// Plain-English Notification Capture Setup & Pending Alerts Inbox (`auto` flavor).
@@ -614,6 +615,24 @@ class _StagedEventConfirmSheetState
                 ),
               ),
             ],
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _saving
+                    ? null
+                    : () => _pickExistingEntryToLink(
+                          bridge: bridge,
+                          currencies: currencies,
+                          fallbackSpec: spec,
+                        ),
+                icon: const Icon(Icons.link_rounded, size: 17),
+                label: const Text('Link to existing receipt or transaction…'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
 
             if (_error != null) ...[
               const SizedBox(height: 10),
@@ -866,6 +885,26 @@ class _StagedEventConfirmSheetState
             ],
 
             const SizedBox(height: 16),
+            if (_mode == StagedEventActionKind.expense) ...[
+              FilledButton.tonalIcon(
+                onPressed: _saving
+                    ? null
+                    : () {
+                        final nav = Navigator.of(context);
+                        nav.pop();
+                        nav.push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => CompactReceiptDetailScreen(
+                              linkStagedEventUuid: widget.event.uuid,
+                            ),
+                          ),
+                        );
+                      },
+                icon: const Icon(Icons.call_split_rounded, size: 18),
+                label: const Text('Split This Bill'),
+              ),
+              const SizedBox(height: 8),
+            ],
             FilledButton.icon(
               onPressed: _saving
                   ? null
@@ -890,6 +929,174 @@ class _StagedEventConfirmSheetState
         ),
       ),
     );
+  }
+
+  Future<void> _pickExistingEntryToLink({
+    required NotificationCaptureBridgeContract bridge,
+    required List<CurrencyRecord> currencies,
+    required CurrencySpec fallbackSpec,
+  }) async {
+    final ledger = ref.read(ledgerRepositoryProvider);
+    final now = DateTime.now();
+    final feed = (await ledger
+            .watchActivityFeed(
+              ActivityFilter(
+                startDate: formatIsoDate(now.subtract(const Duration(days: 30))),
+                endDate: formatIsoDate(now.add(const Duration(days: 2))),
+              ),
+            )
+            .first)
+        .where(
+          (e) =>
+              e.entry.status == EntryStatus.posted &&
+              e.entry.reversedEntryUuid == null,
+        )
+        .toList();
+
+    final alertAmount = widget.event.parsedAmountMinor ?? 0;
+    // Prioritize Split Receipts first, then closest amount match.
+    feed.sort((a, b) {
+      final aRec = a.entry.kind == EntryKind.receipt ? 0 : 1;
+      final bRec = b.entry.kind == EntryKind.receipt ? 0 : 1;
+      if (aRec != bRec) return aRec.compareTo(bRec);
+      if (alertAmount > 0) {
+        final aDiff = (a.totalDebitMinor - alertAmount).abs();
+        final bDiff = (b.totalDebitMinor - alertAmount).abs();
+        final byAmt = aDiff.compareTo(bDiff);
+        if (byAmt != 0) return byAmt;
+      }
+      return b.entry.date.compareTo(a.entry.date);
+    });
+
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<EntryWithDetails>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.65,
+        maxChildSize: 0.92,
+        builder: (_, ctrl) => ListView(
+          controller: ctrl,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+          children: [
+            const HyperSheetHandle(),
+            Text(
+              'Link Alert to Existing Transaction',
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Attach this notification to an existing split receipt or transaction without creating a duplicate.',
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            if (feed.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  'No recent posted transactions found in the last 30 days.',
+                  style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              )
+            else
+              for (final e in feed.take(40)) ...[
+                Builder(
+                  builder: (_) {
+                    final eCcy =
+                        e.postings.firstOrNull?.currencyCode ?? fallbackSpec.code;
+                    final eSpec = resolveCurrencySpec(currencies, eCcy);
+                    final kindColor = entryKindColor(e.entry.kind);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        onTap: () => Navigator.pop(ctx, e),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 16,
+                              backgroundColor: kindColor.withValues(alpha: 0.16),
+                              foregroundColor: kindColor,
+                              child: Icon(entryKindIcon(e.entry.kind), size: 16),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    e.entry.memo ??
+                                        e.merchantName ??
+                                        _matchKindLabel(e.entry.kind),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_matchKindLabel(e.entry.kind)} · ${formatHumanDate(e.entry.date)}',
+                                    style: Theme.of(ctx)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: Theme.of(ctx)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              formatMinor(e.totalDebitMinor, eSpec),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await bridge.confirmStagedEvent(
+        event: widget.event,
+        linkToExistingEntryUuid: picked.entry.uuid,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _saving = false;
+        });
+      }
+    }
   }
 
   Future<void> _linkExisting(

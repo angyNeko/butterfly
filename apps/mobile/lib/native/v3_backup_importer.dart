@@ -1770,6 +1770,7 @@ class V3BackupImporter {
     final theme = switch (rawTheme) {
       'light' => AppThemePreference.light,
       'dark' => AppThemePreference.dark,
+      'oled' => AppThemePreference.oled,
       'system' => AppThemePreference.system,
       _ => null,
     };

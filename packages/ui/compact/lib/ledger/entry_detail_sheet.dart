@@ -50,8 +50,11 @@ class _EntryDetailSheet extends ConsumerStatefulWidget {
   ConsumerState<_EntryDetailSheet> createState() => _EntryDetailSheetState();
 }
 
+enum _DuplicateLinkChoice { moveOnly, linkAndCancelDuplicate }
+
 class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
   final PageController _pageCtrl = PageController();
+  late String _currentEntryUuid = widget.entryUuid;
   int _pageIndex = 0;
 
   @override
@@ -69,6 +72,259 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
       );
+    }
+  }
+
+  static int _entryOutflowMinor(
+    EntryWithDetails details,
+    Map<String, LedgerAccount> accById,
+  ) {
+    var outflow = 0;
+    for (final p in details.postings) {
+      final acc = accById[p.accountUuid];
+      if (acc == null) continue;
+      if ((acc.nature == AccountNature.asset ||
+              acc.nature == AccountNature.liability) &&
+          p.creditMinor > 0) {
+        outflow += p.creditMinor;
+      }
+    }
+    return outflow > 0 ? outflow : details.totalDebitMinor;
+  }
+
+  static int _dateDistanceDays(String isoA, String isoB) {
+    final a = DateTime.tryParse(isoA);
+    final b = DateTime.tryParse(isoB);
+    if (a == null || b == null) return 999;
+    return a.difference(b).inDays.abs();
+  }
+
+  Future<void> _linkToExistingReceipt({
+    required EntryWithDetails details,
+    required List<StagedEvent> linkedNotifications,
+    required Map<String, LedgerAccount> accById,
+    required List<CurrencyRecord> currencies,
+    required CurrencySpec spec,
+  }) async {
+    final ledger = ref.read(ledgerRepositoryProvider);
+    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final expAmt = _entryOutflowMinor(details, accById);
+
+    final picked = await showModalBottomSheet<EntryWithDetails>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => _ReceiptLinkPickerSheet(
+        sourceDetails: details,
+        sourceAmountMinor: expAmt,
+        accById: accById,
+        currencies: currencies,
+        onCreateNew: () {
+          Navigator.pop(ctx);
+          final nav = Navigator.of(context);
+          nav.pop();
+          nav.push(
+            MaterialPageRoute<void>(
+              builder: (_) => CompactReceiptDetailScreen(
+                linkExpenseEntryUuid: details.entry.uuid,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final receiptTitle =
+        picked.entry.memo ?? picked.merchantName ?? 'Split Receipt';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Link to this Split Receipt?'),
+        content: Text(
+          linkedNotifications.isNotEmpty
+              ? 'Moves ${linkedNotifications.length == 1 ? 'the captured notification' : 'all ${linkedNotifications.length} captured notifications'} onto "$receiptTitle" and cancels this duplicate ${formatMinor(expAmt, spec)} expense so your wallet & Daily Spending stay accurate.'
+              : 'Cancels this duplicate ${formatMinor(expAmt, spec)} expense and opens "$receiptTitle" so your wallet & Daily Spending stay accurate.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Link & Merge'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await stagedRepo.relinkEntry(details.entry.uuid, picked.entry.uuid);
+    await ledger.voidAndRepost(details.entry.uuid);
+    if (!mounted) return;
+
+    setState(() {
+      _currentEntryUuid = picked.entry.uuid;
+      _pageIndex = 0;
+    });
+    if (_pageCtrl.hasClients) {
+      _pageCtrl.jumpToPage(0);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Linked with "$receiptTitle"'),
+      ),
+    );
+  }
+
+  Future<void> _linkNotification({
+    required EntryWithDetails details,
+    required Map<String, LedgerAccount> accById,
+    required Map<String, FinancialProvider> providerById,
+    required List<CurrencyRecord> currencies,
+    required CurrencySpec spec,
+  }) async {
+    final ledger = ref.read(ledgerRepositoryProvider);
+    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final entryAmt = _entryOutflowMinor(details, accById);
+
+    final selection = await showModalBottomSheet<
+        ({StagedEvent event, EntryWithDetails? linkedEntry})>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => _NotificationLinkPickerSheet(
+        targetDetails: details,
+        targetAmountMinor: entryAmt,
+        providerById: providerById,
+        accById: accById,
+        currencies: currencies,
+        fallbackSpec: spec,
+      ),
+    );
+    if (selection == null || !mounted) return;
+    final picked = selection.event;
+    var otherEntry = selection.linkedEntry;
+    if (otherEntry == null && picked.linkedEntryUuid != null) {
+      otherEntry =
+          await ledger.watchEntryDetails(picked.linkedEntryUuid!).first;
+      if (!mounted) return;
+    }
+
+    final hasActiveOther = otherEntry != null &&
+        otherEntry.entry.status == EntryStatus.posted &&
+        otherEntry.entry.reversedEntryUuid == null &&
+        otherEntry.entry.uuid != details.entry.uuid;
+
+    if (hasActiveOther) {
+      final activeOther = otherEntry;
+      final otherAmt = _entryOutflowMinor(activeOther, accById);
+      final otherCcy =
+          activeOther.postings.firstOrNull?.currencyCode ?? spec.code;
+      final otherSpec = resolveCurrencySpec(currencies, otherCcy);
+      final otherTitle = activeOther.entry.memo ??
+          activeOther.merchantName ??
+          entryKindLabel(activeOther.entry.kind);
+
+      final choice = await showDialog<_DuplicateLinkChoice>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Link notification & cancel duplicate?'),
+          content: Text(
+            'This notification is currently linked to ${entryKindLabel(activeOther.entry.kind)} "$otherTitle" (${formatMinor(otherAmt, otherSpec)}).\n\nCancel that duplicate entry so your wallet & Daily Spending aren\'t double-counted?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dCtx, _DuplicateLinkChoice.moveOnly),
+              child: const Text('Move Alert Only'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dCtx,
+                _DuplicateLinkChoice.linkAndCancelDuplicate,
+              ),
+              child: const Text('Link & Cancel Duplicate'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || !mounted) return;
+
+      if (choice == _DuplicateLinkChoice.linkAndCancelDuplicate) {
+        await stagedRepo.relinkEntry(activeOther.entry.uuid, details.entry.uuid);
+        await ledger.voidAndRepost(activeOther.entry.uuid);
+      } else {
+        await stagedRepo.updateStatus(
+          picked.uuid,
+          StagedEventStatus.confirmed,
+          linkedEntryUuid: details.entry.uuid,
+        );
+      }
+    } else {
+      await stagedRepo.updateStatus(
+        picked.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: details.entry.uuid,
+      );
+    }
+
+    if (!mounted) return;
+    final hasReceipt = details.receiptItems.isNotEmpty ||
+        details.entry.kind == EntryKind.receipt;
+    final targetIdx = hasReceipt ? 1 : 0;
+    setState(() => _pageIndex = targetIdx);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pageCtrl.hasClients) {
+        _pageCtrl.animateToPage(
+          targetIdx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Notification linked to this transaction'),
+      ),
+    );
+  }
+
+  Future<void> _unlinkNotification(StagedEvent event) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Unlink this notification?'),
+        content: const Text(
+          'The notification will be moved back to Pending Alerts so you can link it elsewhere or ignore it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Keep Linked'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Unlink'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await ref.read(stagedEventRepositoryProvider).updateStatus(
+          event.uuid,
+          StagedEventStatus.pending,
+          linkedEntryUuid: null,
+        );
+    if (!mounted) return;
+    setState(() => _pageIndex = 0);
+    if (_pageCtrl.hasClients) {
+      _pageCtrl.jumpToPage(0);
     }
   }
 
@@ -105,12 +361,16 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final detailAsync = ref.watch(entryDetailsProvider(widget.entryUuid));
+    final detailAsync = ref.watch(entryDetailsProvider(_currentEntryUuid));
     final linkedNotifications = ref
-            .watch(stagedEventsForEntryProvider(widget.entryUuid))
+            .watch(stagedEventsForEntryProvider(_currentEntryUuid))
             .asData
             ?.value ??
         const <StagedEvent>[];
+    final allStagedEvents =
+        ref.watch(stagedEventsProvider(null)).asData?.value ??
+            const <StagedEvent>[];
+    final capabilities = ref.watch(platformCapabilitiesProvider);
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
@@ -303,6 +563,20 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                           providerById: providerById,
                           currencies: currencies,
                           spec: spec,
+                          onUnlinkNotification:
+                              canModify ? _unlinkNotification : null,
+                          onLinkAnotherNotification: canModify &&
+                                  (capabilities.supportsNotificationCapture ||
+                                      allStagedEvents.length >
+                                          linkedNotifications.length)
+                              ? () => _linkNotification(
+                                    details: details,
+                                    accById: accById,
+                                    providerById: providerById,
+                                    currencies: currencies,
+                                    spec: spec,
+                                  )
+                              : null,
                         ),
                       _DetailTabKind.summary => _SummaryPage(
                           details: details,
@@ -311,6 +585,18 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                           tagById: tagById,
                           currencies: currencies,
                           spec: spec,
+                          onLinkNotification: canModify &&
+                                  entry.kind == EntryKind.expense &&
+                                  (capabilities.supportsNotificationCapture ||
+                                      allStagedEvents.isNotEmpty)
+                              ? () => _linkNotification(
+                                    details: details,
+                                    accById: accById,
+                                    providerById: providerById,
+                                    currencies: currencies,
+                                    spec: spec,
+                                  )
+                              : null,
                         ),
                       _DetailTabKind.moneyFlow => _MoneyFlowPage(
                           details: details,
@@ -344,23 +630,65 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (entry.kind == EntryKind.expense) ...[
-                          FilledButton.tonalIcon(
-                            icon: const Icon(
-                              Icons.call_split_rounded,
-                              size: 18,
-                            ),
-                            label: const Text('Split This Bill'),
-                            onPressed: () {
-                              final nav = Navigator.of(context);
-                              nav.pop();
-                              nav.push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => CompactReceiptDetailScreen(
-                                    linkExpenseEntryUuid: entry.uuid,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  icon: const Icon(
+                                    Icons.call_split_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Split This Bill'),
+                                  onPressed: () {
+                                    final nav = Navigator.of(context);
+                                    nav.pop();
+                                    nav.push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            CompactReceiptDetailScreen(
+                                          linkExpenseEntryUuid: entry.uuid,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  icon: const Icon(
+                                    Icons.receipt_long_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Link Receipt'),
+                                  onPressed: () => _linkToExistingReceipt(
+                                    details: details,
+                                    linkedNotifications: linkedNotifications,
+                                    accById: accById,
+                                    currencies: currencies,
+                                    spec: spec,
                                   ),
                                 ),
-                              );
-                            },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ] else if (linkedNotifications.isEmpty &&
+                            (capabilities.supportsNotificationCapture ||
+                                allStagedEvents.isNotEmpty)) ...[
+                          FilledButton.tonalIcon(
+                            icon: const Icon(
+                              Icons.notifications_active_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('Link Notification'),
+                            onPressed: () => _linkNotification(
+                              details: details,
+                              accById: accById,
+                              providerById: providerById,
+                              currencies: currencies,
+                              spec: spec,
+                            ),
                           ),
                           const SizedBox(height: 8),
                         ],
@@ -419,7 +747,8 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                   final nav = Navigator.of(context);
                                   nav.pop();
                                   if (entry.kind == EntryKind.receipt) {
-                                    if (widget.onEditReceipt != null) {
+                                    if (widget.onEditReceipt != null &&
+                                        _currentEntryUuid == widget.entryUuid) {
                                       widget.onEditReceipt!();
                                     } else {
                                       nav.push(
@@ -818,6 +1147,8 @@ class _NotificationDetailPage extends StatelessWidget {
   final Map<String, FinancialProvider> providerById;
   final List<CurrencyRecord> currencies;
   final CurrencySpec spec;
+  final ValueChanged<StagedEvent>? onUnlinkNotification;
+  final VoidCallback? onLinkAnotherNotification;
 
   const _NotificationDetailPage({
     required this.details,
@@ -828,6 +1159,8 @@ class _NotificationDetailPage extends StatelessWidget {
     required this.providerById,
     required this.currencies,
     required this.spec,
+    this.onUnlinkNotification,
+    this.onLinkAnotherNotification,
   });
 
   String _formatTimestamp(int epochMillis) {
@@ -918,18 +1251,34 @@ class _NotificationDetailPage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+                    Row(
                       children: [
-                        _TinyTag(
-                          label: ev.androidPackage,
-                          color: const Color(0xFF3B82F6),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              _TinyTag(
+                                label: ev.androidPackage,
+                                color: const Color(0xFF3B82F6),
+                              ),
+                              _TinyTag(
+                                label: ev.status.name.toUpperCase(),
+                                color: const Color(0xFF10B981),
+                              ),
+                            ],
+                          ),
                         ),
-                        _TinyTag(
-                          label: ev.status.name.toUpperCase(),
-                          color: const Color(0xFF10B981),
-                        ),
+                        if (onUnlinkNotification != null)
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: theme.colorScheme.error,
+                            ),
+                            onPressed: () => onUnlinkNotification!(ev),
+                            icon: const Icon(Icons.link_off_rounded, size: 15),
+                            label: const Text('Unlink'),
+                          ),
                       ],
                     ),
                     const Divider(height: 18),
@@ -954,6 +1303,20 @@ class _NotificationDetailPage extends StatelessWidget {
             },
           ),
         ],
+        if (onLinkAnotherNotification != null) ...[
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: onLinkAnotherNotification,
+              icon: const Icon(Icons.add_link_rounded, size: 18),
+              label: const Text('Link Another Notification'),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         const HyperSectionLabel('TRANSACTION DETAILS'),
         _SummaryCard(
@@ -975,6 +1338,7 @@ class _SummaryPage extends StatelessWidget {
   final Map<String, LedgerTag> tagById;
   final List<CurrencyRecord> currencies;
   final CurrencySpec spec;
+  final VoidCallback? onLinkNotification;
 
   const _SummaryPage({
     required this.details,
@@ -983,6 +1347,7 @@ class _SummaryPage extends StatelessWidget {
     required this.tagById,
     required this.currencies,
     required this.spec,
+    this.onLinkNotification,
   });
 
   @override
@@ -1030,6 +1395,14 @@ class _SummaryPage extends StatelessWidget {
             ],
           ),
         ),
+        if (onLinkNotification != null) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: onLinkNotification,
+            icon: const Icon(Icons.notifications_active_rounded, size: 17),
+            label: const Text('Link Notification'),
+          ),
+        ],
         const SizedBox(height: 14),
         const HyperSectionLabel('TRANSACTION DETAILS'),
         _SummaryCard(
@@ -1370,6 +1743,494 @@ class _TinyTag extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: color,
         ),
+      ),
+    );
+  }
+}
+
+class _ReceiptLinkPickerSheet extends ConsumerWidget {
+  final EntryWithDetails sourceDetails;
+  final int sourceAmountMinor;
+  final Map<String, LedgerAccount> accById;
+  final List<CurrencyRecord> currencies;
+  final VoidCallback onCreateNew;
+
+  const _ReceiptLinkPickerSheet({
+    required this.sourceDetails,
+    required this.sourceAmountMinor,
+    required this.accById,
+    required this.currencies,
+    required this.onCreateNew,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final receiptsAsync = ref.watch(
+      activityFeedProvider(const ActivityFilter(kind: EntryKind.receipt)),
+    );
+    final allStaged =
+        ref.watch(stagedEventsProvider(null)).asData?.value ?? const [];
+    final linkedCountsByEntry = <String, int>{};
+    for (final ev in allStaged) {
+      final target = ev.linkedEntryUuid;
+      if (target != null) {
+        linkedCountsByEntry[target] = (linkedCountsByEntry[target] ?? 0) + 1;
+      }
+    }
+
+    final receipts = (receiptsAsync.asData?.value ?? const <EntryWithDetails>[])
+        .where(
+          (r) =>
+              r.entry.status == EntryStatus.posted &&
+              r.entry.reversedEntryUuid == null &&
+              r.entry.uuid != sourceDetails.entry.uuid,
+        )
+        .toList()
+      ..sort((a, b) {
+        final aDate = _EntryDetailSheetState._dateDistanceDays(
+          a.entry.date,
+          sourceDetails.entry.date,
+        );
+        final bDate = _EntryDetailSheetState._dateDistanceDays(
+          b.entry.date,
+          sourceDetails.entry.date,
+        );
+        final aDiff =
+            (_EntryDetailSheetState._entryOutflowMinor(a, accById) -
+                    sourceAmountMinor)
+                .abs();
+        final bDiff =
+            (_EntryDetailSheetState._entryOutflowMinor(b, accById) -
+                    sourceAmountMinor)
+                .abs();
+        final aClose = aDate <= 7 ? 0 : 1;
+        final bClose = bDate <= 7 ? 0 : 1;
+        if (aClose != bClose) return aClose.compareTo(bClose);
+        final byAmt = aDiff.compareTo(bDiff);
+        if (byAmt != 0) return byAmt;
+        return aDate.compareTo(bDate);
+      });
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.65,
+      minChildSize: 0.42,
+      maxChildSize: 0.92,
+      builder: (ctx, ctrl) => ListView(
+        controller: ctrl,
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+        children: [
+          const HyperSheetHandle(),
+          Text(
+            'Link to Existing Split Receipt',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Choose the split receipt that matches this expense. Any captured notifications will move onto the receipt and this duplicate expense will be cancelled.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (receiptsAsync.isLoading && receipts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (receipts.isEmpty)
+            HyperGlassCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.receipt_long_rounded,
+                    size: 36,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'No Split Receipts Yet',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Create a new split receipt to itemize this bill while keeping the notification attached.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: onCreateNew,
+                    icon: const Icon(Icons.call_split_rounded, size: 18),
+                    label: const Text('Create New Split Receipt'),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            for (final r in receipts) ...[
+              Builder(
+                builder: (_) {
+                  final amt = _EntryDetailSheetState._entryOutflowMinor(
+                    r,
+                    accById,
+                  );
+                  final ccy = r.postings.firstOrNull?.currencyCode ?? 'PHP';
+                  final rSpec = resolveCurrencySpec(currencies, ccy);
+                  final notifCount = linkedCountsByEntry[r.entry.uuid] ?? 0;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      onTap: () => Navigator.pop(ctx, r),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 18,
+                            backgroundColor: const Color(0xFFF97316)
+                                .withValues(alpha: 0.16),
+                            foregroundColor: const Color(0xFFF97316),
+                            child: const Icon(
+                              Icons.receipt_long_rounded,
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  r.entry.memo ??
+                                      r.merchantName ??
+                                      'Split Receipt',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      '${formatHumanDate(r.entry.date)} · ${r.receiptItems.length} item(s)',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    if (notifCount > 0)
+                                      _TinyTag(
+                                        label: notifCount == 1
+                                            ? '1 alert'
+                                            : '$notifCount alerts',
+                                        color: const Color(0xFF3B82F6),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            formatMinor(amt, rSpec),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: onCreateNew,
+              icon: const Icon(Icons.call_split_rounded, size: 18),
+              label: const Text('Or Create a New Split Receipt'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _NotificationLinkPickerSheet extends ConsumerWidget {
+  final EntryWithDetails targetDetails;
+  final int targetAmountMinor;
+  final Map<String, FinancialProvider> providerById;
+  final Map<String, LedgerAccount> accById;
+  final List<CurrencyRecord> currencies;
+  final CurrencySpec fallbackSpec;
+
+  const _NotificationLinkPickerSheet({
+    required this.targetDetails,
+    required this.targetAmountMinor,
+    required this.providerById,
+    required this.accById,
+    required this.currencies,
+    required this.fallbackSpec,
+  });
+
+  String _formatTs(int epochMillis) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMillis);
+    final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${shortMonthNames[dt.month - 1]} ${dt.day} · $h12:$mm $ampm';
+  }
+
+  Widget _buildEventCard(
+    BuildContext ctx,
+    ThemeData theme,
+    StagedEvent ev,
+    Map<String, EntryWithDetails> linkedEntriesByUuid,
+  ) {
+    final provider = ev.resolvedProviderUuid == null
+        ? null
+        : providerById[ev.resolvedProviderUuid];
+    final evSpec = resolveCurrencySpec(
+      currencies,
+      ev.parsedCurrency ?? fallbackSpec.code,
+    );
+    final linkedEntry = ev.linkedEntryUuid == null
+        ? null
+        : linkedEntriesByUuid[ev.linkedEntryUuid!];
+    final hasActiveLinked = linkedEntry != null &&
+        linkedEntry.entry.status == EntryStatus.posted &&
+        linkedEntry.entry.reversedEntryUuid == null;
+    final statusColor = switch (ev.status) {
+      StagedEventStatus.pending => const Color(0xFFF59E0B),
+      StagedEventStatus.confirmed => const Color(0xFF10B981),
+      StagedEventStatus.ignored => theme.colorScheme.outline,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(12),
+        onTap: () => Navigator.pop(
+          ctx,
+          (event: ev, linkedEntry: linkedEntry),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    provider?.name ??
+                        (ev.rawTitle.trim().isNotEmpty
+                            ? ev.rawTitle
+                            : ev.androidPackage),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (ev.parsedAmountMinor != null)
+                  Text(
+                    formatMinor(ev.parsedAmountMinor!, evSpec),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              ev.rawBody,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _TinyTag(
+                  label: ev.status.name.toUpperCase(),
+                  color: statusColor,
+                ),
+                Text(
+                  _formatTs(ev.receivedAt),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (hasActiveLinked)
+                  _TinyTag(
+                    label:
+                        'Linked to ${entryKindLabel(linkedEntry.entry.kind)} · ${linkedEntry.entry.memo ?? linkedEntry.merchantName ?? 'Transaction'}',
+                    color: const Color(0xFF3B82F6),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final eventsAsync = ref.watch(stagedEventsProvider(null));
+    final allFeed = ref
+            .watch(activityFeedProvider(const ActivityFilter()))
+            .asData
+            ?.value ??
+        const <EntryWithDetails>[];
+    final linkedEntriesByUuid = {
+      for (final e in allFeed) e.entry.uuid: e,
+    };
+
+    final allEvents = (eventsAsync.asData?.value ?? const <StagedEvent>[])
+        .where((e) => e.linkedEntryUuid != targetDetails.entry.uuid)
+        .toList();
+    final entryDate = DateTime.tryParse(targetDetails.entry.date);
+
+    int sortEvents(StagedEvent a, StagedEvent b) {
+      final aDiff = a.parsedAmountMinor == null
+          ? 999999999
+          : (a.parsedAmountMinor! - targetAmountMinor).abs();
+      final bDiff = b.parsedAmountMinor == null
+          ? 999999999
+          : (b.parsedAmountMinor! - targetAmountMinor).abs();
+      final aDays = entryDate == null
+          ? 0
+          : DateTime.fromMillisecondsSinceEpoch(a.receivedAt)
+              .difference(entryDate)
+              .inDays
+              .abs();
+      final bDays = entryDate == null
+          ? 0
+          : DateTime.fromMillisecondsSinceEpoch(b.receivedAt)
+              .difference(entryDate)
+              .inDays
+              .abs();
+      final aClose = aDays <= 7 ? 0 : 1;
+      final bClose = bDays <= 7 ? 0 : 1;
+      if (aClose != bClose) return aClose.compareTo(bClose);
+      final byAmt = aDiff.compareTo(bDiff);
+      if (byAmt != 0) return byAmt;
+      return b.receivedAt.compareTo(a.receivedAt);
+    }
+
+    final pending = allEvents
+        .where((e) => e.status == StagedEventStatus.pending)
+        .toList()
+      ..sort(sortEvents);
+    final confirmed = allEvents
+        .where((e) => e.status == StagedEventStatus.confirmed)
+        .toList()
+      ..sort(sortEvents);
+    final ignored = allEvents
+        .where((e) => e.status == StagedEventStatus.ignored)
+        .toList()
+      ..sort(sortEvents);
+
+    final isEmpty = pending.isEmpty && confirmed.isEmpty && ignored.isEmpty;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.7,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      builder: (ctx, ctrl) => ListView(
+        controller: ctrl,
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+        children: [
+          const HyperSheetHandle(),
+          Text(
+            'Link Captured Notification',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Attach a captured bank or e-wallet alert to this transaction. If it was already logged as a separate expense, you can cancel the duplicate automatically.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (eventsAsync.isLoading && isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (isEmpty)
+            HyperGlassCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.notifications_none_rounded,
+                    size: 36,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'No Captured Notifications Available',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Scan your status bar from Home or Captured Alerts to import bank & e-wallet notifications.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            if (pending.isNotEmpty) ...[
+              HyperSectionLabel('PENDING ALERTS (${pending.length})'),
+              for (final ev in pending)
+                _buildEventCard(ctx, theme, ev, linkedEntriesByUuid),
+              const SizedBox(height: 8),
+            ],
+            if (confirmed.isNotEmpty) ...[
+              HyperSectionLabel('LOGGED ALERTS (${confirmed.length})'),
+              for (final ev in confirmed)
+                _buildEventCard(ctx, theme, ev, linkedEntriesByUuid),
+              const SizedBox(height: 8),
+            ],
+            if (ignored.isNotEmpty) ...[
+              HyperSectionLabel('IGNORED ALERTS (${ignored.length})'),
+              for (final ev in ignored.take(15))
+                _buildEventCard(ctx, theme, ev, linkedEntriesByUuid),
+            ],
+          ],
+        ],
       ),
     );
   }

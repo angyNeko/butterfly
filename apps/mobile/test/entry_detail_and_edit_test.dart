@@ -320,4 +320,346 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+      'EntryDetailSheet links a notification-backed Expense to an existing Split Receipt without double-counting',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final seeded = (await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+
+      final ledger = DriftLedgerRepository(db);
+      final accountRepo = DriftAccountRepository(db);
+      final groupRepo = DriftAccountGroupRepository(db);
+      final personRepo = DriftPersonRepository(db);
+      final stagedRepo = DriftStagedEventRepository(db);
+
+      final me = await personRepo.getSelf();
+      final lance = Person(uuid: newUuidV7(), name: 'Lance');
+      final betty = Person(uuid: newUuidV7(), name: 'Betty');
+      await personRepo.upsert(lance);
+      await personRepo.upsert(betty);
+
+      final groups = await groupRepo.watchAll().first;
+      final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+      final maya = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ewalletGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya',
+        nature: AccountNature.asset,
+        showOnHome: true,
+      );
+      await accountRepo.upsert(maya);
+
+      final allAccs = await accountRepo.watchAll().first;
+      final food = allAccs.firstWhere((a) => a.name == 'Food & Dining');
+      final today = todayIsoDate();
+
+      // 1. Existing Split Receipt (Me + Lance + Betty)
+      final receiptUuid = await ledger.postReceipt(
+        date: today,
+        payerPersonUuid: me.uuid,
+        paymentAccountUuid: maya.uuid,
+        currencyCode: 'PHP',
+        memo: 'Pizza Hut Split',
+        items: [
+          ReceiptItemDraft(
+            name: 'Group Feast',
+            qty: 1,
+            unitPriceMinor: 153450,
+            lineTotalMinor: 153450,
+            expenseAccountUuid: food.uuid,
+            assigneePersonUuids: [me.uuid, lance.uuid, betty.uuid],
+          ),
+        ],
+      );
+
+      // 2. Duplicate Expense logged from captured Maya notification
+      final expUuid = await ledger.postExpense(
+        date: today,
+        expenseAccountUuid: food.uuid,
+        paymentAccountUuid: maya.uuid,
+        amountMinor: 153450,
+        currencyCode: 'PHP',
+        memo: 'Pizza Hut',
+      );
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: DateTime.now().millisecondsSinceEpoch,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Maya',
+        rawBody: 'You paid PHP1534.50 at PIZZA HUT PIONEER CENTER',
+        parsedAmountMinor: 153450,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'hash-merge-exp-to-receipt',
+        status: StagedEventStatus.confirmed,
+        linkedEntryUuid: expUuid,
+      );
+      await stagedRepo.insertIfNew(event);
+      await stagedRepo.updateStatus(
+        event.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: expUuid,
+      );
+
+      return (
+        db: db,
+        prefs: prefs,
+        ledger: ledger,
+        stagedRepo: stagedRepo,
+        receiptUuid: receiptUuid,
+        expUuid: expUuid,
+      );
+    }))!;
+    addTearDown(() => tester.runAsync(seeded.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: buildMobileRepositoryOverrides(
+          db: seeded.db,
+          prefs: seeded.prefs,
+        ),
+        child: MaterialApp(
+          theme: ThemeData.light(useMaterial3: true),
+          home: Consumer(
+            builder: (ctx, ref, _) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () =>
+                      showEntryDetailSheet(ctx, ref, seeded.expUuid),
+                  child: const Text('Open Alert Expense'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open Alert Expense'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    // Initially shows Notification Detail + Money Flow + Link Receipt button
+    expect(find.text('Notification Detail'), findsOneWidget);
+    expect(find.text('Link Receipt'), findsOneWidget);
+
+    // Tap Link Receipt -> pick existing Pizza Hut Split -> confirm Link & Merge
+    await tester.tap(find.text('Link Receipt'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pizza Hut Split'), findsOneWidget);
+    await tester.tap(find.text('Pizza Hut Split'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Link & Merge'), findsOneWidget);
+    await tester.tap(find.text('Link & Merge'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    // Sheet now displays ALL 3 tabs on the merged Split Receipt!
+    expect(find.text('Receipt Details'), findsOneWidget);
+    expect(find.text('Notification Detail'), findsOneWidget);
+    expect(find.text('Money Flow'), findsOneWidget);
+
+    // Verify DB state: duplicate expense voided, notification linked to receipt
+    final state = (await tester.runAsync(() async {
+      final exp = await seeded.ledger.watchEntryDetails(seeded.expUuid).first;
+      final notifs =
+          await seeded.stagedRepo.watchByLinkedEntry(seeded.receiptUuid).first;
+      return (exp: exp, notifs: notifs);
+    }))!;
+    expect(state.exp?.entry.status, EntryStatus.voided);
+    expect(state.notifs, hasLength(1));
+    expect(state.notifs.first.rawBody, contains('PIZZA HUT PIONEER CENTER'));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'EntryDetailSheet on Split Receipt can link a logged Notification and cancel its duplicate Expense',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final seeded = (await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+
+      final ledger = DriftLedgerRepository(db);
+      final accountRepo = DriftAccountRepository(db);
+      final groupRepo = DriftAccountGroupRepository(db);
+      final personRepo = DriftPersonRepository(db);
+      final stagedRepo = DriftStagedEventRepository(db);
+
+      final me = await personRepo.getSelf();
+      final lance = Person(uuid: newUuidV7(), name: 'Lance');
+      await personRepo.upsert(lance);
+
+      final groups = await groupRepo.watchAll().first;
+      final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+      final maya = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ewalletGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya',
+        nature: AccountNature.asset,
+        showOnHome: true,
+      );
+      await accountRepo.upsert(maya);
+
+      final allAccs = await accountRepo.watchAll().first;
+      final food = allAccs.firstWhere((a) => a.name == 'Food & Dining');
+      final today = todayIsoDate();
+
+      final receiptUuid = await ledger.postReceipt(
+        date: today,
+        payerPersonUuid: me.uuid,
+        paymentAccountUuid: maya.uuid,
+        currencyCode: 'PHP',
+        memo: 'Pizza Hut Split',
+        items: [
+          ReceiptItemDraft(
+            name: 'Pizza Box',
+            qty: 1,
+            unitPriceMinor: 153450,
+            lineTotalMinor: 153450,
+            expenseAccountUuid: food.uuid,
+            assigneePersonUuids: [me.uuid, lance.uuid],
+          ),
+        ],
+      );
+
+      final expUuid = await ledger.postExpense(
+        date: today,
+        expenseAccountUuid: food.uuid,
+        paymentAccountUuid: maya.uuid,
+        amountMinor: 153450,
+        currencyCode: 'PHP',
+        memo: 'Pizza Hut',
+      );
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: DateTime.now().millisecondsSinceEpoch,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Maya',
+        rawBody: 'You paid PHP1534.50 at PIZZA HUT PIONEER CENTER',
+        parsedAmountMinor: 153450,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'hash-link-notif-from-receipt',
+        status: StagedEventStatus.confirmed,
+        linkedEntryUuid: expUuid,
+      );
+      await stagedRepo.insertIfNew(event);
+      await stagedRepo.updateStatus(
+        event.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: expUuid,
+      );
+
+      return (
+        db: db,
+        prefs: prefs,
+        ledger: ledger,
+        stagedRepo: stagedRepo,
+        receiptUuid: receiptUuid,
+        expUuid: expUuid,
+      );
+    }))!;
+    addTearDown(() => tester.runAsync(seeded.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: buildMobileRepositoryOverrides(
+          db: seeded.db,
+          prefs: seeded.prefs,
+        ),
+        child: MaterialApp(
+          theme: ThemeData.light(useMaterial3: true),
+          home: Consumer(
+            builder: (ctx, ref, _) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () =>
+                      showEntryDetailSheet(ctx, ref, seeded.receiptUuid),
+                  child: const Text('Open Receipt'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open Receipt'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    // Receipt initially has no Notification Detail tab, shows Link Notification button
+    expect(find.text('Receipt Details'), findsOneWidget);
+    expect(find.text('Notification Detail'), findsNothing);
+    expect(find.text('Link Notification'), findsOneWidget);
+
+    await tester.tap(find.text('Link Notification'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap the confirmed Maya notification -> choose Link & Cancel Duplicate
+    await tester.tap(find.textContaining('PIZZA HUT PIONEER CENTER'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Link & Cancel Duplicate'), findsOneWidget);
+    await tester.tap(find.text('Link & Cancel Duplicate'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    // All 3 tabs are now live on the Split Receipt!
+    expect(find.text('Receipt Details'), findsOneWidget);
+    expect(find.text('Notification Detail'), findsOneWidget);
+    expect(find.text('Money Flow'), findsOneWidget);
+
+    final state = (await tester.runAsync(() async {
+      final exp = await seeded.ledger.watchEntryDetails(seeded.expUuid).first;
+      final notifs =
+          await seeded.stagedRepo.watchByLinkedEntry(seeded.receiptUuid).first;
+      return (exp: exp, notifs: notifs);
+    }))!;
+    expect(state.exp?.entry.status, EntryStatus.voided);
+    expect(state.notifs, hasLength(1));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 }

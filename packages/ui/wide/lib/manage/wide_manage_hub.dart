@@ -1058,7 +1058,7 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                         ),
                         const SizedBox(height: 12),
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
+                          constraints: const BoxConstraints(maxWidth: 480),
                           child: HyperSegmentedControl<AppThemePreference>(
                             selected: prefs.themeMode,
                             segments: const [
@@ -1076,6 +1076,11 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                                 value: AppThemePreference.dark,
                                 label: 'Dark',
                                 icon: Icons.dark_mode_rounded,
+                              ),
+                              HyperSegment(
+                                value: AppThemePreference.oled,
+                                label: 'OLED',
+                                icon: Icons.contrast_rounded,
                               ),
                             ],
                             onChanged: (mode) => ref

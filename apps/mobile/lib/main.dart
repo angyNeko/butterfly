@@ -276,6 +276,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     ref.watch(mobileHomeWidgetSyncProvider);
 
     final themeMode = ref.watch(themeModeProvider);
+    final darkTheme = ref.watch(darkThemeProvider);
     final displayName =
         ref.watch(appPreferencesProvider).asData?.value.appDisplayName ??
             'Red Cracker';
@@ -284,7 +285,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
       navigatorKey: _navKey,
       title: displayName,
       theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
+      darkTheme: darkTheme,
       themeMode: themeMode,
       home: LayoutBuilder(
         builder: (context, constraints) {

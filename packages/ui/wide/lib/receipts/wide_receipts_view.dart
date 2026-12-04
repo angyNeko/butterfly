@@ -250,12 +250,12 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
           .toList();
 
       final ledger = ref.read(ledgerRepositoryProvider);
-      final replaceUuid =
-          (!_creatingNew && _selectedEntryUuid != null)
-              ? _selectedEntryUuid
-              : _linkedExpenseUuid;
-      if (replaceUuid != null) {
-        await ledger.voidAndRepost(replaceUuid);
+      final toVoidAndRelink = <String>{
+        if (!_creatingNew && _selectedEntryUuid != null) _selectedEntryUuid!,
+        ?_linkedExpenseUuid,
+      };
+      for (final oldUuid in toVoidAndRelink) {
+        await ledger.voidAndRepost(oldUuid);
       }
       final newUuid = await ledger.postReceipt(
         date: _date,
@@ -267,10 +267,9 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
         memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
         externalRef: _linkedExpenseExternalRef,
       );
-      if (replaceUuid != null) {
-        await ref
-            .read(stagedEventRepositoryProvider)
-            .relinkEntry(replaceUuid, newUuid);
+      final stagedRepo = ref.read(stagedEventRepositoryProvider);
+      for (final oldUuid in toVoidAndRelink) {
+        await stagedRepo.relinkEntry(oldUuid, newUuid);
       }
       setState(() {
         _creatingNew = false;
@@ -357,31 +356,30 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
     }
 
     final nowDt = DateTime.now();
-    final recentExpenses = !_creatingNew
-        ? const <EntryWithDetails>[]
-        : (ref
-                    .watch(
-                      activityFeedProvider(
-                        ActivityFilter(
-                          kind: EntryKind.expense,
-                          startDate: formatIsoDate(
-                            nowDt.subtract(const Duration(days: 14)),
-                          ),
-                          endDate: formatIsoDate(
-                            nowDt.add(const Duration(days: 2)),
-                          ),
-                        ),
+    final recentExpenses = (ref
+                .watch(
+                  activityFeedProvider(
+                    ActivityFilter(
+                      kind: EntryKind.expense,
+                      startDate: formatIsoDate(
+                        nowDt.subtract(const Duration(days: 30)),
                       ),
-                    )
-                    .asData
-                    ?.value ??
-                const <EntryWithDetails>[])
-            .where(
-              (e) =>
-                  e.entry.status == EntryStatus.posted &&
-                  e.entry.reversedEntryUuid == null,
-            )
-            .toList();
+                      endDate: formatIsoDate(
+                        nowDt.add(const Duration(days: 2)),
+                      ),
+                    ),
+                  ),
+                )
+                .asData
+                ?.value ??
+            const <EntryWithDetails>[])
+        .where(
+          (e) =>
+              e.entry.status == EntryStatus.posted &&
+              e.entry.reversedEntryUuid == null &&
+              e.entry.uuid != _selectedEntryUuid,
+        )
+        .toList();
     final linkedExpense = _linkedExpenseUuid == null
         ? null
         : recentExpenses
@@ -614,7 +612,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                   ),
                                 ),
                               ],
-                              if (_creatingNew && isSelfPayer) ...[
+                              if (isSelfPayer) ...[
                                 if (linkedExpense != null) ...[
                                   const SizedBox(height: 10),
                                   HyperGlassCard(

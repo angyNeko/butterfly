@@ -846,5 +846,156 @@ void main() {
       expect(billEaseAfter[0].linkedEntryUuid, entryUuid);
       expect(billEaseAfter[1].isPaid, isFalse);
     });
+
+    test('Wallet & bank balance reconciliation adjusts assets up/down against SYS_ROUNDING without inflating daily spend', () async {
+      await ledger.postOpeningBalance(
+        accountUuid: bpiSavings.uuid,
+        amountMinor: 550000, // ₱5,500.00
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+      expect(await balanceOf(bpiSavings.uuid), 550000);
+
+      // Actual bank balance is lower (₱5,420.50 -> -₱79.50 adjustment)
+      final downUuid = await ledger.reconcileAccountBalance(
+        accountUuid: bpiSavings.uuid,
+        targetBalanceMinor: 542050,
+        currencyCode: 'PHP',
+        date: '2026-04-10',
+        memo: 'BPI statement check',
+      );
+      expect(await balanceOf(bpiSavings.uuid), 542050);
+
+      final downDetails = await ledger.watchEntryDetails(downUuid).first;
+      expect(downDetails, isNotNull);
+      expect(downDetails!.entry.kind, EntryKind.adjustment);
+      expect(downDetails.entry.memo, 'BPI statement check');
+
+      // SYS_ROUNDING must NOT inflate Daily Spend Gauge
+      final spendOnReconDay = await ledger
+          .watchDailySpend(
+            const DateRange(startDate: '2026-04-10', endDate: '2026-04-10'),
+          )
+          .first;
+      expect(spendOnReconDay.totalMinor, 0);
+
+      // Actual bank balance is higher (₱5,600.00 -> +₱179.50 adjustment)
+      await ledger.reconcileAccountBalance(
+        accountUuid: bpiSavings.uuid,
+        targetBalanceMinor: 560000,
+        currencyCode: 'PHP',
+        date: '2026-04-11',
+      );
+      expect(await balanceOf(bpiSavings.uuid), 560000);
+
+      // Reconciling to the exact same balance must throw
+      await expectLater(
+        () => ledger.reconcileAccountBalance(
+          accountUuid: bpiSavings.uuid,
+          targetBalanceMinor: 560000,
+          currencyCode: 'PHP',
+          date: '2026-04-11',
+        ),
+        throwsA(isA<InvalidPostingException>()),
+      );
+
+      // Voiding the first reconciliation restores the ₱79.50 difference
+      await ledger.voidAndRepost(downUuid);
+      expect(await balanceOf(bpiSavings.uuid), 567950);
+    });
+
+    test('Liability (credit card) balance reconciliation adjusts owed balance up/down and supports custom category', () async {
+      await ledger.postOpeningBalance(
+        accountUuid: mayaLandersCc.uuid,
+        amountMinor: 1000000, // ₱10,000.00 owed
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+      expect(await balanceOf(mayaLandersCc.uuid), 1000000);
+
+      // Statement shows ₱10,250.00 owed -> +₱250.00 booked to Food & Dining
+      await ledger.reconcileAccountBalance(
+        accountUuid: mayaLandersCc.uuid,
+        targetBalanceMinor: 1025000,
+        currencyCode: 'PHP',
+        date: '2026-04-15',
+        counterAccountUuid: foodAccount.uuid,
+        memo: 'Unlogged snack on CC',
+      );
+      expect(await balanceOf(mayaLandersCc.uuid), 1025000);
+      expect(await balanceOf(foodAccount.uuid), 25000);
+
+      // Statement shows ₱9,000.00 owed (e.g. cashback credit) -> -₱1,250.00
+      await ledger.reconcileAccountBalance(
+        accountUuid: mayaLandersCc.uuid,
+        targetBalanceMinor: 900000,
+        currencyCode: 'PHP',
+        date: '2026-04-16',
+      );
+      expect(await balanceOf(mayaLandersCc.uuid), 900000);
+
+      // Reconciling a system account or expense account must throw
+      final sysRounding =
+          (await accountRepo.getByCode(SystemAccountCodes.roundingVariance))!;
+      await expectLater(
+        () => ledger.reconcileAccountBalance(
+          accountUuid: sysRounding.uuid,
+          targetBalanceMinor: 0,
+          currencyCode: 'PHP',
+          date: '2026-04-16',
+        ),
+        throwsA(isA<InvalidPostingException>()),
+      );
+      await expectLater(
+        () => ledger.reconcileAccountBalance(
+          accountUuid: foodAccount.uuid,
+          targetBalanceMinor: 0,
+          currencyCode: 'PHP',
+          date: '2026-04-16',
+        ),
+        throwsA(isA<InvalidPostingException>()),
+      );
+    });
+
+    test('Reconciliation reasons: startingBalance uses SYS_OPENING_EQUITY and interest credits income', () async {
+      final allAccounts = await accountRepo.watchAll().first;
+      final otherIncome =
+          allAccounts.firstWhere((a) => a.name == 'Other Income');
+
+      await ledger.postOpeningBalance(
+        accountUuid: gotymeBank.uuid,
+        amountMinor: 100000, // ₱1,000.00
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+
+      // 1. Incorrect starting balance (+₱250.00 -> ₱1,250.00)
+      final startUuid = await ledger.reconcileAccountBalance(
+        accountUuid: gotymeBank.uuid,
+        targetBalanceMinor: 125000,
+        currencyCode: 'PHP',
+        date: '2026-04-02',
+        reason: BalanceReconciliationReason.startingBalance,
+      );
+      expect(await balanceOf(gotymeBank.uuid), 125000);
+      final startDetails = await ledger.watchEntryDetails(startUuid).first;
+      expect(startDetails!.entry.kind, EntryKind.opening);
+
+      // 2. Bank / wallet interest (+₱15.75 -> ₱1,265.75)
+      final interestUuid = await ledger.reconcileAccountBalance(
+        accountUuid: gotymeBank.uuid,
+        targetBalanceMinor: 126575,
+        currencyCode: 'PHP',
+        date: '2026-04-30',
+        reason: BalanceReconciliationReason.interest,
+        counterAccountUuid: otherIncome.uuid,
+        memo: 'GoTyme monthly interest',
+      );
+      expect(await balanceOf(gotymeBank.uuid), 126575);
+      expect(await balanceOf(otherIncome.uuid), 1575);
+      final interestDetails = await ledger.watchEntryDetails(interestUuid).first;
+      expect(interestDetails!.entry.kind, EntryKind.income);
+      expect(interestDetails.entry.memo, 'GoTyme monthly interest');
+    });
   });
 }

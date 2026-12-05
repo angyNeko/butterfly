@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../manage/wide_editors.dart';
 import '../schedules/wide_schedules_view.dart';
 import '../shared/wide_helpers.dart';
 import 'wide_entry_dialogs.dart';
@@ -346,6 +347,11 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                                 _selectedAccountUuid = assets[i].account.uuid;
                                 _section = _WideFinanceSection.activities;
                               }),
+                              onReconcile: () => showWideReconcileBalanceDialog(
+                                context,
+                                ref,
+                                assets[i],
+                              ),
                             ),
                           ],
                         ],
@@ -376,6 +382,11 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                                     liabilities[i].account.uuid;
                                 _section = _WideFinanceSection.activities;
                               }),
+                              onReconcile: () => showWideReconcileBalanceDialog(
+                                context,
+                                ref,
+                                liabilities[i],
+                              ),
                             ),
                           ],
                         ],
@@ -764,6 +775,19 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
 
   Widget _buildActivities(BuildContext context, ThemeData theme) {
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final selectedBalance = _selectedAccountUuid == null
+        ? null
+        : balances
+            .where(
+              (b) =>
+                  b.account.uuid == _selectedAccountUuid &&
+                  !b.account.isSystem &&
+                  (b.account.nature == AccountNature.asset ||
+                      b.account.nature == AccountNature.liability),
+            )
+            .firstOrNull;
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final feed = ref
@@ -799,6 +823,18 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 icon: const Icon(Icons.arrow_back_rounded, size: 18),
                 label: const Text('Back to Overview'),
               ),
+              if (selectedBalance != null) ...[
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () => showWideReconcileBalanceDialog(
+                    context,
+                    ref,
+                    selectedBalance,
+                  ),
+                  icon: const Icon(Icons.fact_check_rounded, size: 16),
+                  label: const Text('Reconcile'),
+                ),
+              ],
               const SizedBox(width: 8),
               Expanded(
                 flex: 2,
@@ -966,12 +1002,14 @@ class _WideAccountRow extends StatelessWidget {
   final CurrencySpec spec;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onReconcile;
 
   const _WideAccountRow({
     required this.bal,
     required this.spec,
     required this.selected,
     required this.onTap,
+    this.onReconcile,
   });
 
   @override
@@ -1003,15 +1041,30 @@ class _WideAccountRow extends StatelessWidget {
             : acc.currencyCode,
         style: theme.textTheme.labelSmall,
       ),
-      trailing: Text(
-        wideFormatMinor(bal.balanceMinor, spec),
-        style: theme.textTheme.bodyMedium?.copyWith(
-          fontWeight: FontWeight.w800,
-          color: acc.nature == AccountNature.liability && bal.balanceMinor > 0
-              ? const Color(0xFFEF4444)
-              : null,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            wideFormatMinor(bal.balanceMinor, spec),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: acc.nature == AccountNature.liability && bal.balanceMinor > 0
+                  ? const Color(0xFFEF4444)
+                  : null,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (onReconcile != null) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              tooltip: 'Reconcile Balance',
+              icon: const Icon(Icons.fact_check_outlined),
+              onPressed: onReconcile,
+            ),
+          ],
+        ],
       ),
     );
   }

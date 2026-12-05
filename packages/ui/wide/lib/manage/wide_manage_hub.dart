@@ -324,7 +324,16 @@ class _WideAccountsPane extends ConsumerWidget {
                                             (acc.nature ==
                                                     AccountNature.asset ||
                                                 acc.nature ==
-                                                    AccountNature.liability))
+                                                    AccountNature.liability)) ...[
+                                          TextButton(
+                                            onPressed: () =>
+                                                showWideReconcileBalanceDialog(
+                                              context,
+                                              ref,
+                                              b,
+                                            ),
+                                            child: const Text('Reconcile'),
+                                          ),
                                           TextButton(
                                             onPressed: () =>
                                                 showWideOpeningBalanceDialog(
@@ -334,6 +343,7 @@ class _WideAccountsPane extends ConsumerWidget {
                                             ),
                                             child: const Text('Opening Bal'),
                                           ),
+                                        ],
                                         IconButton(
                                           icon: const Icon(
                                             Icons.edit_outlined,

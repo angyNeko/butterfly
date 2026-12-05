@@ -104,6 +104,7 @@ IconData wideEntryIcon(EntryKind kind) => switch (kind) {
       EntryKind.payment => Icons.handshake_rounded,
       EntryKind.refund => Icons.replay_rounded,
       EntryKind.opening => Icons.flag_rounded,
+      EntryKind.adjustment => Icons.balance_rounded,
     };
 
 Color wideEntryColor(EntryKind kind) => switch (kind) {
@@ -115,6 +116,7 @@ Color wideEntryColor(EntryKind kind) => switch (kind) {
       EntryKind.payment => const Color(0xFF8B5CF6),
       EntryKind.refund => const Color(0xFF06B6D4),
       EntryKind.opening => const Color(0xFF64748B),
+      EntryKind.adjustment => const Color(0xFFF59E0B),
     };
 
 String wideEntryLabel(EntryKind kind) => switch (kind) {
@@ -126,6 +128,7 @@ String wideEntryLabel(EntryKind kind) => switch (kind) {
       EntryKind.payment => 'Payment',
       EntryKind.refund => 'Refund',
       EntryKind.opening => 'Starting',
+      EntryKind.adjustment => 'Reconcile',
     };
 
 String wideScheduleKindLabel(ScheduleKind kind) => switch (kind) {

@@ -95,7 +95,8 @@ enum EntryKind {
   bill('bill'),
   payment('payment'),
   refund('refund'),
-  opening('opening');
+  opening('opening'),
+  adjustment('adjustment');
 
   final String dbValue;
   const EntryKind(this.dbValue);
@@ -211,4 +212,17 @@ enum AppThemePreference {
       orElse: () => AppThemePreference.system,
     );
   }
+}
+
+/// Reason for a wallet, bank, or card balance reconciliation adjustment.
+enum BalanceReconciliationReason {
+  /// Variance caused by an inaccurate or missing starting balance.
+  /// Posts against `SYS_OPENING_EQUITY` (`EntryKind.opening`).
+  startingBalance,
+
+  /// Variance caused by bank/e-wallet interest earned (or finance charge on a liability).
+  interest,
+
+  /// Variance caused by unlogged spending, deposits, or miscellaneous items.
+  unloggedItems,
 }

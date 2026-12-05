@@ -1192,40 +1192,50 @@ class _AccountLedgerSheet extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
         children: [
           const HyperSheetHandle(),
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      acc.name,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      avail != null
-                          ? 'Balance ${formatMinor(bal.balanceMinor, spec)} · Avail ${formatMinor(avail, spec)}'
-                          : 'Balance ${formatMinor(bal.balanceMinor, spec)}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+              Text(
+                acc.name,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              FilledButton.tonalIcon(
-                onPressed: () => showEntryComposerSheet(
-                  context,
-                  ref,
-                  initialMode: ManualEntryMode.opening,
-                  preselectedAccountUuid: acc.uuid,
+              Text(
+                avail != null
+                    ? 'Balance ${formatMinor(bal.balanceMinor, spec)} · Avail ${formatMinor(avail, spec)}'
+                    : 'Balance ${formatMinor(bal.balanceMinor, spec)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                icon: const Icon(Icons.flag_rounded, size: 16),
-                label: const Text('Starting Bal.'),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () =>
+                          showReconcileBalanceSheet(context, ref, bal),
+                      icon: const Icon(Icons.balance_rounded, size: 16),
+                      label: const Text('Reconcile'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => showEntryComposerSheet(
+                        context,
+                        ref,
+                        initialMode: ManualEntryMode.opening,
+                        preselectedAccountUuid: acc.uuid,
+                      ),
+                      icon: const Icon(Icons.flag_rounded, size: 16),
+                      label: const Text('Starting Bal.'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

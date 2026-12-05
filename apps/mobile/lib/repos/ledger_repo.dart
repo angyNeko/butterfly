@@ -254,6 +254,177 @@ class DriftLedgerRepository implements LedgerRepository {
   }
 
   @override
+  Future<String> reconcileAccountBalance({
+    required String accountUuid,
+    required int targetBalanceMinor,
+    required String currencyCode,
+    required String date,
+    BalanceReconciliationReason reason =
+        BalanceReconciliationReason.unloggedItems,
+    String? counterAccountUuid,
+    String? memo,
+  }) {
+    return db.transaction(() async {
+      final account = await _requireAccountByUuid(accountUuid);
+      if (account.isSystem) {
+        throw const InvalidPostingException(
+          'System accounts cannot be reconciled directly.',
+        );
+      }
+      final nature = AccountNature.fromDbValue(account.nature);
+      if (nature != AccountNature.asset && nature != AccountNature.liability) {
+        throw const InvalidPostingException(
+          'Only asset and liability accounts can be reconciled.',
+        );
+      }
+
+      final currency = currencyCode.toUpperCase();
+      final balanceRow = await db.customSelect(
+        '''
+        SELECT COALESCE(SUM(
+                 CASE
+                   WHEN a.nature IN ('asset', 'expense')
+                     THEN p.debit_minor - p.credit_minor
+                   ELSE p.credit_minor - p.debit_minor
+                 END
+               ), 0) AS balance_minor
+        FROM postings p
+        INNER JOIN entries e
+          ON e.uuid = p.entry_uuid
+         AND e.status IN ('posted', 'void')
+         AND e.deleted_at IS NULL
+        INNER JOIN accounts a
+          ON a.uuid = p.account_uuid
+        WHERE p.deleted_at IS NULL
+          AND p.account_uuid = ?
+          AND UPPER(p.currency_code) = ?
+        ''',
+        variables: [
+          Variable.withString(accountUuid),
+          Variable.withString(currency),
+        ],
+      ).getSingle();
+
+      final currentBalanceMinor = balanceRow.read<int>('balance_minor');
+      final deltaMinor = targetBalanceMinor - currentBalanceMinor;
+      if (deltaMinor == 0) {
+        throw const InvalidPostingException(
+          'Account balance already matches the target balance.',
+        );
+      }
+
+      final absDelta = deltaMinor.abs();
+      final debitTargetAccount =
+          (nature.isDebitNormal && deltaMinor > 0) ||
+              (!nature.isDebitNormal && deltaMinor < 0);
+
+      final String resolvedCounterUuid;
+      final EntryKind kind;
+      final String defaultMemo;
+
+      switch (reason) {
+        case BalanceReconciliationReason.startingBalance:
+          final equity = await _requireSystemAccount(
+            SystemAccountCodes.openingBalanceEquity,
+          );
+          resolvedCounterUuid = equity.uuid;
+          kind = EntryKind.opening;
+          defaultMemo =
+              'Balance Reconciliation · Starting balance (${account.name})';
+        case BalanceReconciliationReason.interest:
+          final hasCustomCounter =
+              counterAccountUuid != null && counterAccountUuid.isNotEmpty;
+          if (hasCustomCounter) {
+            if (counterAccountUuid == accountUuid) {
+              throw const InvalidPostingException(
+                'Counter account must differ from the account being reconciled.',
+              );
+            }
+            await _requireAccountByUuid(counterAccountUuid);
+            resolvedCounterUuid = counterAccountUuid;
+          } else {
+            final variance = await _requireSystemAccount(
+              SystemAccountCodes.roundingVariance,
+            );
+            resolvedCounterUuid = variance.uuid;
+          }
+          if (debitTargetAccount) {
+            kind = hasCustomCounter
+                ? (nature.isDebitNormal ? EntryKind.income : EntryKind.refund)
+                : EntryKind.adjustment;
+            defaultMemo = nature.isDebitNormal
+                ? 'Balance Reconciliation · Bank / wallet interest (${account.name})'
+                : 'Balance Reconciliation · Interest / fee reversal (${account.name})';
+          } else {
+            kind = hasCustomCounter ? EntryKind.expense : EntryKind.adjustment;
+            defaultMemo =
+                'Balance Reconciliation · Interest / finance charge (${account.name})';
+          }
+        case BalanceReconciliationReason.unloggedItems:
+          final hasCustomCounter =
+              counterAccountUuid != null && counterAccountUuid.isNotEmpty;
+          if (hasCustomCounter) {
+            if (counterAccountUuid == accountUuid) {
+              throw const InvalidPostingException(
+                'Counter account must differ from the account being reconciled.',
+              );
+            }
+            await _requireAccountByUuid(counterAccountUuid);
+            resolvedCounterUuid = counterAccountUuid;
+            kind = debitTargetAccount
+                ? (nature.isDebitNormal ? EntryKind.income : EntryKind.refund)
+                : EntryKind.expense;
+          } else {
+            final variance = await _requireSystemAccount(
+              SystemAccountCodes.roundingVariance,
+            );
+            resolvedCounterUuid = variance.uuid;
+            kind = EntryKind.adjustment;
+          }
+          defaultMemo =
+              'Balance Reconciliation · Unlogged items (${account.name})';
+      }
+
+      final postings = debitTargetAccount
+          ? [
+              PostingDraft.debit(
+                accountUuid: accountUuid,
+                amountMinor: absDelta,
+                currencyCode: currency,
+              ),
+              PostingDraft.credit(
+                accountUuid: resolvedCounterUuid,
+                amountMinor: absDelta,
+                currencyCode: currency,
+              ),
+            ]
+          : [
+              PostingDraft.debit(
+                accountUuid: resolvedCounterUuid,
+                amountMinor: absDelta,
+                currencyCode: currency,
+              ),
+              PostingDraft.credit(
+                accountUuid: accountUuid,
+                amountMinor: absDelta,
+                currencyCode: currency,
+              ),
+            ];
+
+      return _postEntryInTx(
+        EntryDraft(
+          date: date,
+          kind: kind,
+          memo: (memo != null && memo.trim().isNotEmpty)
+              ? memo.trim()
+              : defaultMemo,
+          postings: postings,
+        ),
+      );
+    });
+  }
+
+  @override
   Future<String> postExpense({
     required String date,
     required String expenseAccountUuid,

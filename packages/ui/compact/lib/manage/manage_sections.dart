@@ -157,6 +157,8 @@ class _AccountRowTile extends ConsumerWidget {
             onSelected: (action) async {
               if (action == 'edit') {
                 await showAccountEditorSheet(context, ref, existing: account);
+              } else if (action == 'reconcile') {
+                await showReconcileBalanceSheet(context, ref, balance);
               } else if (action == 'opening') {
                 await showOpeningBalanceSheet(context, ref, account);
               } else if (action == 'delete') {
@@ -172,6 +174,11 @@ class _AccountRowTile extends ConsumerWidget {
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'edit', child: Text('Edit')),
+              if (isWalletOrLiability && !account.isSystem)
+                const PopupMenuItem(
+                  value: 'reconcile',
+                  child: Text('Reconcile Balance'),
+                ),
               if (isWalletOrLiability && !account.isSystem)
                 const PopupMenuItem(
                   value: 'opening',

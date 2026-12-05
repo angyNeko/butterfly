@@ -190,6 +190,28 @@ abstract class LedgerRepository {
     String? memo,
   });
 
+  /// Convenience builder: posts a balance reconciliation entry bringing
+  /// [accountUuid]'s derived ledger balance to [targetBalanceMinor].
+  ///
+  /// Computes `deltaMinor = targetBalanceMinor - currentBalanceMinor` atomically
+  /// inside the ledger transaction.
+  /// - [BalanceReconciliationReason.startingBalance] always posts against
+  ///   `SYS_OPENING_EQUITY` (`EntryKind.opening`).
+  /// - [BalanceReconciliationReason.interest] and
+  ///   [BalanceReconciliationReason.unloggedItems] post against
+  ///   [counterAccountUuid] when provided, or default to `SYS_ROUNDING`
+  ///   (`Rounding & Truth Variance`, excluded from spending & income charts).
+  Future<String> reconcileAccountBalance({
+    required String accountUuid,
+    required int targetBalanceMinor,
+    required String currencyCode,
+    required String date,
+    BalanceReconciliationReason reason =
+        BalanceReconciliationReason.unloggedItems,
+    String? counterAccountUuid,
+    String? memo,
+  });
+
   /// Convenience builder: posts a direct `expense` entry (`DR` expense, `CR` source).
   Future<String> postExpense({
     required String date,

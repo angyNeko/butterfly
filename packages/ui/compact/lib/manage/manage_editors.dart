@@ -475,7 +475,7 @@ Future<void> showOpeningBalanceSheet(
               ),
               const SizedBox(height: 4),
               Text(
-                '${account.name} (${account.currencyCode}) • Double-entry against Opening Balance Equity',
+                '${account.name} (${account.currencyCode}) · Double-entry against Opening Balance Equity',
                 style: Theme.of(ctx).textTheme.bodySmall,
               ),
               const SizedBox(height: 16),
@@ -535,6 +535,584 @@ Future<void> showOpeningBalanceSheet(
       },
     ),
   );
+}
+
+Future<void> showReconcileBalanceSheet(
+  BuildContext context,
+  WidgetRef ref,
+  AccountBalance balance,
+) async {
+  await _showHyperSheet<void>(
+    context,
+    _ReconcileBalanceSheet(accountUuid: balance.account.uuid),
+  );
+}
+
+class _ReconcileBalanceSheet extends ConsumerStatefulWidget {
+  final String accountUuid;
+
+  const _ReconcileBalanceSheet({required this.accountUuid});
+
+  @override
+  ConsumerState<_ReconcileBalanceSheet> createState() =>
+      _ReconcileBalanceSheetState();
+}
+
+class _ReconcileBalanceSheetState
+    extends ConsumerState<_ReconcileBalanceSheet> {
+  final _actualCtrl = TextEditingController();
+  final _memoCtrl = TextEditingController();
+  late String _dateIso = _todayIso();
+  BalanceReconciliationReason _reason =
+      BalanceReconciliationReason.unloggedItems;
+  String? _counterAccountUuid;
+  bool? _lastIsInflow;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _actualCtrl.dispose();
+    _memoCtrl.dispose();
+    super.dispose();
+  }
+
+  String? _defaultCounterFor({
+    required BalanceReconciliationReason reason,
+    required bool isInflow,
+    required List<LedgerAccount> incomeAccounts,
+  }) {
+    if (reason == BalanceReconciliationReason.startingBalance) return null;
+    if (reason == BalanceReconciliationReason.interest && isInflow) {
+      final interestAcc = incomeAccounts
+          .where((a) => a.name.toLowerCase().contains('interest'))
+          .firstOrNull;
+      if (interestAcc != null) return interestAcc.uuid;
+      final otherIncome = incomeAccounts
+          .where((a) => a.name.toLowerCase().contains('other'))
+          .firstOrNull;
+      if (otherIncome != null) return otherIncome.uuid;
+      return incomeAccounts.firstOrNull?.uuid;
+    }
+    return null;
+  }
+
+  Future<void> _pickDate() async {
+    final parts = _dateIso.split('-');
+    final initial = parts.length == 3
+        ? DateTime(
+            int.tryParse(parts[0]) ?? DateTime.now().year,
+            int.tryParse(parts[1]) ?? DateTime.now().month,
+            int.tryParse(parts[2]) ?? DateTime.now().day,
+          )
+        : DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+    );
+    if (picked != null && mounted) {
+      final y = picked.year.toString().padLeft(4, '0');
+      final m = picked.month.toString().padLeft(2, '0');
+      final d = picked.day.toString().padLeft(2, '0');
+      setState(() => _dateIso = '$y-$m-$d');
+    }
+  }
+
+  Future<void> _submit(
+    LedgerAccount account,
+    CurrencySpec spec,
+    int currentBalanceMinor,
+    String? resolvedCounterUuid,
+  ) async {
+    if (_saving) return;
+    final parsed = Money.tryParse(_actualCtrl.text, spec);
+    if (parsed == null) {
+      setState(() => _error = 'Enter a valid amount (0 is allowed)');
+      return;
+    }
+    final deltaMinor = parsed.minor - currentBalanceMinor;
+    if (deltaMinor == 0) {
+      setState(() => _error = 'Balance already matches — no adjustment needed');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref.read(ledgerRepositoryProvider).reconcileAccountBalance(
+            accountUuid: account.uuid,
+            targetBalanceMinor: parsed.minor,
+            currencyCode: account.currencyCode,
+            date: _dateIso,
+            reason: _reason,
+            counterAccountUuid:
+                _reason == BalanceReconciliationReason.startingBalance
+                    ? null
+                    : resolvedCounterUuid,
+            memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
+          );
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Reconciled ${account.name} to ${parsed.format(spec)} (${Money(deltaMinor, spec.code).format(spec, showSign: true)})',
+          ),
+        ),
+      );
+    } on LedgerException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.message;
+          _saving = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final allAccounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+
+    final bal =
+        balances.where((b) => b.account.uuid == widget.accountUuid).firstOrNull;
+    if (bal == null) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Text('Account not found.'),
+      );
+    }
+
+    final account = bal.account;
+    final isLiability = account.nature == AccountNature.liability;
+    final spec = currencies
+            .where((c) => c.code == account.currencyCode)
+            .firstOrNull
+            ?.toSpec() ??
+        CurrencySpec.php;
+
+    final parsedActual = Money.tryParse(_actualCtrl.text, spec);
+    final deltaMinor =
+        parsedActual == null ? null : parsedActual.minor - bal.balanceMinor;
+    final isInflow = (!isLiability && (deltaMinor ?? 0) >= 0) ||
+        (isLiability && (deltaMinor ?? 0) < 0);
+
+    final expenseAccounts = allAccounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none &&
+              a.uuid != account.uuid,
+        )
+        .toList(growable: false);
+    final incomeAccounts = allAccounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.income &&
+              a.uuid != account.uuid,
+        )
+        .toList(growable: false);
+
+    final categoryChoices = isInflow ? incomeAccounts : expenseAccounts;
+    if (_lastIsInflow != isInflow) {
+      _lastIsInflow = isInflow;
+      if (_counterAccountUuid != null &&
+          !categoryChoices.any((a) => a.uuid == _counterAccountUuid)) {
+        _counterAccountUuid = _defaultCounterFor(
+          reason: _reason,
+          isInflow: isInflow,
+          incomeAccounts: incomeAccounts,
+        );
+      }
+    }
+    final selectedCounter =
+        categoryChoices.any((a) => a.uuid == _counterAccountUuid)
+            ? _counterAccountUuid
+            : null;
+
+    final interestTitle = !isLiability
+        ? ((deltaMinor == null || deltaMinor >= 0)
+            ? 'Bank / Wallet Interest'
+            : 'Interest / Bank Fee')
+        : ((deltaMinor != null && deltaMinor < 0)
+            ? 'Interest / Fee Reversal'
+            : 'Interest / Finance Charge');
+    final interestSubtitle = !isLiability && (deltaMinor == null || deltaMinor >= 0)
+        ? 'Interest earned from your bank or e-wallet'
+        : 'Interest, withholding tax, or finance charge';
+
+    String? deltaExplanation;
+    Color? deltaColor;
+    if (deltaMinor != null) {
+      if (deltaMinor == 0) {
+        deltaExplanation = 'Balances match — no adjustment needed.';
+        deltaColor = const Color(0xFF10B981);
+      } else {
+        final absFormatted = Money(deltaMinor.abs(), spec.code).format(spec);
+        if (isLiability) {
+          deltaExplanation = deltaMinor > 0
+              ? 'Increases amount owed by $absFormatted'
+              : 'Reduces amount owed by $absFormatted';
+          deltaColor = deltaMinor > 0
+              ? const Color(0xFFEF4444)
+              : const Color(0xFF10B981);
+        } else {
+          deltaExplanation = deltaMinor > 0
+              ? 'Adds $absFormatted to ${account.name}'
+              : 'Deducts $absFormatted from ${account.name}';
+          deltaColor = deltaMinor > 0
+              ? const Color(0xFF10B981)
+              : const Color(0xFFEF4444);
+        }
+      }
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const HyperSheetHandle(),
+          Text(
+            'Reconcile Balance',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${account.name} (${account.currencyCode}) · ${isLiability ? 'Liability' : 'Wallet / Bank'}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 16),
+          HyperGlassCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    isLiability
+                        ? 'Current Ledger Owed'
+                        : 'Current Ledger Balance',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Text(
+                  Money(bal.balanceMinor, spec.code).format(spec),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _actualCtrl,
+            autofocus: true,
+            onChanged: (_) => setState(() => _error = null),
+            decoration: InputDecoration(
+              labelText: isLiability
+                  ? 'Actual Balance Owed (${spec.symbol})'
+                  : 'Actual Balance (${spec.symbol})',
+              hintText: (bal.balanceMinor / spec.minorUnitFactor)
+                  .toStringAsFixed(spec.decimalDigits),
+              errorText: _error,
+            ),
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: true,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (deltaMinor != null)
+            HyperGlassCard(
+              tintColor: deltaColor,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(
+                    deltaMinor == 0
+                        ? Icons.check_circle_rounded
+                        : Icons.balance_rounded,
+                    color: deltaColor,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          deltaMinor == 0
+                              ? 'Matched'
+                              : 'Variance ${Money(deltaMinor, spec.code).format(spec, showSign: true)}',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: deltaColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (deltaExplanation != null)
+                          Text(
+                            deltaExplanation,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                'Enter the actual balance shown in your bank or wallet app to preview the variance.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
+          Text(
+            'REASON FOR VARIANCE',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _ReconcileReasonTile(
+            icon: Icons.flag_rounded,
+            title: 'Incorrect Starting Balance',
+            subtitle:
+                'Adjusts Opening Balance Equity (excluded from spending & income)',
+            selected: _reason == BalanceReconciliationReason.startingBalance,
+            onTap: () => setState(() {
+              _reason = BalanceReconciliationReason.startingBalance;
+              _counterAccountUuid = null;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _ReconcileReasonTile(
+            icon: Icons.percent_rounded,
+            title: interestTitle,
+            subtitle: interestSubtitle,
+            selected: _reason == BalanceReconciliationReason.interest,
+            onTap: () => setState(() {
+              _reason = BalanceReconciliationReason.interest;
+              _counterAccountUuid = _defaultCounterFor(
+                reason: BalanceReconciliationReason.interest,
+                isInflow: isInflow,
+                incomeAccounts: incomeAccounts,
+              );
+            }),
+          ),
+          const SizedBox(height: 8),
+          _ReconcileReasonTile(
+            icon: Icons.receipt_long_rounded,
+            title: 'Unlogged Items',
+            subtitle: 'Unrecorded purchases, deposits, or small items',
+            selected: _reason == BalanceReconciliationReason.unloggedItems,
+            onTap: () => setState(() {
+              _reason = BalanceReconciliationReason.unloggedItems;
+              _counterAccountUuid = null;
+            }),
+          ),
+          if (_reason != BalanceReconciliationReason.startingBalance) ...[
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String?>(
+              key: ValueKey('reconcile_${_reason.name}_$isInflow'),
+              isExpanded: true,
+              initialValue: selectedCounter,
+              decoration: InputDecoration(
+                labelText: isInflow
+                    ? 'Income / Adjustment Category'
+                    : 'Expense / Adjustment Category',
+              ),
+              items: [
+                DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text(
+                    isInflow
+                        ? 'Balance Adjustment (exclude from income)'
+                        : 'Balance Adjustment (exclude from spending)',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                for (final cat in categoryChoices)
+                  DropdownMenuItem<String?>(
+                    value: cat.uuid,
+                    child: Text(cat.name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _counterAccountUuid = v),
+            ),
+            if (selectedCounter == null) ...[
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  'Booked to Rounding & Truth Variance — excluded from Daily Spend Gauge and Category Spending charts.',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _pickDate,
+                  icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                  label: Text(_dateIso),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _memoCtrl,
+            decoration: InputDecoration(
+              labelText: 'Note (optional)',
+              hintText: switch (_reason) {
+                BalanceReconciliationReason.startingBalance =>
+                  'e.g. Corrected initial wallet balance',
+                BalanceReconciliationReason.interest =>
+                  'e.g. Monthly savings interest',
+                BalanceReconciliationReason.unloggedItems =>
+                  'e.g. Unlogged snacks or transfer fee',
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _saving || deltaMinor == null || deltaMinor == 0
+                ? null
+                : () => _submit(account, spec, bal.balanceMinor, selectedCounter),
+            icon: const Icon(Icons.balance_rounded, size: 18),
+            label: Text(_saving ? 'Posting...' : 'Post Reconciliation'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReconcileReasonTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ReconcileReasonTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          color: selected
+              ? primary.withValues(alpha: 0.12)
+              : theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.35),
+          border: Border.all(
+            color: selected
+                ? primary
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: selected
+                  ? primary.withValues(alpha: 0.18)
+                  : theme.colorScheme.onSurface.withValues(alpha: 0.08),
+              foregroundColor:
+                  selected ? primary : theme.colorScheme.onSurfaceVariant,
+              child: Icon(icon, size: 17),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              selected
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              size: 20,
+              color: selected ? primary : theme.colorScheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -644,7 +1222,7 @@ Future<void> showProviderPackageEditorSheet(
             controller: prioCtrl,
             decoration: const InputDecoration(
               labelText: 'Dedupe Priority',
-              helperText: 'Native bank apps: 100 • Google Wallet mirror: 10',
+              helperText: 'Native bank apps: 100 â€¢ Google Wallet mirror: 10',
             ),
             keyboardType: TextInputType.number,
           ),
@@ -1186,7 +1764,7 @@ Future<void> showCurrencyEditorSheet(
                   controller: symbolCtrl,
                   decoration: const InputDecoration(
                     labelText: 'Symbol',
-                    hintText: '¥',
+                    hintText: 'Â¥',
                   ),
                 ),
               ),

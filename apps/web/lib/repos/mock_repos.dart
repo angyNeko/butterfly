@@ -2085,6 +2085,165 @@ class _MockLedgerRepo implements LedgerRepository {
       );
 
   @override
+  Future<String> reconcileAccountBalance({
+    required String accountUuid,
+    required int targetBalanceMinor,
+    required String currencyCode,
+    required String date,
+    BalanceReconciliationReason reason =
+        BalanceReconciliationReason.unloggedItems,
+    String? counterAccountUuid,
+    String? memo,
+  }) async {
+    final acc = _db.accounts[accountUuid];
+    if (acc == null) {
+      throw InvalidPostingException('Account $accountUuid does not exist.');
+    }
+    if (acc.isSystem) {
+      throw const InvalidPostingException(
+        'System accounts cannot be reconciled directly.',
+      );
+    }
+    if (acc.nature != AccountNature.asset &&
+        acc.nature != AccountNature.liability) {
+      throw const InvalidPostingException(
+        'Only asset and liability accounts can be reconciled.',
+      );
+    }
+
+    final currency = currencyCode.toUpperCase();
+    var currentBalanceMinor = 0;
+    for (final p in _db.postings.values) {
+      if (p.accountUuid != accountUuid ||
+          p.currencyCode.toUpperCase() != currency) {
+        continue;
+      }
+      final entry = _db.entries[p.entryUuid];
+      if (entry == null ||
+          (entry.status != EntryStatus.posted &&
+              entry.status != EntryStatus.voided)) {
+        continue;
+      }
+      currentBalanceMinor += acc.nature.isDebitNormal
+          ? (p.debitMinor - p.creditMinor)
+          : (p.creditMinor - p.debitMinor);
+    }
+
+    final deltaMinor = targetBalanceMinor - currentBalanceMinor;
+    if (deltaMinor == 0) {
+      throw const InvalidPostingException(
+        'Account balance already matches the target balance.',
+      );
+    }
+
+    final absDelta = deltaMinor.abs();
+    final debitTarget = (acc.nature.isDebitNormal && deltaMinor > 0) ||
+        (!acc.nature.isDebitNormal && deltaMinor < 0);
+
+    final String resolvedCounterUuid;
+    final EntryKind kind;
+    final String defaultMemo;
+
+    switch (reason) {
+      case BalanceReconciliationReason.startingBalance:
+        resolvedCounterUuid =
+            _sysAccount(SystemAccountCodes.openingBalanceEquity).uuid;
+        kind = EntryKind.opening;
+        defaultMemo = 'Balance Reconciliation · Starting balance (${acc.name})';
+      case BalanceReconciliationReason.interest:
+        final hasCustomCounter =
+            counterAccountUuid != null && counterAccountUuid.isNotEmpty;
+        if (hasCustomCounter) {
+          if (counterAccountUuid == accountUuid) {
+            throw const InvalidPostingException(
+              'Counter account must differ from the account being reconciled.',
+            );
+          }
+          if (!_db.accounts.containsKey(counterAccountUuid)) {
+            throw InvalidPostingException(
+              'Account $counterAccountUuid does not exist.',
+            );
+          }
+          resolvedCounterUuid = counterAccountUuid;
+        } else {
+          resolvedCounterUuid =
+              _sysAccount(SystemAccountCodes.roundingVariance).uuid;
+        }
+        if (debitTarget) {
+          kind = hasCustomCounter
+              ? (acc.nature.isDebitNormal ? EntryKind.income : EntryKind.refund)
+              : EntryKind.adjustment;
+          defaultMemo = acc.nature.isDebitNormal
+              ? 'Balance Reconciliation · Bank / wallet interest (${acc.name})'
+              : 'Balance Reconciliation · Interest / fee reversal (${acc.name})';
+        } else {
+          kind = hasCustomCounter ? EntryKind.expense : EntryKind.adjustment;
+          defaultMemo =
+              'Balance Reconciliation · Interest / finance charge (${acc.name})';
+        }
+      case BalanceReconciliationReason.unloggedItems:
+        final hasCustomCounter =
+            counterAccountUuid != null && counterAccountUuid.isNotEmpty;
+        if (hasCustomCounter) {
+          if (counterAccountUuid == accountUuid) {
+            throw const InvalidPostingException(
+              'Counter account must differ from the account being reconciled.',
+            );
+          }
+          if (!_db.accounts.containsKey(counterAccountUuid)) {
+            throw InvalidPostingException(
+              'Account $counterAccountUuid does not exist.',
+            );
+          }
+          resolvedCounterUuid = counterAccountUuid;
+          kind = debitTarget
+              ? (acc.nature.isDebitNormal ? EntryKind.income : EntryKind.refund)
+              : EntryKind.expense;
+        } else {
+          resolvedCounterUuid =
+              _sysAccount(SystemAccountCodes.roundingVariance).uuid;
+          kind = EntryKind.adjustment;
+        }
+        defaultMemo = 'Balance Reconciliation · Unlogged items (${acc.name})';
+    }
+
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: kind,
+        memo: (memo != null && memo.trim().isNotEmpty)
+            ? memo.trim()
+            : defaultMemo,
+        postings: debitTarget
+            ? [
+                PostingDraft.debit(
+                  accountUuid: accountUuid,
+                  amountMinor: absDelta,
+                  currencyCode: currency,
+                ),
+                PostingDraft.credit(
+                  accountUuid: resolvedCounterUuid,
+                  amountMinor: absDelta,
+                  currencyCode: currency,
+                ),
+              ]
+            : [
+                PostingDraft.debit(
+                  accountUuid: resolvedCounterUuid,
+                  amountMinor: absDelta,
+                  currencyCode: currency,
+                ),
+                PostingDraft.credit(
+                  accountUuid: accountUuid,
+                  amountMinor: absDelta,
+                  currencyCode: currency,
+                ),
+              ],
+      ),
+    );
+  }
+
+  @override
   Future<String> postExpense({
     required String date,
     required String expenseAccountUuid,

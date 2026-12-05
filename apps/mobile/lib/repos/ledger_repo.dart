@@ -262,6 +262,7 @@ class DriftLedgerRepository implements LedgerRepository {
     BalanceReconciliationReason reason =
         BalanceReconciliationReason.unloggedItems,
     String? counterAccountUuid,
+    List<ReconciliationTransferLeg> transferLegs = const [],
     String? memo,
   }) {
     return db.transaction(() async {
@@ -318,11 +319,86 @@ class DriftLedgerRepository implements LedgerRepository {
           (nature.isDebitNormal && deltaMinor > 0) ||
               (!nature.isDebitNormal && deltaMinor < 0);
 
+      if (reason == BalanceReconciliationReason.transfer) {
+        if (transferLegs.isEmpty) {
+          throw const InvalidPostingException(
+            'Select at least one wallet or bank for transfer reconciliation.',
+          );
+        }
+        var totalLegMinor = 0;
+        for (final leg in transferLegs) {
+          if (leg.amountMinor <= 0) {
+            throw const InvalidPostingException(
+              'Each transfer leg amount must be positive.',
+            );
+          }
+          if (leg.accountUuid == accountUuid) {
+            throw const InvalidPostingException(
+              'Transfer account must differ from the account being reconciled.',
+            );
+          }
+          totalLegMinor += leg.amountMinor;
+        }
+        if (totalLegMinor != absDelta) {
+          throw InvalidPostingException(
+            'Transfer leg amounts ($totalLegMinor) must equal the variance ($absDelta).',
+          );
+        }
+
+        final trimmedMemo = memo?.trim();
+        late String lastUuid;
+        for (final leg in transferLegs) {
+          final otherAcc = await _requireAccountByUuid(leg.accountUuid);
+          final defaultLegMemo = debitTargetAccount
+              ? (nature == AccountNature.liability
+                  ? 'Payment to ${account.name} from ${otherAcc.name}'
+                  : 'Transfer from ${otherAcc.name} to ${account.name}')
+              : 'Transfer from ${account.name} to ${otherAcc.name}';
+          lastUuid = await _postEntryInTx(
+            EntryDraft(
+              date: date,
+              kind: EntryKind.transfer,
+              memo: (trimmedMemo != null && trimmedMemo.isNotEmpty)
+                  ? trimmedMemo
+                  : defaultLegMemo,
+              postings: debitTargetAccount
+                  ? [
+                      PostingDraft.debit(
+                        accountUuid: accountUuid,
+                        amountMinor: leg.amountMinor,
+                        currencyCode: currency,
+                      ),
+                      PostingDraft.credit(
+                        accountUuid: leg.accountUuid,
+                        amountMinor: leg.amountMinor,
+                        currencyCode: currency,
+                      ),
+                    ]
+                  : [
+                      PostingDraft.debit(
+                        accountUuid: leg.accountUuid,
+                        amountMinor: leg.amountMinor,
+                        currencyCode: currency,
+                      ),
+                      PostingDraft.credit(
+                        accountUuid: accountUuid,
+                        amountMinor: leg.amountMinor,
+                        currencyCode: currency,
+                      ),
+                    ],
+            ),
+          );
+        }
+        return lastUuid;
+      }
+
       final String resolvedCounterUuid;
       final EntryKind kind;
       final String defaultMemo;
 
       switch (reason) {
+        case BalanceReconciliationReason.transfer:
+          throw StateError('Handled above');
         case BalanceReconciliationReason.startingBalance:
           final equity = await _requireSystemAccount(
             SystemAccountCodes.openingBalanceEquity,

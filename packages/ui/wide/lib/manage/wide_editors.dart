@@ -536,9 +536,14 @@ class _WideReconcileBalanceDialogBodyState
     extends ConsumerState<_WideReconcileBalanceDialogBody> {
   final _actualCtrl = TextEditingController();
   final _memoCtrl = TextEditingController();
+  final Map<String, TextEditingController> _legCtrls = {};
+  final Set<String> _selectedLegIds = {};
   late String _dateIso = _todayIso();
+  bool _useAvailableCreditInput = false;
   BalanceReconciliationReason _reason =
       BalanceReconciliationReason.unloggedItems;
+  bool _reasonPickedManually = false;
+  bool _categorizeInCharts = false;
   String? _counterAccountUuid;
   bool? _lastIsInflow;
   String? _error;
@@ -548,7 +553,57 @@ class _WideReconcileBalanceDialogBodyState
   void dispose() {
     _actualCtrl.dispose();
     _memoCtrl.dispose();
+    for (final c in _legCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController _legCtrlFor(String accountUuid) {
+    return _legCtrls.putIfAbsent(accountUuid, () => TextEditingController());
+  }
+
+  void _toggleLegAccount(
+    String accountUuid,
+    int? absDeltaMinor,
+    CurrencySpec spec,
+  ) {
+    setState(() {
+      _error = null;
+      if (_selectedLegIds.contains(accountUuid)) {
+        _selectedLegIds.remove(accountUuid);
+        _legCtrls[accountUuid]?.clear();
+      } else {
+        _selectedLegIds.add(accountUuid);
+        if (_selectedLegIds.length == 1 &&
+            absDeltaMinor != null &&
+            absDeltaMinor > 0) {
+          _legCtrlFor(accountUuid).text =
+              (absDeltaMinor / spec.minorUnitFactor)
+                  .toStringAsFixed(spec.decimalDigits);
+        }
+      }
+    });
+  }
+
+  void _fillRemainingForLeg(
+    String accountUuid,
+    int absDeltaMinor,
+    CurrencySpec spec,
+  ) {
+    var otherSum = 0;
+    for (final id in _selectedLegIds) {
+      if (id == accountUuid) continue;
+      otherSum += Money.tryParse(_legCtrlFor(id).text, spec)?.minor ?? 0;
+    }
+    final remaining = absDeltaMinor - otherSum;
+    setState(() {
+      _error = null;
+      _legCtrlFor(accountUuid).text = remaining > 0
+          ? (remaining / spec.minorUnitFactor)
+              .toStringAsFixed(spec.decimalDigits)
+          : '';
+    });
   }
 
   String? _defaultCounterFor({
@@ -556,19 +611,16 @@ class _WideReconcileBalanceDialogBodyState
     required bool isInflow,
     required List<LedgerAccount> incomeAccounts,
   }) {
-    if (reason == BalanceReconciliationReason.startingBalance) return null;
-    if (reason == BalanceReconciliationReason.interest && isInflow) {
-      final interestAcc = incomeAccounts
-          .where((a) => a.name.toLowerCase().contains('interest'))
-          .firstOrNull;
-      if (interestAcc != null) return interestAcc.uuid;
-      final otherIncome = incomeAccounts
-          .where((a) => a.name.toLowerCase().contains('other'))
-          .firstOrNull;
-      if (otherIncome != null) return otherIncome.uuid;
-      return incomeAccounts.firstOrNull?.uuid;
-    }
-    return null;
+    if (reason != BalanceReconciliationReason.interest || !isInflow) return null;
+    final interestAcc = incomeAccounts
+        .where((a) => a.name.toLowerCase().contains('interest'))
+        .firstOrNull;
+    if (interestAcc != null) return interestAcc.uuid;
+    final otherIncome = incomeAccounts
+        .where((a) => a.name.toLowerCase().contains('other'))
+        .firstOrNull;
+    if (otherIncome != null) return otherIncome.uuid;
+    return incomeAccounts.firstOrNull?.uuid;
   }
 
   Future<void> _pickDate() async {
@@ -587,23 +639,66 @@ class _WideReconcileBalanceDialogBodyState
     }
   }
 
-  Future<void> _submit(
-    LedgerAccount account,
+  List<ReconciliationTransferLeg> _buildTransferLegs(
+    int absDeltaMinor,
     CurrencySpec spec,
-    int currentBalanceMinor,
-    String? resolvedCounterUuid,
-  ) async {
+  ) {
+    if (_selectedLegIds.isEmpty) return const [];
+    if (_selectedLegIds.length == 1) {
+      final onlyId = _selectedLegIds.first;
+      final typed = Money.tryParse(_legCtrlFor(onlyId).text, spec)?.minor;
+      return [
+        ReconciliationTransferLeg(
+          accountUuid: onlyId,
+          amountMinor: (typed != null && typed > 0) ? typed : absDeltaMinor,
+        ),
+      ];
+    }
+    return [
+      for (final id in _selectedLegIds)
+        if ((Money.tryParse(_legCtrlFor(id).text, spec)?.minor ?? 0) > 0)
+          ReconciliationTransferLeg(
+            accountUuid: id,
+            amountMinor: Money.tryParse(_legCtrlFor(id).text, spec)!.minor,
+          ),
+    ];
+  }
+
+  Future<void> _submit({
+    required LedgerAccount account,
+    required CurrencySpec spec,
+    required int currentBalanceMinor,
+    required int? targetBalanceMinor,
+    required String? resolvedCounterUuid,
+  }) async {
     if (_saving) return;
-    final parsed = Money.tryParse(_actualCtrl.text, spec);
-    if (parsed == null) {
-      setState(() => _error = 'Enter a valid amount (0 is allowed)');
+    if (targetBalanceMinor == null) {
+      setState(() => _error = 'Enter the actual amount from your bank or wallet');
       return;
     }
-    final deltaMinor = parsed.minor - currentBalanceMinor;
+    final deltaMinor = targetBalanceMinor - currentBalanceMinor;
     if (deltaMinor == 0) {
-      setState(() => _error = 'Balance already matches — no adjustment needed');
+      setState(() => _error = 'Already matches — no adjustment needed');
       return;
     }
+
+    var transferLegs = const <ReconciliationTransferLeg>[];
+    if (_reason == BalanceReconciliationReason.transfer) {
+      if (_selectedLegIds.isEmpty) {
+        setState(() => _error = 'Select at least one wallet or bank');
+        return;
+      }
+      transferLegs = _buildTransferLegs(deltaMinor.abs(), spec);
+      final legSum = transferLegs.fold<int>(0, (s, l) => s + l.amountMinor);
+      if (legSum != deltaMinor.abs()) {
+        setState(
+          () => _error =
+              'Selected wallet amounts (${Money(legSum, spec.code).format(spec)}) must equal ${Money(deltaMinor.abs(), spec.code).format(spec)}',
+        );
+        return;
+      }
+    }
+
     setState(() {
       _saving = true;
       _error = null;
@@ -611,14 +706,16 @@ class _WideReconcileBalanceDialogBodyState
     try {
       await ref.read(ledgerRepositoryProvider).reconcileAccountBalance(
             accountUuid: account.uuid,
-            targetBalanceMinor: parsed.minor,
+            targetBalanceMinor: targetBalanceMinor,
             currencyCode: account.currencyCode,
             date: _dateIso,
             reason: _reason,
             counterAccountUuid:
-                _reason == BalanceReconciliationReason.startingBalance
+                (_reason == BalanceReconciliationReason.startingBalance ||
+                        _reason == BalanceReconciliationReason.transfer)
                     ? null
                     : resolvedCounterUuid,
+            transferLegs: transferLegs,
             memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
           );
       if (!mounted) return;
@@ -627,7 +724,7 @@ class _WideReconcileBalanceDialogBodyState
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            'Reconciled ${account.name} to ${parsed.format(spec)} (${Money(deltaMinor, spec.code).format(spec, showSign: true)})',
+            'Updated ${account.name} to ${Money(targetBalanceMinor, spec.code).format(spec)}',
           ),
         ),
       );
@@ -660,17 +757,41 @@ class _WideReconcileBalanceDialogBodyState
 
     final account = bal.account;
     final isLiability = account.nature == AccountNature.liability;
+    final hasCreditLimit =
+        account.isCreditCard && (account.creditLimitMinor ?? 0) > 0;
     final spec = currencies
             .where((c) => c.code == account.currencyCode)
             .firstOrNull
             ?.toSpec() ??
         CurrencySpec.php;
 
-    final parsedActual = Money.tryParse(_actualCtrl.text, spec);
-    final deltaMinor =
-        parsedActual == null ? null : parsedActual.minor - bal.balanceMinor;
+    final parsedInput = Money.tryParse(_actualCtrl.text, spec);
+    final targetBalanceMinor = parsedInput == null
+        ? null
+        : (_useAvailableCreditInput && hasCreditLimit
+            ? account.creditLimitMinor! - parsedInput.minor
+            : parsedInput.minor);
+    final deltaMinor = targetBalanceMinor == null
+        ? null
+        : targetBalanceMinor - bal.balanceMinor;
     final isInflow = (!isLiability && (deltaMinor ?? 0) >= 0) ||
         (isLiability && (deltaMinor ?? 0) < 0);
+
+    if (!_reasonPickedManually && isLiability && (deltaMinor ?? 0) < 0) {
+      _reason = BalanceReconciliationReason.transfer;
+    }
+
+    final walletAssetAccounts = balances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              !b.account.archived &&
+              b.account.nature == AccountNature.asset &&
+              b.account.currencyCode.toUpperCase() ==
+                  account.currencyCode.toUpperCase() &&
+              b.account.uuid != account.uuid,
+        )
+        .toList(growable: false);
 
     final expenseAccounts = allAccounts
         .where(
@@ -703,11 +824,43 @@ class _WideReconcileBalanceDialogBodyState
           incomeAccounts: incomeAccounts,
         );
       }
+      if (_reason == BalanceReconciliationReason.interest && isInflow) {
+        _categorizeInCharts = true;
+        _counterAccountUuid ??= _defaultCounterFor(
+          reason: _reason,
+          isInflow: true,
+          incomeAccounts: incomeAccounts,
+        );
+      }
     }
+
     final selectedCounter =
         categoryChoices.any((a) => a.uuid == _counterAccountUuid)
             ? _counterAccountUuid
             : null;
+    final effectiveCounterUuid =
+        _categorizeInCharts ? selectedCounter : null;
+    final showTransferOption =
+        walletAssetAccounts.isNotEmpty && (!isLiability || (deltaMinor ?? -1) < 0);
+    final absDelta = deltaMinor?.abs();
+    final currentLegSum = _selectedLegIds.fold<int>(
+      0,
+      (sum, id) {
+        if (_selectedLegIds.length == 1 && absDelta != null) {
+          final typed = Money.tryParse(_legCtrlFor(id).text, spec)?.minor;
+          return sum + ((typed != null && typed > 0) ? typed : absDelta);
+        }
+        return sum + (Money.tryParse(_legCtrlFor(id).text, spec)?.minor ?? 0);
+      },
+    );
+
+    final currentDisplayLabel = _useAvailableCreditInput && hasCreditLimit
+        ? 'App Available Limit'
+        : (isLiability ? 'App Shows Owed' : 'App Shows Balance');
+    final currentDisplayAmount = _useAvailableCreditInput && hasCreditLimit
+        ? (bal.availableCreditMinor ??
+            (account.creditLimitMinor! - bal.balanceMinor))
+        : bal.balanceMinor;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -716,17 +869,42 @@ class _WideReconcileBalanceDialogBodyState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Reconcile Balance — ${account.name}',
+            'Match Actual Balance — ${account.name}',
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 6),
+          if (hasCreditLimit) ...[
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment<bool>(
+                  value: false,
+                  icon: Icon(Icons.receipt_long_rounded, size: 16),
+                  label: Text('Balance Owed'),
+                ),
+                ButtonSegment<bool>(
+                  value: true,
+                  icon: Icon(Icons.credit_score_rounded, size: 16),
+                  label: Text('Available Limit Left'),
+                ),
+              ],
+              selected: {_useAvailableCreditInput},
+              onSelectionChanged: (sel) {
+                setState(() {
+                  _useAvailableCreditInput = sel.first;
+                  _actualCtrl.clear();
+                  _error = null;
+                });
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
           Row(
             children: [
               Text(
-                '${isLiability ? 'Current Owed' : 'Current Balance'}: '
-                '${Money(bal.balanceMinor, spec.code).format(spec)}',
+                '$currentDisplayLabel: '
+                '${Money(currentDisplayAmount, spec.code).format(spec)}',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                   fontFeatures: const [FontFeature.tabularFigures()],
@@ -737,7 +915,7 @@ class _WideReconcileBalanceDialogBodyState
                 Text(
                   deltaMinor == 0
                       ? 'Matched'
-                      : 'Variance: ${Money(deltaMinor, spec.code).format(spec, showSign: true)}',
+                      : 'Difference: ${Money(deltaMinor, spec.code).format(spec, showSign: true)}',
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: deltaMinor == 0 || isInflow
@@ -748,16 +926,18 @@ class _WideReconcileBalanceDialogBodyState
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           TextField(
             controller: _actualCtrl,
             autofocus: true,
             onChanged: (_) => setState(() => _error = null),
             decoration: InputDecoration(
-              labelText: isLiability
-                  ? 'Actual Balance Owed (${spec.symbol})'
-                  : 'Actual Balance (${spec.symbol})',
-              hintText: (bal.balanceMinor / spec.minorUnitFactor)
+              labelText: _useAvailableCreditInput && hasCreditLimit
+                  ? 'Actual Available Limit (${spec.symbol})'
+                  : (isLiability
+                      ? 'Actual Balance Owed (${spec.symbol})'
+                      : 'Actual Balance (${spec.symbol})'),
+              hintText: (currentDisplayAmount / spec.minorUnitFactor)
                   .toStringAsFixed(spec.decimalDigits),
               errorText: _error,
             ),
@@ -768,7 +948,7 @@ class _WideReconcileBalanceDialogBodyState
           ),
           const SizedBox(height: 16),
           Text(
-            'Reason for variance',
+            'What happened?',
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w700,
               color: theme.colorScheme.onSurfaceVariant,
@@ -776,62 +956,195 @@ class _WideReconcileBalanceDialogBodyState
           ),
           const SizedBox(height: 8),
           SegmentedButton<BalanceReconciliationReason>(
-            segments: const [
-              ButtonSegment(
-                value: BalanceReconciliationReason.startingBalance,
-                icon: Icon(Icons.flag_rounded, size: 16),
-                label: Text('Starting Bal.'),
+            segments: [
+              if (showTransferOption)
+                ButtonSegment(
+                  value: BalanceReconciliationReason.transfer,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                  label: Text(isLiability ? 'Paid Card' : 'Transfer'),
+                ),
+              const ButtonSegment(
+                value: BalanceReconciliationReason.unloggedItems,
+                icon: Icon(Icons.receipt_long_rounded, size: 16),
+                label: Text('Unlogged'),
               ),
-              ButtonSegment(
+              const ButtonSegment(
                 value: BalanceReconciliationReason.interest,
                 icon: Icon(Icons.percent_rounded, size: 16),
                 label: Text('Interest'),
               ),
-              ButtonSegment(
-                value: BalanceReconciliationReason.unloggedItems,
-                icon: Icon(Icons.receipt_long_rounded, size: 16),
-                label: Text('Unlogged'),
+              const ButtonSegment(
+                value: BalanceReconciliationReason.startingBalance,
+                icon: Icon(Icons.flag_rounded, size: 16),
+                label: Text('Starting Bal.'),
               ),
             ],
             selected: {_reason},
             onSelectionChanged: (sel) => setState(() {
               _reason = sel.first;
-              _counterAccountUuid = _defaultCounterFor(
-                reason: _reason,
-                isInflow: isInflow,
-                incomeAccounts: incomeAccounts,
-              );
+              _reasonPickedManually = true;
+              if (_reason == BalanceReconciliationReason.interest && isInflow) {
+                _categorizeInCharts = true;
+                _counterAccountUuid = _defaultCounterFor(
+                  reason: _reason,
+                  isInflow: true,
+                  incomeAccounts: incomeAccounts,
+                );
+              } else {
+                _categorizeInCharts = false;
+                _counterAccountUuid = null;
+              }
             }),
           ),
-          if (_reason != BalanceReconciliationReason.startingBalance) ...[
+          if (_reason == BalanceReconciliationReason.transfer &&
+              showTransferOption) ...[
             const SizedBox(height: 14),
-            DropdownButtonFormField<String?>(
-              key: ValueKey('wide_reconcile_${_reason.name}_$isInflow'),
-              isExpanded: true,
-              initialValue: selectedCounter,
-              decoration: InputDecoration(
-                labelText: isInflow
-                    ? 'Income / Adjustment Category'
-                    : 'Expense / Adjustment Category',
+            HyperGlassCard(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isLiability
+                              ? 'Select wallet(s) / bank(s) used to pay:'
+                              : 'Select the other wallet / bank:',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (absDelta != null &&
+                          absDelta > 0 &&
+                          _selectedLegIds.isNotEmpty)
+                        Text(
+                          '${Money(currentLegSum, spec.code).format(spec)} / ${Money(absDelta, spec.code).format(spec)}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: currentLegSum == absDelta
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFF59E0B),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final w in walletAssetAccounts)
+                        FilterChip(
+                          selected: _selectedLegIds.contains(w.account.uuid),
+                          label: Text(
+                            '${w.account.name} (${Money(w.balanceMinor, spec.code).format(spec)})',
+                          ),
+                          onSelected: (_) => _toggleLegAccount(
+                            w.account.uuid,
+                            absDelta,
+                            spec,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (_selectedLegIds.length >= 2) ...[
+                    const SizedBox(height: 12),
+                    for (final w in walletAssetAccounts.where(
+                      (b) => _selectedLegIds.contains(b.account.uuid),
+                    ))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _legCtrlFor(w.account.uuid),
+                                onChanged: (_) =>
+                                    setState(() => _error = null),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  labelText:
+                                      'Amount from ${w.account.name} (${spec.symbol})',
+                                ),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                              ),
+                            ),
+                            if (absDelta != null && absDelta > 0) ...[
+                              const SizedBox(width: 8),
+                              TextButton(
+                                onPressed: () => _fillRemainingForLeg(
+                                  w.account.uuid,
+                                  absDelta,
+                                  spec,
+                                ),
+                                child: const Text('Fill rest'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
               ),
-              items: [
-                DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text(
-                    isInflow
-                        ? 'Balance Adjustment (exclude from income)'
-                        : 'Balance Adjustment (exclude from spending)',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                for (final cat in categoryChoices)
-                  DropdownMenuItem<String?>(
-                    value: cat.uuid,
-                    child: Text(cat.name, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (v) => setState(() => _counterAccountUuid = v),
             ),
+          ],
+          if (_reason == BalanceReconciliationReason.unloggedItems ||
+              _reason == BalanceReconciliationReason.interest) ...[
+            const SizedBox(height: 12),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                isInflow
+                    ? 'Count in my income charts'
+                    : 'Count in my spending charts',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                _categorizeInCharts
+                    ? 'Pick a category below'
+                    : 'Off (recommended) — adjusts balance without skewing charts',
+                style: theme.textTheme.labelSmall,
+              ),
+              value: _categorizeInCharts,
+              onChanged: (v) => setState(() {
+                _categorizeInCharts = v;
+                if (v && _counterAccountUuid == null) {
+                  _counterAccountUuid = _defaultCounterFor(
+                        reason: _reason,
+                        isInflow: isInflow,
+                        incomeAccounts: incomeAccounts,
+                      ) ??
+                      categoryChoices.firstOrNull?.uuid;
+                }
+              }),
+            ),
+            if (_categorizeInCharts && categoryChoices.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String?>(
+                key: ValueKey('wide_reconcile_${_reason.name}_$isInflow'),
+                isExpanded: true,
+                initialValue: selectedCounter ?? categoryChoices.first.uuid,
+                decoration: InputDecoration(
+                  labelText: isInflow ? 'Income Category' : 'Expense Category',
+                ),
+                items: [
+                  for (final cat in categoryChoices)
+                    DropdownMenuItem<String?>(
+                      value: cat.uuid,
+                      child: Text(cat.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _counterAccountUuid = v),
+              ),
+            ],
           ],
           const SizedBox(height: 12),
           Row(
@@ -865,13 +1178,23 @@ class _WideReconcileBalanceDialogBodyState
                 onPressed: _saving || deltaMinor == null || deltaMinor == 0
                     ? null
                     : () => _submit(
-                          account,
-                          spec,
-                          bal.balanceMinor,
-                          selectedCounter,
+                          account: account,
+                          spec: spec,
+                          currentBalanceMinor: bal.balanceMinor,
+                          targetBalanceMinor: targetBalanceMinor,
+                          resolvedCounterUuid: effectiveCounterUuid ??
+                              (_categorizeInCharts
+                                  ? categoryChoices.firstOrNull?.uuid
+                                  : null),
                         ),
                 icon: const Icon(Icons.balance_rounded, size: 18),
-                label: Text(_saving ? 'Posting...' : 'Post Reconciliation'),
+                label: Text(
+                  _saving
+                      ? 'Updating...'
+                      : (_reason == BalanceReconciliationReason.transfer
+                          ? 'Auto-Log & Reconcile'
+                          : 'Match Balance'),
+                ),
               ),
             ],
           ),
@@ -880,7 +1203,6 @@ class _WideReconcileBalanceDialogBodyState
     );
   }
 }
-
 Future<void> showWideProviderDialog(
   BuildContext context,
   WidgetRef ref, {

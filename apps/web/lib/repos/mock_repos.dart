@@ -2093,6 +2093,7 @@ class _MockLedgerRepo implements LedgerRepository {
     BalanceReconciliationReason reason =
         BalanceReconciliationReason.unloggedItems,
     String? counterAccountUuid,
+    List<ReconciliationTransferLeg> transferLegs = const [],
     String? memo,
   }) async {
     final acc = _db.accounts[accountUuid];
@@ -2140,11 +2141,91 @@ class _MockLedgerRepo implements LedgerRepository {
     final debitTarget = (acc.nature.isDebitNormal && deltaMinor > 0) ||
         (!acc.nature.isDebitNormal && deltaMinor < 0);
 
+    if (reason == BalanceReconciliationReason.transfer) {
+      if (transferLegs.isEmpty) {
+        throw const InvalidPostingException(
+          'Select at least one wallet or bank for transfer reconciliation.',
+        );
+      }
+      var totalLegMinor = 0;
+      for (final leg in transferLegs) {
+        if (leg.amountMinor <= 0) {
+          throw const InvalidPostingException(
+            'Each transfer leg amount must be positive.',
+          );
+        }
+        if (leg.accountUuid == accountUuid) {
+          throw const InvalidPostingException(
+            'Transfer account must differ from the account being reconciled.',
+          );
+        }
+        if (!_db.accounts.containsKey(leg.accountUuid)) {
+          throw InvalidPostingException(
+            'Account ${leg.accountUuid} does not exist.',
+          );
+        }
+        totalLegMinor += leg.amountMinor;
+      }
+      if (totalLegMinor != absDelta) {
+        throw InvalidPostingException(
+          'Transfer leg amounts ($totalLegMinor) must equal the variance ($absDelta).',
+        );
+      }
+
+      final trimmedMemo = memo?.trim();
+      late String lastUuid;
+      for (final leg in transferLegs) {
+        final otherAcc = _db.accounts[leg.accountUuid]!;
+        final defaultLegMemo = debitTarget
+            ? (acc.nature == AccountNature.liability
+                ? 'Payment to ${acc.name} from ${otherAcc.name}'
+                : 'Transfer from ${otherAcc.name} to ${acc.name}')
+            : 'Transfer from ${acc.name} to ${otherAcc.name}';
+        lastUuid = _postSync(
+          EntryDraft(
+            date: date,
+            kind: EntryKind.transfer,
+            memo: (trimmedMemo != null && trimmedMemo.isNotEmpty)
+                ? trimmedMemo
+                : defaultLegMemo,
+            postings: debitTarget
+                ? [
+                    PostingDraft.debit(
+                      accountUuid: accountUuid,
+                      amountMinor: leg.amountMinor,
+                      currencyCode: currency,
+                    ),
+                    PostingDraft.credit(
+                      accountUuid: leg.accountUuid,
+                      amountMinor: leg.amountMinor,
+                      currencyCode: currency,
+                    ),
+                  ]
+                : [
+                    PostingDraft.debit(
+                      accountUuid: leg.accountUuid,
+                      amountMinor: leg.amountMinor,
+                      currencyCode: currency,
+                    ),
+                    PostingDraft.credit(
+                      accountUuid: accountUuid,
+                      amountMinor: leg.amountMinor,
+                      currencyCode: currency,
+                    ),
+                  ],
+          ),
+        );
+      }
+      return lastUuid;
+    }
+
     final String resolvedCounterUuid;
     final EntryKind kind;
     final String defaultMemo;
 
     switch (reason) {
+      case BalanceReconciliationReason.transfer:
+        throw StateError('Handled above');
       case BalanceReconciliationReason.startingBalance:
         resolvedCounterUuid =
             _sysAccount(SystemAccountCodes.openingBalanceEquity).uuid;

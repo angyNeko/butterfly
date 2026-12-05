@@ -225,4 +225,8 @@ enum BalanceReconciliationReason {
 
   /// Variance caused by unlogged spending, deposits, or miscellaneous items.
   unloggedItems,
+
+  /// Variance caused by an unlogged transfer or credit card payment from one or
+  /// more wallets/banks (`EntryKind.transfer`).
+  transfer,
 }

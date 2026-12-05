@@ -201,6 +201,9 @@ abstract class LedgerRepository {
   ///   [BalanceReconciliationReason.unloggedItems] post against
   ///   [counterAccountUuid] when provided, or default to `SYS_ROUNDING`
   ///   (`Rounding & Truth Variance`, excluded from spending & income charts).
+  /// - [BalanceReconciliationReason.transfer] posts one `EntryKind.transfer`
+  ///   per leg in [transferLegs] (whose amounts must sum to `deltaMinor.abs()`),
+  ///   enabling multi-source credit card payments or wallet-to-wallet transfers.
   Future<String> reconcileAccountBalance({
     required String accountUuid,
     required int targetBalanceMinor,
@@ -209,6 +212,7 @@ abstract class LedgerRepository {
     BalanceReconciliationReason reason =
         BalanceReconciliationReason.unloggedItems,
     String? counterAccountUuid,
+    List<ReconciliationTransferLeg> transferLegs = const [],
     String? memo,
   });
 

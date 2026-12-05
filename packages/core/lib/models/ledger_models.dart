@@ -799,6 +799,19 @@ class ReconciliationRequest {
   });
 }
 
+/// One wallet/bank leg used when reconciling a balance via
+/// [BalanceReconciliationReason.transfer] (e.g. a split credit card payment
+/// funded by both a wallet and a savings account).
+class ReconciliationTransferLeg {
+  final String accountUuid;
+  final int amountMinor;
+
+  const ReconciliationTransferLeg({
+    required this.accountUuid,
+    required this.amountMinor,
+  });
+}
+
 /// Inclusive ISO date range (`YYYY-MM-DD`).
 class DateRange {
   final String startDate;

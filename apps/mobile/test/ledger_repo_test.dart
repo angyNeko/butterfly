@@ -997,5 +997,89 @@ void main() {
       expect(interestDetails!.entry.kind, EntryKind.income);
       expect(interestDetails.entry.memo, 'GoTyme monthly interest');
     });
+
+    test('Multi-source transfer reconciliation: CC payment split across Wallet + Savings updates all 3 accounts and available credit', () async {
+      // Starting state: Maya Wallet = ₱5,000, BPI Savings = ₱10,000, Landers CC owed = ₱8,000 (limit ₱50,000 -> avail ₱42,000)
+      await ledger.postOpeningBalance(
+        accountUuid: mayaWallet.uuid,
+        amountMinor: 500000,
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+      await ledger.postOpeningBalance(
+        accountUuid: bpiSavings.uuid,
+        amountMinor: 1000000,
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+      await ledger.postOpeningBalance(
+        accountUuid: mayaLandersCc.uuid,
+        amountMinor: 800000,
+        currencyCode: 'PHP',
+        date: '2026-04-01',
+      );
+
+      final ccBefore = await accountBalanceOf(mayaLandersCc.uuid);
+      expect(ccBefore.balanceMinor, 800000);
+      expect(ccBefore.availableCreditMinor,
+          mayaLandersCc.creditLimitMinor! - 800000);
+
+      // User reconciles CC down to ₱2,000 owed (₱6,000 paid: ₱2,500 from Maya Wallet + ₱3,500 from BPI Savings)
+      final lastTransferUuid = await ledger.reconcileAccountBalance(
+        accountUuid: mayaLandersCc.uuid,
+        targetBalanceMinor: 200000,
+        currencyCode: 'PHP',
+        date: '2026-04-20',
+        reason: BalanceReconciliationReason.transfer,
+        transferLegs: [
+          ReconciliationTransferLeg(
+            accountUuid: mayaWallet.uuid,
+            amountMinor: 250000,
+          ),
+          ReconciliationTransferLeg(
+            accountUuid: bpiSavings.uuid,
+            amountMinor: 350000,
+          ),
+        ],
+      );
+
+      expect(await balanceOf(mayaWallet.uuid), 250000); // ₱2,500 left
+      expect(await balanceOf(bpiSavings.uuid), 650000); // ₱6,500 left
+      final ccAfter = await accountBalanceOf(mayaLandersCc.uuid);
+      expect(ccAfter.balanceMinor, 200000); // ₱2,000 owed
+      expect(ccAfter.availableCreditMinor,
+          mayaLandersCc.creditLimitMinor! - 200000);
+
+      final transferDetails =
+          await ledger.watchEntryDetails(lastTransferUuid).first;
+      expect(transferDetails!.entry.kind, EntryKind.transfer);
+
+      // Must NOT inflate Daily Spend Gauge
+      final spend = await ledger
+          .watchDailySpend(
+            const DateRange(startDate: '2026-04-20', endDate: '2026-04-20'),
+          )
+          .first;
+      expect(spend.totalMinor, 0);
+
+      // Mismatched split sum must throw and roll back
+      await expectLater(
+        () => ledger.reconcileAccountBalance(
+          accountUuid: mayaLandersCc.uuid,
+          targetBalanceMinor: 100000,
+          currencyCode: 'PHP',
+          date: '2026-04-21',
+          reason: BalanceReconciliationReason.transfer,
+          transferLegs: [
+            ReconciliationTransferLeg(
+              accountUuid: mayaWallet.uuid,
+              amountMinor: 50000, // Only ₱500 instead of ₱1,000
+            ),
+          ],
+        ),
+        throwsA(isA<InvalidPostingException>()),
+      );
+      expect(await balanceOf(mayaLandersCc.uuid), 200000);
+    });
   });
 }

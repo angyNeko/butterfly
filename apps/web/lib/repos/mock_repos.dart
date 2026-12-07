@@ -2830,4 +2830,157 @@ class _MockLedgerRepo implements LedgerRepository {
               : _db.merchants[e.merchantUuid]?.name,
         );
       });
+
+  @override
+  Stream<List<DailyRollupBucket>> watchDailyRollups(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      _db._signal.watch(() {
+        final targetCcy = (currencyCode ??
+                _db.currencies.values
+                    .where((c) => c.isDefault)
+                    .firstOrNull
+                    ?.code ??
+                'PHP')
+            .toUpperCase();
+        final excludedTagIds = _db.ledgerTags.values
+            .where((t) => t.excludeFromDailyGauge && t.active)
+            .map((t) => t.uuid)
+            .toSet();
+
+        final grouped = <
+            ({
+              String date,
+              String accountUuid,
+              String merchantUuid,
+              String paymentAccountUuid,
+              bool excluded,
+            }),
+            ({
+              int expense,
+              int income,
+              int wht,
+              int statutory,
+              Set<String> entryIds,
+            })>{};
+
+        for (final entry in _db.entries.values) {
+          if (entry.status != EntryStatus.posted ||
+              entry.reversedEntryUuid != null) {
+            continue;
+          }
+          if (entry.date.compareTo(range.startDate) < 0 ||
+              entry.date.compareTo(range.endDate) > 0) {
+            continue;
+          }
+          final entryPostings = _db.postings.values
+              .where((p) => p.entryUuid == entry.uuid)
+              .toList(growable: false);
+
+          // Resolve primary non-system asset/liability source on this entry.
+          String paymentAccUuid = '';
+          int bestCredit = -1;
+          int bestDebit = -1;
+          for (final p2 in entryPostings) {
+            final a2 = _db.accounts[p2.accountUuid];
+            if (a2 == null || a2.isSystem) continue;
+            if (a2.nature != AccountNature.asset &&
+                a2.nature != AccountNature.liability) {
+              continue;
+            }
+            if (p2.creditMinor > bestCredit ||
+                (p2.creditMinor == bestCredit && p2.debitMinor > bestDebit)) {
+              bestCredit = p2.creditMinor;
+              bestDebit = p2.debitMinor;
+              paymentAccUuid = p2.accountUuid;
+            }
+          }
+
+          for (final p in entryPostings) {
+            if (p.currencyCode.toUpperCase() != targetCcy) continue;
+            final acc = _db.accounts[p.accountUuid];
+            if (acc == null) continue;
+            if (acc.nature != AccountNature.expense &&
+                acc.nature != AccountNature.income) {
+              continue;
+            }
+            if (acc.code == SystemAccountCodes.roundingVariance) continue;
+
+            final isExcluded = acc.taxTag != TaxTag.none ||
+                p.tagUuids.any(excludedTagIds.contains);
+            final exp = (acc.nature == AccountNature.expense &&
+                    acc.taxTag == TaxTag.none)
+                ? p.debitMinor - p.creditMinor
+                : 0;
+            final inc = acc.nature == AccountNature.income
+                ? p.creditMinor - p.debitMinor
+                : 0;
+            final wht = acc.taxTag == TaxTag.withholdingTax
+                ? p.debitMinor - p.creditMinor
+                : 0;
+            final stat = acc.taxTag == TaxTag.statutory
+                ? p.debitMinor - p.creditMinor
+                : 0;
+            if (exp == 0 && inc == 0 && wht == 0 && stat == 0) continue;
+
+            final key = (
+              date: entry.date,
+              accountUuid: p.accountUuid,
+              merchantUuid: entry.merchantUuid ?? '',
+              paymentAccountUuid: paymentAccUuid,
+              excluded: isExcluded,
+            );
+            final prev = grouped[key];
+            if (prev == null) {
+              grouped[key] = (
+                expense: exp,
+                income: inc,
+                wht: wht,
+                statutory: stat,
+                entryIds: {entry.uuid},
+              );
+            } else {
+              prev.entryIds.add(entry.uuid);
+              grouped[key] = (
+                expense: prev.expense + exp,
+                income: prev.income + inc,
+                wht: prev.wht + wht,
+                statutory: prev.statutory + stat,
+                entryIds: prev.entryIds,
+              );
+            }
+          }
+        }
+
+        final out = grouped.entries
+            .where(
+              (e) =>
+                  e.value.expense != 0 ||
+                  e.value.income != 0 ||
+                  e.value.wht != 0 ||
+                  e.value.statutory != 0,
+            )
+            .map(
+              (e) => DailyRollupBucket(
+                date: e.key.date,
+                currencyCode: targetCcy,
+                accountUuid: e.key.accountUuid,
+                merchantUuid:
+                    e.key.merchantUuid.isEmpty ? null : e.key.merchantUuid,
+                paymentAccountUuid: e.key.paymentAccountUuid.isEmpty
+                    ? null
+                    : e.key.paymentAccountUuid,
+                excludedFromDaily: e.key.excluded,
+                expenseMinor: e.value.expense,
+                incomeMinor: e.value.income,
+                taxWithholdingMinor: e.value.wht,
+                statutoryMinor: e.value.statutory,
+                entryCount: e.value.entryIds.length,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.date.compareTo(b.date));
+        return List.unmodifiable(out);
+      });
 }

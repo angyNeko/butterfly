@@ -17337,6 +17337,1043 @@ class AiPipelineStepsCompanion extends UpdateCompanion<AiPipelineStepRow> {
   }
 }
 
+class $DailyLedgerRollupsTable extends DailyLedgerRollups
+    with TableInfo<$DailyLedgerRollupsTable, DailyLedgerRollupRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DailyLedgerRollupsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _dateMeta = const VerificationMeta('date');
+  @override
+  late final GeneratedColumn<String> date = GeneratedColumn<String>(
+    'date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountUuidMeta = const VerificationMeta(
+    'accountUuid',
+  );
+  @override
+  late final GeneratedColumn<String> accountUuid = GeneratedColumn<String>(
+    'account_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _merchantUuidMeta = const VerificationMeta(
+    'merchantUuid',
+  );
+  @override
+  late final GeneratedColumn<String> merchantUuid = GeneratedColumn<String>(
+    'merchant_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _paymentAccountUuidMeta =
+      const VerificationMeta('paymentAccountUuid');
+  @override
+  late final GeneratedColumn<String> paymentAccountUuid =
+      GeneratedColumn<String>(
+        'payment_account_uuid',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
+  static const VerificationMeta _excludedFromDailyMeta = const VerificationMeta(
+    'excludedFromDaily',
+  );
+  @override
+  late final GeneratedColumn<bool> excludedFromDaily = GeneratedColumn<bool>(
+    'excluded_from_daily',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("excluded_from_daily" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _expenseMinorMeta = const VerificationMeta(
+    'expenseMinor',
+  );
+  @override
+  late final GeneratedColumn<int> expenseMinor = GeneratedColumn<int>(
+    'expense_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _incomeMinorMeta = const VerificationMeta(
+    'incomeMinor',
+  );
+  @override
+  late final GeneratedColumn<int> incomeMinor = GeneratedColumn<int>(
+    'income_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _taxWithholdingMinorMeta =
+      const VerificationMeta('taxWithholdingMinor');
+  @override
+  late final GeneratedColumn<int> taxWithholdingMinor = GeneratedColumn<int>(
+    'tax_withholding_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _statutoryMinorMeta = const VerificationMeta(
+    'statutoryMinor',
+  );
+  @override
+  late final GeneratedColumn<int> statutoryMinor = GeneratedColumn<int>(
+    'statutory_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _entryCountMeta = const VerificationMeta(
+    'entryCount',
+  );
+  @override
+  late final GeneratedColumn<int> entryCount = GeneratedColumn<int>(
+    'entry_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    date,
+    currencyCode,
+    accountUuid,
+    merchantUuid,
+    paymentAccountUuid,
+    excludedFromDaily,
+    expenseMinor,
+    incomeMinor,
+    taxWithholdingMinor,
+    statutoryMinor,
+    entryCount,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'daily_ledger_rollups';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DailyLedgerRollupRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('date')) {
+      context.handle(
+        _dateMeta,
+        date.isAcceptableOrUnknown(data['date']!, _dateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('account_uuid')) {
+      context.handle(
+        _accountUuidMeta,
+        accountUuid.isAcceptableOrUnknown(
+          data['account_uuid']!,
+          _accountUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_accountUuidMeta);
+    }
+    if (data.containsKey('merchant_uuid')) {
+      context.handle(
+        _merchantUuidMeta,
+        merchantUuid.isAcceptableOrUnknown(
+          data['merchant_uuid']!,
+          _merchantUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('payment_account_uuid')) {
+      context.handle(
+        _paymentAccountUuidMeta,
+        paymentAccountUuid.isAcceptableOrUnknown(
+          data['payment_account_uuid']!,
+          _paymentAccountUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('excluded_from_daily')) {
+      context.handle(
+        _excludedFromDailyMeta,
+        excludedFromDaily.isAcceptableOrUnknown(
+          data['excluded_from_daily']!,
+          _excludedFromDailyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('expense_minor')) {
+      context.handle(
+        _expenseMinorMeta,
+        expenseMinor.isAcceptableOrUnknown(
+          data['expense_minor']!,
+          _expenseMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('income_minor')) {
+      context.handle(
+        _incomeMinorMeta,
+        incomeMinor.isAcceptableOrUnknown(
+          data['income_minor']!,
+          _incomeMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('tax_withholding_minor')) {
+      context.handle(
+        _taxWithholdingMinorMeta,
+        taxWithholdingMinor.isAcceptableOrUnknown(
+          data['tax_withholding_minor']!,
+          _taxWithholdingMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('statutory_minor')) {
+      context.handle(
+        _statutoryMinorMeta,
+        statutoryMinor.isAcceptableOrUnknown(
+          data['statutory_minor']!,
+          _statutoryMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('entry_count')) {
+      context.handle(
+        _entryCountMeta,
+        entryCount.isAcceptableOrUnknown(data['entry_count']!, _entryCountMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {
+    date,
+    currencyCode,
+    accountUuid,
+    merchantUuid,
+    paymentAccountUuid,
+    excludedFromDaily,
+  };
+  @override
+  DailyLedgerRollupRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DailyLedgerRollupRow(
+      date: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date'],
+      )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      accountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_uuid'],
+      )!,
+      merchantUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}merchant_uuid'],
+      )!,
+      paymentAccountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payment_account_uuid'],
+      )!,
+      excludedFromDaily: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}excluded_from_daily'],
+      )!,
+      expenseMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expense_minor'],
+      )!,
+      incomeMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}income_minor'],
+      )!,
+      taxWithholdingMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}tax_withholding_minor'],
+      )!,
+      statutoryMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}statutory_minor'],
+      )!,
+      entryCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}entry_count'],
+      )!,
+    );
+  }
+
+  @override
+  $DailyLedgerRollupsTable createAlias(String alias) {
+    return $DailyLedgerRollupsTable(attachedDatabase, alias);
+  }
+}
+
+class DailyLedgerRollupRow extends DataClass
+    implements Insertable<DailyLedgerRollupRow> {
+  final String date;
+  final String currencyCode;
+  final String accountUuid;
+
+  /// Empty string `''` when the entry has no merchant (allows composite PK).
+  final String merchantUuid;
+
+  /// Empty string `''` when no non-system asset/liability source applies.
+  final String paymentAccountUuid;
+  final bool excludedFromDaily;
+  final int expenseMinor;
+  final int incomeMinor;
+  final int taxWithholdingMinor;
+  final int statutoryMinor;
+  final int entryCount;
+  const DailyLedgerRollupRow({
+    required this.date,
+    required this.currencyCode,
+    required this.accountUuid,
+    required this.merchantUuid,
+    required this.paymentAccountUuid,
+    required this.excludedFromDaily,
+    required this.expenseMinor,
+    required this.incomeMinor,
+    required this.taxWithholdingMinor,
+    required this.statutoryMinor,
+    required this.entryCount,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['date'] = Variable<String>(date);
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['account_uuid'] = Variable<String>(accountUuid);
+    map['merchant_uuid'] = Variable<String>(merchantUuid);
+    map['payment_account_uuid'] = Variable<String>(paymentAccountUuid);
+    map['excluded_from_daily'] = Variable<bool>(excludedFromDaily);
+    map['expense_minor'] = Variable<int>(expenseMinor);
+    map['income_minor'] = Variable<int>(incomeMinor);
+    map['tax_withholding_minor'] = Variable<int>(taxWithholdingMinor);
+    map['statutory_minor'] = Variable<int>(statutoryMinor);
+    map['entry_count'] = Variable<int>(entryCount);
+    return map;
+  }
+
+  DailyLedgerRollupsCompanion toCompanion(bool nullToAbsent) {
+    return DailyLedgerRollupsCompanion(
+      date: Value(date),
+      currencyCode: Value(currencyCode),
+      accountUuid: Value(accountUuid),
+      merchantUuid: Value(merchantUuid),
+      paymentAccountUuid: Value(paymentAccountUuid),
+      excludedFromDaily: Value(excludedFromDaily),
+      expenseMinor: Value(expenseMinor),
+      incomeMinor: Value(incomeMinor),
+      taxWithholdingMinor: Value(taxWithholdingMinor),
+      statutoryMinor: Value(statutoryMinor),
+      entryCount: Value(entryCount),
+    );
+  }
+
+  factory DailyLedgerRollupRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DailyLedgerRollupRow(
+      date: serializer.fromJson<String>(json['date']),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      accountUuid: serializer.fromJson<String>(json['accountUuid']),
+      merchantUuid: serializer.fromJson<String>(json['merchantUuid']),
+      paymentAccountUuid: serializer.fromJson<String>(
+        json['paymentAccountUuid'],
+      ),
+      excludedFromDaily: serializer.fromJson<bool>(json['excludedFromDaily']),
+      expenseMinor: serializer.fromJson<int>(json['expenseMinor']),
+      incomeMinor: serializer.fromJson<int>(json['incomeMinor']),
+      taxWithholdingMinor: serializer.fromJson<int>(
+        json['taxWithholdingMinor'],
+      ),
+      statutoryMinor: serializer.fromJson<int>(json['statutoryMinor']),
+      entryCount: serializer.fromJson<int>(json['entryCount']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'date': serializer.toJson<String>(date),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'accountUuid': serializer.toJson<String>(accountUuid),
+      'merchantUuid': serializer.toJson<String>(merchantUuid),
+      'paymentAccountUuid': serializer.toJson<String>(paymentAccountUuid),
+      'excludedFromDaily': serializer.toJson<bool>(excludedFromDaily),
+      'expenseMinor': serializer.toJson<int>(expenseMinor),
+      'incomeMinor': serializer.toJson<int>(incomeMinor),
+      'taxWithholdingMinor': serializer.toJson<int>(taxWithholdingMinor),
+      'statutoryMinor': serializer.toJson<int>(statutoryMinor),
+      'entryCount': serializer.toJson<int>(entryCount),
+    };
+  }
+
+  DailyLedgerRollupRow copyWith({
+    String? date,
+    String? currencyCode,
+    String? accountUuid,
+    String? merchantUuid,
+    String? paymentAccountUuid,
+    bool? excludedFromDaily,
+    int? expenseMinor,
+    int? incomeMinor,
+    int? taxWithholdingMinor,
+    int? statutoryMinor,
+    int? entryCount,
+  }) => DailyLedgerRollupRow(
+    date: date ?? this.date,
+    currencyCode: currencyCode ?? this.currencyCode,
+    accountUuid: accountUuid ?? this.accountUuid,
+    merchantUuid: merchantUuid ?? this.merchantUuid,
+    paymentAccountUuid: paymentAccountUuid ?? this.paymentAccountUuid,
+    excludedFromDaily: excludedFromDaily ?? this.excludedFromDaily,
+    expenseMinor: expenseMinor ?? this.expenseMinor,
+    incomeMinor: incomeMinor ?? this.incomeMinor,
+    taxWithholdingMinor: taxWithholdingMinor ?? this.taxWithholdingMinor,
+    statutoryMinor: statutoryMinor ?? this.statutoryMinor,
+    entryCount: entryCount ?? this.entryCount,
+  );
+  DailyLedgerRollupRow copyWithCompanion(DailyLedgerRollupsCompanion data) {
+    return DailyLedgerRollupRow(
+      date: data.date.present ? data.date.value : this.date,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      accountUuid: data.accountUuid.present
+          ? data.accountUuid.value
+          : this.accountUuid,
+      merchantUuid: data.merchantUuid.present
+          ? data.merchantUuid.value
+          : this.merchantUuid,
+      paymentAccountUuid: data.paymentAccountUuid.present
+          ? data.paymentAccountUuid.value
+          : this.paymentAccountUuid,
+      excludedFromDaily: data.excludedFromDaily.present
+          ? data.excludedFromDaily.value
+          : this.excludedFromDaily,
+      expenseMinor: data.expenseMinor.present
+          ? data.expenseMinor.value
+          : this.expenseMinor,
+      incomeMinor: data.incomeMinor.present
+          ? data.incomeMinor.value
+          : this.incomeMinor,
+      taxWithholdingMinor: data.taxWithholdingMinor.present
+          ? data.taxWithholdingMinor.value
+          : this.taxWithholdingMinor,
+      statutoryMinor: data.statutoryMinor.present
+          ? data.statutoryMinor.value
+          : this.statutoryMinor,
+      entryCount: data.entryCount.present
+          ? data.entryCount.value
+          : this.entryCount,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyLedgerRollupRow(')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('merchantUuid: $merchantUuid, ')
+          ..write('paymentAccountUuid: $paymentAccountUuid, ')
+          ..write('excludedFromDaily: $excludedFromDaily, ')
+          ..write('expenseMinor: $expenseMinor, ')
+          ..write('incomeMinor: $incomeMinor, ')
+          ..write('taxWithholdingMinor: $taxWithholdingMinor, ')
+          ..write('statutoryMinor: $statutoryMinor, ')
+          ..write('entryCount: $entryCount')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    date,
+    currencyCode,
+    accountUuid,
+    merchantUuid,
+    paymentAccountUuid,
+    excludedFromDaily,
+    expenseMinor,
+    incomeMinor,
+    taxWithholdingMinor,
+    statutoryMinor,
+    entryCount,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DailyLedgerRollupRow &&
+          other.date == this.date &&
+          other.currencyCode == this.currencyCode &&
+          other.accountUuid == this.accountUuid &&
+          other.merchantUuid == this.merchantUuid &&
+          other.paymentAccountUuid == this.paymentAccountUuid &&
+          other.excludedFromDaily == this.excludedFromDaily &&
+          other.expenseMinor == this.expenseMinor &&
+          other.incomeMinor == this.incomeMinor &&
+          other.taxWithholdingMinor == this.taxWithholdingMinor &&
+          other.statutoryMinor == this.statutoryMinor &&
+          other.entryCount == this.entryCount);
+}
+
+class DailyLedgerRollupsCompanion
+    extends UpdateCompanion<DailyLedgerRollupRow> {
+  final Value<String> date;
+  final Value<String> currencyCode;
+  final Value<String> accountUuid;
+  final Value<String> merchantUuid;
+  final Value<String> paymentAccountUuid;
+  final Value<bool> excludedFromDaily;
+  final Value<int> expenseMinor;
+  final Value<int> incomeMinor;
+  final Value<int> taxWithholdingMinor;
+  final Value<int> statutoryMinor;
+  final Value<int> entryCount;
+  final Value<int> rowid;
+  const DailyLedgerRollupsCompanion({
+    this.date = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.accountUuid = const Value.absent(),
+    this.merchantUuid = const Value.absent(),
+    this.paymentAccountUuid = const Value.absent(),
+    this.excludedFromDaily = const Value.absent(),
+    this.expenseMinor = const Value.absent(),
+    this.incomeMinor = const Value.absent(),
+    this.taxWithholdingMinor = const Value.absent(),
+    this.statutoryMinor = const Value.absent(),
+    this.entryCount = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DailyLedgerRollupsCompanion.insert({
+    required String date,
+    required String currencyCode,
+    required String accountUuid,
+    this.merchantUuid = const Value.absent(),
+    this.paymentAccountUuid = const Value.absent(),
+    this.excludedFromDaily = const Value.absent(),
+    this.expenseMinor = const Value.absent(),
+    this.incomeMinor = const Value.absent(),
+    this.taxWithholdingMinor = const Value.absent(),
+    this.statutoryMinor = const Value.absent(),
+    this.entryCount = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : date = Value(date),
+       currencyCode = Value(currencyCode),
+       accountUuid = Value(accountUuid);
+  static Insertable<DailyLedgerRollupRow> custom({
+    Expression<String>? date,
+    Expression<String>? currencyCode,
+    Expression<String>? accountUuid,
+    Expression<String>? merchantUuid,
+    Expression<String>? paymentAccountUuid,
+    Expression<bool>? excludedFromDaily,
+    Expression<int>? expenseMinor,
+    Expression<int>? incomeMinor,
+    Expression<int>? taxWithholdingMinor,
+    Expression<int>? statutoryMinor,
+    Expression<int>? entryCount,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (date != null) 'date': date,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (accountUuid != null) 'account_uuid': accountUuid,
+      if (merchantUuid != null) 'merchant_uuid': merchantUuid,
+      if (paymentAccountUuid != null)
+        'payment_account_uuid': paymentAccountUuid,
+      if (excludedFromDaily != null) 'excluded_from_daily': excludedFromDaily,
+      if (expenseMinor != null) 'expense_minor': expenseMinor,
+      if (incomeMinor != null) 'income_minor': incomeMinor,
+      if (taxWithholdingMinor != null)
+        'tax_withholding_minor': taxWithholdingMinor,
+      if (statutoryMinor != null) 'statutory_minor': statutoryMinor,
+      if (entryCount != null) 'entry_count': entryCount,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DailyLedgerRollupsCompanion copyWith({
+    Value<String>? date,
+    Value<String>? currencyCode,
+    Value<String>? accountUuid,
+    Value<String>? merchantUuid,
+    Value<String>? paymentAccountUuid,
+    Value<bool>? excludedFromDaily,
+    Value<int>? expenseMinor,
+    Value<int>? incomeMinor,
+    Value<int>? taxWithholdingMinor,
+    Value<int>? statutoryMinor,
+    Value<int>? entryCount,
+    Value<int>? rowid,
+  }) {
+    return DailyLedgerRollupsCompanion(
+      date: date ?? this.date,
+      currencyCode: currencyCode ?? this.currencyCode,
+      accountUuid: accountUuid ?? this.accountUuid,
+      merchantUuid: merchantUuid ?? this.merchantUuid,
+      paymentAccountUuid: paymentAccountUuid ?? this.paymentAccountUuid,
+      excludedFromDaily: excludedFromDaily ?? this.excludedFromDaily,
+      expenseMinor: expenseMinor ?? this.expenseMinor,
+      incomeMinor: incomeMinor ?? this.incomeMinor,
+      taxWithholdingMinor: taxWithholdingMinor ?? this.taxWithholdingMinor,
+      statutoryMinor: statutoryMinor ?? this.statutoryMinor,
+      entryCount: entryCount ?? this.entryCount,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (date.present) {
+      map['date'] = Variable<String>(date.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (accountUuid.present) {
+      map['account_uuid'] = Variable<String>(accountUuid.value);
+    }
+    if (merchantUuid.present) {
+      map['merchant_uuid'] = Variable<String>(merchantUuid.value);
+    }
+    if (paymentAccountUuid.present) {
+      map['payment_account_uuid'] = Variable<String>(paymentAccountUuid.value);
+    }
+    if (excludedFromDaily.present) {
+      map['excluded_from_daily'] = Variable<bool>(excludedFromDaily.value);
+    }
+    if (expenseMinor.present) {
+      map['expense_minor'] = Variable<int>(expenseMinor.value);
+    }
+    if (incomeMinor.present) {
+      map['income_minor'] = Variable<int>(incomeMinor.value);
+    }
+    if (taxWithholdingMinor.present) {
+      map['tax_withholding_minor'] = Variable<int>(taxWithholdingMinor.value);
+    }
+    if (statutoryMinor.present) {
+      map['statutory_minor'] = Variable<int>(statutoryMinor.value);
+    }
+    if (entryCount.present) {
+      map['entry_count'] = Variable<int>(entryCount.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyLedgerRollupsCompanion(')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('merchantUuid: $merchantUuid, ')
+          ..write('paymentAccountUuid: $paymentAccountUuid, ')
+          ..write('excludedFromDaily: $excludedFromDaily, ')
+          ..write('expenseMinor: $expenseMinor, ')
+          ..write('incomeMinor: $incomeMinor, ')
+          ..write('taxWithholdingMinor: $taxWithholdingMinor, ')
+          ..write('statutoryMinor: $statutoryMinor, ')
+          ..write('entryCount: $entryCount, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $DailyRollupMetaTable extends DailyRollupMeta
+    with TableInfo<$DailyRollupMetaTable, DailyRollupMetaRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DailyRollupMetaTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _materializedThroughDateMeta =
+      const VerificationMeta('materializedThroughDate');
+  @override
+  late final GeneratedColumn<String> materializedThroughDate =
+      GeneratedColumn<String>(
+        'materialized_through_date',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _needsFullRebuildMeta = const VerificationMeta(
+    'needsFullRebuild',
+  );
+  @override
+  late final GeneratedColumn<bool> needsFullRebuild = GeneratedColumn<bool>(
+    'needs_full_rebuild',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("needs_full_rebuild" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    materializedThroughDate,
+    needsFullRebuild,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'daily_rollup_meta';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DailyRollupMetaRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('materialized_through_date')) {
+      context.handle(
+        _materializedThroughDateMeta,
+        materializedThroughDate.isAcceptableOrUnknown(
+          data['materialized_through_date']!,
+          _materializedThroughDateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('needs_full_rebuild')) {
+      context.handle(
+        _needsFullRebuildMeta,
+        needsFullRebuild.isAcceptableOrUnknown(
+          data['needs_full_rebuild']!,
+          _needsFullRebuildMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  DailyRollupMetaRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DailyRollupMetaRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      materializedThroughDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}materialized_through_date'],
+      ),
+      needsFullRebuild: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}needs_full_rebuild'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $DailyRollupMetaTable createAlias(String alias) {
+    return $DailyRollupMetaTable(attachedDatabase, alias);
+  }
+}
+
+class DailyRollupMetaRow extends DataClass
+    implements Insertable<DailyRollupMetaRow> {
+  final int id;
+  final String? materializedThroughDate;
+  final bool needsFullRebuild;
+  final int updatedAt;
+  const DailyRollupMetaRow({
+    required this.id,
+    this.materializedThroughDate,
+    required this.needsFullRebuild,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    if (!nullToAbsent || materializedThroughDate != null) {
+      map['materialized_through_date'] = Variable<String>(
+        materializedThroughDate,
+      );
+    }
+    map['needs_full_rebuild'] = Variable<bool>(needsFullRebuild);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  DailyRollupMetaCompanion toCompanion(bool nullToAbsent) {
+    return DailyRollupMetaCompanion(
+      id: Value(id),
+      materializedThroughDate: materializedThroughDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(materializedThroughDate),
+      needsFullRebuild: Value(needsFullRebuild),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory DailyRollupMetaRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DailyRollupMetaRow(
+      id: serializer.fromJson<int>(json['id']),
+      materializedThroughDate: serializer.fromJson<String?>(
+        json['materializedThroughDate'],
+      ),
+      needsFullRebuild: serializer.fromJson<bool>(json['needsFullRebuild']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'materializedThroughDate': serializer.toJson<String?>(
+        materializedThroughDate,
+      ),
+      'needsFullRebuild': serializer.toJson<bool>(needsFullRebuild),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  DailyRollupMetaRow copyWith({
+    int? id,
+    Value<String?> materializedThroughDate = const Value.absent(),
+    bool? needsFullRebuild,
+    int? updatedAt,
+  }) => DailyRollupMetaRow(
+    id: id ?? this.id,
+    materializedThroughDate: materializedThroughDate.present
+        ? materializedThroughDate.value
+        : this.materializedThroughDate,
+    needsFullRebuild: needsFullRebuild ?? this.needsFullRebuild,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  DailyRollupMetaRow copyWithCompanion(DailyRollupMetaCompanion data) {
+    return DailyRollupMetaRow(
+      id: data.id.present ? data.id.value : this.id,
+      materializedThroughDate: data.materializedThroughDate.present
+          ? data.materializedThroughDate.value
+          : this.materializedThroughDate,
+      needsFullRebuild: data.needsFullRebuild.present
+          ? data.needsFullRebuild.value
+          : this.needsFullRebuild,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyRollupMetaRow(')
+          ..write('id: $id, ')
+          ..write('materializedThroughDate: $materializedThroughDate, ')
+          ..write('needsFullRebuild: $needsFullRebuild, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, materializedThroughDate, needsFullRebuild, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DailyRollupMetaRow &&
+          other.id == this.id &&
+          other.materializedThroughDate == this.materializedThroughDate &&
+          other.needsFullRebuild == this.needsFullRebuild &&
+          other.updatedAt == this.updatedAt);
+}
+
+class DailyRollupMetaCompanion extends UpdateCompanion<DailyRollupMetaRow> {
+  final Value<int> id;
+  final Value<String?> materializedThroughDate;
+  final Value<bool> needsFullRebuild;
+  final Value<int> updatedAt;
+  const DailyRollupMetaCompanion({
+    this.id = const Value.absent(),
+    this.materializedThroughDate = const Value.absent(),
+    this.needsFullRebuild = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  DailyRollupMetaCompanion.insert({
+    this.id = const Value.absent(),
+    this.materializedThroughDate = const Value.absent(),
+    this.needsFullRebuild = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  static Insertable<DailyRollupMetaRow> custom({
+    Expression<int>? id,
+    Expression<String>? materializedThroughDate,
+    Expression<bool>? needsFullRebuild,
+    Expression<int>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (materializedThroughDate != null)
+        'materialized_through_date': materializedThroughDate,
+      if (needsFullRebuild != null) 'needs_full_rebuild': needsFullRebuild,
+      if (updatedAt != null) 'updated_at': updatedAt,
+    });
+  }
+
+  DailyRollupMetaCompanion copyWith({
+    Value<int>? id,
+    Value<String?>? materializedThroughDate,
+    Value<bool>? needsFullRebuild,
+    Value<int>? updatedAt,
+  }) {
+    return DailyRollupMetaCompanion(
+      id: id ?? this.id,
+      materializedThroughDate:
+          materializedThroughDate ?? this.materializedThroughDate,
+      needsFullRebuild: needsFullRebuild ?? this.needsFullRebuild,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (materializedThroughDate.present) {
+      map['materialized_through_date'] = Variable<String>(
+        materializedThroughDate.value,
+      );
+    }
+    if (needsFullRebuild.present) {
+      map['needs_full_rebuild'] = Variable<bool>(needsFullRebuild.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyRollupMetaCompanion(')
+          ..write('id: $id, ')
+          ..write('materializedThroughDate: $materializedThroughDate, ')
+          ..write('needsFullRebuild: $needsFullRebuild, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -17375,6 +18412,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AiProvidersTable aiProviders = $AiProvidersTable(this);
   late final $AiModelsTable aiModels = $AiModelsTable(this);
   late final $AiPipelineStepsTable aiPipelineSteps = $AiPipelineStepsTable(
+    this,
+  );
+  late final $DailyLedgerRollupsTable dailyLedgerRollups =
+      $DailyLedgerRollupsTable(this);
+  late final $DailyRollupMetaTable dailyRollupMeta = $DailyRollupMetaTable(
     this,
   );
   late final Index idxCurrenciesActiveDefault = Index(
@@ -17521,6 +18563,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_ai_pipeline_task_order',
     'CREATE INDEX idx_ai_pipeline_task_order ON ai_pipeline_steps (task_type, sort_order)',
   );
+  late final Index idxDailyRollupsCcyDate = Index(
+    'idx_daily_rollups_ccy_date',
+    'CREATE INDEX idx_daily_rollups_ccy_date ON daily_ledger_rollups (currency_code, date)',
+  );
+  late final Index idxDailyRollupsDate = Index(
+    'idx_daily_rollups_date',
+    'CREATE INDEX idx_daily_rollups_date ON daily_ledger_rollups (date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -17551,6 +18601,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     aiProviders,
     aiModels,
     aiPipelineSteps,
+    dailyLedgerRollups,
+    dailyRollupMeta,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
     idxAccountsNatureArchivedSort,
@@ -17587,6 +18639,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxStagedEventsNotifKey,
     idxAiModelsProvider,
     idxAiPipelineTaskOrder,
+    idxDailyRollupsCcyDate,
+    idxDailyRollupsDate,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -32942,6 +33996,562 @@ typedef $$AiPipelineStepsTableProcessedTableManager =
       AiPipelineStepRow,
       PrefetchHooks Function({bool modelUuid})
     >;
+typedef $$DailyLedgerRollupsTableCreateCompanionBuilder =
+    DailyLedgerRollupsCompanion Function({
+      required String date,
+      required String currencyCode,
+      required String accountUuid,
+      Value<String> merchantUuid,
+      Value<String> paymentAccountUuid,
+      Value<bool> excludedFromDaily,
+      Value<int> expenseMinor,
+      Value<int> incomeMinor,
+      Value<int> taxWithholdingMinor,
+      Value<int> statutoryMinor,
+      Value<int> entryCount,
+      Value<int> rowid,
+    });
+typedef $$DailyLedgerRollupsTableUpdateCompanionBuilder =
+    DailyLedgerRollupsCompanion Function({
+      Value<String> date,
+      Value<String> currencyCode,
+      Value<String> accountUuid,
+      Value<String> merchantUuid,
+      Value<String> paymentAccountUuid,
+      Value<bool> excludedFromDaily,
+      Value<int> expenseMinor,
+      Value<int> incomeMinor,
+      Value<int> taxWithholdingMinor,
+      Value<int> statutoryMinor,
+      Value<int> entryCount,
+      Value<int> rowid,
+    });
+
+class $$DailyLedgerRollupsTableFilterComposer
+    extends Composer<_$AppDatabase, $DailyLedgerRollupsTable> {
+  $$DailyLedgerRollupsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get accountUuid => $composableBuilder(
+    column: $table.accountUuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get merchantUuid => $composableBuilder(
+    column: $table.merchantUuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get paymentAccountUuid => $composableBuilder(
+    column: $table.paymentAccountUuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get excludedFromDaily => $composableBuilder(
+    column: $table.excludedFromDaily,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expenseMinor => $composableBuilder(
+    column: $table.expenseMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get incomeMinor => $composableBuilder(
+    column: $table.incomeMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get taxWithholdingMinor => $composableBuilder(
+    column: $table.taxWithholdingMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get statutoryMinor => $composableBuilder(
+    column: $table.statutoryMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get entryCount => $composableBuilder(
+    column: $table.entryCount,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DailyLedgerRollupsTableOrderingComposer
+    extends Composer<_$AppDatabase, $DailyLedgerRollupsTable> {
+  $$DailyLedgerRollupsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get accountUuid => $composableBuilder(
+    column: $table.accountUuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get merchantUuid => $composableBuilder(
+    column: $table.merchantUuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get paymentAccountUuid => $composableBuilder(
+    column: $table.paymentAccountUuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get excludedFromDaily => $composableBuilder(
+    column: $table.excludedFromDaily,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expenseMinor => $composableBuilder(
+    column: $table.expenseMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get incomeMinor => $composableBuilder(
+    column: $table.incomeMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get taxWithholdingMinor => $composableBuilder(
+    column: $table.taxWithholdingMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get statutoryMinor => $composableBuilder(
+    column: $table.statutoryMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get entryCount => $composableBuilder(
+    column: $table.entryCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DailyLedgerRollupsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DailyLedgerRollupsTable> {
+  $$DailyLedgerRollupsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get date =>
+      $composableBuilder(column: $table.date, builder: (column) => column);
+
+  GeneratedColumn<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get accountUuid => $composableBuilder(
+    column: $table.accountUuid,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get merchantUuid => $composableBuilder(
+    column: $table.merchantUuid,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get paymentAccountUuid => $composableBuilder(
+    column: $table.paymentAccountUuid,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get excludedFromDaily => $composableBuilder(
+    column: $table.excludedFromDaily,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get expenseMinor => $composableBuilder(
+    column: $table.expenseMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get incomeMinor => $composableBuilder(
+    column: $table.incomeMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get taxWithholdingMinor => $composableBuilder(
+    column: $table.taxWithholdingMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get statutoryMinor => $composableBuilder(
+    column: $table.statutoryMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get entryCount => $composableBuilder(
+    column: $table.entryCount,
+    builder: (column) => column,
+  );
+}
+
+class $$DailyLedgerRollupsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DailyLedgerRollupsTable,
+          DailyLedgerRollupRow,
+          $$DailyLedgerRollupsTableFilterComposer,
+          $$DailyLedgerRollupsTableOrderingComposer,
+          $$DailyLedgerRollupsTableAnnotationComposer,
+          $$DailyLedgerRollupsTableCreateCompanionBuilder,
+          $$DailyLedgerRollupsTableUpdateCompanionBuilder,
+          (
+            DailyLedgerRollupRow,
+            BaseReferences<
+              _$AppDatabase,
+              $DailyLedgerRollupsTable,
+              DailyLedgerRollupRow
+            >,
+          ),
+          DailyLedgerRollupRow,
+          PrefetchHooks Function()
+        > {
+  $$DailyLedgerRollupsTableTableManager(
+    _$AppDatabase db,
+    $DailyLedgerRollupsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DailyLedgerRollupsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DailyLedgerRollupsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DailyLedgerRollupsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> date = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<String> accountUuid = const Value.absent(),
+                Value<String> merchantUuid = const Value.absent(),
+                Value<String> paymentAccountUuid = const Value.absent(),
+                Value<bool> excludedFromDaily = const Value.absent(),
+                Value<int> expenseMinor = const Value.absent(),
+                Value<int> incomeMinor = const Value.absent(),
+                Value<int> taxWithholdingMinor = const Value.absent(),
+                Value<int> statutoryMinor = const Value.absent(),
+                Value<int> entryCount = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyLedgerRollupsCompanion(
+                date: date,
+                currencyCode: currencyCode,
+                accountUuid: accountUuid,
+                merchantUuid: merchantUuid,
+                paymentAccountUuid: paymentAccountUuid,
+                excludedFromDaily: excludedFromDaily,
+                expenseMinor: expenseMinor,
+                incomeMinor: incomeMinor,
+                taxWithholdingMinor: taxWithholdingMinor,
+                statutoryMinor: statutoryMinor,
+                entryCount: entryCount,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String date,
+                required String currencyCode,
+                required String accountUuid,
+                Value<String> merchantUuid = const Value.absent(),
+                Value<String> paymentAccountUuid = const Value.absent(),
+                Value<bool> excludedFromDaily = const Value.absent(),
+                Value<int> expenseMinor = const Value.absent(),
+                Value<int> incomeMinor = const Value.absent(),
+                Value<int> taxWithholdingMinor = const Value.absent(),
+                Value<int> statutoryMinor = const Value.absent(),
+                Value<int> entryCount = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyLedgerRollupsCompanion.insert(
+                date: date,
+                currencyCode: currencyCode,
+                accountUuid: accountUuid,
+                merchantUuid: merchantUuid,
+                paymentAccountUuid: paymentAccountUuid,
+                excludedFromDaily: excludedFromDaily,
+                expenseMinor: expenseMinor,
+                incomeMinor: incomeMinor,
+                taxWithholdingMinor: taxWithholdingMinor,
+                statutoryMinor: statutoryMinor,
+                entryCount: entryCount,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DailyLedgerRollupsTable, DailyLedgerRollupRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $DailyLedgerRollupsTable,
+                    DailyLedgerRollupRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DailyLedgerRollupsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DailyLedgerRollupsTable,
+      DailyLedgerRollupRow,
+      $$DailyLedgerRollupsTableFilterComposer,
+      $$DailyLedgerRollupsTableOrderingComposer,
+      $$DailyLedgerRollupsTableAnnotationComposer,
+      $$DailyLedgerRollupsTableCreateCompanionBuilder,
+      $$DailyLedgerRollupsTableUpdateCompanionBuilder,
+      (
+        DailyLedgerRollupRow,
+        BaseReferences<
+          _$AppDatabase,
+          $DailyLedgerRollupsTable,
+          DailyLedgerRollupRow
+        >,
+      ),
+      DailyLedgerRollupRow,
+      PrefetchHooks Function()
+    >;
+typedef $$DailyRollupMetaTableCreateCompanionBuilder =
+    DailyRollupMetaCompanion Function({
+      Value<int> id,
+      Value<String?> materializedThroughDate,
+      Value<bool> needsFullRebuild,
+      Value<int> updatedAt,
+    });
+typedef $$DailyRollupMetaTableUpdateCompanionBuilder =
+    DailyRollupMetaCompanion Function({
+      Value<int> id,
+      Value<String?> materializedThroughDate,
+      Value<bool> needsFullRebuild,
+      Value<int> updatedAt,
+    });
+
+class $$DailyRollupMetaTableFilterComposer
+    extends Composer<_$AppDatabase, $DailyRollupMetaTable> {
+  $$DailyRollupMetaTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get materializedThroughDate => $composableBuilder(
+    column: $table.materializedThroughDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get needsFullRebuild => $composableBuilder(
+    column: $table.needsFullRebuild,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DailyRollupMetaTableOrderingComposer
+    extends Composer<_$AppDatabase, $DailyRollupMetaTable> {
+  $$DailyRollupMetaTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get materializedThroughDate => $composableBuilder(
+    column: $table.materializedThroughDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get needsFullRebuild => $composableBuilder(
+    column: $table.needsFullRebuild,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DailyRollupMetaTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DailyRollupMetaTable> {
+  $$DailyRollupMetaTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get materializedThroughDate => $composableBuilder(
+    column: $table.materializedThroughDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get needsFullRebuild => $composableBuilder(
+    column: $table.needsFullRebuild,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$DailyRollupMetaTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DailyRollupMetaTable,
+          DailyRollupMetaRow,
+          $$DailyRollupMetaTableFilterComposer,
+          $$DailyRollupMetaTableOrderingComposer,
+          $$DailyRollupMetaTableAnnotationComposer,
+          $$DailyRollupMetaTableCreateCompanionBuilder,
+          $$DailyRollupMetaTableUpdateCompanionBuilder,
+          (
+            DailyRollupMetaRow,
+            BaseReferences<
+              _$AppDatabase,
+              $DailyRollupMetaTable,
+              DailyRollupMetaRow
+            >,
+          ),
+          DailyRollupMetaRow,
+          PrefetchHooks Function()
+        > {
+  $$DailyRollupMetaTableTableManager(
+    _$AppDatabase db,
+    $DailyRollupMetaTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DailyRollupMetaTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DailyRollupMetaTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DailyRollupMetaTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String?> materializedThroughDate = const Value.absent(),
+                Value<bool> needsFullRebuild = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => DailyRollupMetaCompanion(
+                id: id,
+                materializedThroughDate: materializedThroughDate,
+                needsFullRebuild: needsFullRebuild,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String?> materializedThroughDate = const Value.absent(),
+                Value<bool> needsFullRebuild = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => DailyRollupMetaCompanion.insert(
+                id: id,
+                materializedThroughDate: materializedThroughDate,
+                needsFullRebuild: needsFullRebuild,
+                updatedAt: updatedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DailyRollupMetaTable, DailyRollupMetaRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $DailyRollupMetaTable,
+                    DailyRollupMetaRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DailyRollupMetaTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DailyRollupMetaTable,
+      DailyRollupMetaRow,
+      $$DailyRollupMetaTableFilterComposer,
+      $$DailyRollupMetaTableOrderingComposer,
+      $$DailyRollupMetaTableAnnotationComposer,
+      $$DailyRollupMetaTableCreateCompanionBuilder,
+      $$DailyRollupMetaTableUpdateCompanionBuilder,
+      (
+        DailyRollupMetaRow,
+        BaseReferences<
+          _$AppDatabase,
+          $DailyRollupMetaTable,
+          DailyRollupMetaRow
+        >,
+      ),
+      DailyRollupMetaRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -32996,4 +34606,8 @@ class $AppDatabaseManager {
       $$AiModelsTableTableManager(_db, _db.aiModels);
   $$AiPipelineStepsTableTableManager get aiPipelineSteps =>
       $$AiPipelineStepsTableTableManager(_db, _db.aiPipelineSteps);
+  $$DailyLedgerRollupsTableTableManager get dailyLedgerRollups =>
+      $$DailyLedgerRollupsTableTableManager(_db, _db.dailyLedgerRollups);
+  $$DailyRollupMetaTableTableManager get dailyRollupMeta =>
+      $$DailyRollupMetaTableTableManager(_db, _db.dailyRollupMeta);
 }

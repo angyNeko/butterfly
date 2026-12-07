@@ -257,6 +257,10 @@ class SafBackupService implements BackupBridge {
               'INSERT INTO main.$table ($cols) SELECT $cols FROM restore_src.$table;',
             );
           }
+          // Invalidate local materialized daily rollup cache so reports rebuild
+          // cleanly from the restored ledger.
+          await db.customStatement('DELETE FROM main.daily_ledger_rollups;');
+          await db.customStatement('DELETE FROM main.daily_rollup_meta;');
         });
       } finally {
         await db.customStatement('DETACH DATABASE restore_src;');

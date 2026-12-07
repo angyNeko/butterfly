@@ -8,5 +8,7 @@ export 'manage/wide_editors.dart';
 export 'manage/wide_manage_hub.dart';
 export 'people/wide_people_view.dart';
 export 'receipts/wide_receipts_view.dart';
+export 'reports/wide_monthly_report_view.dart';
+export 'reports/wide_weekly_report_view.dart';
 export 'schedules/wide_schedules_view.dart';
 export 'shell.dart';

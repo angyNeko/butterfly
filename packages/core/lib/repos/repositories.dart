@@ -6,6 +6,7 @@ import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
+import '../models/report_models.dart';
 
 /// Odoo-style generic CRUD contract for masterdata and segregated entity tables.
 ///
@@ -313,4 +314,15 @@ abstract class LedgerRepository {
 
   /// Reactive stream of a single hydrated journal entry.
   Stream<EntryWithDetails?> watchEntryDetails(String entryUuid);
+
+  /// Reactive stream of aggregated daily ledger rollups for [range].
+  ///
+  /// On mobile, completed past days (`date < today`) are materialized and
+  /// cached in the local `daily_ledger_rollups` SQLite table so weekly and
+  /// multi-month reports do not recompute historical postings on every view,
+  /// while today is computed live and merged seamlessly.
+  Stream<List<DailyRollupBucket>> watchDailyRollups(
+    DateRange range, {
+    String? currencyCode,
+  });
 }

@@ -1,0 +1,2080 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:math' as math;
+
+import 'package:butterfly_core/core.dart';
+import 'package:flutter/material.dart';
+
+const List<String> _reportShortMonths = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const List<String> _reportShortWeekdays = [
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+  'Sat',
+  'Sun',
+];
+
+String _fmtReportMoney(int minor, CurrencySpec spec, {bool showSign = false}) =>
+    Money(minor, spec.code).format(spec, showSign: showSign);
+
+String _fmtReportCompact(int minor, CurrencySpec spec) {
+  final value = minor / spec.minorUnitFactor;
+  final absVal = value.abs();
+  final sign = value < 0 ? '-' : '';
+  if (absVal >= 1000000) {
+    return '$sign${spec.symbol}${(absVal / 1000000).toStringAsFixed(1)}M';
+  }
+  if (absVal >= 1000) {
+    return '$sign${spec.symbol}${(absVal / 1000).toStringAsFixed(1)}k';
+  }
+  return '$sign${spec.symbol}${absVal.round()}';
+}
+
+// ===========================================================================
+// 1. ForecastDailyBarChart (7-Day Actual + Projected Stacked Bar Chart)
+// ===========================================================================
+
+/// Interactive 7-day spending bar chart combining solid **Actual** spend bars
+/// with translucent/outlined **Projected** bars for remaining/future days, plus
+/// a dashed daily-limit reference line and tap-to-inspect callout.
+class ForecastDailyBarChart extends StatefulWidget {
+  final List<ReportDayPoint> days;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int dailyLimitMinor;
+  final int averageMinor;
+  final double height;
+
+  const ForecastDailyBarChart({
+    super.key,
+    required this.days,
+    required this.spendMode,
+    required this.currency,
+    this.dailyLimitMinor = 0,
+    this.averageMinor = 0,
+    this.height = 148,
+  });
+
+  @override
+  State<ForecastDailyBarChart> createState() => _ForecastDailyBarChartState();
+}
+
+class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant ForecastDailyBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null && _selectedIndex! >= widget.days.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (widget.days.isEmpty) return const SizedBox.shrink();
+
+    var maxVal = 0;
+    for (final d in widget.days) {
+      final total = d.totalCombinedSpendFor(widget.spendMode);
+      if (total > maxVal) maxVal = total;
+    }
+    if (widget.dailyLimitMinor > maxVal) maxVal = widget.dailyLimitMinor;
+    if (widget.averageMinor > maxVal) maxVal = widget.averageMinor;
+
+    final selected = _selectedIndex != null
+        ? widget.days[_selectedIndex!]
+        : widget.days.where((d) => d.isToday).firstOrNull;
+
+    final actualColor = theme.colorScheme.primary;
+    final overLimitColor =
+        isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final projectedColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+    final limitLineColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Legend + inspected day pill
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: actualColor, label: 'Actual'),
+                _ChartLegendChip(
+                  color: projectedColor,
+                  label: 'Projected',
+                  outlined: true,
+                ),
+                if (widget.dailyLimitMinor > 0)
+                  _ChartLegendChip(
+                    color: limitLineColor,
+                    label:
+                        'Limit ${_fmtReportCompact(widget.dailyLimitMinor, widget.currency)}',
+                    dashed: true,
+                  ),
+              ],
+            ),
+            if (selected != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: isDark ? 0.65 : 0.8),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _buildCalloutText(selected),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const topValueH = 18.0;
+              const bottomLabelH = 26.0;
+              final barAreaH =
+                  math.max(36.0, constraints.maxHeight - topValueH - bottomLabelH);
+              final limitRatio = (maxVal > 0 && widget.dailyLimitMinor > 0)
+                  ? (widget.dailyLimitMinor / maxVal).clamp(0.0, 1.0)
+                  : null;
+
+              return Stack(
+                children: [
+                  if (limitRatio != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: topValueH + barAreaH * (1 - limitRatio),
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          size: Size(constraints.maxWidth, 1.5),
+                          painter: _HorizontalDashedPainter(
+                            color: limitLineColor.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < widget.days.length; i++)
+                        Expanded(
+                          child: _ForecastBarColumn(
+                            day: widget.days[i],
+                            spendMode: widget.spendMode,
+                            currency: widget.currency,
+                            maxVal: maxVal,
+                            barAreaH: barAreaH,
+                            dailyLimitMinor: widget.dailyLimitMinor,
+                            isSelected: _selectedIndex == i,
+                            actualColor: actualColor,
+                            overLimitColor: overLimitColor,
+                            projectedColor: projectedColor,
+                            onTap: () => setState(() {
+                              _selectedIndex = _selectedIndex == i ? null : i;
+                            }),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _buildCalloutText(ReportDayPoint d) {
+    final dayName = _reportShortWeekdays[d.date.weekday - 1];
+    final dateTag = '$dayName ${d.date.day}';
+    final actual = d.actualSpendFor(widget.spendMode);
+    final proj = d.projectedSpendFor(widget.spendMode);
+    if (d.isFuture) {
+      return '$dateTag · Est. ${_fmtReportMoney(proj, widget.currency)}';
+    }
+    if (proj > 0) {
+      return '$dateTag · ${_fmtReportMoney(actual, widget.currency)} + ${_fmtReportCompact(proj, widget.currency)} est.';
+    }
+    return '$dateTag · ${_fmtReportMoney(actual, widget.currency)}';
+  }
+}
+
+class _ForecastBarColumn extends StatelessWidget {
+  final ReportDayPoint day;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int maxVal;
+  final double barAreaH;
+  final int dailyLimitMinor;
+  final bool isSelected;
+  final Color actualColor;
+  final Color overLimitColor;
+  final Color projectedColor;
+  final VoidCallback onTap;
+
+  const _ForecastBarColumn({
+    required this.day,
+    required this.spendMode,
+    required this.currency,
+    required this.maxVal,
+    required this.barAreaH,
+    required this.dailyLimitMinor,
+    required this.isSelected,
+    required this.actualColor,
+    required this.overLimitColor,
+    required this.projectedColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final actual = day.actualSpendFor(spendMode);
+    final proj = day.projectedSpendFor(spendMode);
+    final combined = actual + proj;
+
+    final actualFrac = maxVal > 0 ? (actual / maxVal).clamp(0.0, 1.0) : 0.0;
+    final projFrac = maxVal > 0 ? (proj / maxVal).clamp(0.0, 1.0) : 0.0;
+
+    final actualH = actual > 0 ? math.max(5.0, actualFrac * barAreaH) : 0.0;
+    final projH = proj > 0 ? math.max(5.0, projFrac * barAreaH) : 0.0;
+
+    final isOverLimit = dailyLimitMinor > 0 &&
+        day.actualDiscretionaryMinor > dailyLimitMinor;
+    final barColor = isOverLimit ? overLimitColor : actualColor;
+
+    final weekdayLabel = _reportShortWeekdays[day.date.weekday - 1];
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            SizedBox(
+              height: 18,
+              child: combined > 0
+                  ? Center(
+                      child: Text(
+                        _fmtReportCompact(combined, currency),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 9.5,
+                          fontWeight:
+                              (day.isToday || isSelected)
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                          color: day.isFuture
+                              ? projectedColor
+                              : (isOverLimit
+                                  ? overLimitColor
+                                  : theme.colorScheme.onSurfaceVariant),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            SizedBox(
+              height: barAreaH,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (projH > 0)
+                      Container(
+                        width: isSelected ? 24 : 20,
+                        height: projH.clamp(0.0, barAreaH - actualH),
+                        decoration: BoxDecoration(
+                          color: projectedColor.withValues(
+                            alpha: isSelected ? 0.34 : 0.20,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: const Radius.circular(6),
+                            bottom: actualH > 0
+                                ? Radius.zero
+                                : const Radius.circular(6),
+                          ),
+                          border: Border.all(
+                            color: projectedColor.withValues(alpha: 0.72),
+                            width: 1.2,
+                          ),
+                        ),
+                      ),
+                    if (actualH > 0)
+                      Container(
+                        width: isSelected ? 24 : 20,
+                        height: actualH,
+                        decoration: BoxDecoration(
+                          color: barColor.withValues(
+                            alpha: (day.isToday || isSelected) ? 1.0 : 0.80,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: projH > 0
+                                ? Radius.zero
+                                : const Radius.circular(6),
+                            bottom: const Radius.circular(6),
+                          ),
+                        ),
+                      ),
+                    if (actualH == 0 && projH == 0)
+                      Container(
+                        width: 18,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+              decoration: day.isToday || isSelected
+                  ? BoxDecoration(
+                      color: (day.isFuture ? projectedColor : actualColor)
+                          .withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                    )
+                  : null,
+              child: Text(
+                weekdayLabel,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: (day.isToday || isSelected)
+                      ? FontWeight.w800
+                      : FontWeight.w600,
+                  color: day.isToday
+                      ? actualColor
+                      : (day.isFuture
+                          ? projectedColor
+                          : theme.colorScheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// 2. CumulativePaceLineChart (Actual + Projected Burn-Up vs. Budget Pace)
+// ===========================================================================
+
+/// Dual-trajectory cumulative spending line chart:
+/// - **Solid curve**: cumulative actual spend up to today/period end
+/// - **Dashed curve**: projected cumulative trajectory through end of period
+/// - **Reference line**: linear daily budget pace (`dailyLimitMinor × day`)
+class CumulativePaceLineChart extends StatefulWidget {
+  final List<ReportDayPoint> days;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int dailyLimitMinor;
+  final double height;
+
+  const CumulativePaceLineChart({
+    super.key,
+    required this.days,
+    required this.spendMode,
+    required this.currency,
+    required this.dailyLimitMinor,
+    this.height = 152,
+  });
+
+  @override
+  State<CumulativePaceLineChart> createState() =>
+      _CumulativePaceLineChartState();
+}
+
+class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant CumulativePaceLineChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null && _selectedIndex! >= widget.days.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final n = widget.days.length;
+    if (n == 0) return const SizedBox.shrink();
+
+    final actualCum = <int?>[];
+    final forecastCum = <int>[];
+    final paceCum = <int>[];
+    var runningActual = 0;
+    var runningForecast = 0;
+    var lastActualIdx = -1;
+
+    for (var i = 0; i < n; i++) {
+      final d = widget.days[i];
+      final a = d.actualSpendFor(widget.spendMode);
+      final p = d.projectedSpendFor(widget.spendMode);
+      if (!d.isFuture) {
+        runningActual += a;
+        actualCum.add(runningActual);
+        lastActualIdx = i;
+      } else {
+        actualCum.add(null);
+      }
+      runningForecast += a + p;
+      forecastCum.add(runningForecast);
+      paceCum.add(widget.dailyLimitMinor * (i + 1));
+    }
+
+    var maxY = 0;
+    for (var i = 0; i < n; i++) {
+      if (forecastCum[i] > maxY) maxY = forecastCum[i];
+      if (paceCum[i] > maxY) maxY = paceCum[i];
+    }
+    if (maxY <= 0) maxY = 1;
+
+    final activeIdx = _selectedIndex ?? (lastActualIdx >= 0 ? lastActualIdx : n - 1);
+    final activeDay = widget.days[activeIdx];
+    final activeVal = activeDay.isFuture
+        ? forecastCum[activeIdx]
+        : (actualCum[activeIdx] ?? forecastCum[activeIdx]);
+    final activePace = paceCum[activeIdx];
+
+    final actualColor = theme.colorScheme.primary;
+    final forecastColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+    final paceColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: actualColor, label: 'Actual'),
+                _ChartLegendChip(
+                  color: forecastColor,
+                  label: 'Forecast',
+                  dashed: true,
+                ),
+                if (widget.dailyLimitMinor > 0)
+                  _ChartLegendChip(
+                    color: paceColor,
+                    label: 'Budget Pace',
+                    dashed: true,
+                  ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: isDark ? 0.65 : 0.8),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '${_reportShortMonths[activeDay.date.month - 1]} ${activeDay.date.day}: '
+                '${activeDay.isFuture ? 'Est. ' : ''}${_fmtReportMoney(activeVal, widget.currency)}'
+                '${widget.dailyLimitMinor > 0 ? ' / ${_fmtReportCompact(activePace, widget.currency)}' : ''}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              void selectAtDx(double dx) {
+                if (n <= 1) return;
+                const padL = 8.0;
+                const padR = 8.0;
+                final usableW =
+                    math.max(1.0, constraints.maxWidth - padL - padR);
+                final frac = ((dx - padL) / usableW).clamp(0.0, 1.0);
+                final idx = (frac * (n - 1)).round().clamp(0, n - 1);
+                if (_selectedIndex != idx) {
+                  setState(() => _selectedIndex = idx);
+                }
+              }
+
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) => selectAtDx(d.localPosition.dx),
+                onHorizontalDragUpdate: (d) => selectAtDx(d.localPosition.dx),
+                child: CustomPaint(
+                  size: Size(constraints.maxWidth, constraints.maxHeight),
+                  painter: _CumulativePacePainter(
+                    actualCum: actualCum,
+                    forecastCum: forecastCum,
+                    paceCum: paceCum,
+                    maxY: maxY,
+                    lastActualIdx: lastActualIdx,
+                    selectedIdx: activeIdx,
+                    showPace: widget.dailyLimitMinor > 0,
+                    actualColor: actualColor,
+                    forecastColor: forecastColor,
+                    paceColor: paceColor,
+                    gridColor: theme.colorScheme.outlineVariant
+                        .withValues(alpha: isDark ? 0.24 : 0.36),
+                    labelColor: theme.colorScheme.onSurfaceVariant,
+                    startLabel:
+                        '${_reportShortMonths[widget.days.first.date.month - 1]} ${widget.days.first.date.day}',
+                    endLabel:
+                        '${_reportShortMonths[widget.days.last.date.month - 1]} ${widget.days.last.date.day}',
+                    maxLabel: _fmtReportCompact(maxY, widget.currency),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CumulativePacePainter extends CustomPainter {
+  final List<int?> actualCum;
+  final List<int> forecastCum;
+  final List<int> paceCum;
+  final int maxY;
+  final int lastActualIdx;
+  final int selectedIdx;
+  final bool showPace;
+  final Color actualColor;
+  final Color forecastColor;
+  final Color paceColor;
+  final Color gridColor;
+  final Color labelColor;
+  final String startLabel;
+  final String endLabel;
+  final String maxLabel;
+
+  _CumulativePacePainter({
+    required this.actualCum,
+    required this.forecastCum,
+    required this.paceCum,
+    required this.maxY,
+    required this.lastActualIdx,
+    required this.selectedIdx,
+    required this.showPace,
+    required this.actualColor,
+    required this.forecastColor,
+    required this.paceColor,
+    required this.gridColor,
+    required this.labelColor,
+    required this.startLabel,
+    required this.endLabel,
+    required this.maxLabel,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = forecastCum.length;
+    if (n == 0) return;
+
+    const padL = 8.0;
+    const padR = 8.0;
+    const padT = 14.0;
+    const padB = 22.0;
+    final chartW = math.max(1.0, size.width - padL - padR);
+    final chartH = math.max(1.0, size.height - padT - padB);
+
+    double xFor(int i) => n == 1 ? padL + chartW / 2 : padL + (i / (n - 1)) * chartW;
+    double yFor(int v) => padT + chartH * (1 - (v / maxY).clamp(0.0, 1.0));
+
+    // Subtle horizontal grid lines
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (final frac in const [0.0, 0.5, 1.0]) {
+      final y = padT + chartH * frac;
+      canvas.drawLine(Offset(padL, y), Offset(size.width - padR, y), gridPaint);
+    }
+
+    // 1. Linear budget pace dashed line
+    if (showPace && paceCum.isNotEmpty) {
+      final pacePath = Path()
+        ..moveTo(xFor(0), yFor(paceCum.first))
+        ..lineTo(xFor(n - 1), yFor(paceCum.last));
+      _drawDashedPath(
+        canvas,
+        pacePath,
+        Paint()
+          ..color = paceColor.withValues(alpha: 0.75)
+          ..strokeWidth = 1.6
+          ..style = PaintingStyle.stroke,
+        dashLength: 5,
+        gapLength: 4,
+      );
+    }
+
+    // 2. Projected / Forecast dashed continuation (or full curve for future periods)
+    final forecastStartIdx = lastActualIdx >= 0 ? lastActualIdx : 0;
+    if (forecastStartIdx < n - 1 || lastActualIdx < 0) {
+      final projPath = Path();
+      final startY = lastActualIdx >= 0
+          ? (actualCum[lastActualIdx] ?? forecastCum[lastActualIdx])
+          : forecastCum[0];
+      projPath.moveTo(xFor(forecastStartIdx), yFor(startY));
+      for (var i = forecastStartIdx + 1; i < n; i++) {
+        projPath.lineTo(xFor(i), yFor(forecastCum[i]));
+      }
+      if (lastActualIdx < 0 && n == 1) {
+        projPath.lineTo(xFor(0) + 1, yFor(forecastCum[0]));
+      }
+
+      // Soft projected fill
+      final fillPath = Path.from(projPath)
+        ..lineTo(xFor(n - 1), padT + chartH)
+        ..lineTo(xFor(forecastStartIdx), padT + chartH)
+        ..close();
+      canvas.drawPath(
+        fillPath,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              forecastColor.withValues(alpha: 0.16),
+              forecastColor.withValues(alpha: 0.01),
+            ],
+          ).createShader(Rect.fromLTWH(padL, padT, chartW, chartH)),
+      );
+
+      _drawDashedPath(
+        canvas,
+        projPath,
+        Paint()
+          ..color = forecastColor
+          ..strokeWidth = 2.4
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+        dashLength: 6,
+        gapLength: 4,
+      );
+    }
+
+    // 3. Solid actual cumulative curve + area fill
+    if (lastActualIdx >= 0) {
+      final actualPath = Path()..moveTo(xFor(0), yFor(actualCum[0] ?? 0));
+      for (var i = 1; i <= lastActualIdx; i++) {
+        actualPath.lineTo(xFor(i), yFor(actualCum[i] ?? 0));
+      }
+      final fillPath = Path.from(actualPath)
+        ..lineTo(xFor(lastActualIdx), padT + chartH)
+        ..lineTo(xFor(0), padT + chartH)
+        ..close();
+      canvas.drawPath(
+        fillPath,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              actualColor.withValues(alpha: 0.24),
+              actualColor.withValues(alpha: 0.02),
+            ],
+          ).createShader(Rect.fromLTWH(padL, padT, chartW, chartH)),
+      );
+      canvas.drawPath(
+        actualPath,
+        Paint()
+          ..color = actualColor
+          ..strokeWidth = 2.6
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    // 4. Selected day scrubber indicator
+    final selX = xFor(selectedIdx);
+    final isSelFuture = actualCum[selectedIdx] == null;
+    final selVal = isSelFuture
+        ? forecastCum[selectedIdx]
+        : (actualCum[selectedIdx] ?? 0);
+    final selY = yFor(selVal);
+    final dotColor = isSelFuture ? forecastColor : actualColor;
+
+    canvas.drawLine(
+      Offset(selX, padT),
+      Offset(selX, padT + chartH),
+      Paint()
+        ..color = dotColor.withValues(alpha: 0.35)
+        ..strokeWidth = 1.2,
+    );
+    canvas.drawCircle(
+      Offset(selX, selY),
+      5.5,
+      Paint()..color = dotColor.withValues(alpha: 0.24),
+    );
+    canvas.drawCircle(
+      Offset(selX, selY),
+      3.5,
+      Paint()..color = dotColor,
+    );
+
+    // Axis labels
+    _paintText(
+      canvas,
+      maxLabel,
+      Offset(padL + 2, 0),
+      labelColor,
+      9.5,
+    );
+    _paintText(
+      canvas,
+      startLabel,
+      Offset(padL, size.height - 14),
+      labelColor,
+      10,
+    );
+    final endPainter = TextPainter(
+      text: TextSpan(
+        text: endLabel,
+        style: TextStyle(
+          color: labelColor,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    endPainter.paint(
+      canvas,
+      Offset(size.width - padR - endPainter.width, size.height - 14),
+    );
+  }
+
+  void _paintText(
+    Canvas canvas,
+    String text,
+    Offset offset,
+    Color color,
+    double fontSize,
+  ) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, offset);
+  }
+
+  void _drawDashedPath(
+    Canvas canvas,
+    Path path,
+    Paint paint, {
+    required double dashLength,
+    required double gapLength,
+  }) {
+    for (final metric in path.computeMetrics()) {
+      var dist = 0.0;
+      while (dist < metric.length) {
+        final next = math.min(dist + dashLength, metric.length);
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+        dist = next + gapLength;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CumulativePacePainter oldDelegate) =>
+      oldDelegate.actualCum != actualCum ||
+      oldDelegate.forecastCum != forecastCum ||
+      oldDelegate.selectedIdx != selectedIdx ||
+      oldDelegate.maxY != maxY;
+}
+
+// ===========================================================================
+// 3. MultiMonthCashflowChart (3M / 6M / 9M / 12M Actual + Projected Cashflow)
+// ===========================================================================
+
+/// Interactive multi-month Spending vs. Income grouped bar chart designed for
+/// `3M`, `6M`, `9M`, and `12M` windows, clearly distinguishing actuals (solid)
+/// from projected remainders/future months (translucent/outlined).
+class MultiMonthCashflowChart extends StatefulWidget {
+  final List<MonthlyBucketPoint> months;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int focusedYear;
+  final int focusedMonth;
+  final void Function(int year, int month)? onSelectMonth;
+  final double height;
+
+  const MultiMonthCashflowChart({
+    super.key,
+    required this.months,
+    required this.spendMode,
+    required this.currency,
+    required this.focusedYear,
+    required this.focusedMonth,
+    this.onSelectMonth,
+    this.height = 176,
+  });
+
+  @override
+  State<MultiMonthCashflowChart> createState() =>
+      _MultiMonthCashflowChartState();
+}
+
+class _MultiMonthCashflowChartState extends State<MultiMonthCashflowChart> {
+  final ScrollController _scrollController = ScrollController();
+  double _lastColWidth = 50.0;
+  double _lastViewportWidth = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleScrollToFocused(animate: false, force: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant MultiMonthCashflowChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final windowChanged = oldWidget.months.length != widget.months.length ||
+        (oldWidget.months.isNotEmpty &&
+            widget.months.isNotEmpty &&
+            (oldWidget.months.first.year != widget.months.first.year ||
+                oldWidget.months.first.month != widget.months.first.month ||
+                oldWidget.months.last.year != widget.months.last.year ||
+                oldWidget.months.last.month != widget.months.last.month));
+    final focusChanged = oldWidget.focusedYear != widget.focusedYear ||
+        oldWidget.focusedMonth != widget.focusedMonth;
+    if (windowChanged) {
+      _scheduleScrollToFocused(animate: false, force: true);
+    } else if (focusChanged) {
+      _scheduleScrollToFocused(animate: true, force: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scheduleScrollToFocused({
+    required bool animate,
+    required bool force,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients || widget.months.isEmpty) {
+        return;
+      }
+      final idx = widget.months.indexWhere(
+        (m) => m.year == widget.focusedYear && m.month == widget.focusedMonth,
+      );
+      final targetIdx = idx >= 0 ? idx : widget.months.length - 1;
+      final viewportW = _lastViewportWidth > 0
+          ? _lastViewportWidth
+          : _scrollController.position.viewportDimension;
+      final itemLeft = targetIdx * _lastColWidth;
+      final itemRight = itemLeft + _lastColWidth;
+      final currentOffset = _scrollController.offset;
+
+      if (!force &&
+          itemLeft >= currentOffset &&
+          itemRight <= currentOffset + viewportW) {
+        return;
+      }
+
+      final desired = (itemLeft + (_lastColWidth / 2) - (viewportW / 2))
+          .clamp(0.0, _scrollController.position.maxScrollExtent)
+          .toDouble();
+      if (animate) {
+        _scrollController.animateTo(
+          desired,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(desired);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (widget.months.isEmpty) return const SizedBox.shrink();
+
+    var maxVal = 0;
+    for (final m in widget.months) {
+      final spend = m.combinedSpendFor(widget.spendMode);
+      final inc = m.combinedIncomeMinor;
+      if (spend > maxVal) maxVal = spend;
+      if (inc > maxVal) maxVal = inc;
+    }
+
+    final focused = widget.months.firstWhere(
+      (m) => m.year == widget.focusedYear && m.month == widget.focusedMonth,
+      orElse: () => widget.months.last,
+    );
+
+    final spendColor = theme.colorScheme.primary;
+    final incomeColor =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final projSpendColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+
+    final focusedLabel =
+        '${_reportShortMonths[focused.month - 1]} ${focused.year}';
+    final focusedSpend = focused.combinedSpendFor(widget.spendMode);
+    final focusedInc = focused.combinedIncomeMinor;
+    final focusedNet = focusedInc - focused.combinedSpendMinor;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Focused month detail strip
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest
+                .withValues(alpha: isDark ? 0.55 : 0.72),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        focusedLabel,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (focused.isFutureMonth || focused.isCurrentMonth) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: projSpendColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            focused.isFutureMonth ? 'Forecast' : 'Live + Est.',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9.5,
+                              color: projSpendColor,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Net ${_fmtReportMoney(focusedNet, widget.currency, showSign: true)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: focusedNet >= 0
+                          ? incomeColor
+                          : theme.colorScheme.error,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Spend ${_fmtReportMoney(focusedSpend, widget.currency)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: spendColor,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Income ${_fmtReportMoney(focusedInc, widget.currency)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: incomeColor,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            _ChartLegendChip(color: spendColor, label: 'Spend'),
+            _ChartLegendChip(color: incomeColor, label: 'Income'),
+            _ChartLegendChip(
+              color: projSpendColor,
+              label: 'Projected',
+              outlined: true,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const minScrollColWidth = 50.0;
+              final needsScroll = widget.months.length > 6 &&
+                  (widget.months.length * minScrollColWidth) >
+                      constraints.maxWidth;
+              final colWidth = needsScroll
+                  ? minScrollColWidth
+                  : (constraints.maxWidth / widget.months.length);
+              _lastColWidth = colWidth;
+              _lastViewportWidth = constraints.maxWidth;
+              const labelH = 44.0;
+              const topH = 16.0;
+              final barAreaH =
+                  math.max(40.0, constraints.maxHeight - labelH - topH);
+
+              final row = Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final m in widget.months)
+                    SizedBox(
+                      width: colWidth,
+                      child: _MonthForecastColumn(
+                        point: m,
+                        spendMode: widget.spendMode,
+                        currency: widget.currency,
+                        maxVal: maxVal,
+                        barAreaH: barAreaH,
+                        barWidth: colWidth < 52 ? 11.0 : 13.0,
+                        isFocused: m.year == widget.focusedYear &&
+                            m.month == widget.focusedMonth,
+                        spendColor: spendColor,
+                        projSpendColor: projSpendColor,
+                        incomeColor: incomeColor,
+                        onTap: () =>
+                            widget.onSelectMonth?.call(m.year, m.month),
+                      ),
+                    ),
+                ],
+              );
+
+              if (!needsScroll) return row;
+              return SingleChildScrollView(
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                child: row,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MonthForecastColumn extends StatelessWidget {
+  final MonthlyBucketPoint point;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int maxVal;
+  final double barAreaH;
+  final double barWidth;
+  final bool isFocused;
+  final Color spendColor;
+  final Color projSpendColor;
+  final Color incomeColor;
+  final VoidCallback onTap;
+
+  const _MonthForecastColumn({
+    required this.point,
+    required this.spendMode,
+    required this.currency,
+    required this.maxVal,
+    required this.barAreaH,
+    this.barWidth = 13.0,
+    required this.isFocused,
+    required this.spendColor,
+    required this.projSpendColor,
+    required this.incomeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final aSpend = point.actualSpendFor(spendMode);
+    final pSpend = point.projectedSpendFor(spendMode);
+    final aInc = point.actualIncomeMinor;
+    final pInc = point.projectedIncomeMinor;
+
+    double hFor(int v) =>
+        (maxVal > 0 && v > 0) ? math.max(4.0, (v / maxVal).clamp(0.0, 1.0) * barAreaH) : 0.0;
+
+    final aSpendH = hFor(aSpend);
+    final pSpendH =
+        hFor(pSpend).clamp(0.0, math.max(0.0, barAreaH - aSpendH)).toDouble();
+    final aIncH = hFor(aInc);
+    final pIncH =
+        hFor(pInc).clamp(0.0, math.max(0.0, barAreaH - aIncH)).toDouble();
+
+    final topSpend = aSpend + pSpend;
+    final shortM = _reportShortMonths[point.month - 1];
+    final yrShort = (point.year % 100).toString().padLeft(2, '0');
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          SizedBox(
+            height: 16,
+            child: topSpend > 0
+                ? Center(
+                    child: Text(
+                      _fmtReportCompact(topSpend, currency),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 9,
+                        fontWeight:
+                            isFocused ? FontWeight.w800 : FontWeight.w600,
+                        color: point.isFutureMonth
+                            ? projSpendColor
+                            : theme.colorScheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+          SizedBox(
+            height: barAreaH,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // Spend bar (actual + projected cap)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (pSpendH > 0)
+                      Container(
+                        width: barWidth,
+                        height: pSpendH,
+                        decoration: BoxDecoration(
+                          color: projSpendColor.withValues(
+                            alpha: isFocused ? 0.34 : 0.20,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: const Radius.circular(4),
+                            bottom: aSpendH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                          ),
+                          border: Border.all(
+                            color: projSpendColor.withValues(alpha: 0.72),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    if (aSpendH > 0)
+                      Container(
+                        width: barWidth,
+                        height: aSpendH,
+                        decoration: BoxDecoration(
+                          color: spendColor.withValues(
+                            alpha: isFocused ? 1.0 : 0.74,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: pSpendH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                            bottom: const Radius.circular(4),
+                          ),
+                        ),
+                      ),
+                    if (aSpendH == 0 && pSpendH == 0)
+                      Container(
+                        width: barWidth,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 3),
+                // Income bar (actual + projected cap)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (pIncH > 0)
+                      Container(
+                        width: barWidth,
+                        height: pIncH,
+                        decoration: BoxDecoration(
+                          color: incomeColor.withValues(
+                            alpha: isFocused ? 0.32 : 0.18,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: const Radius.circular(4),
+                            bottom: aIncH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                          ),
+                          border: Border.all(
+                            color: incomeColor.withValues(alpha: 0.72),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    if (aIncH > 0)
+                      Container(
+                        width: barWidth,
+                        height: aIncH,
+                        decoration: BoxDecoration(
+                          color: incomeColor.withValues(
+                            alpha: isFocused ? 0.96 : 0.68,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: pIncH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                            bottom: const Radius.circular(4),
+                          ),
+                        ),
+                      ),
+                    if (aIncH == 0 && pIncH == 0)
+                      Container(
+                        width: barWidth,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: isFocused
+                ? BoxDecoration(
+                    color: spendColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  )
+                : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  shortM,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    height: 1.15,
+                    fontWeight: isFocused ? FontWeight.w800 : FontWeight.w600,
+                    color: isFocused
+                        ? spendColor
+                        : (point.isFutureMonth
+                            ? projSpendColor
+                            : theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+                Text(
+                  "'$yrShort",
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 8.5,
+                    height: 1.15,
+                    color: theme.colorScheme.onSurfaceVariant
+                        .withValues(alpha: 0.72),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// 4. MonthlySpendingHeatmap (Calendar Intensity Grid for Focused Month)
+// ===========================================================================
+
+/// Calendar grid for a single month coloring each day relative to the daily
+/// spend limit, with scheduled bill/income markers on future days and
+/// tap-to-inspect details.
+class MonthlySpendingHeatmap extends StatefulWidget {
+  final List<ReportDayPoint> days;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int dailyLimitMinor;
+  final List<ProjectedScheduleItem> scheduledItems;
+
+  const MonthlySpendingHeatmap({
+    super.key,
+    required this.days,
+    required this.spendMode,
+    required this.currency,
+    required this.dailyLimitMinor,
+    this.scheduledItems = const [],
+  });
+
+  @override
+  State<MonthlySpendingHeatmap> createState() => _MonthlySpendingHeatmapState();
+}
+
+class _MonthlySpendingHeatmapState extends State<MonthlySpendingHeatmap> {
+  int? _selectedDayIndex;
+
+  @override
+  void didUpdateWidget(covariant MonthlySpendingHeatmap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedDayIndex != null && _selectedDayIndex! >= widget.days.length) {
+      _selectedDayIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (widget.days.isEmpty) return const SizedBox.shrink();
+
+    final firstWeekdayOffset = widget.days.first.date.weekday - DateTime.monday;
+    final totalCells = firstWeekdayOffset + widget.days.length;
+    final rows = (totalCells / 7).ceil();
+
+    final selected =
+        _selectedDayIndex != null ? widget.days[_selectedDayIndex!] : null;
+
+    final lowColor = isDark ? const Color(0xFF065F46) : const Color(0xFFA7F3D0);
+    final midColor = isDark ? const Color(0xFF92400E) : const Color(0xFFFDE68A);
+    final highColor =
+        isDark ? const Color(0xFF991B1B) : const Color(0xFFFECACA);
+    final billDotColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+    final incDotColor =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF10B981);
+
+    Color cellBgFor(ReportDayPoint d) {
+      if (d.isFuture) {
+        return theme.colorScheme.surfaceContainerHighest
+            .withValues(alpha: isDark ? 0.28 : 0.40);
+      }
+      final spend = d.actualSpendFor(widget.spendMode);
+      if (spend <= 0) {
+        return theme.colorScheme.surfaceContainerHighest
+            .withValues(alpha: isDark ? 0.45 : 0.65);
+      }
+      if (widget.dailyLimitMinor <= 0) return lowColor;
+      final ratio = spend / widget.dailyLimitMinor;
+      if (ratio <= 0.6) return lowColor;
+      if (ratio <= 1.0) return midColor;
+      return highColor;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Weekday header
+        Row(
+          children: [
+            for (final wd in _reportShortWeekdays)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    wd.substring(0, 1),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+
+        for (var r = 0; r < rows; r++) ...[
+          if (r > 0) const SizedBox(height: 5),
+          Row(
+            children: [
+              for (var c = 0; c < 7; c++)
+                Expanded(
+                  child: Builder(
+                    builder: (context) {
+                      final cellIdx = r * 7 + c;
+                      final dayIdx = cellIdx - firstWeekdayOffset;
+                      if (dayIdx < 0 || dayIdx >= widget.days.length) {
+                        return const SizedBox(height: 36);
+                      }
+                      final d = widget.days[dayIdx];
+                      final isSel = _selectedDayIndex == dayIdx;
+                      final hasScheduledBill = d.projectedBillsMinor > 0;
+                      final hasScheduledInc = d.projectedIncomeMinor > 0;
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            _selectedDayIndex = isSel ? null : dayIdx;
+                          }),
+                          child: Container(
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: cellBgFor(d),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: isSel
+                                    ? theme.colorScheme.primary
+                                    : (d.isToday
+                                        ? theme.colorScheme.primary
+                                            .withValues(alpha: 0.7)
+                                        : Colors.transparent),
+                                width: isSel ? 1.8 : 1.2,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${d.date.day}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: d.isToday || isSel
+                                        ? FontWeight.w900
+                                        : FontWeight.w700,
+                                    color: d.isFuture
+                                        ? theme.colorScheme.onSurfaceVariant
+                                            .withValues(alpha: 0.65)
+                                        : theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                                if (hasScheduledBill || hasScheduledInc)
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      if (hasScheduledBill)
+                                        Container(
+                                          width: 4.5,
+                                          height: 4.5,
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: billDotColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      if (hasScheduledInc)
+                                        Container(
+                                          width: 4.5,
+                                          height: 4.5,
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: incDotColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ],
+
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            _ChartLegendChip(color: lowColor, label: 'Low'),
+            _ChartLegendChip(color: midColor, label: 'Near limit'),
+            _ChartLegendChip(color: highColor, label: 'Over limit'),
+            _ChartLegendChip(color: billDotColor, label: 'Bill due'),
+          ],
+        ),
+
+        if (selected != null) ...[
+          const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final daySchedules = widget.scheduledItems
+                  .where((s) => s.date == selected.isoDate)
+                  .toList(growable: false);
+              final hasBaselineAndSchedules = selected.isFuture &&
+                  selected.projectedDiscretionaryMinor > 0 &&
+                  daySchedules.isNotEmpty;
+              final hasActualIncome =
+                  !selected.isFuture && selected.actualIncomeMinor > 0;
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: isDark ? 0.55 : 0.72),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '${_reportShortMonths[selected.date.month - 1]} ${selected.date.day} (${_reportShortWeekdays[selected.date.weekday - 1]})',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          selected.isFuture
+                              ? 'Est. ${_fmtReportMoney(selected.projectedSpendFor(widget.spendMode), widget.currency)}'
+                              : _fmtReportMoney(
+                                  selected.actualSpendFor(widget.spendMode),
+                                  widget.currency,
+                                ),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (hasBaselineAndSchedules ||
+                        daySchedules.isNotEmpty ||
+                        hasActualIncome) ...[
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Divider(height: 1),
+                      ),
+                      if (hasBaselineAndSchedules)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Daily baseline (est.)',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                _fmtReportMoney(
+                                  selected.projectedDiscretionaryMinor,
+                                  widget.currency,
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (hasActualIncome)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: incDotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Recorded income',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '+${_fmtReportMoney(selected.actualIncomeMinor, widget.currency)}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: incDotColor,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final item in daySchedules)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: item.isInflow
+                                      ? incDotColor
+                                      : billDotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _fmtReportMoney(
+                                  item.isInflow
+                                      ? item.amountMinor
+                                      : -item.amountMinor,
+                                  widget.currency,
+                                  showSign: true,
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: item.isInflow
+                                      ? incDotColor
+                                      : billDotColor,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// 5. WeekdayPatternBarChart (Mon–Sun Average Spend Rhythm)
+// ===========================================================================
+
+/// Shows average spending by day of the week (Mon–Sun) across the selected
+/// multi-month report window, highlighting the highest-spending weekday and
+/// supporting tap-to-inspect details.
+class WeekdayPatternBarChart extends StatefulWidget {
+  final List<WeekdayAvgPoint> points;
+  final CurrencySpec currency;
+  final double height;
+
+  const WeekdayPatternBarChart({
+    super.key,
+    required this.points,
+    required this.currency,
+    this.height = 124,
+  });
+
+  @override
+  State<WeekdayPatternBarChart> createState() => _WeekdayPatternBarChartState();
+}
+
+class _WeekdayPatternBarChartState extends State<WeekdayPatternBarChart> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant WeekdayPatternBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null && _selectedIndex! >= widget.points.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (widget.points.isEmpty) return const SizedBox.shrink();
+
+    var maxAvg = 0;
+    var peakIdx = -1;
+    for (var i = 0; i < widget.points.length; i++) {
+      if (widget.points[i].averageSpendMinor > maxAvg) {
+        maxAvg = widget.points[i].averageSpendMinor;
+        peakIdx = i;
+      }
+    }
+
+    final barColor = theme.colorScheme.primary;
+    final peakColor = isDark
+        ? const Color(0xFFF97316)
+        : const Color(0xFFEA580C);
+    final selected =
+        _selectedIndex != null ? widget.points[_selectedIndex!] : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const topH = 18.0;
+              const bottomH = 22.0;
+              final areaH =
+                  math.max(32.0, constraints.maxHeight - topH - bottomH);
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < widget.points.length; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          setState(() {
+                            _selectedIndex = _selectedIndex == i ? null : i;
+                          });
+                        },
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            SizedBox(
+                              height: topH,
+                              child: widget.points[i].averageSpendMinor > 0
+                                  ? Center(
+                                      child: Text(
+                                        _fmtReportCompact(
+                                          widget.points[i].averageSpendMinor,
+                                          widget.currency,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          fontSize: 9.5,
+                                          fontWeight: (_selectedIndex == i ||
+                                                  i == peakIdx)
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                          color: _selectedIndex == i
+                                              ? barColor
+                                              : (i == peakIdx
+                                                  ? peakColor
+                                                  : theme.colorScheme
+                                                      .onSurfaceVariant),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            SizedBox(
+                              height: areaH,
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Container(
+                                  width: _selectedIndex == i ? 24 : 20,
+                                  height: (maxAvg > 0 &&
+                                          widget.points[i].averageSpendMinor >
+                                              0)
+                                      ? math.max(
+                                          5.0,
+                                          (widget.points[i].averageSpendMinor /
+                                                  maxAvg) *
+                                              areaH,
+                                        )
+                                      : 4.0,
+                                  decoration: BoxDecoration(
+                                    color:
+                                        widget.points[i].averageSpendMinor == 0
+                                            ? theme.colorScheme
+                                                .surfaceContainerHighest
+                                            : (i == peakIdx
+                                                ? peakColor
+                                                : barColor.withValues(
+                                                    alpha: _selectedIndex == i
+                                                        ? 1.0
+                                                        : 0.65,
+                                                  )),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: _selectedIndex == i
+                                        ? Border.all(
+                                            color: theme.colorScheme.onSurface,
+                                            width: 1.5,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _reportShortWeekdays[
+                                  (widget.points[i].weekday - 1).clamp(0, 6)],
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10.5,
+                                fontWeight:
+                                    (_selectedIndex == i || i == peakIdx)
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                color: _selectedIndex == i
+                                    ? barColor
+                                    : (i == peakIdx
+                                        ? peakColor
+                                        : theme.colorScheme.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: isDark ? 0.55 : 0.72),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${_reportShortWeekdays[(selected.weekday - 1).clamp(0, 6)]} · '
+                  'Avg ${_fmtReportMoney(selected.averageSpendMinor, widget.currency)}/day',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  'Total ${_fmtReportMoney(selected.totalSpendMinor, widget.currency)} '
+                  '(${selected.dayCount} ${selected.dayCount == 1 ? 'day' : 'days'})',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Shared Small Helpers
+// ===========================================================================
+
+class _ChartLegendChip extends StatelessWidget {
+  final Color color;
+  final String label;
+  final bool outlined;
+  final bool dashed;
+
+  const _ChartLegendChip({
+    required this.color,
+    required this.label,
+    this.outlined = false,
+    this.dashed = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (dashed)
+          SizedBox(
+            width: 14,
+            height: 2,
+            child: CustomPaint(
+              painter: _HorizontalDashedPainter(color: color),
+            ),
+          )
+        else
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: outlined ? color.withValues(alpha: 0.22) : color,
+              borderRadius: BorderRadius.circular(3),
+              border: outlined ? Border.all(color: color, width: 1.2) : null,
+            ),
+          ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HorizontalDashedPainter extends CustomPainter {
+  final Color color;
+  const _HorizontalDashedPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    var x = 0.0;
+    const dash = 4.0;
+    const gap = 3.0;
+    final y = size.height / 2;
+    while (x < size.width) {
+      final end = math.min(x + dash, size.width);
+      canvas.drawLine(Offset(x, y), Offset(end, y), paint);
+      x = end + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HorizontalDashedPainter oldDelegate) =>
+      oldDelegate.color != color;
+}

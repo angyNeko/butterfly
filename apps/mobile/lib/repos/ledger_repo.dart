@@ -172,8 +172,10 @@ class DriftLedgerRepository implements LedgerRepository {
         await (db.update(db.stagedEvents)
               ..where((t) => t.linkedEntryUuid.equals(originalEntryUuid)))
             .write(StagedEventsCompanion(linkedEntryUuid: Value(newUuid)));
+        await _queries.refreshDailyRollupDateInTx(original.date);
         return newUuid;
       }
+      await _queries.refreshDailyRollupDateInTx(original.date);
       return reversalUuid;
     });
   }
@@ -1011,6 +1013,13 @@ class DriftLedgerRepository implements LedgerRepository {
   Stream<EntryWithDetails?> watchEntryDetails(String entryUuid) =>
       _queries.watchEntryDetails(entryUuid);
 
+  @override
+  Stream<List<DailyRollupBucket>> watchDailyRollups(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      _queries.watchDailyRollups(range, currencyCode: currencyCode);
+
   // -------------------------------------------------------------------------
   // Internal Transactional Helpers
   // -------------------------------------------------------------------------
@@ -1090,7 +1099,12 @@ class DriftLedgerRepository implements LedgerRepository {
       }
     }
 
-    return _persistEntryInTx(draft, status: EntryStatus.posted);
+    final persistedUuid = await _persistEntryInTx(
+      draft,
+      status: EntryStatus.posted,
+    );
+    await _queries.refreshDailyRollupDateInTx(draft.date);
+    return persistedUuid;
   }
 
   Future<String> _saveDraftInTx(EntryDraft draft) async {

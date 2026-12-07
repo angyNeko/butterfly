@@ -199,11 +199,60 @@ void main() {
     expect(find.text('Daily Avg'), findsOneWidget);
     expect(find.text('Activities'), findsNothing);
     expect(find.text('BILLS & DUES'), findsOneWidget);
+    expect(find.text('REPORTS & ANALYSIS'), findsOneWidget);
+    expect(find.text('Weekly Report'), findsOneWidget);
+    expect(find.text('Monthly Report'), findsOneWidget);
     expect(find.text('Converge Fiber 1500'), findsOneWidget);
     expect(find.text('Maya Wallet'), findsWidgets);
+
+    // Open Weekly Report & step into next (future) week
+    await tester.tap(find.text('Weekly Report'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CompactWeeklyReportScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Next week'));
+    await tester.pumpAndSettle();
+    expect(find.text('Forecast'), findsWidgets);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Open Monthly Report & switch between 3M / 6M / 9M / 12M
+    await tester.tap(find.text('Monthly Report'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CompactMonthlyReportScreen), findsOneWidget);
+    await tester.tap(find.text('12M'));
+    await tester.pumpAndSettle();
+    expect(find.text('12-MONTH CASHFLOW & FORECAST'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Scroll to Spending by Category donut on Finance
+    final financeScrollable = find
+        .descendant(
+          of: find.byType(CompactFinanceView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.byType(CategoryDonutChart),
+      300,
+      scrollable: financeScrollable,
+    );
+    await tester.pumpAndSettle();
     expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    // Navigate from Finance Bills & Dues card → Bills & Dues page and switch to Active Bills
+    // Scroll back up to Bills & Dues card → Bills & Dues page and switch to Active Bills
+    await tester.scrollUntilVisible(
+      find.text('Bills & Dues'),
+      -300,
+      scrollable: financeScrollable,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Bills & Dues'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),

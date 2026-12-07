@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../manage/manage_editors.dart';
 import '../manage/manage_sections.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../reports/compact_monthly_report_screen.dart';
+import '../reports/compact_weekly_report_screen.dart';
 import '../schedules/compact_schedules_view.dart';
 import '../shared/ui_helpers.dart';
 import 'entry_composer_sheet.dart';
@@ -553,7 +555,44 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   ),
                 const SizedBox(height: 22),
 
-                // 4. Bills & Dues navigation + unpaid bills due within next 5 days
+                // 4. Reports & Analysis (Weekly & Monthly dedicated pages)
+                const HyperSectionLabel('REPORTS & ANALYSIS'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FinanceReportShortcutCard(
+                        icon: Icons.calendar_view_week_rounded,
+                        color: const Color(0xFF0EA5E9),
+                        title: 'Weekly Report',
+                        subtitle: 'Past, live & future forecast',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const CompactWeeklyReportScreen(),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _FinanceReportShortcutCard(
+                        icon: Icons.bar_chart_rounded,
+                        color: const Color(0xFF8B5CF6),
+                        title: 'Monthly Report',
+                        subtitle: '3M–12M trends & forecast',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => CompactMonthlyReportScreen(
+                              initialAnchorMonth: _selectedMonth,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+
+                // 5. Bills & Dues navigation + unpaid bills due within next 5 days
                 Row(
                   children: [
                     const Expanded(child: HyperSectionLabel('BILLS & DUES')),
@@ -1597,5 +1636,71 @@ class CompactActivityTile extends StatelessWidget {
     );
   }
 }
+
+class _FinanceReportShortcutCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _FinanceReportShortcutCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return HyperGlassCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 17,
+                backgroundColor: color.withValues(alpha: 0.16),
+                foregroundColor: color,
+                child: Icon(icon, size: 18),
+              ),
+              const Spacer(),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 13,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 
 

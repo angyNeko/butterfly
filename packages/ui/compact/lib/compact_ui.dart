@@ -13,6 +13,8 @@ export 'manage/manage_sections.dart';
 export 'navigation.dart';
 export 'people/compact_people_view.dart';
 export 'receipts/compact_receipts_view.dart';
+export 'reports/compact_monthly_report_screen.dart';
+export 'reports/compact_weekly_report_screen.dart';
 export 'schedules/compact_schedules_view.dart';
 export 'shell.dart';
 export 'transactions/compact_transactions_view.dart';

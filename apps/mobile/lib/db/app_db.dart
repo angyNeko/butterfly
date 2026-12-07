@@ -40,6 +40,8 @@ part 'app_db.g.dart';
     AiProviders,
     AiModels,
     AiPipelineSteps,
+    DailyLedgerRollups,
+    DailyRollupMeta,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -50,7 +52,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -85,6 +87,10 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(aiModels);
             await m.createTable(aiPipelineSteps);
             await seedDefaultAiCatalog(this);
+          }
+          if (from < 4) {
+            await m.createTable(dailyLedgerRollups);
+            await m.createTable(dailyRollupMeta);
           }
         },
       );

@@ -1053,11 +1053,13 @@ class _LegendDot extends StatelessWidget {
 class BillsVsDailyChart extends StatelessWidget {
   final BillsVsDailyData data;
   final CurrencySpec currency;
+  final String periodLabel;
 
   const BillsVsDailyChart({
     super.key,
     required this.data,
     required this.currency,
+    this.periodLabel = 'month',
   });
 
   @override
@@ -1085,7 +1087,7 @@ class BillsVsDailyChart extends StatelessWidget {
                 color: billsColor,
                 label: 'Bills & Fixed',
                 amountText: _fmtMoney(data.billsMinor, currency),
-                shareText: '$billsPct% of month',
+                shareText: '$billsPct% of $periodLabel',
               ),
             ),
             const SizedBox(width: 10),
@@ -1094,7 +1096,7 @@ class BillsVsDailyChart extends StatelessWidget {
                 color: dailyColor,
                 label: 'Daily Spend',
                 amountText: _fmtMoney(data.dailyMinor, currency),
-                shareText: '$dailyPct% of month',
+                shareText: '$dailyPct% of $periodLabel',
               ),
             ),
           ],

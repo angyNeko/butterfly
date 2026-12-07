@@ -1,7 +1,7 @@
 name: butterfly_ui_compact
 description: "Compact (<840dp) phone UI shell and feature views for Butterfly."
 publish_to: 'none'
-version: 2.5.1
+version: 2.6.0
 resolution: workspace
 
 environment:

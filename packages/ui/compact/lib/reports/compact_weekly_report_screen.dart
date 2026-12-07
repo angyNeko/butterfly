@@ -1,0 +1,1159 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../ledger/compact_ledger_view.dart';
+import '../shared/ui_helpers.dart';
+
+const List<Color> _weeklyPalette = [
+  Color(0xFF3B82F6),
+  Color(0xFFF97316),
+  Color(0xFF10B981),
+  Color(0xFFEC4899),
+  Color(0xFF8B5CF6),
+  Color(0xFFF59E0B),
+  Color(0xFF06B6D4),
+  Color(0xFFEF4444),
+  Color(0xFF6366F1),
+  Color(0xFF14B8A6),
+];
+
+/// Dedicated Weekly Report screen supporting past weeks, current week (actuals
+/// + projected remainder), and future weeks (forecast from daily spend average
+/// / limit + scheduled bills, installments, and recurring income).
+class CompactWeeklyReportScreen extends ConsumerStatefulWidget {
+  final DateTime? initialWeekDate;
+
+  const CompactWeeklyReportScreen({super.key, this.initialWeekDate});
+
+  @override
+  ConsumerState<CompactWeeklyReportScreen> createState() =>
+      _CompactWeeklyReportScreenState();
+}
+
+class _CompactWeeklyReportScreenState
+    extends ConsumerState<CompactWeeklyReportScreen> {
+  late DateTime _weekStart = ReportCalculator.startOfIsoWeek(
+    widget.initialWeekDate ?? DateTime.now(),
+  );
+  ReportSpendMode _spendMode = ReportSpendMode.actual;
+  ReportProjectionBasis _projectionBasis =
+      ReportProjectionBasis.historicalDailyAvg;
+
+  void _shiftWeek(int deltaWeeks) {
+    setState(() {
+      _weekStart = _weekStart.add(Duration(days: 7 * deltaWeeks));
+    });
+  }
+
+  void _jumpToCurrentWeek() {
+    setState(() {
+      _weekStart = ReportCalculator.startOfIsoWeek(DateTime.now());
+    });
+  }
+
+  String _formatWeekRangeLabel(DateTime start, DateTime end) {
+    final sm = shortMonthNames[start.month - 1];
+    final em = shortMonthNames[end.month - 1];
+    if (start.year != end.year) {
+      return '$sm ${start.day}, ${start.year} – $em ${end.day}, ${end.year}';
+    }
+    if (start.month == end.month) {
+      return '$sm ${start.day} – ${end.day}, ${end.year}';
+    }
+    return '$sm ${start.day} – $em ${end.day}, ${end.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final visual = HyperVisualTheme.of(context);
+    ref.watch(currentLocalDateProvider);
+
+    final today = ReportCalculator.dateOnly(DateTime.now());
+    final currentWeekStart = ReportCalculator.startOfIsoWeek(today);
+    final isThisWeek = _weekStart == currentWeekStart;
+
+    final prefs =
+        ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final spec = resolveCurrencySpec(currencies, prefs.activeCurrencyCode);
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
+    final schedules = ref.watch(allSchedulesProvider).asData?.value ?? const [];
+    final occurrences =
+        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
+    final cadences =
+        ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
+
+    // Fetch current + previous week rollups (cached in `daily_ledger_rollups`
+    // for completed past days, live for today).
+    final prevWeekStart = _weekStart.subtract(const Duration(days: 7));
+    final weekEnd = _weekStart.add(const Duration(days: 6));
+    final rollupRange = DateRange(
+      startDate: formatIsoDate(prevWeekStart),
+      endDate: formatIsoDate(weekEnd),
+    );
+    final rollupsAsync = ref.watch(dailyRollupsProvider(rollupRange));
+    final rollups = rollupsAsync.asData?.value ?? const <DailyRollupBucket>[];
+
+    // Trailing 30-day baseline rollups for accurate daily discretionary forecast.
+    final baselineRange = DateRange(
+      startDate: formatIsoDate(today.subtract(const Duration(days: 29))),
+      endDate: formatIsoDate(today),
+    );
+    final baselineRollups = ref
+            .watch(dailyRollupsProvider(baselineRange))
+            .asData
+            ?.value ??
+        const <DailyRollupBucket>[];
+
+    final report = ReportCalculator.buildWeeklyReport(
+      weekStart: _weekStart,
+      today: today,
+      currencyCode: spec.code,
+      dailyLimitMinor: prefs.dailySpendLimitMinor,
+      rollups: rollups,
+      baselineRollups: baselineRollups,
+      accounts: accounts,
+      merchants: merchants,
+      schedules: schedules,
+      occurrences: occurrences,
+      cadences: cadences,
+      spendMode: _spendMode,
+      projectionBasis: _projectionBasis,
+    );
+
+    final rangeLabel = _formatWeekRangeLabel(report.weekStart, report.weekEnd);
+    final periodBadge = switch (report.periodState) {
+      ReportPeriodState.past => ('Completed', theme.colorScheme.secondary),
+      ReportPeriodState.current => ('This Week', theme.colorScheme.primary),
+      ReportPeriodState.future => ('Forecast', const Color(0xFF6366F1)),
+    };
+
+    final donutItems = <({String uuid, CategoryDonutItem item})>[];
+    for (var i = 0; i < report.categories.length; i++) {
+      final c = report.categories[i];
+      final color = colorFromHex(
+        c.colorHex,
+        fallback: _weeklyPalette[i % _weeklyPalette.length],
+      );
+      donutItems.add((
+        uuid: c.accountUuid,
+        item: CategoryDonutItem(
+          label: c.name,
+          color: color,
+          amountMinor: c.amountMinor,
+          shareFraction: c.shareFraction,
+        ),
+      ));
+    }
+
+    final billBreakdown = <BillBreakdownItem>[];
+    final scheduledOutflows = report.scheduledItems
+        .where((s) => s.isOutflow && !s.isSkipped)
+        .toList();
+    final totalBillsInChart = report.actualBillsMinor + report.projectedBillsMinor;
+    if (scheduledOutflows.isNotEmpty) {
+      final billSum = scheduledOutflows.fold<int>(0, (s, e) => s + e.amountMinor);
+      final denom = billSum > 0 ? billSum : (totalBillsInChart > 0 ? totalBillsInChart : 1);
+      for (final s in scheduledOutflows.take(6)) {
+        billBreakdown.add(
+          BillBreakdownItem(
+            title: s.isPaid ? '${s.title} (Paid)' : s.title,
+            amountMinor: s.amountMinor,
+            isInstallment: s.kind == ScheduleKind.installment,
+            shareOfBills: (s.amountMinor / denom).clamp(0.0, 1.0),
+          ),
+        );
+      }
+    }
+    final billsVsDaily = BillsVsDailyData(
+      billsMinor: totalBillsInChart,
+      dailyMinor:
+          report.actualDiscretionaryMinor + report.projectedDiscretionaryMinor,
+      items: billBreakdown,
+    );
+
+    return Scaffold(
+      body: HyperAmbientCanvas(
+        child: CustomScrollView(
+          slivers: [
+            HyperSliverAppBar(
+              title: 'Weekly Report',
+              actions: [
+                if (!isThisWeek)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: TextButton(
+                      onPressed: _jumpToCurrentWeek,
+                      child: const Text('This Week'),
+                    ),
+                  ),
+              ],
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+              sliver: SliverList.list(
+                children: [
+                  // 1. Week Selector Pill (Past, Current, AND Future weeks)
+                  HyperGlassCard(
+                    borderRadius: 99,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Previous week',
+                          icon: const Icon(Icons.chevron_left_rounded),
+                          onPressed: () => _shiftWeek(-1),
+                        ),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                rangeLabel,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Next week',
+                          icon: const Icon(Icons.chevron_right_rounded),
+                          onPressed: () => _shiftWeek(1),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 2. Mode + Projection Basis Controls
+                  Row(
+                    children: [
+                      Expanded(
+                        child: HyperSegmentedControl<ReportSpendMode>(
+                          selected: _spendMode,
+                          onChanged: (v) => setState(() => _spendMode = v),
+                          segments: const [
+                            HyperSegment(
+                              value: ReportSpendMode.actual,
+                              label: 'All Spend',
+                            ),
+                            HyperSegment(
+                              value: ReportSpendMode.discretionary,
+                              label: 'Daily Budget',
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (report.periodState != ReportPeriodState.past) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Text(
+                          'Projection basis:',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: HyperSegmentedControl<ReportProjectionBasis>(
+                            selected: _projectionBasis,
+                            onChanged: (v) =>
+                                setState(() => _projectionBasis = v),
+                            segments: const [
+                              HyperSegment(
+                                value: ReportProjectionBasis.historicalDailyAvg,
+                                label: '30d Avg',
+                              ),
+                              HyperSegment(
+                                value: ReportProjectionBasis.dailyLimit,
+                                label: 'Daily Limit',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+
+                  // 3. Hero Summary & WoW Comparison Card
+                  _WeeklyHeroCard(
+                    report: report,
+                    spec: spec,
+                    badgeLabel: periodBadge.$1,
+                    badgeColor: periodBadge.$2,
+                    isOled: visual.isOled,
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 4. Daily Spending + Forecast Bar Chart
+                  const HyperSectionLabel('DAILY SPENDING & FORECAST'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: ForecastDailyBarChart(
+                      days: report.days,
+                      spendMode: _spendMode,
+                      currency: spec,
+                      dailyLimitMinor: prefs.dailySpendLimitMinor,
+                      averageMinor: report.actualDailyAverageMinor,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 5. Cumulative Weekly Budget Pace Line Chart
+                  const HyperSectionLabel('WEEKLY BUDGET PACE'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: CumulativePaceLineChart(
+                      days: report.days,
+                      spendMode: _spendMode,
+                      currency: spec,
+                      dailyLimitMinor: prefs.dailySpendLimitMinor,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 6. Spending Projection & Scheduled Items Breakdown
+                  if (report.hasProjection ||
+                      report.scheduledItems.isNotEmpty) ...[
+                    const HyperSectionLabel('PROJECTION & SCHEDULED ITEMS'),
+                    HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (report.periodState != ReportPeriodState.past) ...[
+                            _ProjectionBreakdownRow(
+                              icon: Icons.trending_up_rounded,
+                              color: const Color(0xFF6366F1),
+                              label:
+                                  'Projected daily spend (${report.futureDays}d × ${formatMinor(report.projectionDailyRateMinor, spec)})',
+                              value: formatMinor(
+                                report.projectedDiscretionaryMinor,
+                                spec,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _ProjectionBreakdownRow(
+                              icon: Icons.event_repeat_rounded,
+                              color: const Color(0xFFF59E0B),
+                              label: 'Upcoming scheduled bills & installments',
+                              value: formatMinor(
+                                report.projectedBillsMinor,
+                                spec,
+                              ),
+                            ),
+                            if (report.projectedIncomeMinor > 0) ...[
+                              const SizedBox(height: 8),
+                              _ProjectionBreakdownRow(
+                                icon: Icons.payments_rounded,
+                                color: const Color(0xFF10B981),
+                                label: 'Expected recurring income',
+                                value: formatMinor(
+                                  report.projectedIncomeMinor,
+                                  spec,
+                                  showSign: true,
+                                ),
+                                valueColor: const Color(0xFF10B981),
+                              ),
+                            ],
+                          ],
+                          if (report.scheduledItems.isNotEmpty) ...[
+                            if (report.periodState != ReportPeriodState.past)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Divider(height: 1),
+                              ),
+                            Text(
+                              'Scheduled in this week',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            for (var i = 0;
+                                i < report.scheduledItems.length;
+                                i++) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _ScheduledEventTile(
+                                item: report.scheduledItems[i],
+                                spec: spec,
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
+                  // 7. Bills & Fixed vs. Daily Spend Split
+                  const HyperSectionLabel('BILLS & FIXED VS. DAILY SPEND'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: BillsVsDailyChart(
+                      data: billsVsDaily,
+                      currency: spec,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 8. Category Breakdown (with WoW deltas)
+                  if (report.periodState != ReportPeriodState.future) ...[
+                    const HyperSectionLabel('CATEGORY BREAKDOWN'),
+                    HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: donutItems.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'No expenses logged in this week.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : Column(
+                              children: [
+                                Center(
+                                  child: CategoryDonutChart(
+                                    categories: [
+                                      for (final d in donutItems) d.item,
+                                    ],
+                                    centerAmountLabel: formatMinor(
+                                      report.actualHeadlineSpendMinor,
+                                      spec,
+                                    ),
+                                    centerSubtitle: 'Actual',
+                                    size: 152,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                for (var i = 0;
+                                    i < report.categories.length;
+                                    i++) ...[
+                                  if (i > 0) const Divider(height: 1),
+                                  _CategoryDeltaRow(
+                                    slice: report.categories[i],
+                                    color: donutItems[i].item.color,
+                                    spec: spec,
+                                    onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => CompactActivitiesScreen(
+                                          initialAccountUuid:
+                                              report.categories[i].accountUuid,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
+                  // 9. Payment Sources (Wallets vs Credit Cards)
+                  if (report.paymentSources.isNotEmpty) ...[
+                    const HyperSectionLabel('PAYMENT SOURCES'),
+                    HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          for (var i = 0;
+                              i < report.paymentSources.length;
+                              i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            _PaymentSourceRow(
+                              source: report.paymentSources[i],
+                              spec: spec,
+                              fallbackColor:
+                                  _weeklyPalette[i % _weeklyPalette.length],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
+                  // 10. Top Merchants
+                  if (report.topMerchants.isNotEmpty) ...[
+                    const HyperSectionLabel('TOP STORES & MERCHANTS'),
+                    HyperGlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      child: Column(
+                        children: [
+                          for (var i = 0;
+                              i < report.topMerchants.length;
+                              i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                radius: 16,
+                                backgroundColor: theme.colorScheme.primary
+                                    .withValues(alpha: isDark ? 0.22 : 0.12),
+                                foregroundColor: theme.colorScheme.primary,
+                                child: Text(
+                                  '${i + 1}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                report.topMerchants[i].name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${report.topMerchants[i].entryCount} visit${report.topMerchants[i].entryCount == 1 ? '' : 's'}',
+                              ),
+                              trailing: Text(
+                                formatMinor(
+                                  report.topMerchants[i].amountMinor,
+                                  spec,
+                                ),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
+                  // 11. Key Insights
+                  if (report.insights.isNotEmpty) ...[
+                    const HyperSectionLabel('KEY INSIGHTS'),
+                    HyperGlassCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = 0; i < report.insights.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 16,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    report.insights[i],
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeklyHeroCard extends StatelessWidget {
+  final WeeklyReportData report;
+  final CurrencySpec spec;
+  final String badgeLabel;
+  final Color badgeColor;
+  final bool isOled;
+
+  const _WeeklyHeroCard({
+    required this.report,
+    required this.spec,
+    required this.badgeLabel,
+    required this.badgeColor,
+    required this.isOled,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final wowPct = report.wowDeltaPercent;
+    final wowUp = report.wowDeltaMinor > 0;
+    final headlineTitle = switch (report.periodState) {
+      ReportPeriodState.past => 'Weekly Spending',
+      ReportPeriodState.current => 'Projected Weekly Total',
+      ReportPeriodState.future => 'Forecasted Weekly Spend',
+    };
+
+    return HyperGlassCard(
+      borderRadius: 26,
+      tintColor: isOled ? null : theme.colorScheme.primary,
+      elevated: true,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  headlineTitle,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  badgeLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: badgeColor,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    formatMinor(report.forecastTotalSpendMinor, spec),
+                    style: theme.textTheme.displaySmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -1.0,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              if (wowPct != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (wowUp
+                            ? theme.colorScheme.error
+                            : const Color(0xFF10B981))
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${wowUp ? '+' : ''}${wowPct.round()}% vs last wk',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: wowUp
+                          ? theme.colorScheme.error
+                          : const Color(0xFF10B981),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (report.periodState == ReportPeriodState.current) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${formatMinor(report.actualHeadlineSpendMinor, spec)} actual + '
+              '${formatMinor(report.projectedHeadlineSpendMinor, spec)} est. remainder',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ] else if (report.periodState == ReportPeriodState.future) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Based on ${formatMinor(report.projectionDailyRateMinor, spec)}/day + scheduled bills',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _MetricMiniCol(
+                  label: report.periodState == ReportPeriodState.past
+                      ? 'Daily Avg'
+                      : 'Forecast/Day',
+                  value: formatMinor(
+                    report.periodState == ReportPeriodState.past
+                        ? report.actualDailyAverageMinor
+                        : report.forecastDailyAverageMinor,
+                    spec,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _MetricMiniCol(
+                  label: 'Income',
+                  value: formatMinor(report.forecastTotalIncomeMinor, spec),
+                  valueColor: const Color(0xFF10B981),
+                ),
+              ),
+              Expanded(
+                child: _MetricMiniCol(
+                  label: 'Net Flow',
+                  value: formatMinor(
+                    report.forecastNetCashflowMinor,
+                    spec,
+                    showSign: true,
+                  ),
+                  valueColor: report.forecastNetCashflowMinor >= 0
+                      ? const Color(0xFF10B981)
+                      : theme.colorScheme.error,
+                ),
+              ),
+            ],
+          ),
+          if (report.elapsedDays > 0 && report.dailyLimitMinor > 0) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _StatusChip(
+                  icon: Icons.check_circle_outline_rounded,
+                  color: const Color(0xFF10B981),
+                  text:
+                      '${report.daysOnTrack}/${report.elapsedDays} on track',
+                ),
+                if (report.daysOverLimit > 0)
+                  _StatusChip(
+                    icon: Icons.warning_amber_rounded,
+                    color: theme.colorScheme.error,
+                    text: '${report.daysOverLimit} over limit',
+                  ),
+                if (report.noSpendDays > 0)
+                  _StatusChip(
+                    icon: Icons.spa_outlined,
+                    color: theme.colorScheme.primary,
+                    text: '${report.noSpendDays} no-spend',
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricMiniCol extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  const _MetricMiniCol({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: valueColor,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  const _StatusChip({
+    required this.icon,
+    required this.color,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProjectionBreakdownRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  const _ProjectionBreakdownRow({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(icon, size: 17, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          value,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: valueColor,
+            fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ScheduledEventTile extends StatelessWidget {
+  final ProjectedScheduleItem item;
+  final CurrencySpec spec;
+
+  const _ScheduledEventTile({required this.item, required this.spec});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final kindColor = scheduleKindColor(item.kind);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: item.isPaid ? const Color(0xFF10B981) : kindColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '${formatHumanDate(item.date)} · ${scheduleKindLabel(item.kind)}'
+                  '${item.isPaid ? ' · Paid' : (item.isSkipped ? ' · Skipped' : '')}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            formatMinor(
+              item.isInflow ? item.amountMinor : -item.amountMinor,
+              spec,
+              showSign: true,
+            ),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: item.isInflow ? const Color(0xFF10B981) : null,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryDeltaRow extends StatelessWidget {
+  final ReportCategorySlice slice;
+  final Color color;
+  final CurrencySpec spec;
+  final VoidCallback onTap;
+
+  const _CategoryDeltaRow({
+    required this.slice,
+    required this.color,
+    required this.spec,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pct = (slice.shareFraction * 100).round();
+    final deltaPct = slice.deltaPercent;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    slice.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    '$pct% · ${slice.entryCount} txn${slice.entryCount == 1 ? '' : 's'}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (deltaPct != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (slice.deltaMinor > 0
+                          ? theme.colorScheme.error
+                          : const Color(0xFF10B981))
+                      .withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${slice.deltaMinor > 0 ? '+' : ''}${deltaPct.round()}%',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    color: slice.deltaMinor > 0
+                        ? theme.colorScheme.error
+                        : const Color(0xFF10B981),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              formatMinor(slice.amountMinor, spec),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentSourceRow extends StatelessWidget {
+  final ReportPaymentSourceStat source;
+  final CurrencySpec spec;
+  final Color fallbackColor;
+
+  const _PaymentSourceRow({
+    required this.source,
+    required this.spec,
+    required this.fallbackColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = colorFromHex(source.colorHex, fallback: fallbackColor);
+    final pct = (source.shareFraction * 100).round();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                source.isLiability
+                    ? Icons.credit_card_rounded
+                    : Icons.account_balance_wallet_rounded,
+                size: 16,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  source.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text(
+                '$pct%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                formatMinor(source.amountMinor, spec),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: source.shareFraction.clamp(0.0, 1.0),
+              minHeight: 5,
+              color: color,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

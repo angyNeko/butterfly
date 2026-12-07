@@ -793,6 +793,425 @@ class DriftLedgerQueries {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // Materialized Daily Rollup Cache (`daily_ledger_rollups` + `daily_rollup_meta`)
+  // -------------------------------------------------------------------------
+
+  static final Expando<Future<void>> _inFlightRollupSync = Expando();
+
+  /// Marks the local `daily_ledger_rollups` cache for a full rebuild on the
+  /// next report read (used after backup restores or schema-wide imports).
+  Future<void> markDailyRollupsDirty() async {
+    await db.into(db.dailyRollupMeta).insertOnConflictUpdate(
+          DailyRollupMetaCompanion(
+            id: const Value(1),
+            needsFullRebuild: const Value(true),
+            updatedAt: Value(nowEpochMs()),
+          ),
+        );
+  }
+
+  /// Refreshes a single completed past calendar date (`date <= yesterday`)
+  /// inside the caller's active ledger transaction so backdated writes and
+  /// void-and-repost edits keep `daily_ledger_rollups` immediately warm.
+  Future<void> refreshDailyRollupDateInTx(
+    String isoDate, {
+    DateTime? nowOverride,
+  }) async {
+    final now = nowOverride ?? DateTime.now();
+    final yesterdayIso = _formatIsoDate(
+      DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1)),
+    );
+    if (isoDate.compareTo(yesterdayIso) > 0) return;
+
+    final meta = await (db.select(db.dailyRollupMeta)
+          ..where((t) => t.id.equals(1)))
+        .getSingleOrNull();
+    if (meta == null || meta.needsFullRebuild) return;
+    if (meta.materializedThroughDate != null &&
+        isoDate.compareTo(meta.materializedThroughDate!) > 0) {
+      return;
+    }
+
+    await (db.delete(db.dailyLedgerRollups)
+          ..where((t) => t.date.equals(isoDate)))
+        .go();
+    final rows = await _queryLiveRollupRows(
+      startDate: isoDate,
+      endDate: isoDate,
+    );
+    if (rows.isNotEmpty) {
+      await db.batch((batch) {
+        batch.insertAll(
+          db.dailyLedgerRollups,
+          rows,
+          mode: InsertMode.insertOrReplace,
+        );
+      });
+    }
+    await db.into(db.dailyRollupMeta).insertOnConflictUpdate(
+          DailyRollupMetaCompanion(
+            id: const Value(1),
+            materializedThroughDate: Value(meta.materializedThroughDate),
+            needsFullRebuild: const Value(false),
+            updatedAt: Value(nowEpochMs()),
+          ),
+        );
+  }
+
+  /// Ensures `daily_ledger_rollups` is materialized through `yesterday`
+  /// (`today - 1 day`) and automatically detects any out-of-band mutations
+  /// to `accounts`, `ledger_tags`, `entries`, or `postings`.
+  Future<void> ensureDailyRollupsMaterialized({DateTime? nowOverride}) async {
+    final existing = _inFlightRollupSync[db];
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    final future = _syncDailyRollupsInternal(nowOverride: nowOverride);
+    _inFlightRollupSync[db] = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightRollupSync[db], future)) {
+        _inFlightRollupSync[db] = null;
+      }
+    }
+  }
+
+  Future<void> _syncDailyRollupsInternal({DateTime? nowOverride}) async {
+    final now = nowOverride ?? DateTime.now();
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final yesterdayIso = _formatIsoDate(
+      todayDate.subtract(const Duration(days: 1)),
+    );
+
+    await db.transaction(() async {
+      final meta = await (db.select(db.dailyRollupMeta)
+            ..where((t) => t.id.equals(1)))
+          .getSingleOrNull();
+
+      var needsFull = meta == null || meta.needsFullRebuild;
+      final metaTs = meta?.updatedAt ?? 0;
+
+      if (!needsFull) {
+        // Safety net: if accounts or ledger_tags were edited (e.g., taxTag or
+        // excludeFromDailyGauge toggled), or if a past entry/posting was modified
+        // outside refreshDailyRollupDateInTx (e.g., V3 import or future sync),
+        // trigger a clean rebuild.
+        final freshnessRow = await db.customSelect(
+          '''
+          SELECT
+            COALESCE((SELECT MAX(updated_at) FROM accounts), 0) AS acc_ts,
+            COALESCE((SELECT MAX(updated_at) FROM ledger_tags), 0) AS tag_ts,
+            COALESCE((
+              SELECT MAX(e.updated_at)
+              FROM entries e
+              WHERE e.date <= ?
+            ), 0) AS past_entry_ts,
+            COALESCE((
+              SELECT MAX(p.updated_at)
+              FROM postings p
+              INNER JOIN entries e ON e.uuid = p.entry_uuid
+              WHERE e.date <= ?
+            ), 0) AS past_posting_ts
+          ''',
+          variables: [
+            Variable.withString(yesterdayIso),
+            Variable.withString(yesterdayIso),
+          ],
+        ).getSingle();
+
+        final accTs = freshnessRow.read<int>('acc_ts');
+        final tagTs = freshnessRow.read<int>('tag_ts');
+        final pastEntryTs = freshnessRow.read<int>('past_entry_ts');
+        final pastPostingTs = freshnessRow.read<int>('past_posting_ts');
+
+        if (accTs > metaTs ||
+            tagTs > metaTs ||
+            pastEntryTs > metaTs ||
+            pastPostingTs > metaTs) {
+          needsFull = true;
+        }
+      }
+
+      if (needsFull) {
+        await db.delete(db.dailyLedgerRollups).go();
+        final rows = await _queryLiveRollupRows(endDate: yesterdayIso);
+        if (rows.isNotEmpty) {
+          await db.batch((batch) {
+            batch.insertAll(
+              db.dailyLedgerRollups,
+              rows,
+              mode: InsertMode.insertOrReplace,
+            );
+          });
+        }
+        await db.into(db.dailyRollupMeta).insertOnConflictUpdate(
+              DailyRollupMetaCompanion(
+                id: const Value(1),
+                materializedThroughDate: Value(yesterdayIso),
+                needsFullRebuild: const Value(false),
+                updatedAt: Value(nowEpochMs()),
+              ),
+            );
+        return;
+      }
+
+      final prevThrough = meta?.materializedThroughDate;
+      if (prevThrough == null || prevThrough.compareTo(yesterdayIso) < 0) {
+        String? gapStart;
+        if (prevThrough != null) {
+          final parsed = _parseIsoDate(prevThrough);
+          if (parsed != null) {
+            gapStart = _formatIsoDate(parsed.add(const Duration(days: 1)));
+          }
+        }
+        final rows = await _queryLiveRollupRows(
+          startDate: gapStart,
+          endDate: yesterdayIso,
+        );
+        if (rows.isNotEmpty) {
+          await db.batch((batch) {
+            batch.insertAll(
+              db.dailyLedgerRollups,
+              rows,
+              mode: InsertMode.insertOrReplace,
+            );
+          });
+        }
+        await db.into(db.dailyRollupMeta).insertOnConflictUpdate(
+              DailyRollupMetaCompanion(
+                id: const Value(1),
+                materializedThroughDate: Value(yesterdayIso),
+                needsFullRebuild: const Value(false),
+                updatedAt: Value(nowEpochMs()),
+              ),
+            );
+      }
+    });
+  }
+
+  /// Reactive stream of aggregated daily ledger rollups for [range].
+  ///
+  /// Reads completed past days (`date <= yesterday`) directly from the
+  /// materialized `daily_ledger_rollups` table and unions live postings for
+  /// `today` (and any dated entries on/after `today`).
+  Stream<List<DailyRollupBucket>> watchDailyRollups(
+    DateRange range, {
+    String? currencyCode,
+    DateTime? nowOverride,
+  }) {
+    return _watchTables(
+      [db.entries, db.postings, db.postingTags, db.ledgerTags, db.accounts],
+      () async {
+        final targetCurrency = await _resolveCurrencyCode(currencyCode);
+        await ensureDailyRollupsMaterialized(nowOverride: nowOverride);
+
+        final now = nowOverride ?? DateTime.now();
+        final todayDate = DateTime(now.year, now.month, now.day);
+        final todayIso = _formatIsoDate(todayDate);
+        final yesterdayIso = _formatIsoDate(
+          todayDate.subtract(const Duration(days: 1)),
+        );
+
+        final results = <DailyRollupBucket>[];
+
+        // 1. Completed past days: read directly from `daily_ledger_rollups`.
+        if (range.startDate.compareTo(yesterdayIso) <= 0) {
+          final cachedEnd = range.endDate.compareTo(yesterdayIso) <= 0
+              ? range.endDate
+              : yesterdayIso;
+          final cachedRows = await (db.select(db.dailyLedgerRollups)
+                ..where(
+                  (t) =>
+                      t.currencyCode.equals(targetCurrency) &
+                      t.date.isBiggerOrEqualValue(range.startDate) &
+                      t.date.isSmallerOrEqualValue(cachedEnd),
+                )
+                ..orderBy([(t) => OrderingTerm.asc(t.date)]))
+              .get();
+
+          for (final r in cachedRows) {
+            results.add(
+              DailyRollupBucket(
+                date: r.date,
+                currencyCode: r.currencyCode,
+                accountUuid: r.accountUuid,
+                merchantUuid: r.merchantUuid.isEmpty ? null : r.merchantUuid,
+                paymentAccountUuid: r.paymentAccountUuid.isEmpty
+                    ? null
+                    : r.paymentAccountUuid,
+                excludedFromDaily: r.excludedFromDaily,
+                expenseMinor: r.expenseMinor,
+                incomeMinor: r.incomeMinor,
+                taxWithholdingMinor: r.taxWithholdingMinor,
+                statutoryMinor: r.statutoryMinor,
+                entryCount: r.entryCount,
+              ),
+            );
+          }
+        }
+
+        // 2. Active/current days (`date >= today`): compute live and append.
+        if (range.endDate.compareTo(todayIso) >= 0) {
+          final liveStart = range.startDate.compareTo(todayIso) >= 0
+              ? range.startDate
+              : todayIso;
+          final liveRows = await _queryLiveRollupRows(
+            startDate: liveStart,
+            endDate: range.endDate,
+            currencyCode: targetCurrency,
+          );
+          for (final c in liveRows) {
+            final merchant = c.merchantUuid.value;
+            final paymentAcc = c.paymentAccountUuid.value;
+            results.add(
+              DailyRollupBucket(
+                date: c.date.value,
+                currencyCode: c.currencyCode.value,
+                accountUuid: c.accountUuid.value,
+                merchantUuid: merchant.isEmpty ? null : merchant,
+                paymentAccountUuid: paymentAcc.isEmpty ? null : paymentAcc,
+                excludedFromDaily: c.excludedFromDaily.value,
+                expenseMinor: c.expenseMinor.value,
+                incomeMinor: c.incomeMinor.value,
+                taxWithholdingMinor: c.taxWithholdingMinor.value,
+                statutoryMinor: c.statutoryMinor.value,
+                entryCount: c.entryCount.value,
+              ),
+            );
+          }
+        }
+
+        return List.unmodifiable(results);
+      },
+    );
+  }
+
+  Future<List<DailyLedgerRollupsCompanion>> _queryLiveRollupRows({
+    String? startDate,
+    String? endDate,
+    String? currencyCode,
+  }) async {
+    final whereClauses = <String>[
+      "e.status = 'posted'",
+      'e.reversed_entry_uuid IS NULL',
+      'e.deleted_at IS NULL',
+      'p.deleted_at IS NULL',
+      "a.nature IN ('expense', 'income')",
+      '(a.code IS NULL OR a.code != ?)',
+    ];
+    final vars = <Variable<Object>>[
+      Variable.withString(SystemAccountCodes.roundingVariance),
+    ];
+
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      whereClauses.add('p.currency_code = ?');
+      vars.add(Variable.withString(currencyCode.toUpperCase()));
+    }
+    if (startDate != null && startDate.isNotEmpty) {
+      whereClauses.add('e.date >= ?');
+      vars.add(Variable.withString(startDate));
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      whereClauses.add('e.date <= ?');
+      vars.add(Variable.withString(endDate));
+    }
+
+    final rows = await db.customSelect(
+      '''
+      SELECT
+        e.date AS entry_date,
+        p.currency_code AS currency_code,
+        p.account_uuid AS account_uuid,
+        COALESCE(e.merchant_uuid, '') AS merchant_uuid,
+        COALESCE((
+          SELECT p2.account_uuid
+          FROM postings p2
+          INNER JOIN accounts a2 ON a2.uuid = p2.account_uuid
+          WHERE p2.entry_uuid = e.uuid
+            AND p2.deleted_at IS NULL
+            AND a2.nature IN ('asset', 'liability')
+            AND a2.is_system = 0
+          ORDER BY p2.credit_minor DESC, p2.debit_minor DESC
+          LIMIT 1
+        ), '') AS payment_account_uuid,
+        CASE
+          WHEN a.tax_tag != 'none' OR EXISTS (
+            SELECT 1
+            FROM posting_tags pt
+            INNER JOIN ledger_tags lt ON lt.uuid = pt.tag_uuid
+            WHERE pt.posting_uuid = p.uuid
+              AND lt.exclude_from_daily_gauge = 1
+              AND lt.deleted_at IS NULL
+          ) THEN 1
+          ELSE 0
+        END AS excluded_from_daily,
+        COALESCE(SUM(
+          CASE
+            WHEN a.nature = 'expense' AND a.tax_tag = 'none'
+              THEN p.debit_minor - p.credit_minor
+            ELSE 0
+          END
+        ), 0) AS expense_minor,
+        COALESCE(SUM(
+          CASE
+            WHEN a.nature = 'income'
+              THEN p.credit_minor - p.debit_minor
+            ELSE 0
+          END
+        ), 0) AS income_minor,
+        COALESCE(SUM(
+          CASE
+            WHEN a.tax_tag = 'withholding_tax'
+              THEN p.debit_minor - p.credit_minor
+            ELSE 0
+          END
+        ), 0) AS tax_withholding_minor,
+        COALESCE(SUM(
+          CASE
+            WHEN a.tax_tag = 'statutory'
+              THEN p.debit_minor - p.credit_minor
+            ELSE 0
+          END
+        ), 0) AS statutory_minor,
+        COUNT(DISTINCT e.uuid) AS entry_count
+      FROM postings p
+      INNER JOIN entries e ON e.uuid = p.entry_uuid
+      INNER JOIN accounts a ON a.uuid = p.account_uuid
+      WHERE ${whereClauses.join(' AND ')}
+      GROUP BY 1, 2, 3, 4, 5, 6
+      ''',
+      variables: vars,
+    ).get();
+
+    final out = <DailyLedgerRollupsCompanion>[];
+    for (final r in rows) {
+      final exp = r.read<int>('expense_minor');
+      final inc = r.read<int>('income_minor');
+      final wht = r.read<int>('tax_withholding_minor');
+      final stat = r.read<int>('statutory_minor');
+      if (exp == 0 && inc == 0 && wht == 0 && stat == 0) continue;
+      out.add(
+        DailyLedgerRollupsCompanion(
+          date: Value(r.read<String>('entry_date')),
+          currencyCode: Value(r.read<String>('currency_code')),
+          accountUuid: Value(r.read<String>('account_uuid')),
+          merchantUuid: Value(r.read<String>('merchant_uuid')),
+          paymentAccountUuid: Value(r.read<String>('payment_account_uuid')),
+          excludedFromDaily: Value(r.read<int>('excluded_from_daily') == 1),
+          expenseMinor: Value(exp),
+          incomeMinor: Value(inc),
+          taxWithholdingMinor: Value(wht),
+          statutoryMinor: Value(stat),
+          entryCount: Value(r.read<int>('entry_count')),
+        ),
+      );
+    }
+    return out;
+  }
+
   Future<List<EntryWithDetails>> _hydrateEntries(List<String> uuids) async {
     if (uuids.isEmpty) return const [];
 

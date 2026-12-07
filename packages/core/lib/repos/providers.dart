@@ -9,6 +9,7 @@ import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
+import '../models/report_models.dart';
 import '../sync/capabilities.dart';
 import '../sync/sync_driver.dart';
 import 'repositories.dart';
@@ -249,6 +250,13 @@ final entryDetailsProvider =
     StreamProvider.family<EntryWithDetails?, String>(
   (ref, entryUuid) =>
       ref.watch(ledgerRepositoryProvider).watchEntryDetails(entryUuid),
+);
+
+/// Reactive stream of daily ledger rollup buckets for [range], backed by the
+/// local materialized daily cache for completed past days (`date < today`).
+final dailyRollupsProvider =
+    StreamProvider.family<List<DailyRollupBucket>, DateRange>(
+  (ref, range) => ref.watch(ledgerRepositoryProvider).watchDailyRollups(range),
 );
 
 /// Tracks the current local calendar date (`YYYY-MM-DD`) so dashboard screens

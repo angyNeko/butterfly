@@ -7,11 +7,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../manage/wide_editors.dart';
+import '../reports/wide_monthly_report_view.dart';
+import '../reports/wide_weekly_report_view.dart';
 import '../schedules/wide_schedules_view.dart';
 import '../shared/wide_helpers.dart';
 import 'wide_entry_dialogs.dart';
 
-enum _WideFinanceSection { overview, bills, activities }
+enum _WideFinanceSection {
+  overview,
+  bills,
+  activities,
+  weeklyReport,
+  monthlyReport,
+}
 
 const List<String> _wideMonthNames = [
   'January',
@@ -147,6 +155,25 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
               _WideFinanceSection.overview => _buildOverview(context, theme),
               _WideFinanceSection.bills => const WideSchedulesView(),
               _WideFinanceSection.activities => _buildActivities(context, theme),
+              _WideFinanceSection.weeklyReport => WideWeeklyReportView(
+                  onBack: () => setState(
+                    () => _section = _WideFinanceSection.overview,
+                  ),
+                  onSelectCategory: (accUuid) => setState(() {
+                    _selectedAccountUuid = accUuid;
+                    _section = _WideFinanceSection.activities;
+                  }),
+                ),
+              _WideFinanceSection.monthlyReport => WideMonthlyReportView(
+                  initialAnchorMonth: _selectedMonth,
+                  onBack: () => setState(
+                    () => _section = _WideFinanceSection.overview,
+                  ),
+                  onSelectCategory: (accUuid) => setState(() {
+                    _selectedAccountUuid = accUuid;
+                    _section = _WideFinanceSection.activities;
+                  }),
+                ),
             },
           ),
         ],
@@ -391,6 +418,55 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                           ],
                         ],
                       ),
+              ),
+              const SizedBox(height: 16),
+              const HyperSectionLabel('REPORTS & ANALYSIS'),
+              HyperGlassCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            const Color(0xFF0EA5E9).withValues(alpha: 0.16),
+                        foregroundColor: const Color(0xFF0EA5E9),
+                        child: const Icon(
+                          Icons.calendar_view_week_rounded,
+                          size: 18,
+                        ),
+                      ),
+                      title: const Text(
+                        'Weekly Report',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('Past, live & future forecast'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => setState(
+                        () => _section = _WideFinanceSection.weeklyReport,
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            const Color(0xFF8B5CF6).withValues(alpha: 0.16),
+                        foregroundColor: const Color(0xFF8B5CF6),
+                        child: const Icon(Icons.bar_chart_rounded, size: 18),
+                      ),
+                      title: const Text(
+                        'Monthly Report',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('3M–12M trends & projections'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => setState(
+                        () => _section = _WideFinanceSection.monthlyReport,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

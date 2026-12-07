@@ -470,3 +470,70 @@ class AiPipelineSteps extends Table {
   @override
   Set<Column> get primaryKey => {uuid};
 }
+
+// ===========================================================================
+// F. Local Materialized Analytics Rollup Cache (Local-Only, Rebuildable)
+// ===========================================================================
+
+/// Table 25: `daily_ledger_rollups` [Local-Only]
+///
+/// Materialized per-day ledger aggregates for completed past days
+/// (`date <= yesterday`). Weekly and 3/6/9/12-month reports read historical
+/// days directly from this table without rescanning `entries` + `postings`,
+/// while today is computed live and merged on read.
+@DataClassName('DailyLedgerRollupRow')
+@TableIndex(
+  name: 'idx_daily_rollups_ccy_date',
+  columns: {#currencyCode, #date},
+)
+@TableIndex(
+  name: 'idx_daily_rollups_date',
+  columns: {#date},
+)
+class DailyLedgerRollups extends Table {
+  TextColumn get date => text()();
+  TextColumn get currencyCode => text()();
+  TextColumn get accountUuid => text()();
+
+  /// Empty string `''` when the entry has no merchant (allows composite PK).
+  TextColumn get merchantUuid => text().withDefault(const Constant(''))();
+
+  /// Empty string `''` when no non-system asset/liability source applies.
+  TextColumn get paymentAccountUuid => text().withDefault(const Constant(''))();
+
+  BoolColumn get excludedFromDaily =>
+      boolean().withDefault(const Constant(false))();
+  IntColumn get expenseMinor => integer().withDefault(const Constant(0))();
+  IntColumn get incomeMinor => integer().withDefault(const Constant(0))();
+  IntColumn get taxWithholdingMinor =>
+      integer().withDefault(const Constant(0))();
+  IntColumn get statutoryMinor => integer().withDefault(const Constant(0))();
+  IntColumn get entryCount => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {
+        date,
+        currencyCode,
+        accountUuid,
+        merchantUuid,
+        paymentAccountUuid,
+        excludedFromDaily,
+      };
+}
+
+/// Table 26: `daily_rollup_meta` [Local-Only]
+///
+/// Tracks the watermark (`materialized_through_date`, i.e. `day - 1`) and
+/// invalidation state of [DailyLedgerRollups]. Single row with `id = 1`.
+@DataClassName('DailyRollupMetaRow')
+class DailyRollupMeta extends Table {
+  IntColumn get id => integer()();
+  TextColumn get materializedThroughDate => text().nullable()();
+  BoolColumn get needsFullRebuild =>
+      boolean().withDefault(const Constant(true))();
+  IntColumn get updatedAt => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+

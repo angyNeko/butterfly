@@ -1,0 +1,608 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'enums.dart';
+
+/// How projected discretionary spend is estimated for remaining/future days.
+enum ReportProjectionBasis {
+  /// Uses the rolling historical daily discretionary average.
+  historicalDailyAvg('Daily Avg'),
+
+  /// Uses the user's configured daily spend limit (`AppPreferences.dailySpendLimitMinor`).
+  dailyLimit('Daily Limit');
+
+  final String label;
+  const ReportProjectionBasis(this.label);
+}
+
+/// Whether spending charts show all expenses or only daily-budget discretionary spend.
+enum ReportSpendMode {
+  /// All non-tax, non-rounding expenses (including fixed bills & installments).
+  actual('All Spend'),
+
+  /// Discretionary spend only (excludes `excludeFromDailyGauge` tags).
+  discretionary('Daily Budget');
+
+  final String label;
+  const ReportSpendMode(this.label);
+}
+
+/// Temporal position of a report period relative to today.
+enum ReportPeriodState {
+  past,
+  current,
+  future,
+}
+
+/// Aggregated daily ledger fact row derived from posted/non-voided postings.
+///
+/// On mobile (`apps/mobile`), rows for completed past days (`date < today`) are
+/// persisted in the local-only `daily_ledger_rollups` SQLite table so weekly
+/// and 3/6/9/12-month reports do not recompute historical postings on every
+/// view, while today is computed live and merged seamlessly.
+class DailyRollupBucket {
+  /// ISO calendar date `YYYY-MM-DD`.
+  final String date;
+  final String currencyCode;
+  final String accountUuid;
+  final String? merchantUuid;
+  final String? paymentAccountUuid;
+
+  /// `true` when the underlying posting carries a tag with
+  /// `excludeFromDailyGauge = true` or belongs to a tax/statutory account.
+  final bool excludedFromDaily;
+
+  /// Net expense in minor units (`debit - credit`) for non-tax, non-rounding
+  /// expense accounts.
+  final int expenseMinor;
+
+  /// Net income in minor units (`credit - debit`) for income accounts.
+  final int incomeMinor;
+
+  /// Net withholding tax in minor units (`debit - credit`) for
+  /// `TaxTag.withholdingTax` accounts.
+  final int taxWithholdingMinor;
+
+  /// Net statutory deductions in minor units (`debit - credit`) for
+  /// `TaxTag.statutory` accounts (SSS, PhilHealth, Pag-IBIG).
+  final int statutoryMinor;
+
+  /// Number of distinct posted entries contributing to this bucket.
+  final int entryCount;
+
+  const DailyRollupBucket({
+    required this.date,
+    required this.currencyCode,
+    required this.accountUuid,
+    this.merchantUuid,
+    this.paymentAccountUuid,
+    this.excludedFromDaily = false,
+    this.expenseMinor = 0,
+    this.incomeMinor = 0,
+    this.taxWithholdingMinor = 0,
+    this.statutoryMinor = 0,
+    this.entryCount = 0,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DailyRollupBucket &&
+          date == other.date &&
+          currencyCode == other.currencyCode &&
+          accountUuid == other.accountUuid &&
+          merchantUuid == other.merchantUuid &&
+          paymentAccountUuid == other.paymentAccountUuid &&
+          excludedFromDaily == other.excludedFromDaily &&
+          expenseMinor == other.expenseMinor &&
+          incomeMinor == other.incomeMinor &&
+          taxWithholdingMinor == other.taxWithholdingMinor &&
+          statutoryMinor == other.statutoryMinor &&
+          entryCount == other.entryCount;
+
+  @override
+  int get hashCode => Object.hash(
+        date,
+        currencyCode,
+        accountUuid,
+        merchantUuid,
+        paymentAccountUuid,
+        excludedFromDaily,
+        expenseMinor,
+        incomeMinor,
+        taxWithholdingMinor,
+        statutoryMinor,
+        entryCount,
+      );
+}
+
+/// A scheduled bill, installment, or recurring income item projected onto a
+/// calendar date within a report window.
+class ProjectedScheduleItem {
+  final String id;
+  final String title;
+
+  /// ISO calendar date `YYYY-MM-DD`.
+  final String date;
+  final int amountMinor;
+  final String currencyCode;
+  final ScheduleKind kind;
+  final bool isPaid;
+  final bool isSkipped;
+  final String scheduleUuid;
+  final String? accountUuid;
+  final String? merchantUuid;
+
+  const ProjectedScheduleItem({
+    required this.id,
+    required this.title,
+    required this.date,
+    required this.amountMinor,
+    required this.currencyCode,
+    required this.kind,
+    this.isPaid = false,
+    this.isSkipped = false,
+    required this.scheduleUuid,
+    this.accountUuid,
+    this.merchantUuid,
+  });
+
+  bool get isOutflow =>
+      kind == ScheduleKind.bill || kind == ScheduleKind.installment;
+  bool get isInflow => kind == ScheduleKind.income;
+  bool get isPending => !isPaid && !isSkipped;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectedScheduleItem &&
+          id == other.id &&
+          title == other.title &&
+          date == other.date &&
+          amountMinor == other.amountMinor &&
+          currencyCode == other.currencyCode &&
+          kind == other.kind &&
+          isPaid == other.isPaid &&
+          isSkipped == other.isSkipped &&
+          scheduleUuid == other.scheduleUuid &&
+          accountUuid == other.accountUuid &&
+          merchantUuid == other.merchantUuid;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        title,
+        date,
+        amountMinor,
+        currencyCode,
+        kind,
+        isPaid,
+        isSkipped,
+        scheduleUuid,
+        accountUuid,
+        merchantUuid,
+      );
+}
+
+/// Category spending breakdown item with optional period-over-period delta.
+class ReportCategorySlice {
+  final String accountUuid;
+  final String name;
+  final String? colorHex;
+  final int amountMinor;
+  final int previousAmountMinor;
+  final double shareFraction;
+  final int entryCount;
+
+  const ReportCategorySlice({
+    required this.accountUuid,
+    required this.name,
+    this.colorHex,
+    required this.amountMinor,
+    this.previousAmountMinor = 0,
+    required this.shareFraction,
+    this.entryCount = 0,
+  });
+
+  int get deltaMinor => amountMinor - previousAmountMinor;
+
+  double? get deltaPercent {
+    if (previousAmountMinor <= 0) return null;
+    return (deltaMinor / previousAmountMinor) * 100.0;
+  }
+}
+
+/// Merchant spending rank row.
+class ReportMerchantStat {
+  final String? merchantUuid;
+  final String name;
+  final int amountMinor;
+  final int entryCount;
+
+  const ReportMerchantStat({
+    this.merchantUuid,
+    required this.name,
+    required this.amountMinor,
+    required this.entryCount,
+  });
+}
+
+/// Payment source (wallet, bank, credit card, BNPL) spend summary.
+class ReportPaymentSourceStat {
+  final String accountUuid;
+  final String name;
+  final AccountNature nature;
+  final String? colorHex;
+  final int amountMinor;
+  final double shareFraction;
+  final int entryCount;
+
+  const ReportPaymentSourceStat({
+    required this.accountUuid,
+    required this.name,
+    required this.nature,
+    this.colorHex,
+    required this.amountMinor,
+    required this.shareFraction,
+    this.entryCount = 0,
+  });
+
+  bool get isLiability => nature == AccountNature.liability;
+}
+
+/// Single day point combining actual ledger spend/income and future projections.
+class ReportDayPoint {
+  final DateTime date;
+  final String isoDate;
+  final int actualDiscretionaryMinor;
+  final int actualExcludedMinor;
+  final int actualIncomeMinor;
+  final int projectedDiscretionaryMinor;
+  final int projectedBillsMinor;
+  final int projectedIncomeMinor;
+  final bool isToday;
+  final bool isFuture;
+
+  const ReportDayPoint({
+    required this.date,
+    required this.isoDate,
+    this.actualDiscretionaryMinor = 0,
+    this.actualExcludedMinor = 0,
+    this.actualIncomeMinor = 0,
+    this.projectedDiscretionaryMinor = 0,
+    this.projectedBillsMinor = 0,
+    this.projectedIncomeMinor = 0,
+    this.isToday = false,
+    this.isFuture = false,
+  });
+
+  int get actualTotalSpendMinor =>
+      actualDiscretionaryMinor + actualExcludedMinor;
+
+  int get projectedTotalSpendMinor =>
+      projectedDiscretionaryMinor + projectedBillsMinor;
+
+  int actualSpendFor(ReportSpendMode mode) =>
+      mode == ReportSpendMode.discretionary
+          ? actualDiscretionaryMinor
+          : actualTotalSpendMinor;
+
+  int projectedSpendFor(ReportSpendMode mode) =>
+      mode == ReportSpendMode.discretionary
+          ? projectedDiscretionaryMinor
+          : projectedTotalSpendMinor;
+
+  int totalCombinedSpendFor(ReportSpendMode mode) =>
+      actualSpendFor(mode) + projectedSpendFor(mode);
+}
+
+/// Complete analytics & forecast payload for the Weekly Report page.
+class WeeklyReportData {
+  final DateTime weekStart;
+  final DateTime weekEnd;
+  final String currencyCode;
+  final ReportPeriodState periodState;
+  final ReportSpendMode spendMode;
+  final ReportProjectionBasis projectionBasis;
+
+  /// Historical rolling daily discretionary baseline in minor units.
+  final int historicalDailyAvgMinor;
+
+  /// Active projection daily rate (either [historicalDailyAvgMinor] or [dailyLimitMinor]).
+  final int projectionDailyRateMinor;
+  final int dailyLimitMinor;
+
+  // Actual totals recorded in this week
+  final int actualDiscretionaryMinor;
+  final int actualBillsMinor;
+  final int actualIncomeMinor;
+
+  // Projected totals for remaining/future days in this week
+  final int projectedDiscretionaryMinor;
+  final int projectedBillsMinor;
+  final int projectedIncomeMinor;
+
+  // Prior week totals for WoW comparison
+  final int previousWeekSpendMinor;
+  final int previousWeekIncomeMinor;
+
+  // Day-level metrics
+  final int elapsedDays;
+  final int futureDays;
+  final int daysOnTrack;
+  final int daysOverLimit;
+  final int noSpendDays;
+
+  final List<ReportDayPoint> days;
+  final List<ReportCategorySlice> categories;
+  final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportMerchantStat> topMerchants;
+  final List<ProjectedScheduleItem> scheduledItems;
+  final List<String> insights;
+
+  const WeeklyReportData({
+    required this.weekStart,
+    required this.weekEnd,
+    required this.currencyCode,
+    required this.periodState,
+    required this.spendMode,
+    required this.projectionBasis,
+    required this.historicalDailyAvgMinor,
+    required this.projectionDailyRateMinor,
+    required this.dailyLimitMinor,
+    required this.actualDiscretionaryMinor,
+    required this.actualBillsMinor,
+    required this.actualIncomeMinor,
+    required this.projectedDiscretionaryMinor,
+    required this.projectedBillsMinor,
+    required this.projectedIncomeMinor,
+    required this.previousWeekSpendMinor,
+    required this.previousWeekIncomeMinor,
+    required this.elapsedDays,
+    required this.futureDays,
+    required this.daysOnTrack,
+    required this.daysOverLimit,
+    required this.noSpendDays,
+    required this.days,
+    required this.categories,
+    required this.paymentSources,
+    required this.topMerchants,
+    required this.scheduledItems,
+    required this.insights,
+  });
+
+  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get projectedTotalSpendMinor =>
+      projectedDiscretionaryMinor + projectedBillsMinor;
+
+  int get actualHeadlineSpendMinor => spendMode == ReportSpendMode.discretionary
+      ? actualDiscretionaryMinor
+      : actualTotalSpendMinor;
+
+  int get projectedHeadlineSpendMinor =>
+      spendMode == ReportSpendMode.discretionary
+          ? projectedDiscretionaryMinor
+          : projectedTotalSpendMinor;
+
+  int get forecastTotalSpendMinor =>
+      actualHeadlineSpendMinor + projectedHeadlineSpendMinor;
+
+  int get forecastTotalIncomeMinor => actualIncomeMinor + projectedIncomeMinor;
+
+  int get forecastNetCashflowMinor =>
+      forecastTotalIncomeMinor - (actualTotalSpendMinor + projectedTotalSpendMinor);
+
+  int get actualDailyAverageMinor =>
+      elapsedDays > 0 ? (actualHeadlineSpendMinor / elapsedDays).round() : 0;
+
+  int get forecastDailyAverageMinor =>
+      (forecastTotalSpendMinor / 7).round();
+
+  int get wowDeltaMinor => forecastTotalSpendMinor - previousWeekSpendMinor;
+
+  double? get wowDeltaPercent {
+    if (previousWeekSpendMinor <= 0) return null;
+    return (wowDeltaMinor / previousWeekSpendMinor) * 100.0;
+  }
+
+  bool get hasProjection => projectedTotalSpendMinor > 0 || projectedIncomeMinor > 0;
+}
+
+/// One month column in the 3/6/9/12-month cashflow & forecast series.
+class MonthlyBucketPoint {
+  final int year;
+  final int month;
+  final int actualDiscretionaryMinor;
+  final int actualBillsMinor;
+  final int actualIncomeMinor;
+  final int projectedDiscretionaryMinor;
+  final int projectedBillsMinor;
+  final int projectedIncomeMinor;
+  final bool isCurrentMonth;
+  final bool isFutureMonth;
+
+  const MonthlyBucketPoint({
+    required this.year,
+    required this.month,
+    this.actualDiscretionaryMinor = 0,
+    this.actualBillsMinor = 0,
+    this.actualIncomeMinor = 0,
+    this.projectedDiscretionaryMinor = 0,
+    this.projectedBillsMinor = 0,
+    this.projectedIncomeMinor = 0,
+    this.isCurrentMonth = false,
+    this.isFutureMonth = false,
+  });
+
+  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get projectedTotalSpendMinor =>
+      projectedDiscretionaryMinor + projectedBillsMinor;
+  int get combinedSpendMinor => actualTotalSpendMinor + projectedTotalSpendMinor;
+  int get combinedIncomeMinor => actualIncomeMinor + projectedIncomeMinor;
+  int get combinedNetMinor => combinedIncomeMinor - combinedSpendMinor;
+
+  double? get savingsRate {
+    if (combinedIncomeMinor <= 0) return null;
+    return (combinedNetMinor / combinedIncomeMinor) * 100.0;
+  }
+
+  int actualSpendFor(ReportSpendMode mode) =>
+      mode == ReportSpendMode.discretionary
+          ? actualDiscretionaryMinor
+          : actualTotalSpendMinor;
+
+  int projectedSpendFor(ReportSpendMode mode) =>
+      mode == ReportSpendMode.discretionary
+          ? projectedDiscretionaryMinor
+          : projectedTotalSpendMinor;
+
+  int combinedSpendFor(ReportSpendMode mode) =>
+      actualSpendFor(mode) + projectedSpendFor(mode);
+}
+
+/// Day-of-week spending average (`weekday` 1 = Mon .. 7 = Sun).
+class WeekdayAvgPoint {
+  final int weekday;
+  final int averageSpendMinor;
+  final int totalSpendMinor;
+  final int dayCount;
+
+  const WeekdayAvgPoint({
+    required this.weekday,
+    required this.averageSpendMinor,
+    required this.totalSpendMinor,
+    required this.dayCount,
+  });
+}
+
+/// Complete analytics & forecast payload for the Monthly Report page
+/// supporting 3, 6, 9, and 12 month windows plus future projections.
+class MonthlyReportData {
+  /// Window length in months (`3`, `6`, `9`, or `12`).
+  final int windowMonths;
+  final DateTime windowStartMonth;
+  final DateTime windowEndMonth;
+  final DateTime focusedMonth;
+  final String currencyCode;
+  final ReportSpendMode spendMode;
+  final ReportProjectionBasis projectionBasis;
+
+  final int historicalDailyAvgMinor;
+  final int projectionDailyRateMinor;
+  final int dailyLimitMinor;
+
+  // Totals across the full 3/6/9/12-month window
+  final int windowActualDiscretionaryMinor;
+  final int windowActualBillsMinor;
+  final int windowActualIncomeMinor;
+  final int windowProjectedDiscretionaryMinor;
+  final int windowProjectedBillsMinor;
+  final int windowProjectedIncomeMinor;
+  final int previousWindowSpendMinor;
+
+  // Tax & statutory totals across the window
+  final int taxWithholdingMinor;
+  final int statutoryDeductionsMinor;
+
+  // Monthly series (length == windowMonths)
+  final List<MonthlyBucketPoint> months;
+
+  // Focused month deep dive (calendar heatmap, cumulative pace, schedules)
+  final MonthlyBucketPoint focusedMonthPoint;
+  final List<ReportDayPoint> focusedMonthDays;
+  final List<ProjectedScheduleItem> focusedMonthScheduledItems;
+  final int focusedMonthNoSpendDays;
+  final int focusedMonthDaysOnTrack;
+  final int focusedMonthDaysOverLimit;
+
+  // Window-wide breakdowns
+  final List<ReportCategorySlice> categories;
+  final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportMerchantStat> topMerchants;
+  final List<WeekdayAvgPoint> weekdayPattern;
+  final List<ProjectedScheduleItem> upcomingWindowScheduledItems;
+  final List<String> insights;
+
+  const MonthlyReportData({
+    required this.windowMonths,
+    required this.windowStartMonth,
+    required this.windowEndMonth,
+    required this.focusedMonth,
+    required this.currencyCode,
+    required this.spendMode,
+    required this.projectionBasis,
+    required this.historicalDailyAvgMinor,
+    required this.projectionDailyRateMinor,
+    required this.dailyLimitMinor,
+    required this.windowActualDiscretionaryMinor,
+    required this.windowActualBillsMinor,
+    required this.windowActualIncomeMinor,
+    required this.windowProjectedDiscretionaryMinor,
+    required this.windowProjectedBillsMinor,
+    required this.windowProjectedIncomeMinor,
+    required this.previousWindowSpendMinor,
+    required this.taxWithholdingMinor,
+    required this.statutoryDeductionsMinor,
+    required this.months,
+    required this.focusedMonthPoint,
+    required this.focusedMonthDays,
+    required this.focusedMonthScheduledItems,
+    required this.focusedMonthNoSpendDays,
+    required this.focusedMonthDaysOnTrack,
+    required this.focusedMonthDaysOverLimit,
+    required this.categories,
+    required this.paymentSources,
+    required this.topMerchants,
+    required this.weekdayPattern,
+    required this.upcomingWindowScheduledItems,
+    required this.insights,
+  });
+
+  int get windowActualTotalSpendMinor =>
+      windowActualDiscretionaryMinor + windowActualBillsMinor;
+
+  int get windowProjectedTotalSpendMinor =>
+      windowProjectedDiscretionaryMinor + windowProjectedBillsMinor;
+
+  int get windowActualHeadlineSpendMinor =>
+      spendMode == ReportSpendMode.discretionary
+          ? windowActualDiscretionaryMinor
+          : windowActualTotalSpendMinor;
+
+  int get windowProjectedHeadlineSpendMinor =>
+      spendMode == ReportSpendMode.discretionary
+          ? windowProjectedDiscretionaryMinor
+          : windowProjectedTotalSpendMinor;
+
+  int get windowForecastSpendMinor =>
+      windowActualHeadlineSpendMinor + windowProjectedHeadlineSpendMinor;
+
+  int get windowForecastIncomeMinor =>
+      windowActualIncomeMinor + windowProjectedIncomeMinor;
+
+  int get windowForecastNetMinor =>
+      windowForecastIncomeMinor -
+      (windowActualTotalSpendMinor + windowProjectedTotalSpendMinor);
+
+  double? get windowSavingsRate {
+    if (windowForecastIncomeMinor <= 0) return null;
+    return (windowForecastNetMinor / windowForecastIncomeMinor) * 100.0;
+  }
+
+  int get monthlyAverageSpendMinor =>
+      windowMonths > 0 ? (windowForecastSpendMinor / windowMonths).round() : 0;
+
+  int get windowDeltaMinor =>
+      windowForecastSpendMinor - previousWindowSpendMinor;
+
+  double? get windowDeltaPercent {
+    if (previousWindowSpendMinor <= 0) return null;
+    return (windowDeltaMinor / previousWindowSpendMinor) * 100.0;
+  }
+
+  int get netTakeHomeMinor =>
+      windowActualIncomeMinor - taxWithholdingMinor - statutoryDeductionsMinor;
+
+  bool get hasProjection =>
+      windowProjectedTotalSpendMinor > 0 || windowProjectedIncomeMinor > 0;
+}

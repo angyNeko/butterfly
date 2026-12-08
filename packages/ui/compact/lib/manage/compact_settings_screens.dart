@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/ui_helpers.dart';
+import 'compact_lan_sync_screen.dart';
 import 'compact_notifications_screen.dart';
 
 // ---------------------------------------------------------------------------
@@ -140,13 +141,39 @@ class CompactSettingsScreen extends ConsumerWidget {
                       ),
                     ),
                   ],
-                  if (capabilities.supportsLocalSqliteBackup ||
+                  if (capabilities.supportsLanSync ||
+                      capabilities.supportsLocalSqliteBackup ||
                       capabilities.supportsOtaUpdates) ...[
                     const SizedBox(height: 22),
                     const HyperSectionLabel('DATA & UPDATES'),
                     HyperGlassCard(
                       child: Column(
                         children: [
+                          if (capabilities.supportsLanSync)
+                            Consumer(
+                              builder: (context, ref, _) {
+                                final syncState = ref
+                                    .watch(lanSyncStateProvider)
+                                    .asData
+                                    ?.value;
+                                final subtitle = syncState?.isPaired == true
+                                    ? 'Paired with ${syncState!.hostName ?? syncState.hostAddress}'
+                                    : 'Encrypted 2-way Wi-Fi sync with Butterfly Web';
+                                return _SettingsCategoryTile(
+                                  icon: Icons.wifi_tethering_rounded,
+                                  color: const Color(0xFF0EA5E9),
+                                  title: 'LAN Sync (Web)',
+                                  subtitle: subtitle,
+                                  onTap: () => open(
+                                    const CompactLanSyncSettingsScreen(),
+                                  ),
+                                );
+                              },
+                            ),
+                          if (capabilities.supportsLanSync &&
+                              (capabilities.supportsLocalSqliteBackup ||
+                                  capabilities.supportsOtaUpdates))
+                            const _InsetDivider(),
                           if (capabilities.supportsLocalSqliteBackup)
                             _SettingsCategoryTile(
                               icon: Icons.backup_rounded,

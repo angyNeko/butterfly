@@ -12,6 +12,8 @@ import '../models/masterdata_models.dart';
 import '../models/payslip_models.dart';
 import '../models/report_models.dart';
 import '../sync/capabilities.dart';
+import '../sync/lan_sync_bridge.dart';
+import '../sync/lan_sync_protocol.dart';
 import '../sync/sync_driver.dart';
 import 'repositories.dart';
 
@@ -33,6 +35,14 @@ final syncDriverProvider = Provider<SyncDriver>(
 
 final syncSnapshotProvider = StreamProvider<SyncSnapshot>(
   (ref) => ref.watch(syncDriverProvider).watchStatus(),
+);
+
+final lanSyncBridgeProvider = Provider<LanSyncBridge>(
+  (ref) => const UnsupportedLanSyncBridge(),
+);
+
+final lanSyncStateProvider = StreamProvider<LanSyncUiState>(
+  (ref) => ref.watch(lanSyncBridgeProvider).watchLanSyncState(),
 );
 
 // ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ import 'repos/ai_config_repo.dart';
 import 'repos/entity_repos.dart';
 import 'repos/ledger_repo.dart';
 import 'repos/payslip_repo.dart';
+import 'sync/mobile_lan_sync_service.dart';
 
 const MethodChannel _configChannel = MethodChannel(
   'com.angyorg.butterfly/config',
@@ -54,6 +55,7 @@ List<Override> buildMobileRepositoryOverrides({
   required SharedPreferences prefs,
   PlatformCapabilities capabilities = PlatformCapabilities.mobileStandard,
   MobileNotificationCaptureService? notificationService,
+  MobileLanSyncService? lanSyncService,
 }) {
   final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
   final ledgerRepo = DriftLedgerRepository(db);
@@ -120,6 +122,10 @@ List<Override> buildMobileRepositoryOverrides({
     fxRateBridgeProvider.overrideWithValue(
       MobileFxRateService(preferencesRepo: prefsRepo),
     ),
+    if (lanSyncService != null) ...[
+      syncDriverProvider.overrideWithValue(lanSyncService),
+      lanSyncBridgeProvider.overrideWithValue(lanSyncService),
+    ],
   ];
 }
 
@@ -148,6 +154,11 @@ Future<void> main() async {
     unawaited(notifService.initializeLiveCapture());
   }
 
+  final lanSyncService = MobileLanSyncService(
+    db: db,
+    preferencesRepo: prefsRepo,
+  );
+
   runApp(
     ProviderScope(
       overrides: buildMobileRepositoryOverrides(
@@ -155,6 +166,7 @@ Future<void> main() async {
         prefs: prefs,
         capabilities: capabilities,
         notificationService: notifService,
+        lanSyncService: lanSyncService,
       ),
       child: const ButterflyMobileApp(),
     ),

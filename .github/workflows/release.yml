@@ -1,4 +1,4 @@
-name: Build & Publish Android Release
+name: Build & Publish Release (Android + Web)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: 'Release tag (e.g. v2.8.0)'
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  build-android:
+  build-android-and-web:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -34,13 +34,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Enable web & install dependencies
+        run: |
+          flutter config --enable-web
+          flutter pub get
 
       - name: Analyze & test
         run: |
           dart analyze --fatal-infos --fatal-warnings
           dart test packages/core/test
+          dart test apps/sync_host/test
           (cd apps/mobile && flutter test)
 
       - name: Configure Android release signing
@@ -64,23 +67,161 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; falling back to debug signing."
           fi
 
-      - name: Build release APKs (auto & standard flavors)
+      - name: Build Android release APKs (auto & standard flavors)
         working-directory: apps/mobile
         run: |
           flutter build apk --release --flavor auto
           flutter build apk --release --flavor standard
 
-      - name: Prepare release artifacts
+      - name: Build Flutter Web release
+        working-directory: apps/web
+        run: flutter build web --release
+
+      - name: Build Linux Sync Host executable
+        run: |
+          mkdir -p apps/sync_host/build
+          dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web
+
+      - name: Upload Android APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apks
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-auto-release.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-standard-release.apk
+          retention-days: 1
+
+      - name: Upload Flutter Web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web-build
+          path: apps/web/build/web
+          retention-days: 1
+
+      - name: Upload Linux Sync Host binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-sync-host-linux
+          path: apps/sync_host/build/red-cracker-web
+          retention-days: 1
+
+  build-sync-host-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Sync Host executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps/sync_host/build | Out-Null
+          dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web.exe
+
+      - name: Upload Windows Sync Host binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-sync-host-windows
+          path: apps/sync_host/build/red-cracker-web.exe
+          retention-days: 1
+
+  publish-release:
+    needs: [build-android-and-web, build-sync-host-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Download Android APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apks
+          path: dist/apks
+
+      - name: Download Flutter Web build
+        uses: actions/download-artifact@v4
+        with:
+          name: release-web-build
+          path: dist/web
+
+      - name: Download Linux Sync Host binary
+        uses: actions/download-artifact@v4
+        with:
+          name: release-sync-host-linux
+          path: dist/linux-bin
+
+      - name: Download Windows Sync Host binary
+        uses: actions/download-artifact@v4
+        with:
+          name: release-sync-host-windows
+          path: dist/win-bin
+
+      - name: Assemble release artifacts
         id: artifacts
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          mkdir -p release_out
+
           AUTO_APK="red-cracker-${TAG}-auto-release.apk"
           STANDARD_APK="red-cracker-${TAG}-standard-release.apk"
-          cp apps/mobile/build/app/outputs/flutter-apk/app-auto-release.apk "$AUTO_APK"
-          cp apps/mobile/build/app/outputs/flutter-apk/app-standard-release.apk "$STANDARD_APK"
-          sha256sum "$AUTO_APK" "$STANDARD_APK" > SHA256SUMS.txt
+          WIN_WEB_ZIP="red-cracker-${TAG}-web-windows-x64.zip"
+          LINUX_WEB_TAR="red-cracker-${TAG}-web-linux-x64.tar.gz"
+          STATIC_WEB_ZIP="red-cracker-${TAG}-web-static.zip"
+
+          cp dist/apks/app-auto-release.apk "release_out/$AUTO_APK"
+          cp dist/apks/app-standard-release.apk "release_out/$STANDARD_APK"
+
+          # Shared README for portable desktop web bundles
+          cat <<'EOF' > dist/README.txt
+          Red Cracker Web + Local Wi-Fi Sync Host
+          =======================================
+
+          Quick Start (no Android Studio / Flutter required):
+          1. Extract this entire archive to a folder.
+          2. Windows: Double-click "Start Red Cracker Web.bat" (or "red-cracker-web.exe").
+             Linux:   Run "./red-cracker-web" in a terminal.
+          3. Your browser will open http://127.0.0.1:48764 automatically.
+          4. Keep the console window open while using the web app or syncing with your phone.
+          5. Pair your Android phone in Web -> Manage -> LAN Sync (QR code or 6-digit PIN).
+
+          Notes:
+          - Synced ledger data is stored locally in ~/.butterfly_sync_host (or %USERPROFILE%\.butterfly_sync_host).
+          - If your phone cannot discover this PC on Wi-Fi, allow red-cracker-web through your firewall on Private Networks (TCP 48765, UDP 48766).
+          - CLI flags: --web-port 48764 --lan-port 48765 --host-name "My PC" --data-dir <path> --no-open
+          EOF
+
+          # 1. Windows portable bundle (exe + launcher bat + compiled web/)
+          mkdir -p stage/windows/web
+          cp dist/win-bin/red-cracker-web.exe stage/windows/red-cracker-web.exe
+          cp -r dist/web/. stage/windows/web/
+          cp dist/README.txt stage/windows/README.txt
+          printf '@echo off\r\ntitle Red Cracker Web ^& LAN Sync Host\r\ncd /d "%%~dp0"\r\nred-cracker-web.exe %%*\r\nif errorlevel 1 (\r\n  echo.\r\n  pause\r\n)\r\n' > "stage/windows/Start Red Cracker Web.bat"
+          (cd stage/windows && zip -r "../../release_out/$WIN_WEB_ZIP" .)
+
+          # 2. Linux portable bundle (binary + compiled web/)
+          mkdir -p stage/linux/web
+          cp dist/linux-bin/red-cracker-web stage/linux/red-cracker-web
+          chmod +x stage/linux/red-cracker-web
+          cp -r dist/web/. stage/linux/web/
+          cp dist/README.txt stage/linux/README.txt
+          tar -C stage/linux -czf "release_out/$LINUX_WEB_TAR" .
+
+          # 3. Standalone static Flutter Web bundle
+          (cd dist/web && zip -r "../../release_out/$STATIC_WEB_ZIP" .)
+
+          (cd release_out && sha256sum "$AUTO_APK" "$STANDARD_APK" "$WIN_WEB_ZIP" "$LINUX_WEB_TAR" "$STATIC_WEB_ZIP" > SHA256SUMS.txt)
+
           NOTES_FILE="docs/releases/${TAG}.md"
           if [ -f "$NOTES_FILE" ]; then
             echo "body_path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
@@ -90,8 +231,11 @@ jobs:
             echo "generate_notes=true" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "auto_apk=$AUTO_APK" >> "$GITHUB_OUTPUT"
-          echo "standard_apk=$STANDARD_APK" >> "$GITHUB_OUTPUT"
+          echo "auto_apk=release_out/$AUTO_APK" >> "$GITHUB_OUTPUT"
+          echo "standard_apk=release_out/$STANDARD_APK" >> "$GITHUB_OUTPUT"
+          echo "win_web_zip=release_out/$WIN_WEB_ZIP" >> "$GITHUB_OUTPUT"
+          echo "linux_web_tar=release_out/$LINUX_WEB_TAR" >> "$GITHUB_OUTPUT"
+          echo "static_web_zip=release_out/$STATIC_WEB_ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -103,4 +247,7 @@ jobs:
           files: |
             ${{ steps.artifacts.outputs.auto_apk }}
             ${{ steps.artifacts.outputs.standard_apk }}
-            SHA256SUMS.txt
+            ${{ steps.artifacts.outputs.win_web_zip }}
+            ${{ steps.artifacts.outputs.linux_web_tar }}
+            ${{ steps.artifacts.outputs.static_web_zip }}
+            release_out/SHA256SUMS.txt

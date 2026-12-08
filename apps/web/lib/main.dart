@@ -8,11 +8,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'repos/mock_repos.dart';
+import 'sync/web_lan_sync_controller.dart';
 
 void main() {
+  final backend = MockButterflyBackend();
+  final lanSync = WebLanSyncController(backend: backend);
+
   runApp(
     ProviderScope(
-      overrides: createMockRepositoryOverrides(),
+      overrides: [
+        ...backend.toOverrides(),
+        syncDriverProvider.overrideWithValue(lanSync),
+        lanSyncBridgeProvider.overrideWithValue(lanSync),
+      ],
       child: const ButterflyWebApp(),
     ),
   );

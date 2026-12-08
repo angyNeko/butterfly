@@ -1,0 +1,172 @@
+name: CI Build (Android + Web)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Enable web & install dependencies
+        run: |
+          flutter config --enable-web
+          flutter pub get
+
+      - name: Analyze & test
+        run: |
+          dart analyze --fatal-infos --fatal-warnings
+          dart test packages/core/test
+          dart test apps/sync_host/test
+          (cd apps/mobile && flutter test)
+
+      - name: Build Android dev APK (auto flavor)
+        working-directory: apps/mobile
+        run: flutter build apk --debug --flavor auto
+
+      - name: Build Flutter Web release
+        working-directory: apps/web
+        run: flutter build web --release
+
+      - name: Build Linux Sync Host executable
+        run: |
+          mkdir -p apps/sync_host/build
+          dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web
+
+      - name: Upload Android Dev APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-cracker-android-auto-debug-apk
+          path: apps/mobile/build/app/outputs/flutter-apk/app-auto-debug.apk
+          retention-days: 14
+
+      - name: Upload Flutter Web static build
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-cracker-web-static
+          path: apps/web/build/web
+          retention-days: 14
+
+      - name: Upload Linux Sync Host binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-sync-host-linux
+          path: apps/sync_host/build/red-cracker-web
+          retention-days: 1
+
+  build-sync-host-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Sync Host executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps/sync_host/build | Out-Null
+          dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web.exe
+
+      - name: Upload Windows Sync Host binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-sync-host-windows
+          path: apps/sync_host/build/red-cracker-web.exe
+          retention-days: 1
+
+  package-portable-web:
+    needs: [build-android-and-web, build-sync-host-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Flutter Web static build
+        uses: actions/download-artifact@v4
+        with:
+          name: red-cracker-web-static
+          path: dist/web
+
+      - name: Download Windows Sync Host binary
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-sync-host-windows
+          path: dist/win-bin
+
+      - name: Download Linux Sync Host binary
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-sync-host-linux
+          path: dist/linux-bin
+
+      - name: Assemble portable desktop web bundles
+        run: |
+          cat <<'EOF' > dist/README.txt
+          Red Cracker Web + Local Wi-Fi Sync Host (CI Build)
+          ==================================================
+
+          Quick Start (no Android Studio / Flutter required):
+          1. Extract this entire archive to a folder.
+          2. Windows: Double-click "Start Red Cracker Web.bat" (or "red-cracker-web.exe").
+             Linux:   Run "./red-cracker-web" in a terminal.
+          3. Your browser will open http://127.0.0.1:48764 automatically.
+          4. Keep the console window open while using the web app or syncing with your phone.
+          5. Pair your Android phone in Web -> Manage -> LAN Sync (QR code or 6-digit PIN).
+
+          Notes:
+          - Synced ledger data is stored locally in ~/.butterfly_sync_host (or %USERPROFILE%\.butterfly_sync_host).
+          - If your phone cannot discover this PC on Wi-Fi, allow red-cracker-web through your firewall on Private Networks (TCP 48765, UDP 48766).
+          EOF
+
+          mkdir -p stage/windows/web
+          cp dist/win-bin/red-cracker-web.exe stage/windows/red-cracker-web.exe
+          cp -r dist/web/. stage/windows/web/
+          cp dist/README.txt stage/windows/README.txt
+          printf '@echo off\r\ntitle Red Cracker Web ^& LAN Sync Host\r\ncd /d "%%~dp0"\r\nred-cracker-web.exe %%*\r\nif errorlevel 1 (\r\n  echo.\r\n  pause\r\n)\r\n' > "stage/windows/Start Red Cracker Web.bat"
+
+          mkdir -p stage/linux/web
+          cp dist/linux-bin/red-cracker-web stage/linux/red-cracker-web
+          chmod +x stage/linux/red-cracker-web
+          cp -r dist/web/. stage/linux/web/
+          cp dist/README.txt stage/linux/README.txt
+
+      - name: Upload Windows portable Web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-cracker-web-windows-x64
+          path: stage/windows
+          retention-days: 14
+
+      - name: Upload Linux portable Web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-cracker-web-linux-x64
+          path: stage/linux
+          retention-days: 14

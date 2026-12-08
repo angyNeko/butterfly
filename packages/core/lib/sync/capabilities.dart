@@ -10,6 +10,7 @@ class PlatformCapabilities {
   final bool supportsGeminiOcr;
   final bool supportsOtaUpdates;
   final bool supportsLocalSqliteBackup;
+  final bool supportsLanSync;
 
   const PlatformCapabilities({
     required this.supportsNotificationCapture,
@@ -17,15 +18,17 @@ class PlatformCapabilities {
     required this.supportsGeminiOcr,
     required this.supportsOtaUpdates,
     required this.supportsLocalSqliteBackup,
+    this.supportsLanSync = true,
   });
 
-  /// Flutter Web host — zero Android/SQLite plugins.
+  /// Flutter Web host — zero Android/SQLite plugins, connects to PC LAN Sync Host.
   static const PlatformCapabilities web = PlatformCapabilities(
     supportsNotificationCapture: false,
     supportsHomeWidgets: false,
     supportsGeminiOcr: false,
     supportsOtaUpdates: false,
     supportsLocalSqliteBackup: false,
+    supportsLanSync: true,
   );
 
   /// Mobile `standard` flavor — no notification listener service declared.
@@ -35,6 +38,7 @@ class PlatformCapabilities {
     supportsGeminiOcr: true,
     supportsOtaUpdates: true,
     supportsLocalSqliteBackup: true,
+    supportsLanSync: true,
   );
 
   /// Mobile `auto` flavor — full Android notification capture + widgets + OCR.
@@ -44,6 +48,7 @@ class PlatformCapabilities {
     supportsGeminiOcr: true,
     supportsOtaUpdates: true,
     supportsLocalSqliteBackup: true,
+    supportsLanSync: true,
   );
 
   @override
@@ -54,7 +59,8 @@ class PlatformCapabilities {
           supportsHomeWidgets == other.supportsHomeWidgets &&
           supportsGeminiOcr == other.supportsGeminiOcr &&
           supportsOtaUpdates == other.supportsOtaUpdates &&
-          supportsLocalSqliteBackup == other.supportsLocalSqliteBackup;
+          supportsLocalSqliteBackup == other.supportsLocalSqliteBackup &&
+          supportsLanSync == other.supportsLanSync;
 
   @override
   int get hashCode => Object.hash(
@@ -63,5 +69,6 @@ class PlatformCapabilities {
         supportsGeminiOcr,
         supportsOtaUpdates,
         supportsLocalSqliteBackup,
+        supportsLanSync,
       );
 }

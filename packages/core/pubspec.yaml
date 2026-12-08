@@ -11,6 +11,7 @@ dependencies:
   riverpod: ^3.2.0
   uuid: ^4.6.0
   intl: ^0.20.3
+  cryptography: ^2.7.0
 
 dev_dependencies:
   lints: ^6.0.0

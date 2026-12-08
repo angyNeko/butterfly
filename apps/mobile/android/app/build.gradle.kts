@@ -113,6 +113,8 @@ dependencies {
     // on shipping Qualcomm/nano-v3 production AICore builds.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    // Native Google Play Services QR code scanner (no camera permission needed).
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
 
 subprojects {

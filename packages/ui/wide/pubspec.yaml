@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.4.3
+  qr: ^3.0.2
   butterfly_core: any
   butterfly_theme: any
 

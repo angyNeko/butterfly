@@ -10,10 +10,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.OpenableColumns
@@ -22,6 +24,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -48,6 +53,7 @@ class MainActivity : FlutterActivity() {
     private var notificationsChannel: MethodChannel? = null
     private var widgetsChannel: MethodChannel? = null
     private var aiCoreBridge: AiCoreBridge? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var isShareListenerReady: Boolean = false
     private var isWidgetListenerReady: Boolean = false
     private val testNotificationId = AtomicInteger(8500)
@@ -82,6 +88,7 @@ class MainActivity : FlutterActivity() {
         NotificationCaptureBridge.setLiveListener(null)
         aiCoreBridge?.close()
         aiCoreBridge = null
+        releaseMulticastLock()
         super.onDestroy()
     }
 
@@ -98,6 +105,32 @@ class MainActivity : FlutterActivity() {
                             "isDebug" to ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0),
                         )
                     )
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LAN_SYNC_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scanQrCode" -> launchQrCodeScanner(result)
+                    "acquireMulticastLock" -> {
+                        acquireMulticastLock()
+                        result.success(true)
+                    }
+                    "releaseMulticastLock" -> {
+                        releaseMulticastLock()
+                        result.success(true)
+                    }
+                    "getDeviceName" -> {
+                        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+                        val model = Build.MODEL?.trim().orEmpty()
+                        val name = if (model.lowercase().startsWith(manufacturer.lowercase())) {
+                            model
+                        } else {
+                            "$manufacturer $model".trim()
+                        }
+                        result.success(name.ifBlank { "Android Phone" })
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -682,6 +715,55 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun launchQrCodeScanner(result: MethodChannel.Result) {
+        try {
+            val options = GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build()
+            val scanner = GmsBarcodeScanning.getClient(this, options)
+            scanner.startScan()
+                .addOnSuccessListener { barcode ->
+                    result.success(barcode.rawValue)
+                }
+                .addOnCanceledListener {
+                    result.success(null)
+                }
+                .addOnFailureListener { e ->
+                    result.error(
+                        "QR_SCAN_ERROR",
+                        e.message ?: "QR scanner unavailable on this device.",
+                        null,
+                    )
+                }
+        } catch (e: Exception) {
+            result.error("QR_SCAN_ERROR", e.message, null)
+        }
+    }
+
+    private fun acquireMulticastLock() {
+        try {
+            if (multicastLock?.isHeld == true) return
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val lock = wifi?.createMulticastLock("butterfly_lan_sync_discovery")
+            lock?.setReferenceCounted(false)
+            lock?.acquire()
+            multicastLock = lock
+        } catch (_: Exception) {
+            // Ignore on emulators/devices without Wi-Fi service.
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+            multicastLock = null
+        } catch (_: Exception) {
+        }
+    }
+
     companion object {
         private const val CONFIG_CHANNEL = "com.angyorg.butterfly/config"
         private const val STORAGE_CHANNEL = "com.angyorg.butterfly/storage"
@@ -690,6 +772,7 @@ class MainActivity : FlutterActivity() {
         private const val NOTIFICATIONS_CHANNEL = "com.angyorg.butterfly/notifications"
         private const val WIDGETS_CHANNEL = "com.angyorg.butterfly/widgets"
         private const val AICORE_CHANNEL = "com.angyorg.butterfly/aicore"
+        private const val LAN_SYNC_CHANNEL = "com.angyorg.butterfly/lan_sync"
         private const val REQUEST_INSTALL_PACKAGES = 4103
         private const val REQUEST_POST_NOTIFICATIONS = 4104
         private const val REQUEST_SAF_PICK_FILE = 4105

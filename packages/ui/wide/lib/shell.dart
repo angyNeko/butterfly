@@ -87,13 +87,36 @@ class _WideShellState extends ConsumerState<WideShell> {
                                   fontSize: 16,
                                 ),
                               ),
-                              Text(
-                                !capabilities.supportsLocalSqliteBackup
-                                    ? 'Web Demo Preview'
-                                    : 'Local Drift SQLite',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
+                              Builder(
+                                builder: (context) {
+                                  final syncState =
+                                      ref.watch(lanSyncStateProvider).asData?.value;
+                                  final String label;
+                                  final Color color;
+                                  if (capabilities.supportsLocalSqliteBackup) {
+                                    label = syncState?.isPaired == true
+                                        ? 'Drift SQLite • LAN Sync'
+                                        : 'Local Drift SQLite';
+                                    color = theme.colorScheme.onSurfaceVariant;
+                                  } else if (syncState?.hostReachable == true) {
+                                    label = syncState!.isDemoMode
+                                        ? 'LAN Host Ready (Demo)'
+                                        : 'LAN Sync Live';
+                                    color = syncState.isDemoMode
+                                        ? theme.colorScheme.primary
+                                        : const Color(0xFF10B981);
+                                  } else {
+                                    label = 'Web Demo Preview';
+                                    color = theme.colorScheme.onSurfaceVariant;
+                                  }
+                                  return Text(
+                                    label,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: color,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),

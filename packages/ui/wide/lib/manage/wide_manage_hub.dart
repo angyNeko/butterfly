@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'wide_editors.dart';
+import 'wide_lan_sync_panel.dart';
 
 enum _ManageCategory {
   accounts,
@@ -977,7 +978,7 @@ class _WideCurrenciesCadencesPane extends ConsumerWidget {
   }
 }
 
-enum _WideSettingsTab { appearance, ledger, backups }
+enum _WideSettingsTab { appearance, ledger, lanSync, backups }
 
 class _WideSettingsPane extends ConsumerStatefulWidget {
   const _WideSettingsPane();
@@ -1024,10 +1025,10 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
       children: [
         const _PaneHeader(
           title: 'Settings',
-          subtitle: 'Appearance, daily gauge targets, and backups',
+          subtitle: 'Appearance, daily gauge targets, LAN sync, and backups',
         ),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
+          constraints: const BoxConstraints(maxWidth: 660),
           child: HyperSegmentedControl<_WideSettingsTab>(
             selected: _tab,
             segments: const [
@@ -1040,6 +1041,11 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                 value: _WideSettingsTab.ledger,
                 label: 'Ledger & Limit',
                 icon: Icons.speed_rounded,
+              ),
+              HyperSegment(
+                value: _WideSettingsTab.lanSync,
+                label: 'LAN Sync',
+                icon: Icons.wifi_tethering_rounded,
               ),
               HyperSegment(
                 value: _WideSettingsTab.backups,
@@ -1242,6 +1248,7 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                       ],
                     ),
                   ),
+                _WideSettingsTab.lanSync => const WideLanSyncPanel(),
                 _WideSettingsTab.backups => HyperGlassCard(
                     padding: const EdgeInsets.all(22),
                     child: capabilities.supportsLocalSqliteBackup

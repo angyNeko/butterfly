@@ -10,8 +10,20 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 /// (strictly pure-Dart, zero Drift / `dart:io` dependencies for Web).
 class _ReactiveSignal {
   final _controller = StreamController<void>.broadcast();
+  final List<void Function()> _mutationListeners = [];
+  bool suppressMutationListeners = false;
+
+  void addMutationListener(void Function() listener) {
+    _mutationListeners.add(listener);
+  }
+
   void notify() {
     if (!_controller.isClosed) _controller.add(null);
+    if (!suppressMutationListeners) {
+      for (final l in List<void Function()>.of(_mutationListeners)) {
+        l();
+      }
+    }
   }
 
   Stream<T> watch<T>(T Function() read) async* {
@@ -22,8 +34,8 @@ class _ReactiveSignal {
   }
 }
 
-/// Complete in-memory repository bundle pre-seeded with realistic Philippine
-/// double-entry sample data for Flutter Web preview and UI prototyping.
+/// Complete in-memory repository bundle used by Flutter Web for both live
+/// LAN-synced data (backed by PC `sync_host`) and offline Demo Preview mode.
 class MockButterflyBackend {
   final _signal = _ReactiveSignal();
 
@@ -74,8 +86,68 @@ class MockButterflyBackend {
   late final LedgerRepository ledgerRepo = _MockLedgerRepo(this);
   late final PayslipRepository payslipRepo = _MockPayslipRepo(this);
 
-  MockButterflyBackend() {
-    _seedRealisticPhilippineSampleData();
+  MockButterflyBackend({bool seedDemoData = true}) {
+    if (seedDemoData) {
+      _seedRealisticPhilippineSampleData();
+    }
+  }
+
+  void addMutationListener(void Function() listener) =>
+      _signal.addMutationListener(listener);
+
+  /// Runs [action] without firing sync mutation listeners, then refreshes all
+  /// reactive UI streams cleanly (used when applying remote sync pulls or
+  /// switching between Live and Demo mode).
+  void applyExternalBatch(void Function() action) {
+    _signal.suppressMutationListeners = true;
+    try {
+      action();
+    } finally {
+      _signal.suppressMutationListeners = false;
+    }
+    _signal.suppressMutationListeners = true;
+    try {
+      _signal.notify();
+    } finally {
+      _signal.suppressMutationListeners = false;
+    }
+  }
+
+  void clearAll() {
+    currencies.clear();
+    accountGroups.clear();
+    accounts.clear();
+    ledgerTags.clear();
+    cadences.clear();
+    people.clear();
+    contacts.clear();
+    channels.clear();
+    providers.clear();
+    providerPackages.clear();
+    merchants.clear();
+    merchantAliases.clear();
+    schedules.clear();
+    scheduleOccurrences.clear();
+    stagedEvents.clear();
+    attachments.clear();
+    payslips.clear();
+    payrollProfiles.clear();
+    salaryHistory.clear();
+    entries.clear();
+    postings.clear();
+    reconciliations.clear();
+    receiptItems.clear();
+    preferences = const AppPreferences(
+      appDisplayName: 'Red Cracker',
+      dailySpendLimitMinor: 50000,
+    );
+  }
+
+  void loadDemoData() {
+    applyExternalBatch(() {
+      clearAll();
+      _seedRealisticPhilippineSampleData();
+    });
   }
 
   List<Override> toOverrides() => [

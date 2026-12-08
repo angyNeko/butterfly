@@ -11,6 +11,8 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.4.3
+  http: ^1.3.0
+  web: ^1.1.0
   butterfly_core: any
   butterfly_theme: any
   butterfly_ui_wide: any

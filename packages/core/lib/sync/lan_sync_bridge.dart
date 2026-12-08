@@ -60,6 +60,10 @@ abstract class LanSyncBridge {
 
   /// Switches Web between Live Synced Ledger mode and Demo Sample Data mode.
   Future<void> setDemoMode(bool demoMode);
+
+  /// Clears synced ledger rows stored on the PC Sync Host (without deleting
+  /// paired phone keys or the phone's own SQLite DB).
+  Future<void> resetHostData();
 }
 
 /// Default no-op bridge when LAN Sync is not injected.
@@ -126,4 +130,7 @@ class UnsupportedLanSyncBridge implements LanSyncBridge {
 
   @override
   Future<void> setDemoMode(bool demoMode) async {}
+
+  @override
+  Future<void> resetHostData() async {}
 }

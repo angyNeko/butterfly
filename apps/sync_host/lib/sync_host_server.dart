@@ -42,6 +42,7 @@ class _ActivePairingState {
 ///    auto-discovers this PC on Wi-Fi.
 class LanSyncHostServer {
   final SyncHostStore store;
+  final String environment;
   final int lanPort;
   final int webPort;
   final int discoveryPort;
@@ -63,6 +64,7 @@ class LanSyncHostServer {
 
   LanSyncHostServer({
     required this.store,
+    this.environment = kLanSyncEnvRelease,
     this.lanPort = kLanSyncDefaultPort,
     this.webPort = kLanSyncWebApiDefaultPort,
     this.discoveryPort = kLanSyncDiscoveryPort,
@@ -148,6 +150,7 @@ class LanSyncHostServer {
     final expiresAt =
         DateTime.now().millisecondsSinceEpoch + kLanSyncPairingTtlMs;
     final qr = LanPairingQrPayload(
+      environment: environment,
       hostIp: primaryIp,
       port: boundLanPort,
       hostId: store.hostId,
@@ -162,6 +165,7 @@ class LanSyncHostServer {
       hostId: store.hostId,
       hostName: store.hostName,
       hostFingerprint: store.hostFingerprint,
+      environment: environment,
       lanIps: _cachedLanIps,
       port: boundLanPort,
     );
@@ -231,6 +235,7 @@ class LanSyncHostServer {
           'hostId': store.hostId,
           'hostName': store.hostName,
           'hostFingerprint': store.hostFingerprint,
+          'environment': environment,
           'lanIps': _cachedLanIps,
           'lanPort': boundLanPort,
           'serverSeq': store.serverSeq,
@@ -268,6 +273,17 @@ class LanSyncHostServer {
         await _closeMobileSockets(deviceId);
         _broadcastWebEvent({'type': 'status_changed'});
         await _sendJson(req, HttpStatus.ok, {'ok': removed});
+        return;
+      }
+
+      if (req.method == 'POST' && path == '/api/web/reset') {
+        await store.clearAllLedgerData();
+        _log('Web cleared host ledger cache -> serverSeq=${store.serverSeq}');
+        _broadcastWebEvent({'type': 'status_changed'});
+        await _sendJson(req, HttpStatus.ok, {
+          'ok': true,
+          'serverSeq': store.serverSeq,
+        });
         return;
       }
 
@@ -446,6 +462,7 @@ class LanSyncHostServer {
       if (req.method == 'GET' && path == '/api/lan/ping') {
         await _sendJson(req, HttpStatus.ok, {
           'v': kLanSyncProtocolVersion,
+          'environment': environment,
           'hostId': store.hostId,
           'hostName': store.hostName,
           'hostFingerprint': store.hostFingerprint,
@@ -501,6 +518,17 @@ class LanSyncHostServer {
     }
 
     final body = await _readJsonBody(req);
+    final clientEnv = body['environment']?.toString();
+    if (clientEnv != null &&
+        clientEnv.isNotEmpty &&
+        clientEnv != environment) {
+      await _sendJson(req, HttpStatus.forbidden, {
+        'error':
+            'Environment mismatch: a $clientEnv app cannot pair with a $environment Web Sync Host.',
+      });
+      return;
+    }
+
     final clientPubB64 = body['clientEphemeralPubKeyB64']?.toString() ?? '';
     final clientNonceB64 = body['clientNonceB64']?.toString() ?? '';
     if (clientPubB64.isEmpty || clientNonceB64.isEmpty) {
@@ -550,6 +578,7 @@ class LanSyncHostServer {
 
     await _sendJson(req, HttpStatus.ok, {
       'v': kLanSyncProtocolVersion,
+      'environment': environment,
       'challengeId': challengeId,
       'hostId': store.hostId,
       'hostName': store.hostName,
@@ -621,6 +650,17 @@ class LanSyncHostServer {
       expectedDirection: 'pair',
       nonceGuard: _replayGuard.accept,
     );
+
+    final clientEnv = clearDevice['environment']?.toString();
+    if (clientEnv != null &&
+        clientEnv.isNotEmpty &&
+        clientEnv != environment) {
+      await _sendJson(req, HttpStatus.forbidden, {
+        'error':
+            'Environment mismatch: a $clientEnv app cannot pair with a $environment Web Sync Host.',
+      });
+      return;
+    }
 
     final deviceId = clearDevice['deviceId']?.toString() ?? newUuidV7();
     final deviceName = clearDevice['deviceName']?.toString().trim();
@@ -902,6 +942,7 @@ class LanSyncHostServer {
       if (sameSubnet != null) chosenIp = sameSubnet;
     }
     return LanSyncBeacon(
+      environment: environment,
       hostId: store.hostId,
       hostName: store.hostName,
       hostFingerprint: store.hostFingerprint,

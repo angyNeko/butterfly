@@ -287,6 +287,75 @@ void main() {
           await _postJson(client, '$lanBase/api/lan/sync', afterRevokeEnv);
       expect(revokedRes.status, HttpStatus.unauthorized);
     });
+
+    test('Environment mismatch rejects dev pairing and /api/web/reset clears host cache',
+        () async {
+      final lanBase = 'http://127.0.0.1:${server.boundLanPort}';
+      final webBase = 'http://127.0.0.1:${server.boundWebPort}';
+
+      // Start pairing session on Release host.
+      final startRes =
+          await _postJson(client, '$webBase/api/web/pair/start', const {});
+      expect(startRes.status, HttpStatus.ok);
+      expect(startRes.body['environment'], kLanSyncEnvRelease);
+
+      // Dev client attempting /api/lan/pair/init against Release host gets 403.
+      final mobileKp = await LanSyncCrypto.generateX25519KeyPair();
+      final mobilePub = await mobileKp.extractPublicKey();
+      final mismatchRes = await _postJson(client, '$lanBase/api/lan/pair/init', {
+        'environment': kLanSyncEnvDev,
+        'clientEphemeralPubKeyB64': base64Encode(mobilePub.bytes),
+        'clientNonceB64': base64Encode(LanSyncCrypto.randomBytes(16)),
+      });
+      expect(mismatchRes.status, HttpStatus.forbidden);
+      expect(
+        mismatchRes.body['error']?.toString(),
+        contains('Environment mismatch'),
+      );
+
+      // Push a row via Web sync, then clear host cache with /api/web/reset.
+      final curUuid = newUuidV7();
+      final webPush = await _postJson(
+        client,
+        '$webBase/api/web/sync',
+        LanSyncDeltaRequest(
+          sinceSeq: 0,
+          deviceId: 'web-local',
+          clientTimeMs: DateTime.now().millisecondsSinceEpoch,
+          rows: [
+            LanSyncRow(
+              table: 'currencies',
+              uuid: curUuid,
+              updatedAt: 1000,
+              data: {
+                'uuid': curUuid,
+                'code': 'USD',
+                'symbol': '\$',
+                'minor_unit_factor': 100,
+                'is_default': 0,
+                'active': 1,
+              },
+            ),
+          ],
+        ).toJson(),
+      );
+      expect(webPush.status, HttpStatus.ok);
+      expect(store.totalRowCount, 1);
+
+      final resetRes =
+          await _postJson(client, '$webBase/api/web/reset', const {});
+      expect(resetRes.status, HttpStatus.ok);
+      expect(resetRes.body['ok'], isTrue);
+      expect(store.totalRowCount, 0);
+
+      final statusReq = await client.getUrl(Uri.parse('$webBase/api/web/status'));
+      final statusRes = await statusReq.close();
+      final statusBody = (jsonDecode(await utf8.decoder.bind(statusRes).join())
+              as Map)
+          .cast<String, Object?>();
+      expect(statusBody['rowCount'], 0);
+      expect(statusBody['environment'], kLanSyncEnvRelease);
+    });
   });
 
   group('LanSyncHostServer Static Web UI Hosting', () {

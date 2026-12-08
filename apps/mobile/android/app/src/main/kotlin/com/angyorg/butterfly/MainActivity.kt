@@ -124,12 +124,17 @@ class MainActivity : FlutterActivity() {
                     "getDeviceName" -> {
                         val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
                         val model = Build.MODEL?.trim().orEmpty()
-                        val name = if (model.lowercase().startsWith(manufacturer.lowercase())) {
+                        val isDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                        val base = if (model.lowercase().startsWith(manufacturer.lowercase())) {
                             model
                         } else {
                             "$manufacturer $model".trim()
-                        }
-                        result.success(name.ifBlank { "Android Phone" })
+                        }.ifBlank { "Android Phone" }
+                        result.success(if (isDebug) "$base (Dev)" else base)
+                    }
+                    "getSyncEnvironment" -> {
+                        val isDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                        result.success(if (isDebug) "dev" else "release")
                     }
                     else -> result.notImplemented()
                 }

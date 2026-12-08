@@ -147,6 +147,49 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
     }
   }
 
+  Future<void> _confirmResetHostCache(LanSyncBridge bridge) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear PC Host Cache?'),
+        content: const Text(
+          'This clears all ledger rows cached on the PC Sync Host so you can pull a clean copy from your paired phone.\n\n'
+          'Your phone\'s database and paired device keys are NOT deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Clear Cache'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await bridge.resetHostData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'PC Host cache cleared. On your phone, open LAN Sync and tap "Full" to re-push everything.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not clear host cache: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -170,6 +213,11 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                 1000)
             .ceil()
             .clamp(0, 999);
+
+    final isDev = state.environment == kLanSyncEnvDev;
+    final offlineCmd = isDev
+        ? 'dart run apps/sync_host/bin/sync_host.dart --dev'
+        : 'dart run apps/sync_host/bin/sync_host.dart';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,7 +254,10 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               state.hostReachable
@@ -216,7 +267,12 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                            const SizedBox(width: 10),
+                            _StatusChip(
+                              label: isDev ? 'DEV' : 'RELEASE',
+                              color: isDev
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF0EA5E9),
+                            ),
                             _StatusChip(
                               label: state.hostReachable
                                   ? (state.isDemoMode ? 'DEMO DATA' : '2-WAY LIVE')
@@ -233,7 +289,9 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                         Text(
                           state.hostReachable
                               ? '${state.hostName ?? "Butterfly PC"} • Broadcasting on Wi-Fi (${state.hostAddress ?? "LAN"})'
-                              : 'Start the "Sync Host (PC)" run config in Android Studio to broadcast over Wi-Fi and persist synced data.',
+                              : isDev
+                                  ? 'Start the "Sync Host (PC)" (--dev) run config in Android Studio to broadcast Dev sync on Wi-Fi.'
+                                  : 'Start the PC Sync Host (red-cracker-web.exe) to broadcast over Wi-Fi and persist synced data.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -308,6 +366,40 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                   value: state.isDemoMode,
                   onChanged: (v) => bridge.setDemoMode(v),
                 ),
+                const Divider(height: 1),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Reset PC Host Cache',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Clears cached synced rows on this PC only (keeps paired devices and phone DB intact).',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                      ),
+                      onPressed: () => _confirmResetHostCache(bridge),
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                      label: const Text('Clear Host Cache'),
+                    ),
+                  ],
+                ),
               ] else ...[
                 const SizedBox(height: 14),
                 Container(
@@ -321,10 +413,10 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                     children: [
                       const Icon(Icons.terminal_rounded, size: 18),
                       const SizedBox(width: 10),
-                      const Expanded(
+                      Expanded(
                         child: SelectableText(
-                          'dart run apps/sync_host/bin/sync_host.dart',
-                          style: TextStyle(
+                          offlineCmd,
+                          style: const TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 13,
                           ),
@@ -334,11 +426,7 @@ class _WideLanSyncPanelState extends ConsumerState<WideLanSyncPanel> {
                         tooltip: 'Copy command',
                         icon: const Icon(Icons.copy_rounded, size: 18),
                         onPressed: () {
-                          Clipboard.setData(
-                            const ClipboardData(
-                              text: 'dart run apps/sync_host/bin/sync_host.dart',
-                            ),
-                          );
+                          Clipboard.setData(ClipboardData(text: offlineCmd));
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('Command copied')),
                           );

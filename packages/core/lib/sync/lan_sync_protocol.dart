@@ -6,6 +6,14 @@ import 'dart:convert';
 /// Current LAN sync wire protocol version.
 const int kLanSyncProtocolVersion = 1;
 
+/// Sync isolation environment identifiers (`release` vs `dev`).
+///
+/// Dev builds (`com.angyorg.butterfly.dev`) and Release builds
+/// (`com.angyorg.butterfly`) use separate ports, PC directories, and explicit
+/// handshake checks so test databases can never merge with real ledger data.
+const String kLanSyncEnvRelease = 'release';
+const String kLanSyncEnvDev = 'dev';
+
 /// Default port for the PC LAN Sync Host's encrypted LAN API (`0.0.0.0`).
 const int kLanSyncDefaultPort = 48765;
 
@@ -14,6 +22,29 @@ const int kLanSyncWebApiDefaultPort = 48764;
 
 /// UDP discovery beacon & probe port on the local Wi-Fi network.
 const int kLanSyncDiscoveryPort = 48766;
+
+/// Isolated default ports for Dev (`--dev`) PC LAN Sync Host instances.
+const int kLanSyncDevDefaultPort = 48775;
+const int kLanSyncDevWebApiDefaultPort = 48774;
+const int kLanSyncDevDiscoveryPort = 48776;
+
+/// Returns default LAN, Web, and Discovery ports for [environment].
+({int lanPort, int webPort, int discoveryPort}) lanSyncPortsForEnv(
+  String environment,
+) {
+  if (environment == kLanSyncEnvDev) {
+    return (
+      lanPort: kLanSyncDevDefaultPort,
+      webPort: kLanSyncDevWebApiDefaultPort,
+      discoveryPort: kLanSyncDevDiscoveryPort,
+    );
+  }
+  return (
+    lanPort: kLanSyncDefaultPort,
+    webPort: kLanSyncWebApiDefaultPort,
+    discoveryPort: kLanSyncDiscoveryPort,
+  );
+}
 
 /// Prefix identifying Butterfly LAN discovery datagrams.
 const String kLanSyncBeaconPrefix = 'BFLY1:';
@@ -74,6 +105,7 @@ const String kSyncReceiptAssigneeUuidsKey = '_assignee_person_uuids';
 /// UDP broadcast beacon emitted by a PC LAN Sync Host on Wi-Fi.
 class LanSyncBeacon {
   final int protocolVersion;
+  final String environment;
   final String hostId;
   final String hostName;
   final String hostFingerprint;
@@ -84,6 +116,7 @@ class LanSyncBeacon {
 
   const LanSyncBeacon({
     this.protocolVersion = kLanSyncProtocolVersion,
+    this.environment = kLanSyncEnvRelease,
     required this.hostId,
     required this.hostName,
     required this.hostFingerprint,
@@ -97,6 +130,7 @@ class LanSyncBeacon {
 
   Map<String, Object?> toJson() => {
         'v': protocolVersion,
+        'env': environment,
         'hostId': hostId,
         'hostName': hostName,
         'fp': hostFingerprint,
@@ -125,10 +159,14 @@ class LanSyncBeacon {
       final ipRaw = map['ip']?.toString() ?? '';
       final ip = ipRaw.isNotEmpty ? ipRaw : (fallbackSenderIp ?? '');
       final port = (map['port'] as num?)?.toInt() ?? kLanSyncDefaultPort;
+      final env = map['env']?.toString() == kLanSyncEnvDev
+          ? kLanSyncEnvDev
+          : kLanSyncEnvRelease;
       if (hostId.isEmpty || fp.isEmpty || ip.isEmpty) return null;
       return LanSyncBeacon(
         protocolVersion:
             (map['v'] as num?)?.toInt() ?? kLanSyncProtocolVersion,
+        environment: env,
         hostId: hostId,
         hostName: hostName,
         hostFingerprint: fp,
@@ -150,6 +188,7 @@ class LanSyncBeacon {
   }) {
     return LanSyncBeacon(
       protocolVersion: protocolVersion,
+      environment: environment,
       hostId: hostId,
       hostName: hostName,
       hostFingerprint: hostFingerprint,
@@ -164,6 +203,7 @@ class LanSyncBeacon {
 /// Compact QR pairing payload encoded as a `butterfly-sync://pair?...` URI.
 class LanPairingQrPayload {
   final int protocolVersion;
+  final String environment;
   final String hostIp;
   final int port;
   final String hostId;
@@ -173,6 +213,7 @@ class LanPairingQrPayload {
 
   const LanPairingQrPayload({
     this.protocolVersion = kLanSyncProtocolVersion,
+    this.environment = kLanSyncEnvRelease,
     required this.hostIp,
     required this.port,
     required this.hostId,
@@ -187,6 +228,7 @@ class LanPairingQrPayload {
       host: 'pair',
       queryParameters: {
         'v': '$protocolVersion',
+        'env': environment,
         'ip': hostIp,
         'port': '$port',
         'hid': hostId,
@@ -212,11 +254,15 @@ class LanPairingQrPayload {
     final fp = q['fp']?.trim() ?? '';
     final pin = q['pin']?.trim() ?? '';
     final hname = q['hname']?.trim() ?? 'Butterfly PC';
+    final env = q['env']?.trim() == kLanSyncEnvDev
+        ? kLanSyncEnvDev
+        : kLanSyncEnvRelease;
     if (ip.isEmpty || hid.isEmpty || fp.isEmpty || pin.length != 6) {
       return null;
     }
     return LanPairingQrPayload(
       protocolVersion: int.tryParse(q['v'] ?? '') ?? kLanSyncProtocolVersion,
+      environment: env,
       hostIp: ip,
       port: port,
       hostId: hid,
@@ -266,6 +312,7 @@ class LanSyncHostPairingSession {
   final String hostId;
   final String hostName;
   final String hostFingerprint;
+  final String environment;
   final List<String> lanIps;
   final int port;
 
@@ -276,6 +323,7 @@ class LanSyncHostPairingSession {
     required this.hostId,
     required this.hostName,
     required this.hostFingerprint,
+    this.environment = kLanSyncEnvRelease,
     required this.lanIps,
     required this.port,
   });
@@ -290,6 +338,7 @@ class LanSyncHostPairingSession {
         'hostId': hostId,
         'hostName': hostName,
         'hostFingerprint': hostFingerprint,
+        'environment': environment,
         'lanIps': lanIps,
         'port': port,
       };
@@ -302,6 +351,9 @@ class LanSyncHostPairingSession {
       hostId: json['hostId']?.toString() ?? '',
       hostName: json['hostName']?.toString() ?? 'Butterfly PC',
       hostFingerprint: json['hostFingerprint']?.toString() ?? '',
+      environment: json['environment']?.toString() == kLanSyncEnvDev
+          ? kLanSyncEnvDev
+          : kLanSyncEnvRelease,
       lanIps: ((json['lanIps'] as List?) ?? const [])
           .map((e) => e.toString())
           .toList(growable: false),
@@ -493,6 +545,7 @@ enum LanSyncConnectionStatus {
 class LanSyncUiState {
   final LanSyncRole role;
   final LanSyncConnectionStatus status;
+  final String environment;
   final bool hostReachable;
   final bool isDemoMode;
   final bool isDiscovering;
@@ -515,6 +568,7 @@ class LanSyncUiState {
   const LanSyncUiState({
     this.role = LanSyncRole.disabled,
     this.status = LanSyncConnectionStatus.unpaired,
+    this.environment = kLanSyncEnvRelease,
     this.hostReachable = false,
     this.isDemoMode = false,
     this.isDiscovering = false,
@@ -543,6 +597,7 @@ class LanSyncUiState {
   LanSyncUiState copyWith({
     LanSyncRole? role,
     LanSyncConnectionStatus? status,
+    String? environment,
     bool? hostReachable,
     bool? isDemoMode,
     bool? isDiscovering,
@@ -574,6 +629,7 @@ class LanSyncUiState {
     return LanSyncUiState(
       role: role ?? this.role,
       status: status ?? this.status,
+      environment: environment ?? this.environment,
       hostReachable: hostReachable ?? this.hostReachable,
       isDemoMode: isDemoMode ?? this.isDemoMode,
       isDiscovering: isDiscovering ?? this.isDiscovering,

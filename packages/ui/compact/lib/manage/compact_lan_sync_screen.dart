@@ -283,10 +283,36 @@ class _CompactLanSyncSettingsScreenState
     final state =
         ref.watch(lanSyncStateProvider).asData?.value ?? bridge.currentState;
     final isSyncing = state.status == LanSyncConnectionStatus.syncing;
+    final isDev = state.environment == kLanSyncEnvDev;
+    final defaultPort = lanSyncPortsForEnv(state.environment).lanPort;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('LAN Sync (Web)'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('LAN Sync (Web)'),
+            if (isDev) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'DEV',
+                  style: TextStyle(
+                    color: Color(0xFFF59E0B),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Rescan Wi-Fi',
@@ -482,7 +508,7 @@ class _CompactLanSyncSettingsScreenState
                   OutlinedButton.icon(
                     onPressed: _pairingBusy
                         ? null
-                        : () => _showPinPairSheet(),
+                        : () => _showPinPairSheet(initialPort: defaultPort),
                     icon: const Icon(Icons.dialpad_rounded, size: 18),
                     label: const Text('Enter IP & 6-Digit PIN Manually'),
                   ),
@@ -521,8 +547,11 @@ class _CompactLanSyncSettingsScreenState
                   ? Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        'Listening for Butterfly PC Sync Host broadcasts on Wi-Fi...\n\n'
-                        'On your PC, run "Sync Host (PC)" and open Butterfly Web → Manage → Settings → LAN Sync.',
+                        isDev
+                            ? 'Listening for Dev PC Sync Host broadcasts on Wi-Fi (UDP $kLanSyncDevDiscoveryPort)...\n\n'
+                                'On your PC, run "Sync Host (PC)" (--dev) and open Butterfly Web → Manage → Settings → LAN Sync.'
+                            : 'Listening for Butterfly PC Sync Host broadcasts on Wi-Fi...\n\n'
+                                'On your PC, start Red Cracker Web and open Manage → Settings → LAN Sync.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

@@ -215,6 +215,18 @@ class SyncHostStore {
     return true;
   }
 
+  /// Clears all synced ledger rows and preferences on the PC Sync Host while
+  /// keeping paired device identities intact and bumping `serverSeq`.
+  Future<void> clearAllLedgerData() async {
+    for (final map in _tables.values) {
+      map.clear();
+    }
+    _preferences = null;
+    _preferencesUpdatedAt = 0;
+    _serverSeq++;
+    await _saveLedger();
+  }
+
   /// Atomically merges an incoming 2-way delta using Last-Write-Wins
   /// (`updatedAt`) + soft-delete tombstones (`deletedAt`), persists to disk if
   /// anything changed, and returns all rows with `syncSeq > request.sinceSeq`.

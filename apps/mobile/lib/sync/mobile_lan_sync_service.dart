@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:butterfly_core/core.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -117,7 +118,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   static const MethodChannel _channel = MethodChannel(
     'com.angyorg.butterfly/lan_sync',
   );
-  static const String _storageKey = 'butterfly_lan_sync_creds_v1';
+  static const String _legacyStorageKey = 'butterfly_lan_sync_creds_v1';
 
   final AppDatabase db;
   final AppPreferencesRepository preferencesRepo;
@@ -128,9 +129,11 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   final _syncSnapCtrl = StreamController<SyncSnapshot>.broadcast();
   final Map<String, LanSyncBeacon> _discovered = {};
 
-  LanSyncUiState _state = const LanSyncUiState(
+  String _environment = kDebugMode ? kLanSyncEnvDev : kLanSyncEnvRelease;
+  LanSyncUiState _state = LanSyncUiState(
     role: LanSyncRole.mobileClient,
     status: LanSyncConnectionStatus.unpaired,
+    environment: kDebugMode ? kLanSyncEnvDev : kLanSyncEnvRelease,
   );
   SyncSnapshot _snapshot = const SyncSnapshot(state: SyncState.disabled);
 
@@ -142,6 +145,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   Timer? _wsReconnectTimer;
   WebSocket? _ws;
   StreamSubscription<Set<dynamic>>? _dbUpdatesSub;
+  late final Future<void> _bootstrapFuture;
 
   bool _syncInFlight = false;
   bool _pendingSync = false;
@@ -153,8 +157,11 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     required this.preferencesRepo,
     FlutterSecureStorage? secureStorage,
   }) : secureStorage = secureStorage ?? const FlutterSecureStorage() {
-    unawaited(_bootstrap());
+    _bootstrapFuture = _bootstrap();
+    unawaited(_bootstrapFuture);
   }
+
+  String get _storageKey => '${_legacyStorageKey}_$_environment';
 
   @override
   LanSyncUiState get currentState => _state;
@@ -190,9 +197,33 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     if (!_syncSnapCtrl.isClosed) _syncSnapCtrl.add(_snapshot);
   }
 
+  Future<String> _resolveEnvironment() async {
+    if (Platform.isAndroid) {
+      try {
+        final env = await _channel.invokeMethod<String>('getSyncEnvironment');
+        if (env == kLanSyncEnvDev || env == kLanSyncEnvRelease) {
+          return env!;
+        }
+      } catch (_) {}
+    }
+    return kDebugMode ? kLanSyncEnvDev : kLanSyncEnvRelease;
+  }
+
   Future<void> _bootstrap() async {
+    _environment = await _resolveEnvironment();
+    _emitState(_state.copyWith(environment: _environment));
+
     try {
-      final raw = await secureStorage.read(key: _storageKey);
+      var raw = await secureStorage.read(key: _storageKey);
+      if ((raw == null || raw.trim().isEmpty) &&
+          _environment == kLanSyncEnvRelease) {
+        final legacyRaw = await secureStorage.read(key: _legacyStorageKey);
+        if (legacyRaw != null && legacyRaw.trim().isNotEmpty) {
+          raw = legacyRaw;
+          await secureStorage.write(key: _storageKey, value: legacyRaw);
+          await secureStorage.delete(key: _legacyStorageKey);
+        }
+      }
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = (jsonDecode(raw) as Map).cast<String, Object?>();
         _creds = _StoredPairingCreds.fromJson(decoded);
@@ -217,6 +248,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         _state.copyWith(
           role: LanSyncRole.mobileClient,
           status: LanSyncConnectionStatus.connected,
+          environment: _environment,
           autoSyncEnabled: creds.autoSyncEnabled,
           hostId: creds.hostId,
           hostName: creds.hostName,
@@ -258,7 +290,9 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
   @override
   Future<void> startDiscovery() async {
+    await _bootstrapFuture;
     if (_udpSocket != null) return;
+    final discoveryPort = lanSyncPortsForEnv(_environment).discoveryPort;
     if (Platform.isAndroid) {
       try {
         await _channel.invokeMethod<bool>('acquireMulticastLock');
@@ -270,7 +304,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
       try {
         sock = await RawDatagramSocket.bind(
           InternetAddress.anyIPv4,
-          kLanSyncDiscoveryPort,
+          discoveryPort,
           reuseAddress: true,
         );
       } catch (_) {
@@ -293,7 +327,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
           raw,
           fallbackSenderIp: dg.address.address,
         );
-        if (beacon == null) return;
+        if (beacon == null || beacon.environment != _environment) return;
 
         // If this beacon is from our paired PC with an updated DHCP IP and
         // matching fingerprint, seamlessly update the saved IP!
@@ -365,12 +399,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   Future<void> _sendDiscoveryProbes() async {
     final sock = _udpSocket;
     if (sock == null) return;
+    final discoveryPort = lanSyncPortsForEnv(_environment).discoveryPort;
     final probeBytes = utf8.encode(kLanSyncDiscoverProbe);
     try {
       sock.send(
         probeBytes,
         InternetAddress('255.255.255.255'),
-        kLanSyncDiscoveryPort,
+        discoveryPort,
       );
     } catch (_) {}
 
@@ -389,7 +424,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
               sock.send(
                 probeBytes,
                 InternetAddress(bcast),
-                kLanSyncDiscoveryPort,
+                discoveryPort,
               );
             } catch (_) {}
           }
@@ -421,10 +456,20 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
   @override
   Future<void> pairFromQrUri(String qrUri) async {
+    await _bootstrapFuture;
     final parsed = LanPairingQrPayload.tryParse(qrUri);
     if (parsed == null) {
       throw const FormatException(
         'Invalid Butterfly LAN Sync QR code. Open Settings → LAN Sync on Web and click "Pair New Device".',
+      );
+    }
+    if (parsed.environment != _environment) {
+      final expectedLabel =
+          _environment == kLanSyncEnvDev ? 'Dev (--dev)' : 'Release';
+      final qrLabel =
+          parsed.environment == kLanSyncEnvDev ? 'Dev (--dev)' : 'Release';
+      throw FormatException(
+        'Environment mismatch: QR code is for $qrLabel, but this app is $expectedLabel. Start Web Sync Host in $expectedLabel mode instead.',
       );
     }
     await pairWithHost(
@@ -446,6 +491,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     String? expectedFingerprint,
     String? hostName,
   }) async {
+    await _bootstrapFuture;
     final cleanIp = hostIp.trim();
     final cleanPin = pin.replaceAll(RegExp(r'\s+'), '');
     if (cleanIp.isEmpty) {
@@ -458,6 +504,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     _emitState(
       _state.copyWith(
         status: LanSyncConnectionStatus.connecting,
+        environment: _environment,
         clearErrorMessage: true,
       ),
     );
@@ -475,6 +522,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         httpClient,
         '$baseUrl/api/lan/pair/init',
         {
+          'environment': _environment,
           'clientEphemeralPubKeyB64': base64Encode(clientPub.bytes),
           'clientNonceB64': clientNonceB64,
         },
@@ -483,6 +531,15 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         final err = initRes.body['error']?.toString() ??
             'Host rejected pairing init (HTTP ${initRes.status})';
         throw Exception(err);
+      }
+
+      final remoteEnv = initRes.body['environment']?.toString();
+      if (remoteEnv != null &&
+          remoteEnv.isNotEmpty &&
+          remoteEnv != _environment) {
+        throw Exception(
+          'Environment mismatch: PC Sync Host is running in $remoteEnv mode, but this app is $_environment.',
+        );
       }
 
       final challengeId = initRes.body['challengeId']?.toString() ?? '';
@@ -551,6 +608,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         payload: {
           'deviceId': deviceId,
           'deviceName': deviceName,
+          'environment': _environment,
         },
       );
 
@@ -633,6 +691,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
   @override
   Future<void> syncNow() async {
+    await _bootstrapFuture;
     final creds = _creds;
     if (creds == null) return;
     if (_syncInFlight) {
@@ -942,6 +1001,9 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
   @override
   Future<void> setDemoMode(bool demoMode) async {}
+
+  @override
+  Future<void> resetHostData() async {}
 
   Future<({int status, Map<String, Object?> body})> _postJson(
     HttpClient client,

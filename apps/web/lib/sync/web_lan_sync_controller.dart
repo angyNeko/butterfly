@@ -12,9 +12,15 @@ import 'package:web/web.dart' as web;
 import '../repos/mock_repos.dart';
 import 'web_row_codec.dart';
 
+const int _kEnvWebApiPort = int.fromEnvironment(
+  'LAN_SYNC_WEB_PORT',
+  defaultValue: 0,
+);
+
 /// Bridges Flutter Web ([MockButterflyBackend]) to the PC LAN Sync Host
-/// (`http://127.0.0.1:48764`) for live 2-way synced storage, QR/PIN pairing,
-/// and seamless fallback to Demo Preview Mode when the PC host is offline.
+/// (`http://127.0.0.1:48764`, or `48774` in Dev) for live 2-way synced storage,
+/// QR/PIN pairing, and seamless fallback to Demo Preview Mode when the PC host
+/// is offline.
 class WebLanSyncController implements LanSyncBridge, SyncDriver {
   final MockButterflyBackend backend;
   String _hostBaseUrl;
@@ -22,9 +28,12 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
   final _lanStateCtrl = StreamController<LanSyncUiState>.broadcast();
   final _syncSnapCtrl = StreamController<SyncSnapshot>.broadcast();
 
-  LanSyncUiState _state = const LanSyncUiState(
+  LanSyncUiState _state = LanSyncUiState(
     role: LanSyncRole.webHostView,
     status: LanSyncConnectionStatus.connecting,
+    environment: _kEnvWebApiPort == kLanSyncDevWebApiDefaultPort
+        ? kLanSyncEnvDev
+        : kLanSyncEnvRelease,
     isDemoMode: true,
   );
   SyncSnapshot _snapshot = const SyncSnapshot(state: SyncState.idle);
@@ -57,6 +66,9 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
         base.host == '127.0.0.1' &&
         base.hasPort) {
       return '${base.scheme}://127.0.0.1:${base.port}';
+    }
+    if (_kEnvWebApiPort > 0) {
+      return 'http://127.0.0.1:$_kEnvWebApiPort';
     }
     return 'http://127.0.0.1:$kLanSyncWebApiDefaultPort';
   }
@@ -117,10 +129,15 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
       // the first mobile sync arrives (user can toggle freely).
       final shouldUseLive = rowCount > 0 || pairedDevices.isNotEmpty;
 
+      final hostEnv = statusData['environment']?.toString() == kLanSyncEnvDev
+          ? kLanSyncEnvDev
+          : kLanSyncEnvRelease;
+
       _emitState(
         _state.copyWith(
           role: LanSyncRole.webHostView,
           status: LanSyncConnectionStatus.connected,
+          environment: hostEnv,
           hostReachable: true,
           isDemoMode: !shouldUseLive,
           hostId: statusData['hostId']?.toString(),
@@ -242,9 +259,13 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
           .toList(growable: false);
       final lanPort =
           (statusData['lanPort'] as num?)?.toInt() ?? kLanSyncDefaultPort;
+      final hostEnv = statusData['environment']?.toString() == kLanSyncEnvDev
+          ? kLanSyncEnvDev
+          : kLanSyncEnvRelease;
       _emitState(
         _state.copyWith(
           hostReachable: true,
+          environment: hostEnv,
           status: _state.status == LanSyncConnectionStatus.syncing
               ? LanSyncConnectionStatus.syncing
               : LanSyncConnectionStatus.connected,
@@ -530,6 +551,34 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
       _emitState(_state.copyWith(isDemoMode: false));
       await _pullFullFromHost();
     }
+  }
+
+  @override
+  Future<void> resetHostData() async {
+    final res = await http
+        .post(Uri.parse('$_hostBaseUrl/api/web/reset'))
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) {
+      throw Exception('Failed to clear host cache (HTTP ${res.statusCode})');
+    }
+    final decoded = (jsonDecode(res.body) as Map).cast<String, Object?>();
+    _serverCursor = (decoded['serverSeq'] as num?)?.toInt() ?? _serverCursor;
+
+    if (!_state.isDemoMode) {
+      backend.applyExternalBatch(() {
+        backend.clearAll();
+      });
+    }
+    _syncedBaseline.clear();
+    _lastSyncedPrefs = null;
+    await _refreshStatusOnly();
+    _emitState(
+      _state.copyWith(
+        lastCursor: _serverCursor,
+        lastSyncSummary: 'Cleared PC host cache',
+        clearErrorMessage: true,
+      ),
+    );
   }
 
   @override

@@ -22,6 +22,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -43,7 +46,18 @@ jobs:
 
       - name: Build Android dev APK (auto flavor)
         working-directory: apps/mobile
-        run: flutter build apk --debug --flavor auto
+        run: |
+          for attempt in 1 2 3; do
+            if flutter build apk --debug --flavor auto; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 15))
+              echo "::warning::Gradle build failed (attempt $attempt/3); retrying in ${delay}s..."
+              sleep "$delay"
+            fi
+          done
+          exit 1
 
       - name: Build Flutter Web release
         working-directory: apps/web

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.8.0)'
+        description: 'Release tag (e.g. v2.7.1)'
         required: true
         type: string
 
@@ -26,6 +26,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -70,8 +73,17 @@ jobs:
       - name: Build Android release APKs (auto & standard flavors)
         working-directory: apps/mobile
         run: |
-          flutter build apk --release --flavor auto
-          flutter build apk --release --flavor standard
+          for attempt in 1 2 3; do
+            if flutter build apk --release --flavor auto && flutter build apk --release --flavor standard; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 15))
+              echo "::warning::Gradle release build failed (attempt $attempt/3); retrying in ${delay}s..."
+              sleep "$delay"
+            fi
+          done
+          exit 1
 
       - name: Build Flutter Web release
         working-directory: apps/web

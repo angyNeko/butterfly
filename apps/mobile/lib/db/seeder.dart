@@ -324,6 +324,20 @@ Future<void> seedInitialMasterdata(AppDatabase db) async {
           uuid: newUuidV7(),
           accountGroupUuid: groupIds['statutory']!,
           currencyCode: 'PHP',
+          code: const Value('5915'),
+          name: 'Statutory Contributions (SSS/PHIC/HDMF)',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.statutory.dbValue),
+          iconKey: const Value('verified_user'),
+          colorHex: const Value('#0EA5E9'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(205),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['statutory']!,
+          currencyCode: 'PHP',
           code: const Value('5910'),
           name: 'SSS Contribution',
           nature: AccountNature.expense.dbValue,
@@ -792,4 +806,67 @@ Future<void> seedDefaultAiCatalog(AppDatabase db) async {
       ]);
     });
   });
+}
+
+/// Idempotently ensures the compiled PH statutory account (`5915` —
+/// `Statutory Contributions (SSS/PHIC/HDMF)`) exists for upgraded databases.
+Future<void> ensureCompiledStatutoryAccount(AppDatabase db) async {
+  final tableRows = await db
+      .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .get();
+  final tables = {for (final r in tableRows) r.read<String>('name')};
+  if (!tables.contains('accounts') ||
+      !tables.contains('account_groups') ||
+      !tables.contains('currencies')) {
+    return;
+  }
+
+  final existing = await (db.select(db.accounts)
+        ..where((t) => t.code.equals('5915'))
+        ..limit(1))
+      .getSingleOrNull();
+  if (existing != null) return;
+
+  final groups = await db.select(db.accountGroups).get();
+  final statutoryGroup = groups
+          .where(
+            (g) =>
+                g.deletedAt == null &&
+                g.nature == AccountNature.expense.dbValue &&
+                g.name.toLowerCase().contains('statutory'),
+          )
+          .firstOrNull ??
+      groups
+          .where(
+            (g) =>
+                g.deletedAt == null &&
+                g.nature == AccountNature.expense.dbValue,
+          )
+          .firstOrNull;
+  if (statutoryGroup == null) return;
+
+  final currencies = await db.select(db.currencies).get();
+  final defaultCcy = currencies
+          .where((c) => c.deletedAt == null && c.isDefault)
+          .firstOrNull
+          ?.code ??
+      currencies.where((c) => c.deletedAt == null).firstOrNull?.code ??
+      'PHP';
+
+  await db.into(db.accounts).insert(
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: statutoryGroup.uuid,
+          currencyCode: defaultCcy,
+          code: const Value('5915'),
+          name: 'Statutory Contributions (SSS/PHIC/HDMF)',
+          nature: AccountNature.expense.dbValue,
+          taxTag: Value(TaxTag.statutory.dbValue),
+          iconKey: const Value('verified_user'),
+          colorHex: const Value('#0EA5E9'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(205),
+          updatedAt: nowEpochMs(),
+        ),
+      );
 }

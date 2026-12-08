@@ -1081,5 +1081,99 @@ void main() {
       );
       expect(await balanceOf(mayaLandersCc.uuid), 200000);
     });
+
+    test(
+      'Maya Easy Credit lifecycle: draw ₱10k (₱5k limit left), repay ₱10k + ₱500 interest (only ₱500 expense), and persist interestRateBps',
+      () async {
+        final groups = await groupRepo.watchAll().first;
+        final ccGroup = groups.firstWhere((g) => g.name == 'Credit Card');
+
+        final mayaEasyCredit = LedgerAccount(
+          uuid: newUuidV7(),
+          accountGroupUuid: ccGroup.uuid,
+          currencyCode: 'PHP',
+          name: 'Maya Easy Credit',
+          nature: AccountNature.liability,
+          creditLimitMinor: 1500000, // ₱15,000.00
+          interestRateBps: 500, // 5.00%
+        );
+        await accountRepo.upsert(mayaEasyCredit);
+
+        // Verify interestRateBps round-trips cleanly from SQLite
+        final loaded = (await accountRepo.watchAll().first)
+            .firstWhere((a) => a.uuid == mayaEasyCredit.uuid);
+        expect(loaded.interestRateBps, 500);
+
+        // Starting Maya Wallet balance: ₱2,000.00
+        await ledger.postOpeningBalance(
+          accountUuid: mayaWallet.uuid,
+          amountMinor: 200000,
+          currencyCode: 'PHP',
+          date: '2026-04-01',
+        );
+
+        // 1. Draw ₱10,000.00 from Maya Easy Credit -> Maya Wallet
+        await ledger.postTransfer(
+          date: '2026-04-02',
+          fromAccountUuid: mayaEasyCredit.uuid,
+          toAccountUuid: mayaWallet.uuid,
+          amountMinor: 1000000,
+          currencyCode: 'PHP',
+          memo: 'Draw from Maya Easy Credit',
+        );
+
+        // Wallet = ₱12,000; Easy Credit principal owed = ₱10,000; remaining limit = ₱5,000 (NOT ₱4,500!)
+        expect(await balanceOf(mayaWallet.uuid), 1200000);
+        final ecAfterDraw = await accountBalanceOf(mayaEasyCredit.uuid);
+        expect(ecAfterDraw.balanceMinor, 1000000);
+        expect(ecAfterDraw.availableCreditMinor, 500000);
+
+        // Drawing cash from a credit line is NOT an expense
+        final drawDaySpend = await ledger
+            .watchDailySpend(
+              const DateRange(startDate: '2026-04-02', endDate: '2026-04-02'),
+            )
+            .first;
+        expect(drawDaySpend.totalMinor, 0);
+
+        // 2. Repay ₱10,000.00 principal + ₱500.00 (5%) interest from Maya Wallet
+        final payUuid = await ledger.postCardPayment(
+          date: '2026-04-20',
+          fromAccountUuid: mayaWallet.uuid,
+          cardAccountUuid: mayaEasyCredit.uuid,
+          principalMinor: 1000000,
+          interestFeeMinor: 50000,
+          interestExpenseAccountUuid: billsAccount.uuid,
+          currencyCode: 'PHP',
+          memo: 'Maya Easy Credit Full Payoff',
+        );
+
+        // Wallet drops by full ₱10,500 (₱12,000 -> ₱1,500)
+        expect(await balanceOf(mayaWallet.uuid), 150000);
+        // Principal owed drops to ₱0 and remaining credit returns to full ₱15,000
+        final ecAfterPay = await accountBalanceOf(mayaEasyCredit.uuid);
+        expect(ecAfterPay.balanceMinor, 0);
+        expect(ecAfterPay.availableCreditMinor, 1500000);
+        // ONLY the ₱500.00 interest/fee counts as expense in Daily Spend!
+        expect(await balanceOf(billsAccount.uuid), 50000);
+        final repayDaySpend = await ledger
+            .watchDailySpend(
+              const DateRange(startDate: '2026-04-20', endDate: '2026-04-20'),
+            )
+            .first;
+        expect(repayDaySpend.totalMinor, 50000);
+
+        final details = await ledger.watchEntryDetails(payUuid).first;
+        expect(details, isNotNull);
+        expect(details!.postings, hasLength(3));
+        expect(details.totalDebitMinor, 1050000);
+
+        // 3. Updating default interestRateBps on account persists cleanly
+        await accountRepo.upsert(loaded.copyWith(interestRateBps: 699));
+        final reloaded = (await accountRepo.watchAll().first)
+            .firstWhere((a) => a.uuid == mayaEasyCredit.uuid);
+        expect(reloaded.interestRateBps, 699);
+      },
+    );
   });
 }

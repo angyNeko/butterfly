@@ -9,6 +9,7 @@ import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
+import '../models/payslip_models.dart';
 import '../models/report_models.dart';
 import '../sync/capabilities.dart';
 import '../sync/sync_driver.dart';
@@ -88,6 +89,10 @@ final appPreferencesRepositoryProvider = Provider<AppPreferencesRepository>(
 
 final ledgerRepositoryProvider = Provider<LedgerRepository>(
   (ref) => _unimplemented('ledgerRepositoryProvider'),
+);
+
+final payslipRepositoryProvider = Provider<PayslipRepository>(
+  (ref) => _unimplemented('payslipRepositoryProvider'),
 );
 
 final aiConfigRepositoryProvider = Provider<AiConfigRepository>(
@@ -238,6 +243,29 @@ final monthlyDuesProvider =
 
 final taxYtdProvider = StreamProvider.family<TaxYtdSummary, int>(
   (ref, year) => ref.watch(ledgerRepositoryProvider).watchTaxYtd(year),
+);
+
+final payslipsProvider = StreamProvider<List<PayslipRecord>>(
+  (ref) => ref.watch(payslipRepositoryProvider).watchAll(),
+);
+
+final pendingPayslipsProvider = Provider<List<PayslipRecord>>((ref) {
+  final all = ref.watch(payslipsProvider).asData?.value ?? const [];
+  return all.where((p) => p.isPending).toList(growable: false);
+});
+
+final payrollProfilesProvider = StreamProvider<List<PayrollProfile>>(
+  (ref) => ref.watch(payslipRepositoryProvider).watchProfiles(),
+);
+
+final defaultPayrollProfileProvider = Provider<PayrollProfile?>((ref) {
+  final profiles =
+      ref.watch(payrollProfilesProvider).asData?.value ?? const [];
+  return profiles.firstOrNull;
+});
+
+final salaryHistoryProvider = StreamProvider<List<SalaryHistoryEntry>>(
+  (ref) => ref.watch(payslipRepositoryProvider).watchSalaryHistory(),
 );
 
 final activityFeedProvider =

@@ -58,6 +58,7 @@ class Accounts extends Table with SyncableTable {
   IntColumn get creditLimitMinor => integer().nullable()();
   IntColumn get statementDay => integer().nullable()();
   IntColumn get dueDay => integer().nullable()();
+  IntColumn get interestRateBps => integer().nullable()();
   TextColumn get iconKey => text().nullable()();
   TextColumn get colorHex => text().nullable()();
 
@@ -535,5 +536,89 @@ class DailyRollupMeta extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+}
+
+// ===========================================================================
+// G. Payslips (Two-Stage Salary Deposit -> Itemized Payslip Breakdown)
+// ===========================================================================
+
+/// Table 27: `payslips` [Synced]
+@DataClassName('PayslipRow')
+@TableIndex(name: 'idx_payslips_payday_status', columns: {#paydayDate, #status})
+@TableIndex(name: 'idx_payslips_linked_entry', columns: {#linkedEntryUuid})
+class Payslips extends Table with SyncableTable {
+  TextColumn get paydayDate => text()();
+  TextColumn get payslipReceivedDate => text().nullable()();
+  TextColumn get periodLabel => text().nullable()();
+  TextColumn get employerName => text().nullable()();
+  TextColumn get status =>
+      text().withDefault(const Constant('pending_payslip'))();
+  TextColumn get depositAccountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.restrict)();
+  IntColumn get netPayMinor => integer()();
+  TextColumn get currencyCode =>
+      text().references(Currencies, #code, onDelete: KeyAction.restrict)();
+  TextColumn get linkedEntryUuid => text()
+      .nullable()
+      .references(Entries, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get attachmentUuid => text()
+      .nullable()
+      .references(Attachments, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get linesJson => text().withDefault(const Constant('[]'))();
+  IntColumn get employerGrossYtdMinor => integer().nullable()();
+  IntColumn get employerTaxWithheldYtdMinor => integer().nullable()();
+  TextColumn get notes => text().nullable()();
+}
+
+/// Table 28: `payroll_profiles` [Synced]
+@DataClassName('PayrollProfileRow')
+class PayrollProfiles extends Table with SyncableTable {
+  TextColumn get employerName => text()();
+  TextColumn get depositAccountUuid => text()
+      .nullable()
+      .references(Accounts, #uuid, onDelete: KeyAction.setNull)();
+  TextColumn get currencyCode => text().withDefault(const Constant('PHP'))();
+  IntColumn get firstPaydayDay => integer().withDefault(const Constant(10))();
+  IntColumn get secondPaydayDay => integer().withDefault(const Constant(25))();
+  IntColumn get basicPayPerCutoffMinor => integer()();
+  IntColumn get standardWithholdingTaxMinor =>
+      integer().withDefault(const Constant(0))();
+  TextColumn get statutorySchedule =>
+      text().withDefault(const Constant('second_cutoff'))();
+  BoolColumn get autoCalcPhStatutory =>
+      boolean().withDefault(const Constant(true))();
+  BoolColumn get autoUncompileStatutory =>
+      boolean().withDefault(const Constant(true))();
+  IntColumn get customStatutoryMinor => integer().nullable()();
+  TextColumn get allowancesJson => text().withDefault(const Constant('[]'))();
+  TextColumn get transpoMealSplitMode =>
+      text().withDefault(const Constant('none'))();
+  TextColumn get transpoMealPrimaryLabel =>
+      text().withDefault(const Constant('Transportation Allowance'))();
+  TextColumn get transpoMealSecondaryLabel =>
+      text().withDefault(const Constant('Meal Allowance'))();
+  IntColumn get transpoMealFixedMinor =>
+      integer().withDefault(const Constant(0))();
+  IntColumn get transpoMealPrimaryPct =>
+      integer().withDefault(const Constant(50))();
+  BoolColumn get overtimeOnSecondCutoff =>
+      boolean().withDefault(const Constant(true))();
+  BoolColumn get paydayAlertMatchingEnabled =>
+      boolean().withDefault(const Constant(true))();
+}
+
+/// Table 29: `salary_history` [Synced]
+@DataClassName('SalaryHistoryRow')
+@TableIndex(
+  name: 'idx_salary_history_profile_date',
+  columns: {#profileUuid, #effectiveDate},
+)
+class SalaryHistory extends Table with SyncableTable {
+  TextColumn get profileUuid => text()
+      .references(PayrollProfiles, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get effectiveDate => text()();
+  IntColumn get basicPayPerCutoffMinor => integer()();
+  IntColumn get withholdingTaxMinor => integer().nullable()();
+  TextColumn get notes => text().nullable()();
 }
 

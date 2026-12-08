@@ -8,13 +8,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../manage/manage_editors.dart';
 import '../manage/manage_sections.dart';
+import '../payslips/compact_payslips_screen.dart';
+import '../payslips/payslip_sheets.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../reports/compact_daily_report_screen.dart';
 import '../reports/compact_monthly_report_screen.dart';
 import '../reports/compact_weekly_report_screen.dart';
 import '../schedules/compact_schedules_view.dart';
 import '../shared/ui_helpers.dart';
 import 'entry_composer_sheet.dart';
 import 'entry_detail_sheet.dart';
+import 'pay_credit_card_sheet.dart';
 
 const List<Color> _categoryPalette = [
   Color(0xFF3B82F6),
@@ -134,6 +138,11 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
       0,
       (sum, d) => sum + d.amountMinor,
     );
+    final pendingPayslips = ref.watch(pendingPayslipsProvider);
+    final allPayslips = ref.watch(payslipsProvider).asData?.value ?? const [];
+    final yearPayslipCount = allPayslips
+        .where((p) => p.isCompleted && p.paydayYear == now.year)
+        .length;
 
     final assets = balances
         .where(
@@ -237,6 +246,14 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
           builder: (_) => CompactSchedulesScreen(
             initialShowActiveBills: showActiveBills,
           ),
+        ),
+      );
+    }
+
+    void openPayslips() {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const CompactPayslipsScreen(),
         ),
       );
     }
@@ -383,6 +400,14 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
             title: 'Finance',
             automaticallyImplyLeading: false,
             actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: HyperGlassIconButton(
+                  icon: const Icon(Icons.payments_rounded, size: 20),
+                  tooltip: 'Payslips',
+                  onPressed: openPayslips,
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: HyperGlassIconButton(
@@ -555,16 +580,30 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   ),
                 const SizedBox(height: 22),
 
-                // 4. Reports & Analysis (Weekly & Monthly dedicated pages)
+                // 4. Reports & Analysis (Daily, Weekly & Monthly dedicated pages)
                 const HyperSectionLabel('REPORTS & ANALYSIS'),
                 Row(
                   children: [
                     Expanded(
                       child: _FinanceReportShortcutCard(
+                        icon: Icons.today_rounded,
+                        color: const Color(0xFF10B981),
+                        title: 'Daily Report',
+                        subtitle: 'Day pace & bills',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const CompactDailyReportScreen(),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _FinanceReportShortcutCard(
                         icon: Icons.calendar_view_week_rounded,
                         color: const Color(0xFF0EA5E9),
                         title: 'Weekly Report',
-                        subtitle: 'Past, live & future forecast',
+                        subtitle: '7-day forecast',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const CompactWeeklyReportScreen(),
@@ -572,13 +611,13 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: _FinanceReportShortcutCard(
                         icon: Icons.bar_chart_rounded,
                         color: const Color(0xFF8B5CF6),
                         title: 'Monthly Report',
-                        subtitle: '3M–12M trends & forecast',
+                        subtitle: '3M–12M trends',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => CompactMonthlyReportScreen(
@@ -650,7 +689,84 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                 ],
                 const SizedBox(height: 22),
 
-                // 5. Spending by Category Graph (synced to top Month Selector)
+                // 5b. Payslips & Salary (dedicated page with pending badge)
+                Row(
+                  children: [
+                    const Expanded(child: HyperSectionLabel('PAYSLIPS')),
+                    HyperGlassIconButton(
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      size: 34,
+                      tooltip: 'Log Salary (No Payslip Yet)',
+                      onPressed: () =>
+                          showQuickSalaryDepositSheet(context, ref),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                HyperGlassCard(
+                  tintColor: pendingPayslips.isNotEmpty
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFF10B981),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  onTap: openPayslips,
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 20,
+                        backgroundColor: (pendingPayslips.isNotEmpty
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF10B981))
+                            .withValues(alpha: 0.16),
+                        foregroundColor: pendingPayslips.isNotEmpty
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFF10B981),
+                        child: Icon(
+                          pendingPayslips.isNotEmpty
+                              ? Icons.hourglass_top_rounded
+                              : Icons.payments_rounded,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Payslips & Salary',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              pendingPayslips.isNotEmpty
+                                  ? '${pendingPayslips.length} salary deposit${pendingPayslips.length == 1 ? '' : 's'} waiting for payslip · Tap to itemize'
+                                  : (yearPayslipCount > 0
+                                      ? '$yearPayslipCount itemized in ${now.year} · YTD & breakdown'
+                                      : 'Log salary first, attach itemized payslip later'),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: pendingPayslips.isNotEmpty
+                                    ? const Color(0xFFF59E0B)
+                                    : theme.colorScheme.onSurfaceVariant,
+                                fontWeight: pendingPayslips.isNotEmpty
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // 6. Spending by Category Graph (synced to top Month Selector)
                 Row(
                   children: [
                     const Expanded(
@@ -1029,9 +1145,12 @@ class CompactWalletCarouselCard extends StatelessWidget {
     final avail = bal.availableCreditMinor;
     final limit = acc.creditLimitMinor;
     final isLiability = acc.nature == AccountNature.liability;
+    final isOverpaidCard = isLiability && bal.balanceMinor < 0;
     final isNegativeOrOwed = (isLiability && bal.balanceMinor > 0) ||
         (!isLiability && bal.balanceMinor < 0);
-    final balanceColor = isNegativeOrOwed ? const Color(0xFFF59E0B) : null;
+    final balanceColor = isOverpaidCard
+        ? const Color(0xFF10B981)
+        : (isNegativeOrOwed ? const Color(0xFFF59E0B) : null);
     final hasLimit = limit != null && limit > 0;
     final utilization =
         hasLimit ? (bal.balanceMinor / limit).clamp(0.0, 1.0) : 0.0;
@@ -1130,7 +1249,9 @@ class CompactWalletCarouselCard extends StatelessWidget {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Text(
-                formatMinor(bal.balanceMinor, spec),
+                isOverpaidCard
+                    ? '+${formatMinor(-bal.balanceMinor, spec)} credit'
+                    : formatMinor(bal.balanceMinor, spec),
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontSize: 14.5,
                   height: 1.1,
@@ -1221,6 +1342,14 @@ class _AccountLedgerSheet extends ConsumerWidget {
     final acc = bal.account;
     final spec = resolveCurrencySpec(currencies, acc.currencyCode);
     final avail = bal.availableCreditMinor;
+    final isLiability = acc.nature == AccountNature.liability;
+    final cardSummary = isLiability
+        ? CreditCardCycleCalculator.compute(
+            account: acc,
+            currentBalanceMinor: bal.balanceMinor,
+            entries: feed,
+          )
+        : null;
 
     return DraggableScrollableSheet(
       expand: false,
@@ -1240,17 +1369,66 @@ class _AccountLedgerSheet extends ConsumerWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              Text(
-                avail != null
-                    ? 'Balance ${formatMinor(bal.balanceMinor, spec)} · Avail ${formatMinor(avail, spec)}'
-                    : 'Balance ${formatMinor(bal.balanceMinor, spec)}',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              if (!isLiability)
+                Text(
+                  avail != null
+                      ? 'Balance ${formatMinor(bal.balanceMinor, spec)} · Avail ${formatMinor(avail, spec)}'
+                      : 'Balance ${formatMinor(bal.balanceMinor, spec)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
+              if (cardSummary != null) ...[
+                const SizedBox(height: 10),
+                _CreditCardCyclePanel(summary: cardSummary, spec: spec),
+              ],
               const SizedBox(height: 12),
+              if (isLiability) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: FilledButton.icon(
+                        onPressed: () => showPayCreditCardSheet(
+                          context,
+                          ref,
+                          bal,
+                          statementSummary: cardSummary,
+                        ),
+                        icon: const Icon(Icons.payments_rounded, size: 17),
+                        label: Text(
+                          cardSummary != null &&
+                                  cardSummary.remainingStatementDueMinor > 0
+                              ? 'Pay (${formatMinor(cardSummary.remainingStatementDueMinor, spec)})'
+                              : 'Pay Card',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.tonalIcon(
+                        onPressed: () => showDrawCreditLineSheet(
+                          context,
+                          ref,
+                          bal,
+                        ),
+                        icon: const Icon(Icons.call_received_rounded, size: 16),
+                        label: const Text(
+                          'Draw',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -1657,33 +1835,36 @@ class _FinanceReportShortcutCard extends StatelessWidget {
     final theme = Theme.of(context);
     return HyperGlassCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               CircleAvatar(
-                radius: 17,
+                radius: 16,
                 backgroundColor: color.withValues(alpha: 0.16),
                 foregroundColor: color,
-                child: Icon(icon, size: 18),
+                child: Icon(icon, size: 17),
               ),
               const Spacer(),
               Icon(
                 Icons.arrow_forward_ios_rounded,
-                size: 13,
+                size: 12,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              title,
+              maxLines: 1,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
           const SizedBox(height: 2),
@@ -1701,6 +1882,301 @@ class _FinanceReportShortcutCard extends StatelessWidget {
     );
   }
 }
+
+class _CreditCardCyclePanel extends StatelessWidget {
+  final CreditCardStatementSummary summary;
+  final CurrencySpec spec;
+
+  const _CreditCardCyclePanel({
+    required this.summary,
+    required this.spec,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardColor = colorFromHex(
+      summary.account.colorHex,
+      fallback: theme.colorScheme.primary,
+    );
+    final dueDays = summary.daysUntilDue;
+    final dueStatusText = !summary.hasDueDate
+        ? null
+        : summary.isStatementPaid
+            ? 'Statement Paid'
+            : summary.isOverdue
+                ? 'Overdue ${-dueDays!}d'
+                : dueDays == 0
+                    ? 'Due today'
+                    : 'Due in ${dueDays}d';
+    final dueStatusColor = summary.isStatementPaid
+        ? const Color(0xFF10B981)
+        : summary.isOverdue
+            ? const Color(0xFFEF4444)
+            : (dueDays != null && dueDays <= 5)
+                ? const Color(0xFFF59E0B)
+                : theme.colorScheme.primary;
+
+    return HyperGlassCard(
+      tintColor: summary.isOverpaid ? const Color(0xFF10B981) : cardColor,
+      borderRadius: 18,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      summary.isOverpaid ? 'OVERPAID CREDIT' : 'BALANCE OWED',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                        color: summary.isOverpaid
+                            ? const Color(0xFF10B981)
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      summary.isOverpaid
+                          ? '+${formatMinor(summary.overpaidCreditMinor, spec)}'
+                          : formatMinor(summary.currentBalanceMinor, spec),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: summary.isOverpaid
+                            ? const Color(0xFF10B981)
+                            : null,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (summary.hasCreditLimit)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'REMAINING CREDIT',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      formatMinor(summary.availableCreditMinor!, spec),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: (summary.availableCreditMinor! < 0)
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFF10B981),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (summary.hasCreditLimit) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: summary.utilizationRatio,
+                minHeight: 6,
+                backgroundColor: isDark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : Colors.black.withValues(alpha: 0.08),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  summary.utilizationRatio >= 0.8
+                      ? const Color(0xFFEF4444)
+                      : cardColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Text(
+                  '${summary.utilizationPercent}% of ${formatMinor(summary.creditLimitMinor!, spec)} limit',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                if (summary.dueDate != null && dueStatusText != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: dueStatusColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      dueStatusText,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: dueStatusColor,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (summary.hasInterestRate && summary.currentBalanceMinor > 0) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.28),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _CardCycleMetric(
+                      label:
+                          'Est. Fee (${CreditCardCycleCalculator.formatInterestRatePercent(summary.interestRateBps!)}%)',
+                      value: formatMinor(summary.estimatedInterestMinor, spec),
+                      valueColor: const Color(0xFFF59E0B),
+                    ),
+                  ),
+                  Expanded(
+                    child: _CardCycleMetric(
+                      label: 'Est. Total to Pay',
+                      value:
+                          formatMinor(summary.estimatedTotalPayoffMinor, spec),
+                      valueColor: const Color(0xFFF59E0B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (summary.hasStatementCycle || summary.hasDueDate) ...[
+            const SizedBox(height: 12),
+            Divider(
+              height: 1,
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (summary.hasStatementCycle) ...[
+                  Expanded(
+                    child: _CardCycleMetric(
+                      label: summary.isStatementPaid
+                          ? 'Statement (Paid)'
+                          : 'Statement Due',
+                      value: formatMinor(
+                        summary.remainingStatementDueMinor,
+                        spec,
+                      ),
+                      valueColor: summary.remainingStatementDueMinor > 0
+                          ? dueStatusColor
+                          : const Color(0xFF10B981),
+                    ),
+                  ),
+                  Expanded(
+                    child: _CardCycleMetric(
+                      label: 'Unbilled Spend',
+                      value: formatMinor(summary.unbilledChargesMinor, spec),
+                    ),
+                  ),
+                ],
+                if (summary.dueDate != null)
+                  Expanded(
+                    child: _CardCycleMetric(
+                      label: 'Due Date',
+                      value: formatHumanDate(summary.dueDate!),
+                      valueColor: summary.isOverdue
+                          ? const Color(0xFFEF4444)
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+            if (summary.nextStatementDate != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Last statement ${formatHumanDate(summary.lastStatementDate!)} · Next closes ${formatHumanDate(summary.nextStatementDate!)}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontSize: 10.5,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CardCycleMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  const _CardCycleMetric({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10.5,
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 
 
 

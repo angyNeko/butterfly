@@ -683,9 +683,11 @@ class _ActiveScheduleCard extends StatelessWidget {
                 child: Icon(
                   schedule.kind == ScheduleKind.installment
                       ? Icons.credit_score_rounded
-                      : schedule.kind == ScheduleKind.income
-                          ? Icons.payments_rounded
-                          : Icons.event_repeat_rounded,
+                      : schedule.kind == ScheduleKind.cardPayment
+                          ? Icons.credit_card_rounded
+                          : schedule.kind == ScheduleKind.income
+                              ? Icons.payments_rounded
+                              : Icons.event_repeat_rounded,
                   size: 19,
                 ),
               ),
@@ -970,21 +972,74 @@ class _PayDueSheet extends ConsumerStatefulWidget {
 class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
   late String _date = todayIsoDate();
   late final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _ratePctCtrl = TextEditingController();
+  final TextEditingController _feeCtrl = TextEditingController();
   String? _paymentAccountUuid;
   String? _categoryAccountUuid;
+  String? _interestExpenseUuid;
   bool _init = false;
+  bool _rateOrFeeEdited = false;
+  bool _updateCardDefaultRate = true;
   bool _saving = false;
 
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _ratePctCtrl.dispose();
+    _feeCtrl.dispose();
     super.dispose();
+  }
+
+  void _recalcFeeFromRate(CurrencySpec spec) {
+    final principal = parseMinorInput(_amountCtrl.text, spec) ?? 0;
+    final bps = CreditCardCycleCalculator.parseInterestRateBps(
+      _ratePctCtrl.text,
+    );
+    if (principal > 0 && bps != null && bps > 0) {
+      final fee = CreditCardCycleCalculator.computeInterestMinor(
+        principal,
+        bps,
+      );
+      _feeCtrl.text = fee > 0 ? editableMajor(fee, spec) : '';
+    } else {
+      _feeCtrl.text = '';
+    }
+  }
+
+  void _recalcRateFromFee(CurrencySpec spec) {
+    final principal = parseMinorInput(_amountCtrl.text, spec) ?? 0;
+    final fee = parseMinorInput(_feeCtrl.text, spec) ?? 0;
+    if (principal > 0 && fee > 0) {
+      final bps = CreditCardCycleCalculator.impliedInterestRateBps(
+        principalMinor: principal,
+        feeMinor: fee,
+      );
+      _ratePctCtrl.text = bps != null && bps > 0
+          ? CreditCardCycleCalculator.formatInterestRatePercent(bps)
+          : '';
+    } else if (_feeCtrl.text.trim().isEmpty || fee == 0) {
+      _ratePctCtrl.text = '';
+    }
+  }
+
+  static String? _defaultInterestExpenseUuid(List<LedgerAccount> expenses) {
+    if (expenses.isEmpty) return null;
+    const keywords = ['interest', 'fee', 'finance', 'bank', 'charge'];
+    for (final kw in keywords) {
+      final hit = expenses
+          .where((a) => a.name.toLowerCase().contains(kw))
+          .firstOrNull;
+      if (hit != null) return hit.uuid;
+    }
+    return expenses.first.uuid;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
@@ -993,32 +1048,93 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
         ? ScheduleTemplate.fromJsonString(widget.schedule!.templateJson)
         : null;
     final isIncome = widget.schedule?.kind == ScheduleKind.income;
+    final accById = {for (final a in accounts) a.uuid: a};
+    final isCardPayment = widget.schedule?.kind == ScheduleKind.cardPayment ||
+        (tpl?.expenseOrIncomeAccountUuid != null &&
+            accById[tpl!.expenseOrIncomeAccountUuid!]?.nature ==
+                AccountNature.liability);
 
-    final userAccounts = accounts.where((a) => !a.isSystem).toList();
-    final liquid = userAccounts
+    final userAccounts =
+        accounts.where((a) => !a.isSystem && !a.archived).toList();
+    final assetAccounts =
+        userAccounts.where((a) => a.nature == AccountNature.asset).toList();
+    final liabilityAccounts =
+        userAccounts.where((a) => a.nature == AccountNature.liability).toList();
+    final expenseAccounts = userAccounts
         .where(
           (a) =>
-              a.nature == AccountNature.asset ||
-              a.nature == AccountNature.liability,
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none &&
+              a.code != SystemAccountCodes.roundingVariance,
         )
         .toList();
-    final targetCats = userAccounts
-        .where(
-          (a) => isIncome
-              ? a.nature == AccountNature.income
-              : a.nature == AccountNature.expense,
-        )
-        .toList();
+    final liquid = isCardPayment
+        ? assetAccounts
+        : userAccounts
+            .where(
+              (a) =>
+                  a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability,
+            )
+            .toList();
+    final targetCats = isCardPayment
+        ? liabilityAccounts
+        : userAccounts
+            .where(
+              (a) => isIncome
+                  ? a.nature == AccountNature.income
+                  : a.nature == AccountNature.expense,
+            )
+            .toList();
 
     if (!_init && accounts.isNotEmpty) {
       _init = true;
       _amountCtrl.text = editableMajor(widget.due.amountMinor, spec);
-      _paymentAccountUuid = tpl?.paymentOrDepositAccountUuid ??
-          widget.due.accountUuid ??
-          liquid.firstOrNull?.uuid;
-      _categoryAccountUuid =
-          tpl?.expenseOrIncomeAccountUuid ?? targetCats.firstOrNull?.uuid;
+      _paymentAccountUuid = liquid
+              .any((a) => a.uuid == tpl?.paymentOrDepositAccountUuid)
+          ? tpl?.paymentOrDepositAccountUuid
+          : (liquid.any((a) => a.uuid == widget.due.accountUuid)
+              ? widget.due.accountUuid
+              : liquid.firstOrNull?.uuid);
+      _categoryAccountUuid = targetCats
+              .any((a) => a.uuid == tpl?.expenseOrIncomeAccountUuid)
+          ? tpl?.expenseOrIncomeAccountUuid
+          : targetCats.firstOrNull?.uuid;
+      _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
+      if (isCardPayment && _categoryAccountUuid != null) {
+        final card = accById[_categoryAccountUuid!];
+        if (card?.interestRateBps != null && card!.interestRateBps! > 0) {
+          _ratePctCtrl.text =
+              CreditCardCycleCalculator.formatInterestRatePercent(
+            card.interestRateBps!,
+          );
+          _recalcFeeFromRate(spec);
+        }
+      }
     }
+
+    if (!expenseAccounts.any((e) => e.uuid == _interestExpenseUuid)) {
+      _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
+    }
+
+    final selectedCardBalance = isCardPayment && _categoryAccountUuid != null
+        ? balances
+            .where((b) => b.account.uuid == _categoryAccountUuid)
+            .firstOrNull
+        : null;
+    final selectedCard = selectedCardBalance?.account;
+    final feeMinor = isCardPayment
+        ? (parseMinorInput(_feeCtrl.text, spec) ?? 0)
+        : 0;
+    final parsedRateBps = CreditCardCycleCalculator.parseInterestRateBps(
+      _ratePctCtrl.text,
+    );
+    final normalizedNewBps =
+        (parsedRateBps != null && parsedRateBps > 0) ? parsedRateBps : null;
+    final rateChangedFromCard = isCardPayment &&
+        selectedCard != null &&
+        _rateOrFeeEdited &&
+        normalizedNewBps != selectedCard.interestRateBps;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1027,183 +1143,371 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
         18,
         MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const HyperSheetHandle(),
-          Text(
-            isIncome ? 'Record Payday / Income' : 'Mark Bill as Paid',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const HyperSheetHandle(),
+            Text(
+              isIncome
+                  ? 'Record Payday / Income'
+                  : isCardPayment
+                      ? 'Record Card Payment'
+                      : 'Mark Bill as Paid',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            [
-              widget.due.title,
-              if (widget.due.sequence != null) 'Payment #${widget.due.sequence}',
-              'Due ${widget.due.dueDate}',
-            ].join(' · '),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+            const SizedBox(height: 4),
+            Text(
+              [
+                widget.due.title,
+                if (widget.due.sequence != null)
+                  'Payment #${widget.due.sequence}',
+                'Due ${widget.due.dueDate}',
+              ].join(' · '),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _amountCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Amount (${spec.code})',
-                    prefixText: '${spec.symbol} ',
+            if (isCardPayment) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Text(
+                  'Principal lowers owed balance & restores remaining credit; optional interest/fee is logged separately as an expense.',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFF10B981),
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await pickIsoDate(context, _date);
-                  if (picked != null) setState(() => _date = picked);
-                },
-                icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                label: Text(_date),
-              ),
             ],
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: liquid.any((a) => a.uuid == _paymentAccountUuid)
-                ? _paymentAccountUuid
-                : null,
-            decoration: InputDecoration(
-              labelText: isIncome ? 'Deposit To' : 'Pay From',
-            ),
-            items: [
-              for (final a in liquid)
-                DropdownMenuItem(value: a.uuid, child: Text(a.name)),
-            ],
-            onChanged: (v) => setState(() => _paymentAccountUuid = v),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: targetCats.any((a) => a.uuid == _categoryAccountUuid)
-                ? _categoryAccountUuid
-                : null,
-            decoration: InputDecoration(
-              labelText: isIncome ? 'Income Type' : 'Category',
-            ),
-            items: [
-              for (final a in targetCats)
-                DropdownMenuItem(value: a.uuid, child: Text(a.name)),
-            ],
-            onChanged: (v) => setState(() => _categoryAccountUuid = v),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              if (widget.due.occurrenceUuid != null) ...[
-                OutlinedButton(
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          setState(() => _saving = true);
-                          await ref
-                              .read(scheduleRepositoryProvider)
-                              .skipOccurrence(widget.due.occurrenceUuid!);
-                          if (context.mounted) Navigator.pop(context);
-                        },
-                  child: const Text('Skip'),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: isCardPayment
+                        ? (_) => setState(() => _recalcFeeFromRate(spec))
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: isCardPayment
+                          ? 'Principal (${spec.code})'
+                          : 'Amount (${spec.code})',
+                      prefixText: '${spec.symbol} ',
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await pickIsoDate(context, _date);
+                    if (picked != null) setState(() => _date = picked);
+                  },
+                  icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                  label: Text(_date),
+                ),
               ],
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          final minor = parseMinorInput(_amountCtrl.text, spec);
-                          if (minor == null ||
-                              minor <= 0 ||
-                              _paymentAccountUuid == null ||
-                              _categoryAccountUuid == null) {
-                            return;
-                          }
-                          setState(() => _saving = true);
-                          final ledger = ref.read(ledgerRepositoryProvider);
-                          final memo = widget.due.sequence != null
-                              ? '${widget.due.title} (#${widget.due.sequence})'
-                              : widget.due.title;
-                          final entryUuid = isIncome
-                              ? await ledger.postPayslip(
-                                  date: _date,
-                                  depositAccountUuid: _paymentAccountUuid!,
-                                  netDepositMinor: minor,
-                                  currencyCode: spec.code,
-                                  incomeByAccountUuid: {
-                                    _categoryAccountUuid!: minor,
-                                  },
-                                  deductionsByAccountUuid: const {},
-                                  merchantUuid: widget.due.merchantUuid,
-                                  memo: memo,
-                                )
-                              : await ledger.postExpense(
-                                  date: _date,
-                                  expenseAccountUuid: _categoryAccountUuid!,
-                                  paymentAccountUuid: _paymentAccountUuid!,
-                                  amountMinor: minor,
-                                  currencyCode: spec.code,
-                                  merchantUuid: widget.due.merchantUuid,
-                                  memo: memo,
-                                  tagUuids: tpl?.tagUuids ?? const [],
-                                );
-
-                          final schedRepo = ref.read(scheduleRepositoryProvider);
-                          if (widget.due.occurrenceUuid != null) {
-                            await schedRepo.markOccurrencePaid(
-                              widget.due.occurrenceUuid!,
-                              paidDate: _date,
-                              linkedEntryUuid: entryUuid,
-                              paidAmountMinor: minor,
-                            );
-                          } else if (widget.schedule != null) {
-                            final sched = widget.schedule!;
-                            final cadence = cadences
-                                .where((c) => c.uuid == sched.cadenceUuid)
-                                .firstOrNull;
-                            final nextDate = cadence != null
-                                ? advanceScheduleNextRunDate(
-                                    widget.due.dueDate,
-                                    cadence,
-                                  )
-                                : sched.nextRunDate;
-                            final nextRem = sched.remainingCycles == null
-                                ? null
-                                : (sched.remainingCycles! - 1).clamp(0, 9999);
-                            await schedRepo.markStaticOccurrencePaid(
-                              scheduleUuid: sched.uuid,
-                              dueDate: widget.due.dueDate,
-                              amountMinor: minor,
-                              currencyCode: spec.code,
-                              paidDate: _date,
-                              linkedEntryUuid: entryUuid,
-                              nextRunDate: nextDate,
-                              remainingCycles: nextRem,
-                              memo: widget.due.title,
-                            );
-                          }
-                          if (context.mounted) Navigator.pop(context);
-                        },
-                  icon: const Icon(Icons.check_circle_rounded),
-                  label: Text(isIncome ? 'Save Income' : 'Save Payment'),
+            ),
+            if (selectedCardBalance != null &&
+                selectedCardBalance.balanceMinor > 0) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ActionChip(
+                  avatar: const Icon(Icons.credit_card_rounded, size: 15),
+                  label: Text(
+                    'Use full principal (${formatMinor(selectedCardBalance.balanceMinor, spec)})',
+                  ),
+                  onPressed: () => setState(() {
+                    _amountCtrl.text =
+                        editableMajor(selectedCardBalance.balanceMinor, spec);
+                    _recalcFeeFromRate(spec);
+                  }),
                 ),
               ),
             ],
-          ),
-        ],
+            if (isCardPayment) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ratePctCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {
+                        _rateOrFeeEdited = true;
+                        _recalcFeeFromRate(spec);
+                      }),
+                      decoration: const InputDecoration(
+                        labelText: 'Interest / Fee %',
+                        suffixText: '%',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _feeCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {
+                        _rateOrFeeEdited = true;
+                        _recalcRateFromFee(spec);
+                      }),
+                      decoration: InputDecoration(
+                        labelText: 'Interest / Fee (${spec.code})',
+                        prefixText: '${spec.symbol} ',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (rateChangedFromCard) ...[
+                const SizedBox(height: 6),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _updateCardDefaultRate,
+                  onChanged: (v) => setState(() => _updateCardDefaultRate = v),
+                  title: Text(
+                    normalizedNewBps != null
+                        ? 'Update default rate on ${selectedCard.name} to ${CreditCardCycleCalculator.formatInterestRatePercent(normalizedNewBps)}%'
+                        : 'Clear default rate on ${selectedCard.name}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+              ],
+              if (feeMinor > 0 && expenseAccounts.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      expenseAccounts.any((e) => e.uuid == _interestExpenseUuid)
+                          ? _interestExpenseUuid
+                          : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Interest / Fee Expense Category',
+                  ),
+                  items: [
+                    for (final e in expenseAccounts)
+                      DropdownMenuItem(value: e.uuid, child: Text(e.name)),
+                  ],
+                  onChanged: (v) => setState(() => _interestExpenseUuid = v),
+                ),
+              ],
+            ],
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: liquid.any((a) => a.uuid == _paymentAccountUuid)
+                  ? _paymentAccountUuid
+                  : null,
+              decoration: InputDecoration(
+                labelText: isIncome ? 'Deposit To' : 'Pay From',
+              ),
+              items: [
+                for (final a in liquid)
+                  DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+              ],
+              onChanged: (v) => setState(() => _paymentAccountUuid = v),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue:
+                  targetCats.any((a) => a.uuid == _categoryAccountUuid)
+                      ? _categoryAccountUuid
+                      : null,
+              decoration: InputDecoration(
+                labelText: isIncome
+                    ? 'Income Type'
+                    : isCardPayment
+                        ? 'Credit Card to Pay'
+                        : 'Category',
+              ),
+              items: [
+                for (final a in targetCats)
+                  DropdownMenuItem(value: a.uuid, child: Text(a.name)),
+              ],
+              onChanged: (v) => setState(() {
+                _categoryAccountUuid = v;
+                if (isCardPayment && v != null) {
+                  final card = accById[v];
+                  _rateOrFeeEdited = false;
+                  if (card?.interestRateBps != null &&
+                      card!.interestRateBps! > 0) {
+                    _ratePctCtrl.text =
+                        CreditCardCycleCalculator.formatInterestRatePercent(
+                      card.interestRateBps!,
+                    );
+                    _recalcFeeFromRate(spec);
+                  } else {
+                    _ratePctCtrl.text = '';
+                    _feeCtrl.text = '';
+                  }
+                }
+              }),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                if (widget.due.occurrenceUuid != null) ...[
+                  OutlinedButton(
+                    onPressed: _saving
+                        ? null
+                        : () async {
+                            setState(() => _saving = true);
+                            await ref
+                                .read(scheduleRepositoryProvider)
+                                .skipOccurrence(widget.due.occurrenceUuid!);
+                            if (context.mounted) Navigator.pop(context);
+                          },
+                    child: const Text('Skip'),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _saving
+                        ? null
+                        : () async {
+                            final minor =
+                                parseMinorInput(_amountCtrl.text, spec);
+                            final fee = isCardPayment
+                                ? (parseMinorInput(_feeCtrl.text, spec) ?? 0)
+                                : 0;
+                            if (minor == null ||
+                                minor <= 0 ||
+                                _paymentAccountUuid == null ||
+                                _categoryAccountUuid == null) {
+                              return;
+                            }
+                            if (isCardPayment &&
+                                fee > 0 &&
+                                _interestExpenseUuid == null) {
+                              return;
+                            }
+                            setState(() => _saving = true);
+                            final ledger = ref.read(ledgerRepositoryProvider);
+                            final memo = widget.due.sequence != null
+                                ? '${widget.due.title} (#${widget.due.sequence})'
+                                : widget.due.title;
+                            final entryUuid = isIncome
+                                ? await ledger.postPayslip(
+                                    date: _date,
+                                    depositAccountUuid: _paymentAccountUuid!,
+                                    netDepositMinor: minor,
+                                    currencyCode: spec.code,
+                                    incomeByAccountUuid: {
+                                      _categoryAccountUuid!: minor,
+                                    },
+                                    deductionsByAccountUuid: const {},
+                                    merchantUuid: widget.due.merchantUuid,
+                                    memo: memo,
+                                  )
+                                : isCardPayment
+                                    ? await ledger.postCardPayment(
+                                        date: _date,
+                                        fromAccountUuid: _paymentAccountUuid!,
+                                        cardAccountUuid: _categoryAccountUuid!,
+                                        principalMinor: minor,
+                                        interestFeeMinor: fee,
+                                        interestExpenseAccountUuid: fee > 0
+                                            ? _interestExpenseUuid
+                                            : null,
+                                        currencyCode: spec.code,
+                                        memo: memo,
+                                      )
+                                    : await ledger.postExpense(
+                                        date: _date,
+                                        expenseAccountUuid:
+                                            _categoryAccountUuid!,
+                                        paymentAccountUuid:
+                                            _paymentAccountUuid!,
+                                        amountMinor: minor,
+                                        currencyCode: spec.code,
+                                        merchantUuid: widget.due.merchantUuid,
+                                        memo: memo,
+                                        tagUuids: tpl?.tagUuids ?? const [],
+                                      );
+
+                            if (rateChangedFromCard && _updateCardDefaultRate) {
+                              await ref.read(accountRepositoryProvider).upsert(
+                                    selectedCard.copyWith(
+                                      interestRateBps: normalizedNewBps,
+                                      clearInterestRateBps:
+                                          normalizedNewBps == null,
+                                    ),
+                                  );
+                            }
+
+                            final paidTotalMinor = minor + fee;
+                            final schedRepo =
+                                ref.read(scheduleRepositoryProvider);
+                            if (widget.due.occurrenceUuid != null) {
+                              await schedRepo.markOccurrencePaid(
+                                widget.due.occurrenceUuid!,
+                                paidDate: _date,
+                                linkedEntryUuid: entryUuid,
+                                paidAmountMinor: paidTotalMinor,
+                              );
+                            } else if (widget.schedule != null) {
+                              final sched = widget.schedule!;
+                              final cadence = cadences
+                                  .where((c) => c.uuid == sched.cadenceUuid)
+                                  .firstOrNull;
+                              final nextDate = cadence != null
+                                  ? advanceScheduleNextRunDate(
+                                      widget.due.dueDate,
+                                      cadence,
+                                    )
+                                  : sched.nextRunDate;
+                              final nextRem = sched.remainingCycles == null
+                                  ? null
+                                  : (sched.remainingCycles! - 1).clamp(0, 9999);
+                              await schedRepo.markStaticOccurrencePaid(
+                                scheduleUuid: sched.uuid,
+                                dueDate: widget.due.dueDate,
+                                amountMinor: paidTotalMinor,
+                                currencyCode: spec.code,
+                                paidDate: _date,
+                                linkedEntryUuid: entryUuid,
+                                nextRunDate: nextDate,
+                                remainingCycles: nextRem,
+                                memo: widget.due.title,
+                              );
+                            }
+                            if (context.mounted) Navigator.pop(context);
+                          },
+                    icon: const Icon(Icons.check_circle_rounded),
+                    label: Text(
+                      isIncome
+                          ? 'Save Income'
+                          : isCardPayment && feeMinor > 0
+                              ? 'Save (${formatMinor((parseMinorInput(_amountCtrl.text, spec) ?? 0) + feeMinor, spec)})'
+                              : 'Save Payment',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1374,19 +1678,25 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
 
     final spec = resolveCurrencySpec(currencies, prefs.activeCurrencyCode);
-    final userAccounts = accounts.where((a) => !a.isSystem).toList();
-    final liquid = userAccounts
-        .where(
-          (a) =>
-              a.nature == AccountNature.asset ||
-              a.nature == AccountNature.liability,
-        )
-        .toList();
+    final userAccounts =
+        accounts.where((a) => !a.isSystem && !a.archived).toList();
+    final isCardPayment = _kind == ScheduleKind.cardPayment;
+    final liquid = isCardPayment
+        ? userAccounts.where((a) => a.nature == AccountNature.asset).toList()
+        : userAccounts
+            .where(
+              (a) =>
+                  a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability,
+            )
+            .toList();
     final cats = userAccounts
         .where(
-          (a) => _kind == ScheduleKind.income
-              ? a.nature == AccountNature.income
-              : a.nature == AccountNature.expense,
+          (a) => isCardPayment
+              ? a.nature == AccountNature.liability
+              : (_kind == ScheduleKind.income
+                  ? a.nature == AccountNature.income
+                  : a.nature == AccountNature.expense),
         )
         .toList();
 
@@ -1735,14 +2045,38 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                 onChanged: (v) => setState(() => _providerUuid = v),
               ),
             ],
+            if (isCardPayment) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0EA5E9).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF0EA5E9).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Text(
+                  'Card payments transfer from your wallet to your credit card — reducing balance owed and raising remaining limit without double-counting expenses.',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFF0EA5E9),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
               initialValue: cats.any((a) => a.uuid == _categoryAccountUuid)
                   ? _categoryAccountUuid
                   : null,
               decoration: InputDecoration(
-                labelText:
-                    _kind == ScheduleKind.income ? 'Income Type' : 'Category',
+                labelText: isCardPayment
+                    ? 'Credit Card to Pay'
+                    : (_kind == ScheduleKind.income ? 'Income Type' : 'Category'),
               ),
               items: [
                 for (final a in cats)
@@ -1758,7 +2092,9 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
               decoration: InputDecoration(
                 labelText: _kind == ScheduleKind.income
                     ? 'Deposit To (default)'
-                    : 'Default Pay-From Account (optional)',
+                    : isCardPayment
+                        ? 'Pay From Wallet (default)'
+                        : 'Default Pay-From Account (optional)',
               ),
               items: [
                 const DropdownMenuItem<String?>(

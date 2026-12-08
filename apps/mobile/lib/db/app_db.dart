@@ -42,6 +42,9 @@ part 'app_db.g.dart';
     AiPipelineSteps,
     DailyLedgerRollups,
     DailyRollupMeta,
+    Payslips,
+    PayrollProfiles,
+    SalaryHistory,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -52,7 +55,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -91,6 +94,17 @@ class AppDatabase extends _$AppDatabase {
           if (from < 4) {
             await m.createTable(dailyLedgerRollups);
             await m.createTable(dailyRollupMeta);
+          }
+          if (from < 5) {
+            await m.addColumn(accounts, accounts.interestRateBps);
+          }
+          if (from < 6) {
+            await m.createTable(payslips);
+            await ensureCompiledStatutoryAccount(this);
+          }
+          if (from < 7) {
+            await m.createTable(payrollProfiles);
+            await m.createTable(salaryHistory);
           }
         },
       );

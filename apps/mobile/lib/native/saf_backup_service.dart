@@ -46,6 +46,9 @@ class SafBackupService implements BackupBridge {
     'receipt_items',
     'receipt_item_assignees',
     'attachments',
+    'payslips',
+    'payroll_profiles',
+    'salary_history',
     'schedules',
     'schedule_occurrences',
   ];

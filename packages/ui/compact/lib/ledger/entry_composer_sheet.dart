@@ -76,6 +76,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   late final TextEditingController _amountCtrl = TextEditingController();
   late final TextEditingController _memoCtrl =
       TextEditingController(text: widget.initialMemo ?? '');
+  final TextEditingController _foreignAmountCtrl = TextEditingController();
+  final TextEditingController _fxRateCtrl = TextEditingController();
 
   String? _paymentAccountUuid;
   String? _expenseAccountUuid;
@@ -84,6 +86,13 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   String? _openingAccountUuid;
   String? _merchantUuid;
   final Set<String> _selectedTagUuids = {};
+
+  bool _useForeignCurrency = false;
+  String _foreignCcyCode = 'USD';
+  bool _userEditedFx = false;
+  bool _fetchingFx = false;
+  bool _autoFxAttempted = false;
+  String? _fxStatusMessage;
 
   final List<_PayslipLineRow> _incomeLines = [];
   final List<_PayslipLineRow> _deductionLines = [];
@@ -97,6 +106,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   void dispose() {
     _amountCtrl.dispose();
     _memoCtrl.dispose();
+    _foreignAmountCtrl.dispose();
+    _fxRateCtrl.dispose();
     for (final r in _incomeLines) {
       r.dispose();
     }
@@ -106,6 +117,69 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     super.dispose();
   }
 
+  void _recalculateFromForeign({
+    required List<CurrencyRecord> currencies,
+    required String targetCcyCode,
+  }) {
+    final sourceSpec = resolveCurrencySpec(currencies, _foreignCcyCode);
+    final targetSpec = resolveCurrencySpec(currencies, targetCcyCode);
+    final sourceMinor = parseMinorInput(_foreignAmountCtrl.text, sourceSpec);
+    final rate = CurrencyConverter.parseRate(_fxRateCtrl.text);
+    if (sourceMinor != null && sourceMinor > 0 && rate != null) {
+      final converted = CurrencyConverter.convertMinor(
+        sourceMinor: sourceMinor,
+        sourceSpec: sourceSpec,
+        targetSpec: targetSpec,
+        rate: rate,
+      );
+      _amountCtrl.text = _formatEditableMinor(converted, targetSpec);
+    }
+  }
+
+  Future<void> _refreshLiveFxRate({
+    required List<CurrencyRecord> currencies,
+    required String targetCcyCode,
+    bool silent = false,
+  }) async {
+    if (_fetchingFx) return;
+    if (mounted) {
+      setState(() {
+        _fetchingFx = true;
+        if (!silent) _fxStatusMessage = null;
+      });
+    }
+    try {
+      final result = await ref
+          .read(fxRateBridgeProvider)
+          .fetchLatestRates(baseCurrency: targetCcyCode);
+      if (!mounted) return;
+      if (result.success) {
+        final rate = CurrencyConverter.resolveRate(
+          _foreignCcyCode,
+          targetCcyCode,
+          result.rates,
+        );
+        if (rate != null && (!silent || !_userEditedFx)) {
+          _fxRateCtrl.text = CurrencyConverter.formatRate(rate);
+          _recalculateFromForeign(
+            currencies: currencies,
+            targetCcyCode: targetCcyCode,
+          );
+        }
+        setState(() {
+          _fxStatusMessage = 'Live rate updated (${result.source ?? 'FX'})';
+        });
+      } else if (!silent) {
+        setState(() {
+          _fxStatusMessage =
+              result.error ?? 'Offline — enter rate or billed amount manually.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _fetchingFx = false);
+    }
+  }
+
   static String _formatEditableMinor(int minor, CurrencySpec spec) =>
       editableMajor(minor, spec);
 
@@ -113,6 +187,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     List<LedgerAccount> accounts,
     List<LedgerTag> tags,
     List<CurrencyRecord> currencies,
+    AppPreferences prefs,
     EntryWithDetails? existing,
   ) {
     if (accounts.isEmpty) return;
@@ -182,8 +257,46 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
       _merchantUuid = existing.entry.merchantUuid;
       _selectedTagUuids.clear();
 
-      final ccy = existing.postings.firstOrNull?.currencyCode ?? 'PHP';
+      final ccy =
+          (existing.postings.firstOrNull?.currencyCode ?? 'PHP').toUpperCase();
       final spec = resolveCurrencySpec(currencies, ccy);
+
+      void maybeHydrateForeignMismatch(int existingMinor, String? walletUuid) {
+        final walletCcy =
+            (byId[walletUuid]?.currencyCode ?? prefs.activeCurrencyCode)
+                .toUpperCase();
+        if (existingMinor > 0 && ccy != walletCcy) {
+          final walletSpec = resolveCurrencySpec(currencies, walletCcy);
+          final rate =
+              CurrencyConverter.resolveRate(ccy, walletCcy, prefs.fxRates) ??
+                  1.0;
+          final converted = CurrencyConverter.convertMinor(
+            sourceMinor: existingMinor,
+            sourceSpec: spec,
+            targetSpec: walletSpec,
+            rate: rate,
+          );
+          _useForeignCurrency = true;
+          _foreignCcyCode = ccy;
+          _foreignAmountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          _fxRateCtrl.text = CurrencyConverter.formatRate(rate);
+          _amountCtrl.text = _formatEditableMinor(converted, walletSpec);
+          _userEditedFx = false;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          final updatedMs = prefs.fxRatesUpdatedEpochMs;
+          if (!_autoFxAttempted &&
+              (updatedMs == null || (nowMs - updatedMs) > 12 * 60 * 60 * 1000)) {
+            _autoFxAttempted = true;
+            Future.microtask(
+              () => _refreshLiveFxRate(
+                currencies: currencies,
+                targetCcyCode: walletCcy,
+                silent: true,
+              ),
+            );
+          }
+        }
+      }
 
       switch (_mode) {
         case ManualEntryMode.expense:
@@ -205,13 +318,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                   )
                   .firstOrNull ??
               existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          var existingMinor = 0;
           if (expPosting != null) {
             _expenseAccountUuid = expPosting.accountUuid;
-            _amountCtrl.text =
-                _formatEditableMinor(expPosting.debitMinor, spec);
+            existingMinor = expPosting.debitMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
           } else if (payPosting != null) {
-            _amountCtrl.text =
-                _formatEditableMinor(payPosting.creditMinor, spec);
+            existingMinor = payPosting.creditMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
           }
           if (payPosting != null) {
             _paymentAccountUuid = payPosting.accountUuid;
@@ -219,6 +333,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           for (final p in existing.postings) {
             _selectedTagUuids.addAll(p.tagUuids);
           }
+          maybeHydrateForeignMismatch(existingMinor, _paymentAccountUuid);
 
         case ManualEntryMode.refund:
           final payPosting = existing.postings
@@ -239,10 +354,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                   )
                   .firstOrNull ??
               existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          var existingMinor = 0;
           if (payPosting != null) {
             _paymentAccountUuid = payPosting.accountUuid;
-            _amountCtrl.text =
-                _formatEditableMinor(payPosting.debitMinor, spec);
+            existingMinor = payPosting.debitMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
           }
           if (expPosting != null) {
             _expenseAccountUuid = expPosting.accountUuid;
@@ -250,20 +366,23 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           for (final p in existing.postings) {
             _selectedTagUuids.addAll(p.tagUuids);
           }
+          maybeHydrateForeignMismatch(existingMinor, _paymentAccountUuid);
 
         case ManualEntryMode.transfer:
           final toPosting =
               existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
           final fromPosting =
               existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          var existingMinor = 0;
           if (fromPosting != null) {
             _fromAccountUuid = fromPosting.accountUuid;
-            _amountCtrl.text =
-                _formatEditableMinor(fromPosting.creditMinor, spec);
+            existingMinor = fromPosting.creditMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
           }
           if (toPosting != null) {
             _toAccountUuid = toPosting.accountUuid;
           }
+          maybeHydrateForeignMismatch(existingMinor, _fromAccountUuid);
 
         case ManualEntryMode.opening:
           final targetPosting = existing.postings
@@ -369,8 +488,39 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
     try {
       final ledger = ref.read(ledgerRepositoryProvider);
-      final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
+      final rawMemo =
+          _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
       final byId = {for (final a in accounts) a.uuid: a};
+
+      String? withForeignNoteIfActive(
+        String? baseMemo,
+        int targetMinor,
+        String targetCcy,
+        CurrencySpec targetSpec,
+      ) {
+        if (!_useForeignCurrency ||
+            _foreignCcyCode.toUpperCase() == targetCcy.toUpperCase()) {
+          return baseMemo;
+        }
+        final sourceSpec = resolveCurrencySpec(currencies, _foreignCcyCode);
+        final sourceMinor = parseMinorInput(_foreignAmountCtrl.text, sourceSpec);
+        if (sourceMinor == null || sourceMinor <= 0) return baseMemo;
+        final effRate = CurrencyConverter.impliedRate(
+              sourceMinor: sourceMinor,
+              sourceSpec: sourceSpec,
+              targetMinor: targetMinor,
+              targetSpec: targetSpec,
+            ) ??
+            CurrencyConverter.parseRate(_fxRateCtrl.text) ??
+            1.0;
+        return CurrencyConverter.appendForeignNote(
+          baseMemo,
+          sourceMinor: sourceMinor,
+          sourceSpec: sourceSpec,
+          rate: effRate,
+          targetSpec: targetSpec,
+        );
+      }
 
       String resultUuid;
 
@@ -385,6 +535,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           if (minor == null || minor <= 0) {
             throw StateError('Enter a valid amount greater than 0.');
           }
+          final memo = withForeignNoteIfActive(rawMemo, minor, ccy, spec);
           if (widget.replaceEntryUuid != null) {
             resultUuid = await ledger.voidAndRepost(
               widget.replaceEntryUuid!,
@@ -468,7 +619,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 date: _date,
                 kind: EntryKind.income,
                 merchantUuid: _merchantUuid,
-                memo: memo ?? 'Payslip',
+                memo: rawMemo ?? 'Payslip',
                 externalRef: _preservedExternalRef,
                 postings: [
                   PostingDraft.debit(
@@ -501,7 +652,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               incomeByAccountUuid: incomeMap,
               deductionsByAccountUuid: deductionMap,
               merchantUuid: _merchantUuid,
-              memo: memo ?? 'Payslip',
+              memo: rawMemo ?? 'Payslip',
               deductionTagUuids: dedTags,
             );
           }
@@ -518,6 +669,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           if (minor == null || minor <= 0) {
             throw StateError('Enter a valid transfer amount.');
           }
+          final memo = withForeignNoteIfActive(rawMemo, minor, ccy, spec);
           if (widget.replaceEntryUuid != null) {
             resultUuid = await ledger.voidAndRepost(
               widget.replaceEntryUuid!,
@@ -561,11 +713,17 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           if (minor == null || minor <= 0) {
             throw StateError('Enter a valid refund amount.');
           }
+          final memo = withForeignNoteIfActive(
+            rawMemo ?? 'Refund',
+            minor,
+            ccy,
+            spec,
+          );
           final draft = EntryDraft(
             date: _date,
             kind: EntryKind.refund,
             merchantUuid: _merchantUuid,
-            memo: memo ?? 'Refund',
+            memo: memo,
             externalRef: _preservedExternalRef,
             postings: [
               PostingDraft.debit(
@@ -606,7 +764,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             amountMinor: minor,
             currencyCode: ccy,
             date: _date,
-            memo: memo,
+            memo: rawMemo,
           );
           if (widget.replaceEntryUuid != null) {
             await ref.read(stagedEventRepositoryProvider).relinkEntry(
@@ -642,7 +800,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 .asData
                 ?.value);
 
-    _initDefaults(accounts, tags, currencies, existing);
+    _initDefaults(accounts, tags, currencies, prefs, existing);
 
     final userAccounts = accounts.where((a) => !a.isSystem).toList();
     final liquidAccounts = userAccounts
@@ -758,20 +916,277 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               const SizedBox(height: 12),
             ],
             if (_mode != ManualEntryMode.payslip) ...[
-              TextField(
-                controller: _amountCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Amount (${spec.code})',
-                  prefixText: '${spec.symbol} ',
-                  hintText: '0.00',
-                ),
-              ),
+              () {
+                final supportsFx = _mode == ManualEntryMode.expense ||
+                    _mode == ManualEntryMode.refund ||
+                    _mode == ManualEntryMode.transfer;
+                final foreignOptions = CurrencyConverter.commonForeignCodes
+                    .where((c) => c != activeCcyCode.toUpperCase())
+                    .toList();
+                if (!foreignOptions.contains(_foreignCcyCode)) {
+                  _foreignCcyCode = foreignOptions.firstOrNull ?? 'USD';
+                }
+                final fSpec =
+                    resolveCurrencySpec(currencies, _foreignCcyCode);
+
+                void toggleForeignConverter() {
+                  if (_useForeignCurrency) {
+                    setState(() => _useForeignCurrency = false);
+                    return;
+                  }
+                  final rate = CurrencyConverter.resolveRate(
+                        _foreignCcyCode,
+                        activeCcyCode,
+                        prefs.fxRates,
+                      ) ??
+                      1.0;
+                  setState(() {
+                    _useForeignCurrency = true;
+                    _fxRateCtrl.text = CurrencyConverter.formatRate(rate);
+                    _fxStatusMessage = null;
+                  });
+                  final nowMs = DateTime.now().millisecondsSinceEpoch;
+                  final updatedMs = prefs.fxRatesUpdatedEpochMs;
+                  if (!_autoFxAttempted &&
+                      (updatedMs == null ||
+                          (nowMs - updatedMs) > 12 * 60 * 60 * 1000)) {
+                    _autoFxAttempted = true;
+                    _refreshLiveFxRate(
+                      currencies: currencies,
+                      targetCcyCode: activeCcyCode,
+                      silent: true,
+                    );
+                  }
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                      decoration: InputDecoration(
+                        labelText: _useForeignCurrency && supportsFx
+                            ? 'Billed Amount (${spec.code})'
+                            : 'Amount (${spec.code})',
+                        prefixText: '${spec.symbol} ',
+                        hintText: '0.00',
+                        suffixIcon: supportsFx
+                            ? Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: TextButton.icon(
+                                  onPressed: toggleForeignConverter,
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: _useForeignCurrency
+                                        ? const Color(0xFFF59E0B)
+                                        : theme.colorScheme.primary,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.currency_exchange_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _useForeignCurrency ? 'Hide FX' : 'FX',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
+                      onChanged: (val) {
+                        if (!_useForeignCurrency || !supportsFx) {
+                          return;
+                        }
+                        _userEditedFx = true;
+                        final fMinor =
+                            parseMinorInput(_foreignAmountCtrl.text, fSpec);
+                        final tMinor = parseMinorInput(val, spec);
+                        if (fMinor != null &&
+                            fMinor > 0 &&
+                            tMinor != null &&
+                            tMinor > 0) {
+                          final imp = CurrencyConverter.impliedRate(
+                            sourceMinor: fMinor,
+                            sourceSpec: fSpec,
+                            targetMinor: tMinor,
+                            targetSpec: spec,
+                          );
+                          if (imp != null) {
+                            _fxRateCtrl.text =
+                                CurrencyConverter.formatRate(imp);
+                            setState(() {});
+                          }
+                        }
+                      },
+                    ),
+                    if (supportsFx && _useForeignCurrency) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color:
+                              const Color(0xFFF59E0B).withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color:
+                                const Color(0xFFF59E0B).withValues(alpha: 0.34),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.currency_exchange_rounded,
+                                  size: 17,
+                                  color: Color(0xFFF59E0B),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Convert $_foreignCcyCode → ${spec.code}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Refresh Live FX Rate',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _fetchingFx
+                                      ? null
+                                      : () => _refreshLiveFxRate(
+                                            currencies: currencies,
+                                            targetCcyCode: activeCcyCode,
+                                          ),
+                                  icon: _fetchingFx
+                                      ? const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.refresh_rounded,
+                                          size: 18,
+                                        ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 102,
+                                  child: DropdownButtonFormField<String>(
+                                    isExpanded: true,
+                                    initialValue: _foreignCcyCode,
+                                    decoration: const InputDecoration(
+                                      labelText: 'From',
+                                      isDense: true,
+                                    ),
+                                    items: [
+                                      for (final code in foreignOptions)
+                                        DropdownMenuItem(
+                                          value: code,
+                                          child: Text(code),
+                                        ),
+                                    ],
+                                    onChanged: (next) {
+                                      if (next == null) return;
+                                      final rate =
+                                          CurrencyConverter.resolveRate(
+                                                next,
+                                                activeCcyCode,
+                                                prefs.fxRates,
+                                              ) ??
+                                              1.0;
+                                      setState(() {
+                                        _foreignCcyCode = next;
+                                        _fxRateCtrl.text =
+                                            CurrencyConverter.formatRate(rate);
+                                        _recalculateFromForeign(
+                                          currencies: currencies,
+                                          targetCcyCode: activeCcyCode,
+                                        );
+                                      });
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _foreignAmountCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Foreign ($_foreignCcyCode)',
+                                      prefixText: '${fSpec.symbol} ',
+                                      isDense: true,
+                                    ),
+                                    onChanged: (_) {
+                                      _userEditedFx = true;
+                                      _recalculateFromForeign(
+                                        currencies: currencies,
+                                        targetCcyCode: activeCcyCode,
+                                      );
+                                      setState(() {});
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _fxRateCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Rate (1 $_foreignCcyCode)',
+                                      prefixText: '${spec.symbol} ',
+                                      isDense: true,
+                                    ),
+                                    onChanged: (_) {
+                                      _userEditedFx = true;
+                                      _recalculateFromForeign(
+                                        currencies: currencies,
+                                        targetCcyCode: activeCcyCode,
+                                      );
+                                      setState(() {});
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _fxStatusMessage ??
+                                  'Type exact ${spec.code} above if your card added an FX fee — rate updates automatically.',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              }(),
               const SizedBox(height: 14),
             ],
             if (_mode == ManualEntryMode.expense ||
@@ -916,6 +1331,30 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ],
                 onChanged: (v) => setState(() => _toAccountUuid = v),
               ),
+              if (liquidAccounts
+                      .where((a) => a.uuid == _toAccountUuid)
+                      .firstOrNull
+                      ?.nature ==
+                  AccountNature.liability) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Card payment — lowers card owed balance and increases remaining credit without double-counting expenses.',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFF10B981),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ],
             if (_mode == ManualEntryMode.opening) ...[
               DropdownButtonFormField<String>(

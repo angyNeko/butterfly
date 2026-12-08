@@ -200,10 +200,24 @@ void main() {
     expect(find.text('Activities'), findsNothing);
     expect(find.text('BILLS & DUES'), findsOneWidget);
     expect(find.text('REPORTS & ANALYSIS'), findsOneWidget);
+    expect(find.text('Daily Report'), findsOneWidget);
     expect(find.text('Weekly Report'), findsOneWidget);
     expect(find.text('Monthly Report'), findsOneWidget);
     expect(find.text('Converge Fiber 1500'), findsOneWidget);
     expect(find.text('Maya Wallet'), findsWidgets);
+
+    // Open Daily Report & step into tomorrow (future forecast)
+    await tester.tap(find.text('Daily Report'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CompactDailyReportScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Next day'));
+    await tester.pumpAndSettle();
+    expect(find.text('Forecast'), findsWidgets);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     // Open Weekly Report & step into next (future) week
     await tester.tap(find.text('Weekly Report'));

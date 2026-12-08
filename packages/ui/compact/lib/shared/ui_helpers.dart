@@ -8,18 +8,8 @@ import 'package:flutter/material.dart';
 CurrencySpec resolveCurrencySpec(
   List<CurrencyRecord> currencies,
   String? code,
-) {
-  final upper = (code ?? 'PHP').toUpperCase();
-  final rec = currencies.where((c) => c.code.toUpperCase() == upper).firstOrNull;
-  if (rec != null) {
-    return rec.toSpec();
-  }
-  return switch (upper) {
-    'USD' => CurrencySpec.usd,
-    'JPY' => CurrencySpec.jpy,
-    _ => CurrencySpec.php,
-  };
-}
+) =>
+    CurrencyConverter.specForCode(code, currencies);
 
 String formatMinor(
   int minor,
@@ -139,11 +129,13 @@ String entryKindLabel(EntryKind kind) => switch (kind) {
 String scheduleKindLabel(ScheduleKind kind) => switch (kind) {
       ScheduleKind.bill => 'Recurring Bill',
       ScheduleKind.installment => 'Installment / Loan',
+      ScheduleKind.cardPayment => 'Card Payment',
       ScheduleKind.income => 'Recurring Income',
     };
 
 Color scheduleKindColor(ScheduleKind kind) => switch (kind) {
       ScheduleKind.bill => const Color(0xFF6366F1),
       ScheduleKind.installment => const Color(0xFFF59E0B),
+      ScheduleKind.cardPayment => const Color(0xFF0EA5E9),
       ScheduleKind.income => const Color(0xFF10B981),
     };

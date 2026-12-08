@@ -6,6 +6,7 @@ import 'package:riverpod/riverpod.dart';
 import '../models/derived_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
+import '../models/payslip_models.dart';
 
 // ---------------------------------------------------------------------------
 // Backup, Restore, Ledger CSV Export & Legacy v3 Importer Bridge
@@ -295,6 +296,21 @@ abstract class OcrBridge {
     String imagePath, {
     void Function(String status)? onProgress,
   });
+
+  /// Launches camera or gallery picker to capture a payslip photo/screenshot
+  /// and extracts structured earnings, deductions, allowances, net pay, and
+  /// employer YTD totals through the configured AI OCR pipeline.
+  /// Returns `null` if user cancelled image selection.
+  Future<OcrPayslipResult?> scanPayslip({
+    required bool fromCamera,
+    void Function(String status)? onProgress,
+  });
+
+  /// Stores and parses an already-available local payslip image file.
+  Future<OcrPayslipResult?> parsePayslipImagePath(
+    String imagePath, {
+    void Function(String status)? onProgress,
+  });
 }
 
 class UnsupportedOcrBridge implements OcrBridge {
@@ -360,6 +376,24 @@ class UnsupportedOcrBridge implements OcrBridge {
       Future.error(
         UnsupportedError('Receipt scanner is only available on mobile.'),
       );
+
+  @override
+  Future<OcrPayslipResult?> scanPayslip({
+    required bool fromCamera,
+    void Function(String status)? onProgress,
+  }) =>
+      Future.error(
+        UnsupportedError('Payslip scanner is only available on mobile.'),
+      );
+
+  @override
+  Future<OcrPayslipResult?> parsePayslipImagePath(
+    String imagePath, {
+    void Function(String status)? onProgress,
+  }) =>
+      Future.error(
+        UnsupportedError('Payslip scanner is only available on mobile.'),
+      );
 }
 
 final ocrBridgeProvider = Provider<OcrBridge>(
@@ -394,6 +428,7 @@ enum StagedEventActionKind {
   income,
   collection,
   transfer,
+  cardPayment,
 }
 
 /// Candidate existing entry (split receipt, collection payment, expense,
@@ -543,15 +578,21 @@ abstract class NotificationCaptureBridgeContract {
   /// Confirms a staged notification: either links it to an existing entry
   /// (`linkToExistingEntryUuid`) with zero duplicate postings (optionally
   /// syncing a rounded payment amount via [syncMatchedEntryAmount]), OR posts
-  /// a new balanced Expense / Money In / Collection / Wallet-to-Wallet Transfer.
+  /// a new balanced Expense / Money In / Collection / Transfer / Card Payment.
   Future<String> confirmStagedEvent({
     required StagedEvent event,
     String? expenseOrIncomeAccountUuid,
     String? paymentAccountUuid,
     String? transferToAccountUuid,
     String? merchantName,
+    String? memo,
+    int? overrideAmountMinor,
+    String? overrideCurrencyCode,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCardPayment = false,
+    int cardPaymentInterestMinor = 0,
+    String? cardPaymentInterestAccountUuid,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,
@@ -641,8 +682,14 @@ class UnsupportedNotificationCaptureBridge
     String? paymentAccountUuid,
     String? transferToAccountUuid,
     String? merchantName,
+    String? memo,
+    int? overrideAmountMinor,
+    String? overrideCurrencyCode,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCardPayment = false,
+    int cardPaymentInterestMinor = 0,
+    String? cardPaymentInterestAccountUuid,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,
@@ -714,4 +761,52 @@ class UnsupportedOtaUpdateBridge implements OtaUpdateBridge {
 
 final otaUpdateBridgeProvider = Provider<OtaUpdateBridge>(
   (ref) => const UnsupportedOtaUpdateBridge(),
+);
+
+// ---------------------------------------------------------------------------
+// Foreign Exchange (FX) Rate Lookup Bridge
+// ---------------------------------------------------------------------------
+
+class FxRatesFetchResult {
+  final bool success;
+  final String baseCurrency;
+
+  /// Map of `'FOREIGN->BASE'` pairs (e.g. `'USD->PHP': 58.52`).
+  final Map<String, double> rates;
+  final int fetchedAtEpochMs;
+  final String? source;
+  final String? error;
+
+  const FxRatesFetchResult({
+    required this.success,
+    required this.baseCurrency,
+    this.rates = const {},
+    this.fetchedAtEpochMs = 0,
+    this.source,
+    this.error,
+  });
+}
+
+abstract class FxRateBridgeContract {
+  /// Fetches live FX rates converted into [baseCurrency] (e.g. `'PHP'`) and
+  /// caches them in local preferences so offline conversions stay up to date.
+  Future<FxRatesFetchResult> fetchLatestRates({required String baseCurrency});
+}
+
+class UnsupportedFxRateBridge implements FxRateBridgeContract {
+  const UnsupportedFxRateBridge();
+
+  @override
+  Future<FxRatesFetchResult> fetchLatestRates({
+    required String baseCurrency,
+  }) async =>
+      FxRatesFetchResult(
+        success: false,
+        baseCurrency: baseCurrency.toUpperCase(),
+        error: 'Live FX rate lookup is unavailable on this platform.',
+      );
+}
+
+final fxRateBridgeProvider = Provider<FxRateBridgeContract>(
+  (ref) => const UnsupportedFxRateBridge(),
 );

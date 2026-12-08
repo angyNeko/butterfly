@@ -709,20 +709,73 @@ class _WidePayDueBody extends ConsumerStatefulWidget {
 class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
   late String _date = todayIsoDate();
   final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _ratePctCtrl = TextEditingController();
+  final TextEditingController _feeCtrl = TextEditingController();
   String? _paymentAccountUuid;
   String? _catAccountUuid;
+  String? _interestExpenseUuid;
   bool _init = false;
+  bool _rateOrFeeEdited = false;
+  bool _updateCardDefaultRate = true;
   bool _saving = false;
 
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _ratePctCtrl.dispose();
+    _feeCtrl.dispose();
     super.dispose();
+  }
+
+  void _recalcFeeFromRate(CurrencySpec spec) {
+    final principal = wideParseMinor(_amountCtrl.text, spec) ?? 0;
+    final bps = CreditCardCycleCalculator.parseInterestRateBps(
+      _ratePctCtrl.text,
+    );
+    if (principal > 0 && bps != null && bps > 0) {
+      final fee = CreditCardCycleCalculator.computeInterestMinor(
+        principal,
+        bps,
+      );
+      _feeCtrl.text = fee > 0 ? wideEditableMajor(fee, spec) : '';
+    } else {
+      _feeCtrl.text = '';
+    }
+  }
+
+  void _recalcRateFromFee(CurrencySpec spec) {
+    final principal = wideParseMinor(_amountCtrl.text, spec) ?? 0;
+    final fee = wideParseMinor(_feeCtrl.text, spec) ?? 0;
+    if (principal > 0 && fee > 0) {
+      final bps = CreditCardCycleCalculator.impliedInterestRateBps(
+        principalMinor: principal,
+        feeMinor: fee,
+      );
+      _ratePctCtrl.text = bps != null && bps > 0
+          ? CreditCardCycleCalculator.formatInterestRatePercent(bps)
+          : '';
+    } else if (_feeCtrl.text.trim().isEmpty || fee == 0) {
+      _ratePctCtrl.text = '';
+    }
+  }
+
+  static String? _defaultInterestExpenseUuid(List<LedgerAccount> expenses) {
+    if (expenses.isEmpty) return null;
+    const keywords = ['interest', 'fee', 'finance', 'bank', 'charge'];
+    for (final kw in keywords) {
+      final hit = expenses
+          .where((a) => a.name.toLowerCase().contains(kw))
+          .firstOrNull;
+      if (hit != null) return hit.uuid;
+    }
+    return expenses.first.uuid;
   }
 
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
@@ -731,40 +784,100 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         ? ScheduleTemplate.fromJsonString(widget.schedule!.templateJson)
         : null;
     final isIncome = widget.schedule?.kind == ScheduleKind.income;
-    final user = accounts.where((a) => !a.isSystem).toList();
-    final liquid = user
+    final accById = {for (final a in accounts) a.uuid: a};
+    final isCardPayment = widget.schedule?.kind == ScheduleKind.cardPayment ||
+        (tpl?.expenseOrIncomeAccountUuid != null &&
+            accById[tpl!.expenseOrIncomeAccountUuid!]?.nature ==
+                AccountNature.liability);
+    final user = accounts.where((a) => !a.isSystem && !a.archived).toList();
+    final expenseAccounts = user
         .where(
           (a) =>
-              a.nature == AccountNature.asset ||
-              a.nature == AccountNature.liability,
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none &&
+              a.code != SystemAccountCodes.roundingVariance,
         )
         .toList();
+    final liquid = isCardPayment
+        ? user.where((a) => a.nature == AccountNature.asset).toList()
+        : user
+            .where(
+              (a) =>
+                  a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability,
+            )
+            .toList();
     final cats = user
         .where(
-          (a) => isIncome
-              ? a.nature == AccountNature.income
-              : a.nature == AccountNature.expense,
+          (a) => isCardPayment
+              ? a.nature == AccountNature.liability
+              : (isIncome
+                  ? a.nature == AccountNature.income
+                  : a.nature == AccountNature.expense),
         )
         .toList();
 
     if (!_init && accounts.isNotEmpty) {
       _init = true;
       _amountCtrl.text = wideEditableMajor(widget.due.amountMinor, spec);
-      _paymentAccountUuid = tpl?.paymentOrDepositAccountUuid ??
-          widget.due.accountUuid ??
-          liquid.firstOrNull?.uuid;
-      _catAccountUuid =
-          tpl?.expenseOrIncomeAccountUuid ?? cats.firstOrNull?.uuid;
+      _paymentAccountUuid = liquid
+              .any((a) => a.uuid == tpl?.paymentOrDepositAccountUuid)
+          ? tpl?.paymentOrDepositAccountUuid
+          : (liquid.any((a) => a.uuid == widget.due.accountUuid)
+              ? widget.due.accountUuid
+              : liquid.firstOrNull?.uuid);
+      _catAccountUuid = cats
+              .any((a) => a.uuid == tpl?.expenseOrIncomeAccountUuid)
+          ? tpl?.expenseOrIncomeAccountUuid
+          : cats.firstOrNull?.uuid;
+      _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
+      if (isCardPayment && _catAccountUuid != null) {
+        final card = accById[_catAccountUuid!];
+        if (card?.interestRateBps != null && card!.interestRateBps! > 0) {
+          _ratePctCtrl.text =
+              CreditCardCycleCalculator.formatInterestRatePercent(
+            card.interestRateBps!,
+          );
+          _recalcFeeFromRate(spec);
+        }
+      }
     }
 
-    return Padding(
+    if (!expenseAccounts.any((e) => e.uuid == _interestExpenseUuid)) {
+      _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
+    }
+
+    final selectedCardBalance = isCardPayment && _catAccountUuid != null
+        ? balances
+            .where((b) => b.account.uuid == _catAccountUuid)
+            .firstOrNull
+        : null;
+    final selectedCard = selectedCardBalance?.account;
+    final feeMinor = isCardPayment
+        ? (wideParseMinor(_feeCtrl.text, spec) ?? 0)
+        : 0;
+    final parsedRateBps = CreditCardCycleCalculator.parseInterestRateBps(
+      _ratePctCtrl.text,
+    );
+    final normalizedNewBps =
+        (parsedRateBps != null && parsedRateBps > 0) ? parsedRateBps : null;
+    final rateChangedFromCard = isCardPayment &&
+        selectedCard != null &&
+        _rateOrFeeEdited &&
+        normalizedNewBps != selectedCard.interestRateBps;
+
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            isIncome ? 'Record Payday / Income' : 'Mark Bill as Paid',
+            isIncome
+                ? 'Record Payday / Income'
+                : isCardPayment
+                    ? 'Record Card Payment'
+                    : 'Mark Bill as Paid',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
@@ -776,14 +889,29 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               'Due ${widget.due.dueDate}',
             ].join(' · '),
           ),
+          if (isCardPayment) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Principal lowers balance owed & restores remaining credit; optional interest/fee is logged separately as an expense.',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFF10B981),
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _amountCtrl,
+                  onChanged: isCardPayment
+                      ? (_) => setState(() => _recalcFeeFromRate(spec))
+                      : null,
                   decoration: InputDecoration(
-                    labelText: 'Amount (${spec.code})',
+                    labelText: isCardPayment
+                        ? 'Principal (${spec.code})'
+                        : 'Amount (${spec.code})',
                     prefixText: '${spec.symbol} ',
                   ),
                 ),
@@ -799,6 +927,93 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               ),
             ],
           ),
+          if (selectedCardBalance != null &&
+              selectedCardBalance.balanceMinor > 0) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ActionChip(
+                avatar: const Icon(Icons.credit_card_rounded, size: 15),
+                label: Text(
+                  'Use full principal (${wideFormatMinor(selectedCardBalance.balanceMinor, spec)})',
+                ),
+                onPressed: () => setState(() {
+                  _amountCtrl.text =
+                      wideEditableMajor(selectedCardBalance.balanceMinor, spec);
+                  _recalcFeeFromRate(spec);
+                }),
+              ),
+            ),
+          ],
+          if (isCardPayment) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ratePctCtrl,
+                    onChanged: (_) => setState(() {
+                      _rateOrFeeEdited = true;
+                      _recalcFeeFromRate(spec);
+                    }),
+                    decoration: const InputDecoration(
+                      labelText: 'Interest / Fee %',
+                      suffixText: '%',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _feeCtrl,
+                    onChanged: (_) => setState(() {
+                      _rateOrFeeEdited = true;
+                      _recalcRateFromFee(spec);
+                    }),
+                    decoration: InputDecoration(
+                      labelText: 'Interest / Fee (${spec.code})',
+                      prefixText: '${spec.symbol} ',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (rateChangedFromCard) ...[
+              const SizedBox(height: 6),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _updateCardDefaultRate,
+                onChanged: (v) => setState(() => _updateCardDefaultRate = v),
+                title: Text(
+                  normalizedNewBps != null
+                      ? 'Update default rate on ${selectedCard.name} to ${CreditCardCycleCalculator.formatInterestRatePercent(normalizedNewBps)}%'
+                      : 'Clear default rate on ${selectedCard.name}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            ],
+            if (feeMinor > 0 && expenseAccounts.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    expenseAccounts.any((e) => e.uuid == _interestExpenseUuid)
+                        ? _interestExpenseUuid
+                        : null,
+                decoration: const InputDecoration(
+                  labelText: 'Interest / Fee Expense Category',
+                ),
+                items: [
+                  for (final e in expenseAccounts)
+                    DropdownMenuItem(value: e.uuid, child: Text(e.name)),
+                ],
+                onChanged: (v) => setState(() => _interestExpenseUuid = v),
+              ),
+            ],
+          ],
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: liquid.any((a) => a.uuid == _paymentAccountUuid)
@@ -819,13 +1034,34 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                 ? _catAccountUuid
                 : null,
             decoration: InputDecoration(
-              labelText: isIncome ? 'Income Type' : 'Category',
+              labelText: isIncome
+                  ? 'Income Type'
+                  : isCardPayment
+                      ? 'Credit Card to Pay'
+                      : 'Category',
             ),
             items: [
               for (final a in cats)
                 DropdownMenuItem(value: a.uuid, child: Text(a.name)),
             ],
-            onChanged: (v) => setState(() => _catAccountUuid = v),
+            onChanged: (v) => setState(() {
+              _catAccountUuid = v;
+              if (isCardPayment && v != null) {
+                final card = accById[v];
+                _rateOrFeeEdited = false;
+                if (card?.interestRateBps != null &&
+                    card!.interestRateBps! > 0) {
+                  _ratePctCtrl.text =
+                      CreditCardCycleCalculator.formatInterestRatePercent(
+                    card.interestRateBps!,
+                  );
+                  _recalcFeeFromRate(spec);
+                } else {
+                  _ratePctCtrl.text = '';
+                  _feeCtrl.text = '';
+                }
+              }
+            }),
           ),
           const SizedBox(height: 18),
           Row(
@@ -856,10 +1092,18 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                     ? null
                     : () async {
                         final minor = wideParseMinor(_amountCtrl.text, spec);
+                        final fee = isCardPayment
+                            ? (wideParseMinor(_feeCtrl.text, spec) ?? 0)
+                            : 0;
                         if (minor == null ||
                             minor <= 0 ||
                             _paymentAccountUuid == null ||
                             _catAccountUuid == null) {
+                          return;
+                        }
+                        if (isCardPayment &&
+                            fee > 0 &&
+                            _interestExpenseUuid == null) {
                           return;
                         }
                         setState(() => _saving = true);
@@ -878,24 +1122,47 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                                 merchantUuid: widget.due.merchantUuid,
                                 memo: memo,
                               )
-                            : await ledger.postExpense(
-                                date: _date,
-                                expenseAccountUuid: _catAccountUuid!,
-                                paymentAccountUuid: _paymentAccountUuid!,
-                                amountMinor: minor,
-                                currencyCode: spec.code,
-                                merchantUuid: widget.due.merchantUuid,
-                                memo: memo,
-                                tagUuids: tpl?.tagUuids ?? const [],
-                              );
+                            : isCardPayment
+                                ? await ledger.postCardPayment(
+                                    date: _date,
+                                    fromAccountUuid: _paymentAccountUuid!,
+                                    cardAccountUuid: _catAccountUuid!,
+                                    principalMinor: minor,
+                                    interestFeeMinor: fee,
+                                    interestExpenseAccountUuid:
+                                        fee > 0 ? _interestExpenseUuid : null,
+                                    currencyCode: spec.code,
+                                    memo: memo,
+                                  )
+                                : await ledger.postExpense(
+                                    date: _date,
+                                    expenseAccountUuid: _catAccountUuid!,
+                                    paymentAccountUuid: _paymentAccountUuid!,
+                                    amountMinor: minor,
+                                    currencyCode: spec.code,
+                                    merchantUuid: widget.due.merchantUuid,
+                                    memo: memo,
+                                    tagUuids: tpl?.tagUuids ?? const [],
+                                  );
 
+                        if (rateChangedFromCard && _updateCardDefaultRate) {
+                          await ref.read(accountRepositoryProvider).upsert(
+                                selectedCard.copyWith(
+                                  interestRateBps: normalizedNewBps,
+                                  clearInterestRateBps:
+                                      normalizedNewBps == null,
+                                ),
+                              );
+                        }
+
+                        final paidTotalMinor = minor + fee;
                         final schedRepo = ref.read(scheduleRepositoryProvider);
                         if (widget.due.occurrenceUuid != null) {
                           await schedRepo.markOccurrencePaid(
                             widget.due.occurrenceUuid!,
                             paidDate: _date,
                             linkedEntryUuid: entryUuid,
-                            paidAmountMinor: minor,
+                            paidAmountMinor: paidTotalMinor,
                           );
                         } else if (widget.schedule != null) {
                           final sched = widget.schedule!;
@@ -914,7 +1181,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                           await schedRepo.markStaticOccurrencePaid(
                             scheduleUuid: sched.uuid,
                             dueDate: widget.due.dueDate,
-                            amountMinor: minor,
+                            amountMinor: paidTotalMinor,
                             currencyCode: spec.code,
                             paidDate: _date,
                             linkedEntryUuid: entryUuid,
@@ -926,7 +1193,11 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                         if (context.mounted) Navigator.pop(context);
                       },
                 icon: const Icon(Icons.check_rounded),
-                label: const Text('Save Payment'),
+                label: Text(
+                  isCardPayment && feeMinor > 0
+                      ? 'Save (${wideFormatMinor((wideParseMinor(_amountCtrl.text, spec) ?? 0) + feeMinor, spec)})'
+                      : 'Save Payment',
+                ),
               ),
             ],
           ),
@@ -1099,19 +1370,24 @@ class _WideScheduleEditorBodyState
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
 
-    final user = accounts.where((a) => !a.isSystem).toList();
-    final liquid = user
-        .where(
-          (a) =>
-              a.nature == AccountNature.asset ||
-              a.nature == AccountNature.liability,
-        )
-        .toList();
+    final user = accounts.where((a) => !a.isSystem && !a.archived).toList();
+    final isCardPayment = _kind == ScheduleKind.cardPayment;
+    final liquid = isCardPayment
+        ? user.where((a) => a.nature == AccountNature.asset).toList()
+        : user
+            .where(
+              (a) =>
+                  a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability,
+            )
+            .toList();
     final cats = user
         .where(
-          (a) => _kind == ScheduleKind.income
-              ? a.nature == AccountNature.income
-              : a.nature == AccountNature.expense,
+          (a) => isCardPayment
+              ? a.nature == AccountNature.liability
+              : (_kind == ScheduleKind.income
+                  ? a.nature == AccountNature.income
+                  : a.nature == AccountNature.expense),
         )
         .toList();
 
@@ -1496,9 +1772,11 @@ class _WideScheduleEditorBodyState
                             ? _catAccountUuid
                             : null,
                         decoration: InputDecoration(
-                          labelText: _kind == ScheduleKind.income
-                              ? 'Income Type'
-                              : 'Category',
+                          labelText: isCardPayment
+                              ? 'Credit Card to Pay'
+                              : (_kind == ScheduleKind.income
+                                  ? 'Income Type'
+                                  : 'Category'),
                         ),
                         items: [
                           for (final a in cats)
@@ -1518,8 +1796,10 @@ class _WideScheduleEditorBodyState
                             liquid.any((a) => a.uuid == _paymentAccountUuid)
                                 ? _paymentAccountUuid
                                 : null,
-                        decoration: const InputDecoration(
-                          labelText: 'Default Wallet / Card',
+                        decoration: InputDecoration(
+                          labelText: isCardPayment
+                              ? 'Pay From Wallet'
+                              : 'Default Wallet / Card',
                         ),
                         items: [
                           const DropdownMenuItem<String?>(

@@ -1205,6 +1205,510 @@ Respond ONLY with JSON:
     );
   }
 
+  @override
+  Future<OcrPayslipResult?> scanPayslip({
+    required bool fromCamera,
+    void Function(String status)? onProgress,
+  }) async {
+    final picked = await _picker.pickImage(
+      source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+      imageQuality: 92,
+      maxWidth: 2400,
+    );
+    if (picked == null) return null;
+    return parsePayslipImagePath(picked.path, onProgress: onProgress);
+  }
+
+  @override
+  Future<OcrPayslipResult?> parsePayslipImagePath(
+    String imagePath, {
+    void Function(String status)? onProgress,
+  }) async {
+    final sourceFile = File(imagePath);
+    if (!await sourceFile.exists()) {
+      throw FileSystemException('Payslip image not found', imagePath);
+    }
+
+    final repo = _aiConfigRepo;
+    if (repo != null) {
+      final configured =
+          await repo.getPipeline(taskType: AiTaskType.receiptOcr);
+      final activeSteps = configured
+          .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
+          .toList();
+      if (activeSteps.isEmpty) {
+        throw StateError(
+          'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+        );
+      }
+      return _executeConfiguredPayslipPipeline(
+        repo: repo,
+        steps: activeSteps,
+        sourceFile: sourceFile,
+        onProgress: onProgress,
+      );
+    }
+
+    return _executeLegacyPayslipWaterfall(
+      sourceFile: sourceFile,
+      onProgress: onProgress,
+    );
+  }
+
+  static String _buildPayslipPrompt({required bool isOnDevice}) {
+    final today = DateTime.now();
+    final todayIso =
+        '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    if (isOnDevice) {
+      return '''
+Extract this payslip into a single strict JSON object. No markdown, no extra text.
+Today is $todayIso. Format paydayDate as YYYY-MM-DD.
+All amounts must be POSITIVE numbers (never negative). Omit zero/blank/"-" rows.
+Categories MUST be one of:
+- "earning_taxable" (Basic pay, Overtime pay, Bonus/13th Month Pay, Vacation leave pay, Differential pay, Payroll adjustments)
+- "earning_non_taxable" (Transportation allowance, Rice allowance, Communication allowance, Meal allowance, De minimis)
+- "deduction_tax" (Withholding Tax)
+- "deduction_statutory" (SSS, PhilHealth/PHIC, Pag-IBIG/HDMF, or compiled "SSS, PHIC & HDMF Contributions")
+- "deduction_other" (SSS/HDMF Loan, Other contributions/loans, Advances)
+Return exact JSON:
+{"employerName":"COMPANY","paydayDate":"YYYY-MM-DD","currency":"PHP","netPay":0.00,"employerGrossYtd":null,"employerTaxWithheldYtd":null,"lines":[{"label":"Basic pay","category":"earning_taxable","amount":0.00,"isLumped":false}]}''';
+    }
+    return '''
+You are extracting a Philippine (or international) employee payslip image into strict JSON.
+Return ONLY valid JSON with no markdown fences and no commentary.
+Today is $todayIso. Convert dates like "25-Nov-2026" or "11/25/2026" to ISO "YYYY-MM-DD".
+CRITICAL RULES:
+1. Extract EVERY non-zero line item from Earnings/Basic Pay, Deductions, and Allowances/Others. Skip "-" or 0.00 rows and skip section subtotal headers.
+2. Every line "amount" MUST be a POSITIVE decimal number (e.g. 14950.00). Do NOT use negative signs for deductions; their category indicates deduction.
+3. Classify each line's "category" strictly as one of:
+   - "earning_taxable": Basic pay, Overtime pay, Bonus/13th Month Pay, Holiday/Night Diff, Leave pay, Payroll adjustments
+   - "earning_non_taxable": Transportation allowance, Rice allowance, Communication allowance, Meal allowance, De minimis allowances
+   - "deduction_tax": Withholding Tax / Income Tax
+   - "deduction_statutory": SSS, PhilHealth/PHIC, Pag-IBIG/HDMF, or combined "SSS, PHIC & HDMF Contributions" (set "isLumped": true if multiple agencies are combined on one row)
+   - "deduction_other": SSS/HDMF Loan, Company loan, Advances to O & E, HMO, Other deductions
+4. Double-check math: (sum of earning_* lines) - (sum of deduction_* lines) MUST equal "netPay".
+5. Also read the footer YTD values if printed: "Gross compensation to date" -> "employerGrossYtd", "Tax w/held to date" -> "employerTaxWithheldYtd".
+
+Return exact schema:
+{
+  "employerName": "string or null",
+  "paydayDate": "YYYY-MM-DD or null",
+  "periodLabel": "string or null",
+  "currency": "PHP",
+  "netPay": 17832.68,
+  "employerGrossYtd": 414670.09,
+  "employerTaxWithheldYtd": 15460.00,
+  "lines": [
+    {"label": "Basic pay", "category": "earning_taxable", "amount": 14950.00, "isLumped": false}
+  ]
+}''';
+  }
+
+  static String? _checkPayslipMismatch(OcrPayslipResult parsed) {
+    if (parsed.lines.isEmpty) return 'No payslip line items extracted.';
+    final expected = parsed.netPayMinor;
+    if (expected == null || expected <= 0) {
+      return 'Net pay missing from payslip scan.';
+    }
+    final totals = PayslipCalculator.summarizeLines(parsed.lines);
+    if ((totals.computedNetMinor - expected).abs() > _totalMatchToleranceMinor) {
+      return 'Payslip net mismatch: lines ${_formatMinorForLog(totals.computedNetMinor)} vs net pay ${_formatMinorForLog(expected)}.';
+    }
+    return null;
+  }
+
+  Future<OcrPayslipResult> _executeConfiguredPayslipPipeline({
+    required AiConfigRepository repo,
+    required List<AiPipelineStepWithModel> steps,
+    required File sourceFile,
+    void Function(String status)? onProgress,
+  }) async {
+    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    final total = steps.length;
+    Object? lastError;
+    OcrPayslipResult? bestFallback;
+    var bestFallbackIsOnline = false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    for (var i = 0; i < total; i++) {
+      final item = steps[i];
+      final stepNumber = i + 1;
+      final label = item.model.displayName;
+      final isOnline = item.provider.origin != AiProviderOrigin.aicore;
+      onProgress?.call('Reading payslip with $label ($stepNumber/$total)...');
+
+      try {
+        final String? rawText;
+        switch (item.provider.origin) {
+          case AiProviderOrigin.aicore:
+            final profile = _parseAiCoreProfile(
+              item.model.modelId,
+              releaseStage: item.model.releaseStage,
+              preference: item.model.preference,
+            );
+            final status = await _aiCore.checkStatus(
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+            if (status.availability != AiCoreAvailability.available) {
+              await repo.updateModelAvailability(
+                item.model.uuid,
+                status.toModelAvailability(),
+                message: status.message,
+              );
+              throw StateError('$label is ${status.availability.name}.');
+            }
+            rawText = await _aiCore.generateFromImage(
+              imagePath: saved.destFile.path,
+              prompt: _buildPayslipPrompt(isOnDevice: true),
+              releaseStage: profile.releaseStage,
+              preference: profile.preference,
+            );
+          case AiProviderOrigin.geminiStudio:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            rawText = await _cloudImageRunner(
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: _buildPayslipPrompt(isOnDevice: false),
+              mimeType: saved.mimeType,
+              imageBytes: saved.bytes,
+            );
+          case AiProviderOrigin.openaiCompatible:
+            final apiKey = await _readProviderApiKey(item.provider.uuid);
+            if (apiKey == null) {
+              throw StateError('No API key saved for ${item.provider.name}.');
+            }
+            rawText = await _runOpenAiCompatibleImage(
+              baseUrl: item.provider.baseUrl ?? '',
+              modelId: item.model.modelId,
+              apiKey: apiKey,
+              prompt: _buildPayslipPrompt(isOnDevice: false),
+              mimeType: saved.mimeType,
+              imageBytes: saved.bytes,
+            );
+        }
+
+        if (rawText == null || rawText.trim().isEmpty) {
+          throw Exception('Empty response from $label.');
+        }
+
+        final parsed = parsePayslipJsonResponse(
+          rawText,
+          modelUsed: label,
+          attachmentRelativePath: saved.relativePath,
+          attachmentSha256: saved.digest,
+          attachmentMimeType: saved.mimeType,
+        );
+
+        final mismatch = _checkPayslipMismatch(parsed);
+        if (mismatch != null) {
+          if (bestFallback == null ||
+              (isOnline && !bestFallbackIsOnline) ||
+              parsed.lines.length > bestFallback.lines.length) {
+            bestFallback = parsed;
+            bestFallbackIsOnline = isOnline;
+          }
+          if (i < total - 1) {
+            lastError = FormatException(mismatch);
+            await repo.recordPipelineStepOutcome(
+              item.step.uuid,
+              lastError: '$mismatch Passed to next model.',
+            );
+            continue;
+          }
+          await repo.recordPipelineStepOutcome(
+            item.step.uuid,
+            lastUsedAt: now,
+            lastError: mismatch,
+          );
+          return bestFallback;
+        }
+
+        await repo.recordPipelineStepOutcome(
+          item.step.uuid,
+          lastUsedAt: now,
+          clearError: true,
+        );
+        return parsed;
+      } catch (e) {
+        lastError = e;
+        await _handleModelFailure(repo, item, e);
+        if (_isInvalidApiKeyError(e)) rethrow;
+        if (i < total - 1 && item.provider.origin != AiProviderOrigin.aicore) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+        }
+      }
+    }
+
+    if (bestFallback != null) return bestFallback;
+    throw Exception('Could not scan payslip: $lastError');
+  }
+
+  Future<OcrPayslipResult> _executeLegacyPayslipWaterfall({
+    required File sourceFile,
+    void Function(String status)? onProgress,
+  }) async {
+    final aiCoreStatus = await _aiCore.checkStatus();
+    final apiKey = await _readApiKey();
+    if (aiCoreStatus.availability != AiCoreAvailability.available &&
+        apiKey == null) {
+      throw StateError(
+        'Configure On-Device AI Core or a Gemini API key in Manage → Settings → AI Engine to scan payslips.',
+      );
+    }
+
+    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    Object? lastError;
+    OcrPayslipResult? bestFallback;
+
+    if (aiCoreStatus.availability == AiCoreAvailability.available) {
+      onProgress?.call('Reading payslip with On-Device AI Core...');
+      try {
+        final raw = await _aiCore.generateFromImage(
+          imagePath: saved.destFile.path,
+          prompt: _buildPayslipPrompt(isOnDevice: true),
+        );
+        if (raw != null && raw.trim().isNotEmpty) {
+          final parsed = parsePayslipJsonResponse(
+            raw,
+            modelUsed: aiCoreModelId,
+            attachmentRelativePath: saved.relativePath,
+            attachmentSha256: saved.digest,
+            attachmentMimeType: saved.mimeType,
+          );
+          if (_checkPayslipMismatch(parsed) == null) return parsed;
+          bestFallback = parsed;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (apiKey != null) {
+      for (final modelId in cloudModels) {
+        final label = formatAiModelDisplayName(modelId) ?? modelId;
+        onProgress?.call('Reading payslip with $label...');
+        try {
+          final raw = await _cloudImageRunner(
+            modelId: modelId,
+            apiKey: apiKey,
+            prompt: _buildPayslipPrompt(isOnDevice: false),
+            mimeType: saved.mimeType,
+            imageBytes: saved.bytes,
+          );
+          if (raw == null || raw.trim().isEmpty) continue;
+          final parsed = parsePayslipJsonResponse(
+            raw,
+            modelUsed: label,
+            attachmentRelativePath: saved.relativePath,
+            attachmentSha256: saved.digest,
+            attachmentMimeType: saved.mimeType,
+          );
+          if (_checkPayslipMismatch(parsed) == null) return parsed;
+          bestFallback = parsed;
+        } catch (e) {
+          lastError = e;
+          if (_isInvalidApiKeyError(e)) rethrow;
+        }
+      }
+    }
+
+    if (bestFallback != null) return bestFallback;
+    throw Exception('Could not scan payslip: $lastError');
+  }
+
+  /// Parses structured JSON returned by the AI payslip scanner into an
+  /// [OcrPayslipResult]. Supports `DD-MMM-YYYY` dates (e.g. `25-Nov-2026`).
+  @visibleForTesting
+  static OcrPayslipResult parsePayslipJsonResponse(
+    String responseText, {
+    required String modelUsed,
+    String? attachmentRelativePath,
+    String? attachmentSha256,
+    String? attachmentMimeType,
+  }) {
+    final start = responseText.indexOf('{');
+    final end = responseText.lastIndexOf('}');
+    if (start == -1 || end == -1 || end <= start) {
+      throw const FormatException('Could not parse JSON from AI response.');
+    }
+    final decoded = jsonDecode(responseText.substring(start, end + 1))
+        as Map<String, dynamic>;
+
+    final rawCurrency = decoded['currency']?.toString().trim().toUpperCase();
+    final currencyCode = switch (rawCurrency) {
+      '₱' || 'P' || 'PHP' || null || '' => 'PHP',
+      r'$' || 'USD' => 'USD',
+      '€' || 'EUR' => 'EUR',
+      _ => rawCurrency.length == 3 ? rawCurrency : 'PHP',
+    };
+
+    final employer = decoded['employerName']?.toString().trim();
+    final paydayDate = _normalizePayslipDate(decoded['paydayDate']?.toString());
+    final periodLabel = decoded['periodLabel']?.toString().trim();
+
+    int? parseMinor(Object? raw) {
+      final d = _parseMoneyAmount(raw);
+      if (d == null) return null;
+      return (d.abs() * 100).round();
+    }
+
+    final netPayMinor = parseMinor(decoded['netPay'] ?? decoded['net']);
+    final empGrossYtd = parseMinor(
+      decoded['employerGrossYtd'] ?? decoded['grossToDate'],
+    );
+    final empTaxYtd = parseMinor(
+      decoded['employerTaxWithheldYtd'] ?? decoded['taxWithheldToDate'],
+    );
+
+    final lines = <PayslipLineItem>[];
+    final rawLines = decoded['lines'];
+    if (rawLines is List) {
+      for (final item in rawLines) {
+        if (item is! Map) continue;
+        final label = (item['label']?.toString() ?? '').trim();
+        final amtMinor = parseMinor(item['amount']);
+        if (label.isEmpty || amtMinor == null || amtMinor <= 0) continue;
+
+        final rawCat = item['category']?.toString().trim().toLowerCase() ?? '';
+        final PayslipLineCategory cat;
+        switch (rawCat) {
+          case 'earning_taxable':
+            cat = PayslipLineCategory.earningTaxable;
+          case 'earning_non_taxable':
+            cat = PayslipLineCategory.earningNonTaxable;
+          case 'deduction_tax':
+            cat = PayslipLineCategory.deductionTax;
+          case 'deduction_statutory':
+            cat = PayslipLineCategory.deductionStatutory;
+          case 'deduction_other':
+            cat = PayslipLineCategory.deductionOther;
+          default:
+            final lower = label.toLowerCase();
+            if (lower.contains('tax')) {
+              cat = PayslipLineCategory.deductionTax;
+            } else if (lower.contains('sss') ||
+                lower.contains('phic') ||
+                lower.contains('philhealth') ||
+                lower.contains('hdmf') ||
+                lower.contains('pag-ibig')) {
+              cat = lower.contains('loan')
+                  ? PayslipLineCategory.deductionOther
+                  : PayslipLineCategory.deductionStatutory;
+            } else if (lower.contains('allowance') ||
+                lower.contains('rice') ||
+                lower.contains('meal') ||
+                lower.contains('transpo') ||
+                lower.contains('comm')) {
+              cat = PayslipLineCategory.earningNonTaxable;
+            } else if (lower.contains('loan') ||
+                lower.contains('advance') ||
+                lower.contains('deduct')) {
+              cat = PayslipLineCategory.deductionOther;
+            } else {
+              cat = PayslipLineCategory.earningTaxable;
+            }
+        }
+
+        final isLumped = (item['isLumped'] as bool?) ??
+            (cat == PayslipLineCategory.deductionStatutory &&
+                label.toLowerCase().contains('sss') &&
+                (label.toLowerCase().contains('phic') ||
+                    label.toLowerCase().contains('hdmf')));
+
+        lines.add(
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: label,
+            category: cat,
+            amountMinor: amtMinor,
+            isLumped: isLumped,
+          ),
+        );
+      }
+    }
+
+    final warnings = <String>[];
+    if (netPayMinor != null && lines.isNotEmpty) {
+      final computed = PayslipCalculator.summarizeLines(lines).computedNetMinor;
+      if (computed != netPayMinor) {
+        warnings.add(
+          'Scanned lines net (${_formatMinorForLog(computed)}) differs from printed net pay (${_formatMinorForLog(netPayMinor)}). Please double-check.',
+        );
+      }
+    }
+
+    return OcrPayslipResult(
+      employerName: (employer == null || employer.isEmpty) ? null : employer,
+      paydayDate: paydayDate,
+      periodLabel: (periodLabel == null || periodLabel.isEmpty)
+          ? (paydayDate != null
+              ? PayslipCalculator.suggestPeriodLabel(paydayDate)
+              : null)
+          : periodLabel,
+      netPayMinor: netPayMinor,
+      currencyCode: currencyCode,
+      lines: lines,
+      employerGrossYtdMinor: empGrossYtd,
+      employerTaxWithheldYtdMinor: empTaxYtd,
+      modelUsed: modelUsed,
+      attachmentRelativePath: attachmentRelativePath,
+      attachmentSha256: attachmentSha256,
+      attachmentMimeType: attachmentMimeType,
+      warnings: warnings,
+    );
+  }
+
+  static String? _normalizePayslipDate(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim();
+    if (clean.isEmpty) return null;
+
+    // Handle "25-Nov-2026" / "10 Aug 2026" / "Nov 25, 2026"
+    const months = {
+      'jan': 1, 'january': 1,
+      'feb': 2, 'february': 2,
+      'mar': 3, 'march': 3,
+      'apr': 4, 'april': 4,
+      'may': 5,
+      'jun': 6, 'june': 6,
+      'jul': 7, 'july': 7,
+      'aug': 8, 'august': 8,
+      'sep': 9, 'sept': 9, 'september': 9,
+      'oct': 10, 'october': 10,
+      'nov': 11, 'november': 11,
+      'dec': 12, 'december': 12,
+    };
+    final dmy = RegExp(
+      r'^(\d{1,2})[\s/-]+([A-Za-z]+)[\s,/-]+(\d{2,4})$',
+    ).firstMatch(clean);
+    if (dmy != null) {
+      final d = int.tryParse(dmy.group(1)!);
+      final m = months[dmy.group(2)!.toLowerCase()];
+      var y = int.tryParse(dmy.group(3)!);
+      if (d != null && m != null && y != null) {
+        if (y < 100) y += 2000;
+        return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+      }
+    }
+    final mdy = RegExp(
+      r'^([A-Za-z]+)[\s/-]+(\d{1,2})[\s,/-]+(\d{2,4})$',
+    ).firstMatch(clean);
+    if (mdy != null) {
+      final m = months[mdy.group(1)!.toLowerCase()];
+      final d = int.tryParse(mdy.group(2)!);
+      var y = int.tryParse(mdy.group(3)!);
+      if (d != null && m != null && y != null) {
+        if (y < 100) y += 2000;
+        return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+      }
+    }
+    return normalizeIsoDate(clean);
+  }
+
   Future<({
     Uint8List bytes,
     String digest,

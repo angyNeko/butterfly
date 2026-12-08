@@ -43,6 +43,9 @@ class MockButterflyBackend {
   final Map<String, ScheduleOccurrence> scheduleOccurrences = {};
   final Map<String, StagedEvent> stagedEvents = {};
   final Map<String, Attachment> attachments = {};
+  final Map<String, PayslipRecord> payslips = {};
+  final Map<String, PayrollProfile> payrollProfiles = {};
+  final Map<String, SalaryHistoryEntry> salaryHistory = {};
 
   final Map<String, LedgerEntry> entries = {};
   final Map<String, LedgerPosting> postings = {};
@@ -69,6 +72,7 @@ class MockButterflyBackend {
   late final AppPreferencesRepository preferencesRepo =
       _MockPreferencesRepo(this);
   late final LedgerRepository ledgerRepo = _MockLedgerRepo(this);
+  late final PayslipRepository payslipRepo = _MockPayslipRepo(this);
 
   MockButterflyBackend() {
     _seedRealisticPhilippineSampleData();
@@ -89,6 +93,7 @@ class MockButterflyBackend {
         attachmentRepositoryProvider.overrideWithValue(attachmentRepo),
         appPreferencesRepositoryProvider.overrideWithValue(preferencesRepo),
         ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
+        payslipRepositoryProvider.overrideWithValue(payslipRepo),
       ];
 
   void _seedRealisticPhilippineSampleData() {
@@ -616,8 +621,8 @@ class MockButterflyBackend {
       memo: 'Alice partial InstaPay',
     );
 
-    // PH Payslip
-    mockLedger.postPayslipSync(
+    // PH Payslip (completed sample with compiled statutory + Transpo/Meal split)
+    final completedPayslipEntryUuid = mockLedger.postPayslipSync(
       date: today,
       depositAccountUuid: bpiSavings.uuid,
       netDepositMinor: 3660000,
@@ -635,6 +640,85 @@ class MockButterflyBackend {
       deductionTagUuids: [statutoryTag.uuid],
       memo: 'PH Payroll Cutoff',
     );
+    final samplePayslip = PayslipRecord(
+      uuid: newUuidV7(),
+      paydayDate: today,
+      payslipReceivedDate: today,
+      periodLabel: PayslipCalculator.suggestPeriodLabel(today),
+      employerName: 'Sample Employer Inc.',
+      status: PayslipStatus.completed,
+      depositAccountUuid: bpiSavings.uuid,
+      netPayMinor: 3660000,
+      currencyCode: 'PHP',
+      linkedEntryUuid: completedPayslipEntryUuid,
+      lines: [
+        PayslipLineItem(
+          id: newUuidV7(),
+          label: 'Basic pay',
+          category: PayslipLineCategory.earningTaxable,
+          amountMinor: 4000000,
+          accountUuid: grossSalary.uuid,
+        ),
+        PayslipLineItem(
+          id: newUuidV7(),
+          label: 'Transportation allowance',
+          category: PayslipLineCategory.earningNonTaxable,
+          amountMinor: 200000,
+          accountUuid: deMinimis.uuid,
+          isLumped: true,
+          subSplits: [
+            PayslipSubSplit(
+              id: newUuidV7(),
+              label: 'Transportation Allowance',
+              amountMinor: 120000,
+              accountUuid: deMinimis.uuid,
+            ),
+            PayslipSubSplit(
+              id: newUuidV7(),
+              label: 'Meal Allowance',
+              amountMinor: 80000,
+              accountUuid: deMinimis.uuid,
+            ),
+          ],
+        ),
+        PayslipLineItem(
+          id: newUuidV7(),
+          label: 'Withholding Tax',
+          category: PayslipLineCategory.deductionTax,
+          amountMinor: 350000,
+          accountUuid: birTax.uuid,
+        ),
+        PayslipLineItem(
+          id: newUuidV7(),
+          label: 'SSS, PHIC & HDMF Contributions',
+          category: PayslipLineCategory.deductionStatutory,
+          amountMinor: 190000,
+          accountUuid: sssAcc.uuid,
+          isLumped: true,
+          subSplits: [
+            PayslipSubSplit(
+              id: newUuidV7(),
+              label: 'SSS Contribution',
+              amountMinor: 90000,
+              accountUuid: sssAcc.uuid,
+            ),
+            PayslipSubSplit(
+              id: newUuidV7(),
+              label: 'PhilHealth Contribution',
+              amountMinor: 80000,
+              accountUuid: philhealthAcc.uuid,
+            ),
+            PayslipSubSplit(
+              id: newUuidV7(),
+              label: 'Pag-IBIG Contribution',
+              amountMinor: 20000,
+              accountUuid: pagibigAcc.uuid,
+            ),
+          ],
+        ),
+      ],
+    );
+    payslips[samplePayslip.uuid] = samplePayslip;
 
     // Recent-day discretionary expenses & fixed bill for charts
     final now = DateTime.now();
@@ -2380,6 +2464,61 @@ class _MockLedgerRepo implements LedgerRepository {
       );
 
   @override
+  Future<String> postCardPayment({
+    required String date,
+    required String fromAccountUuid,
+    required String cardAccountUuid,
+    required int principalMinor,
+    int interestFeeMinor = 0,
+    String? interestExpenseAccountUuid,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  }) async {
+    final totalOutflow = principalMinor + interestFeeMinor;
+    if (totalOutflow <= 0) {
+      throw const InvalidPostingException(
+        'Card payment amount must be positive.',
+      );
+    }
+    if (interestFeeMinor > 0 &&
+        (interestExpenseAccountUuid == null ||
+            interestExpenseAccountUuid.isEmpty)) {
+      throw const InvalidPostingException(
+        'Select an expense category for the interest/fee portion.',
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.transfer,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          if (principalMinor > 0)
+            PostingDraft.debit(
+              accountUuid: cardAccountUuid,
+              amountMinor: principalMinor,
+              currencyCode: currency,
+            ),
+          if (interestFeeMinor > 0)
+            PostingDraft.debit(
+              accountUuid: interestExpenseAccountUuid!,
+              amountMinor: interestFeeMinor,
+              currencyCode: currency,
+            ),
+          PostingDraft.credit(
+            accountUuid: fromAccountUuid,
+            amountMinor: totalOutflow,
+            currencyCode: currency,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Future<String> postReceipt({
     required String date,
     required String payerPersonUuid,
@@ -2983,4 +3122,393 @@ class _MockLedgerRepo implements LedgerRepository {
           ..sort((a, b) => a.date.compareTo(b.date));
         return List.unmodifiable(out);
       });
+}
+
+class _MockPayslipRepo implements PayslipRepository {
+  final MockButterflyBackend db;
+  _MockPayslipRepo(this.db);
+
+  @override
+  Stream<List<PayslipRecord>> watchAll({int? year}) => db._signal.watch(() {
+        final list = db.payslips.values
+            .where((p) => p.sync.deletedAt == null)
+            .where((p) => year == null || p.paydayYear == year)
+            .toList()
+          ..sort((a, b) {
+            final byDate = b.paydayDate.compareTo(a.paydayDate);
+            return byDate != 0
+                ? byDate
+                : b.sync.updatedAt.compareTo(a.sync.updatedAt);
+          });
+        return List.unmodifiable(list);
+      });
+
+  @override
+  Future<PayslipRecord?> getByUuid(String uuid) async {
+    final rec = db.payslips[uuid];
+    return (rec == null || rec.sync.deletedAt != null) ? null : rec;
+  }
+
+  @override
+  Future<PayslipRecord?> getByLinkedEntryUuid(String entryUuid) async {
+    return db.payslips.values
+        .where(
+          (p) => p.sync.deletedAt == null && p.linkedEntryUuid == entryUuid,
+        )
+        .firstOrNull;
+  }
+
+  ({
+    String grossSalary,
+    String allowances,
+    String withholdingTax,
+    String compiledStatutory,
+    String otherDeduction,
+  }) _fallbacks() {
+    final active = db.accounts.values
+        .where((a) => a.sync.deletedAt == null && !a.archived && !a.isSystem)
+        .toList();
+    final incomes =
+        active.where((a) => a.nature == AccountNature.income).toList();
+    final expenses =
+        active.where((a) => a.nature == AccountNature.expense).toList();
+    final gross = incomes
+            .where((a) => a.taxTag == TaxTag.taxableIncome)
+            .firstOrNull ??
+        incomes.first;
+    final allow = incomes
+            .where((a) => a.taxTag == TaxTag.nonTaxableIncome)
+            .firstOrNull ??
+        gross;
+    final wtax = expenses
+            .where((a) => a.taxTag == TaxTag.withholdingTax)
+            .firstOrNull ??
+        expenses.first;
+    final stat = expenses.where((a) => a.code == '5915').firstOrNull ??
+        expenses.where((a) => a.taxTag == TaxTag.statutory).firstOrNull ??
+        expenses.first;
+    final other =
+        expenses.where((a) => a.taxTag == TaxTag.none).firstOrNull ?? wtax;
+    return (
+      grossSalary: gross.uuid,
+      allowances: allow.uuid,
+      withholdingTax: wtax.uuid,
+      compiledStatutory: stat.uuid,
+      otherDeduction: other.uuid,
+    );
+  }
+
+  @override
+  Future<String> recordProvisionalSalary({
+    required String paydayDate,
+    required String depositAccountUuid,
+    required int netPayMinor,
+    required String currencyCode,
+    String? periodLabel,
+    String? employerName,
+    String? existingEntryUuid,
+    String? notes,
+  }) async {
+    if (netPayMinor <= 0) {
+      throw const InvalidPostingException(
+        'Salary deposit amount must be positive.',
+      );
+    }
+    final ccy = currencyCode.toUpperCase();
+    final cleanPeriod = periodLabel?.trim();
+    final cleanEmployer = employerName?.trim();
+    final fb = _fallbacks();
+
+    final linkedEntryUuid = (existingEntryUuid != null &&
+            existingEntryUuid.isNotEmpty)
+        ? existingEntryUuid
+        : await db.ledgerRepo.postEntry(
+            EntryDraft(
+              date: paydayDate,
+              kind: EntryKind.income,
+              memo: [
+                'Salary (Pending Payslip)',
+                if (cleanPeriod != null && cleanPeriod.isNotEmpty) cleanPeriod,
+                if (cleanEmployer != null && cleanEmployer.isNotEmpty)
+                  cleanEmployer,
+              ].join(' · '),
+              postings: [
+                PostingDraft.debit(
+                  accountUuid: depositAccountUuid,
+                  amountMinor: netPayMinor,
+                  currencyCode: ccy,
+                ),
+                PostingDraft.credit(
+                  accountUuid: fb.grossSalary,
+                  amountMinor: netPayMinor,
+                  currencyCode: ccy,
+                ),
+              ],
+            ),
+          );
+
+    final id = newUuidV7();
+    db.payslips[id] = PayslipRecord(
+      uuid: id,
+      paydayDate: paydayDate,
+      periodLabel:
+          (cleanPeriod != null && cleanPeriod.isNotEmpty) ? cleanPeriod : null,
+      employerName: (cleanEmployer != null && cleanEmployer.isNotEmpty)
+          ? cleanEmployer
+          : null,
+      status: PayslipStatus.pendingPayslip,
+      depositAccountUuid: depositAccountUuid,
+      netPayMinor: netPayMinor,
+      currencyCode: ccy,
+      linkedEntryUuid: linkedEntryUuid,
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+      sync: SyncMeta(updatedAt: DateTime.now().millisecondsSinceEpoch),
+    );
+    db._signal.notify();
+    return id;
+  }
+
+  @override
+  Future<String> saveCompletedPayslip({
+    String? payslipUuid,
+    required String paydayDate,
+    required String payslipReceivedDate,
+    required String depositAccountUuid,
+    required int netPayMinor,
+    required String currencyCode,
+    required List<PayslipLineItem> lines,
+    String? periodLabel,
+    String? employerName,
+    int? employerGrossYtdMinor,
+    int? employerTaxWithheldYtdMinor,
+    String? notes,
+    String? existingEntryUuid,
+  }) async {
+    final activeLines = lines.where((l) => l.amountMinor != 0).toList();
+    final totals = PayslipCalculator.summarizeLines(activeLines);
+    if (totals.hasUnbalancedSubSplits) {
+      throw const InvalidPostingException(
+        'Each itemized sub-split must add up to its parent payslip line.',
+      );
+    }
+    if (totals.computedNetMinor != netPayMinor) {
+      throw InvalidPostingException(
+        'Payslip lines net (${totals.computedNetMinor}) does not match deposited net ($netPayMinor).',
+      );
+    }
+
+    final ccy = currencyCode.toUpperCase();
+    final fb = _fallbacks();
+    final maps = PayslipCalculator.buildLedgerAccountMaps(
+      lines: activeLines,
+      fallbackTaxableIncomeAccountUuid: fb.grossSalary,
+      fallbackNonTaxableIncomeAccountUuid: fb.allowances,
+      fallbackTaxAccountUuid: fb.withholdingTax,
+      fallbackStatutoryAccountUuid: fb.compiledStatutory,
+      fallbackOtherDeductionAccountUuid: fb.otherDeduction,
+    );
+    final statTag = db.ledgerTags.values
+        .where(
+          (t) =>
+              t.sync.deletedAt == null && t.name.toLowerCase() == 'statutory',
+        )
+        .firstOrNull;
+    final tagIds = statTag == null ? const <String>[] : [statTag.uuid];
+
+    final draft = EntryDraft(
+      date: paydayDate,
+      kind: EntryKind.income,
+      memo: [
+        'Payslip',
+        if (periodLabel != null && periodLabel.trim().isNotEmpty)
+          periodLabel.trim(),
+        if (employerName != null && employerName.trim().isNotEmpty)
+          employerName.trim(),
+      ].join(' · '),
+      postings: [
+        PostingDraft.debit(
+          accountUuid: depositAccountUuid,
+          amountMinor: netPayMinor,
+          currencyCode: ccy,
+        ),
+        for (final e in maps.deductionsByAccountUuid.entries)
+          PostingDraft.debit(
+            accountUuid: e.key,
+            amountMinor: e.value,
+            currencyCode: ccy,
+            tagUuids: tagIds,
+          ),
+        for (final e in maps.incomeByAccountUuid.entries)
+          PostingDraft.credit(
+            accountUuid: e.key,
+            amountMinor: e.value,
+            currencyCode: ccy,
+          ),
+      ],
+    );
+
+    final existing = payslipUuid == null ? null : db.payslips[payslipUuid];
+    final oldEntryUuid = existing?.linkedEntryUuid ?? existingEntryUuid;
+    String newEntryUuid;
+    if (oldEntryUuid != null &&
+        db.entries[oldEntryUuid]?.status == EntryStatus.posted) {
+      newEntryUuid = await db.ledgerRepo.voidAndRepost(
+        oldEntryUuid,
+        replacement: draft,
+      );
+    } else {
+      newEntryUuid = await db.ledgerRepo.postEntry(draft);
+    }
+
+    final targetId = existing?.uuid ?? payslipUuid ?? newUuidV7();
+    db.payslips[targetId] = PayslipRecord(
+      uuid: targetId,
+      paydayDate: paydayDate,
+      payslipReceivedDate: payslipReceivedDate,
+      periodLabel:
+          periodLabel?.trim().isEmpty == true ? null : periodLabel?.trim(),
+      employerName:
+          employerName?.trim().isEmpty == true ? null : employerName?.trim(),
+      status: PayslipStatus.completed,
+      depositAccountUuid: depositAccountUuid,
+      netPayMinor: netPayMinor,
+      currencyCode: ccy,
+      linkedEntryUuid: newEntryUuid,
+      lines: activeLines,
+      employerGrossYtdMinor: employerGrossYtdMinor,
+      employerTaxWithheldYtdMinor: employerTaxWithheldYtdMinor,
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+      sync: SyncMeta(
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    db._signal.notify();
+    return targetId;
+  }
+
+  @override
+  Future<void> deletePayslip(
+    String payslipUuid, {
+    bool voidLinkedEntry = true,
+  }) async {
+    final existing = db.payslips[payslipUuid];
+    if (existing == null || existing.sync.deletedAt != null) return;
+    if (voidLinkedEntry &&
+        existing.linkedEntryUuid != null &&
+        db.entries[existing.linkedEntryUuid!]?.status == EntryStatus.posted) {
+      await db.ledgerRepo.voidAndRepost(existing.linkedEntryUuid!);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    db.payslips[payslipUuid] = existing.copyWith(
+      sync: existing.sync.copyWith(
+        updatedAt: now,
+        deletedAt: now,
+      ),
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Stream<List<PayrollProfile>> watchProfiles() => db._signal.watch(() {
+        final list = db.payrollProfiles.values
+            .where((p) => p.sync.deletedAt == null)
+            .toList()
+          ..sort((a, b) => b.sync.updatedAt.compareTo(a.sync.updatedAt));
+        return List.unmodifiable(list);
+      });
+
+  @override
+  Future<PayrollProfile?> getDefaultProfile() async {
+    final list = db.payrollProfiles.values
+        .where((p) => p.sync.deletedAt == null)
+        .toList()
+      ..sort((a, b) => b.sync.updatedAt.compareTo(a.sync.updatedAt));
+    return list.firstOrNull;
+  }
+
+  @override
+  Future<String> saveProfile(
+    PayrollProfile profile, {
+    bool recordHistoryIfChanged = true,
+    String? effectiveDate,
+    String? historyNotes,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = profile.uuid.isEmpty ? newUuidV7() : profile.uuid;
+    final existing = db.payrollProfiles[id];
+    db.payrollProfiles[id] = profile.copyWith(
+      uuid: id,
+      sync: SyncMeta(updatedAt: now),
+    );
+    if (recordHistoryIfChanged &&
+        (existing == null ||
+            existing.basicPayPerCutoffMinor !=
+                profile.basicPayPerCutoffMinor)) {
+      final today = DateTime.now();
+      final effDate = effectiveDate ??
+          '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+      final hId = newUuidV7();
+      db.salaryHistory[hId] = SalaryHistoryEntry(
+        uuid: hId,
+        profileUuid: id,
+        effectiveDate: effDate,
+        basicPayPerCutoffMinor: profile.basicPayPerCutoffMinor,
+        withholdingTaxMinor: profile.standardWithholdingTaxMinor,
+        notes: historyNotes ??
+            (existing == null ? 'Initial payroll profile' : 'Base pay updated'),
+        sync: SyncMeta(updatedAt: now),
+      );
+    }
+    db._signal.notify();
+    return id;
+  }
+
+  @override
+  Future<void> deleteProfile(String profileUuid) async {
+    final existing = db.payrollProfiles[profileUuid];
+    if (existing == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    db.payrollProfiles[profileUuid] = existing.copyWith(
+      sync: existing.sync.copyWith(updatedAt: now, deletedAt: now),
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Stream<List<SalaryHistoryEntry>> watchSalaryHistory({String? profileUuid}) =>
+      db._signal.watch(() {
+        final list = db.salaryHistory.values
+            .where((h) => h.sync.deletedAt == null)
+            .where(
+              (h) =>
+                  profileUuid == null ||
+                  profileUuid.isEmpty ||
+                  h.profileUuid == profileUuid,
+            )
+            .toList()
+          ..sort((a, b) {
+            final byDate = b.effectiveDate.compareTo(a.effectiveDate);
+            return byDate != 0
+                ? byDate
+                : b.sync.updatedAt.compareTo(a.sync.updatedAt);
+          });
+        return List.unmodifiable(list);
+      });
+
+  @override
+  Future<void> deleteSalaryHistoryEntry(String uuid) async {
+    final existing = db.salaryHistory[uuid];
+    if (existing == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    db.salaryHistory[uuid] = SalaryHistoryEntry(
+      uuid: existing.uuid,
+      profileUuid: existing.profileUuid,
+      effectiveDate: existing.effectiveDate,
+      basicPayPerCutoffMinor: existing.basicPayPerCutoffMinor,
+      withholdingTaxMinor: existing.withholdingTaxMinor,
+      notes: existing.notes,
+      sync: existing.sync.copyWith(updatedAt: now, deletedAt: now),
+    );
+    db._signal.notify();
+  }
 }

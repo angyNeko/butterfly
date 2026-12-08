@@ -13,6 +13,7 @@ import 'ledger/entry_composer_sheet.dart';
 import 'manage/manage_editors.dart';
 import 'manage/manage_hub.dart';
 import 'navigation.dart';
+import 'payslips/compact_payslips_screen.dart';
 import 'people/compact_people_view.dart';
 import 'receipts/compact_receipts_view.dart';
 import 'schedules/compact_schedules_view.dart';
@@ -134,13 +135,13 @@ class _CompactShellState extends ConsumerState<CompactShell> {
       );
       final payslipOpt = _PageActionOption(
         icon: Icons.payments_rounded,
-        label: 'Payslip',
+        label: 'Payslips',
         color: const Color(0xFF10B981),
         onTap: () => runAfterClose(
-          () => showEntryComposerSheet(
-            context,
-            ref,
-            initialMode: ManualEntryMode.payslip,
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const CompactPayslipsScreen(),
+            ),
           ),
         ),
       );

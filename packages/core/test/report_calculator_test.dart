@@ -373,4 +373,122 @@ void main() {
       expect(report.windowBillsShareFraction, greaterThan(0));
     });
   });
+
+  group('ReportCalculator.buildDailyReport', () {
+    test('computes today actuals, daily limit remaining, DoD delta, and scheduled bill due today', () {
+      final today = DateTime(2026, 12, 10);
+      final rollups = [
+        // Yesterday: ₱400.00
+        const DailyRollupBucket(
+          date: '2026-12-09',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-food',
+          paymentAccountUuid: 'acc-gcash',
+          merchantUuid: 'm-jollibee',
+          expenseMinor: 40000,
+          entryCount: 1,
+        ),
+        // Today: ₱250.00 discretionary
+        const DailyRollupBucket(
+          date: '2026-12-10',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-food',
+          paymentAccountUuid: 'acc-gcash',
+          merchantUuid: 'm-jollibee',
+          expenseMinor: 25000,
+          entryCount: 2,
+        ),
+      ];
+
+      final report = ReportCalculator.buildDailyReport(
+        date: today,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: rollups,
+        baselineRollups: rollups,
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [internetBill], // due 2026-12-10: ₱1,699.00
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      expect(report.periodState, ReportPeriodState.current);
+      expect(report.contextDays, hasLength(7));
+      expect(report.contextDays.last.isoDate, '2026-12-10');
+      expect(report.actualDiscretionaryMinor, 25000);
+      expect(report.projectedBillsMinor, 169900);
+      expect(report.forecastTotalSpendMinor, 25000 + 169900);
+      expect(report.dailyBudgetRemainingMinor, 25000);
+      expect(report.isOverDailyLimit, isFalse);
+      expect(report.previousDaySpendMinor, 40000);
+      expect(report.categories.single.name, 'Food & Dining');
+      expect(report.paymentSources.single.name, 'GCash');
+      expect(report.topMerchants.single.name, 'Jollibee');
+      expect(report.scheduledItems, hasLength(1));
+    });
+
+    test('projects future day using Daily Limit or 30d Avg + scheduled bills', () {
+      final today = DateTime(2026, 12, 5);
+      final futureDay = DateTime(2026, 12, 10);
+      final report = ReportCalculator.buildDailyReport(
+        date: futureDay,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [internetBill], // due 2026-12-10: ₱1,699.00
+        occurrences: const [],
+        cadences: cadences,
+        projectionBasis: ReportProjectionBasis.dailyLimit,
+      );
+
+      expect(report.periodState, ReportPeriodState.future);
+      expect(report.actualTotalSpendMinor, 0);
+      expect(report.projectedDiscretionaryMinor, 50000);
+      expect(report.projectedBillsMinor, 169900);
+      expect(report.forecastTotalSpendMinor, 50000 + 169900);
+      expect(report.hasProjection, isTrue);
+    });
+
+    test('excludes cardPayment schedules from projected expense bills to avoid double-counting', () {
+      final ccPaySchedule = LedgerSchedule(
+        uuid: 'sched-cc-pay',
+        name: 'Maya Landers Card Due',
+        kind: ScheduleKind.cardPayment,
+        timingMode: ScheduleTimingMode.staticTiming,
+        cadenceUuid: monthlyCadence.uuid,
+        accountUuid: gcashAcc.uuid,
+        nextRunDate: '2026-12-10',
+        templateJson: const ScheduleTemplate(
+          amountMinor: 500000,
+          currencyCode: 'PHP',
+        ).toJsonString(),
+      );
+
+      final report = ReportCalculator.buildDailyReport(
+        date: DateTime(2026, 12, 10),
+        today: DateTime(2026, 12, 10),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [internetBill, ccPaySchedule],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      // Only Fiber Internet (₱1,699.00) is counted as a projected bill expense;
+      // Maya Landers Card Due (cardPayment) is excluded so card swipes aren't double-counted.
+      expect(report.projectedBillsMinor, 169900);
+      expect(report.scheduledItems, hasLength(1));
+      expect(report.scheduledItems.single.title, 'Fiber Internet');
+    });
+  });
 }

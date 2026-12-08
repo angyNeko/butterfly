@@ -235,6 +235,7 @@ class DriftAccountRepository
         creditLimitMinor: row.creditLimitMinor,
         statementDay: row.statementDay,
         dueDay: row.dueDay,
+        interestRateBps: row.interestRateBps,
         iconKey: row.iconKey,
         colorHex: row.colorHex,
         lastFourDigits: row.lastFourDigits,
@@ -267,6 +268,7 @@ class DriftAccountRepository
         creditLimitMinor: Value(item.creditLimitMinor),
         statementDay: Value(item.statementDay),
         dueDay: Value(item.dueDay),
+        interestRateBps: Value(item.interestRateBps),
         iconKey: Value(item.iconKey),
         colorHex: Value(item.colorHex),
         lastFourDigits: Value(item.lastFourDigits),
@@ -1599,12 +1601,34 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   static const _kActiveCurrencyCode = 'butterfly.pref.active_currency_code';
   static const _kNotifCaptureEnabled = 'butterfly.pref.notif_capture_enabled';
   static const _kLastStatusBarScan = 'butterfly.pref.last_status_bar_scan_ms';
+  static const _kFxRatesJson = 'butterfly.pref.fx_rates_json';
+  static const _kFxRatesUpdatedMs = 'butterfly.pref.fx_rates_updated_ms';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
       StreamController<AppPreferences>.broadcast();
 
   SharedPrefsAppPreferencesRepository(this._prefs);
+
+  Map<String, double> _readFxRates() {
+    final raw = _prefs.getString(_kFxRatesJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <String, double>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key?.toString() ?? '';
+        final val = entry.value;
+        if (key.isNotEmpty && val is num && val.isFinite && val > 0) {
+          result[key] = val.toDouble();
+        }
+      }
+      return Map<String, double>.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
+  }
 
   AppPreferences _readCurrent() {
     return AppPreferences(
@@ -1616,6 +1640,8 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       activeCurrencyCode: _prefs.getString(_kActiveCurrencyCode) ?? 'PHP',
       notificationCaptureEnabled: _prefs.getBool(_kNotifCaptureEnabled) ?? true,
       lastStatusBarScanEpochMs: _prefs.getInt(_kLastStatusBarScan),
+      fxRates: _readFxRates(),
+      fxRatesUpdatedEpochMs: _prefs.getInt(_kFxRatesUpdatedMs),
     );
   }
 
@@ -1642,6 +1668,16 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       await _prefs.remove(_kLastStatusBarScan);
     } else {
       await _prefs.setInt(_kLastStatusBarScan, next.lastStatusBarScanEpochMs!);
+    }
+    if (next.fxRates.isEmpty) {
+      await _prefs.remove(_kFxRatesJson);
+    } else {
+      await _prefs.setString(_kFxRatesJson, jsonEncode(next.fxRates));
+    }
+    if (next.fxRatesUpdatedEpochMs == null) {
+      await _prefs.remove(_kFxRatesUpdatedMs);
+    } else {
+      await _prefs.setInt(_kFxRatesUpdatedMs, next.fxRatesUpdatedEpochMs!);
     }
     if (!_controller.isClosed) {
       _controller.add(next);

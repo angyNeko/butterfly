@@ -117,6 +117,7 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
   late final TextEditingController _limitCtrl;
   late final TextEditingController _stmtCtrl;
   late final TextEditingController _dueCtrl;
+  late final TextEditingController _interestCtrl;
   late final TextEditingController _last4Ctrl;
   late final TextEditingController _keywordsCtrl;
 
@@ -141,6 +142,13 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
     );
     _stmtCtrl = TextEditingController(text: e?.statementDay?.toString() ?? '');
     _dueCtrl = TextEditingController(text: e?.dueDay?.toString() ?? '');
+    _interestCtrl = TextEditingController(
+      text: e?.interestRateBps != null
+          ? CreditCardCycleCalculator.formatInterestRatePercent(
+              e!.interestRateBps!,
+            )
+          : '',
+    );
     _last4Ctrl = TextEditingController(text: e?.lastFourDigits ?? '');
     _keywordsCtrl = TextEditingController(
       text: e?.matchKeywords.join(', ') ?? '',
@@ -161,6 +169,7 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
     _limitCtrl.dispose();
     _stmtCtrl.dispose();
     _dueCtrl.dispose();
+    _interestCtrl.dispose();
     _last4Ctrl.dispose();
     _keywordsCtrl.dispose();
     super.dispose();
@@ -203,6 +212,9 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
           creditLimitMinor: limitMinor,
           statementDay: int.tryParse(_stmtCtrl.text.trim()),
           dueDay: int.tryParse(_dueCtrl.text.trim()),
+          interestRateBps: CreditCardCycleCalculator.parseInterestRateBps(
+            _interestCtrl.text,
+          ),
           iconKey: e?.iconKey,
           colorHex: _colorHex,
           lastFourDigits:
@@ -347,6 +359,17 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
                     child: TextFormField(
                       controller: _dueCtrl,
                       decoration: const InputDecoration(labelText: 'Due Day'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _interestCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Interest %',
+                        hintText: '5',
+                        suffixText: '%',
+                      ),
                     ),
                   ),
                 ],

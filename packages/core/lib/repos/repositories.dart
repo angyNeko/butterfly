@@ -6,6 +6,7 @@ import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
+import '../models/payslip_models.dart';
 import '../models/report_models.dart';
 
 /// Odoo-style generic CRUD contract for masterdata and segregated entity tables.
@@ -241,6 +242,24 @@ abstract class LedgerRepository {
     String? externalRef,
   });
 
+  /// Convenience builder: records a credit card / credit line repayment with an
+  /// optional interest/service-fee split (`DR` card principal, optional `DR`
+  /// interest expense, `CR` paying asset wallet for `principal + interestFee`).
+  ///
+  /// Keeps credit-limit utilization strictly principal-based while logging only
+  /// the interest/fee portion as an expense in reports.
+  Future<String> postCardPayment({
+    required String date,
+    required String fromAccountUuid,
+    required String cardAccountUuid,
+    required int principalMinor,
+    int interestFeeMinor = 0,
+    String? interestExpenseAccountUuid,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  });
+
   /// Convenience builder: converts [items] into balanced double-entry postings
   /// (Me's shares → expense accounts; others' shares → `SYS_AR`; or `SYS_AP`
   /// when paid by someone else) and posts `kind: 'receipt'` atomically.
@@ -325,4 +344,98 @@ abstract class LedgerRepository {
     DateRange range, {
     String? currencyCode,
   });
+}
+
+/// Manages the full two-stage salary -> payslip lifecycle:
+/// 1. Logging a provisional salary deposit on payday before the payslip arrives
+///    (or linking an already-logged bank deposit income entry).
+/// 2. Attaching and reconciling the itemized payslip breakdown (including
+///    compiled statutory contributions and lumped-line sub-splits) when the
+///    payslip arrives later, atomically replacing the provisional journal entry
+///    on the original payday date without shifting the bank balance.
+abstract class PayslipRepository {
+  /// Reactive stream of all non-deleted payslips ordered by `paydayDate DESC`.
+  Stream<List<PayslipRecord>> watchAll({int? year});
+
+  Future<PayslipRecord?> getByUuid(String uuid);
+
+  Future<PayslipRecord?> getByLinkedEntryUuid(String entryUuid);
+
+  /// Records a salary deposit on [paydayDate] without a payslip yet.
+  ///
+  /// When [existingEntryUuid] is supplied, links that existing posted income
+  /// entry without creating a duplicate deposit; otherwise posts a balanced
+  /// provisional income entry (`DR depositAccountUuid / CR Gross Salary`).
+  /// Returns the created [PayslipRecord.uuid].
+  Future<String> recordProvisionalSalary({
+    required String paydayDate,
+    required String depositAccountUuid,
+    required int netPayMinor,
+    required String currencyCode,
+    String? periodLabel,
+    String? employerName,
+    String? existingEntryUuid,
+    String? notes,
+  });
+
+  /// Creates or completes/updates a full itemized payslip.
+  ///
+  /// When [payslipUuid] refers to a pending or previously completed payslip
+  /// with a linked journal entry (or [existingEntryUuid] is provided), the old
+  /// entry is atomically voided and replaced on [paydayDate] via
+  /// `voidAndRepost` so the deposit account balance stays intact when
+  /// [netPayMinor] matches.
+  ///
+  /// Returns the persisted [PayslipRecord.uuid].
+  Future<String> saveCompletedPayslip({
+    String? payslipUuid,
+    required String paydayDate,
+    required String payslipReceivedDate,
+    required String depositAccountUuid,
+    required int netPayMinor,
+    required String currencyCode,
+    required List<PayslipLineItem> lines,
+    String? periodLabel,
+    String? employerName,
+    int? employerGrossYtdMinor,
+    int? employerTaxWithheldYtdMinor,
+    String? notes,
+    String? existingEntryUuid,
+  });
+
+  /// Soft-deletes [payslipUuid] and optionally voids its linked ledger entry.
+  Future<void> deletePayslip(
+    String payslipUuid, {
+    bool voidLinkedEntry = true,
+  });
+
+  // -------------------------------------------------------------------------
+  // Saved Payroll Profiles & Salary History
+  // -------------------------------------------------------------------------
+
+  /// Reactive stream of all non-deleted saved [PayrollProfile] templates.
+  Stream<List<PayrollProfile>> watchProfiles();
+
+  /// Returns the primary/most-recently-updated [PayrollProfile], if any.
+  Future<PayrollProfile?> getDefaultProfile();
+
+  /// Inserts or updates a [PayrollProfile]. When [recordHistoryIfChanged] is
+  /// true and the base salary changed (or this is a new profile), appends a
+  /// [SalaryHistoryEntry] snapshot automatically.
+  /// Returns the persisted [PayrollProfile.uuid].
+  Future<String> saveProfile(
+    PayrollProfile profile, {
+    bool recordHistoryIfChanged = true,
+    String? effectiveDate,
+    String? historyNotes,
+  });
+
+  /// Soft-deletes [profileUuid].
+  Future<void> deleteProfile(String profileUuid);
+
+  /// Reactive stream of [SalaryHistoryEntry] snapshots ordered newest first.
+  Stream<List<SalaryHistoryEntry>> watchSalaryHistory({String? profileUuid});
+
+  /// Soft-deletes a single [SalaryHistoryEntry].
+  Future<void> deleteSalaryHistoryEntry(String uuid);
 }

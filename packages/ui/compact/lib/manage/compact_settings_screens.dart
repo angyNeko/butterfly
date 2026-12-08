@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shared/ui_helpers.dart';
 import 'compact_notifications_screen.dart';
 
 // ---------------------------------------------------------------------------
@@ -463,6 +464,7 @@ class _CompactLedgerSettingsScreenState
   final TextEditingController _limitCtrl = TextEditingController();
   bool _seededLimit = false;
   bool _savingLimit = false;
+  bool _refreshingFx = false;
 
   static const _presetMajorAmounts = <int>[300, 500, 1000, 1500, 2000];
 
@@ -470,6 +472,83 @@ class _CompactLedgerSettingsScreenState
   void dispose() {
     _limitCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshFxRates(String baseCurrency) async {
+    if (_refreshingFx) return;
+    setState(() => _refreshingFx = true);
+    try {
+      final res = await ref
+          .read(fxRateBridgeProvider)
+          .fetchLatestRates(baseCurrency: baseCurrency);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.success
+                ? 'Updated ${res.rates.length} exchange rates (${res.source ?? 'live'}).'
+                : (res.error ?? 'Could not refresh live rates.'),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshingFx = false);
+    }
+  }
+
+  Future<void> _editFxRateDialog({
+    required String foreignCode,
+    required CurrencySpec activeSpec,
+    required double currentRate,
+  }) async {
+    final ctrl = TextEditingController(
+      text: CurrencyConverter.formatRate(currentRate),
+    );
+    final saved = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit $foreignCode → ${activeSpec.code} Rate'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: '1 $foreignCode equals',
+            prefixText: '${activeSpec.symbol} ',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = CurrencyConverter.parseRate(ctrl.text);
+              if (parsed != null) Navigator.pop(ctx, parsed);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved == null || !mounted) return;
+    final key = CurrencyConverter.pairKey(foreignCode, activeSpec.code);
+    await ref.read(appPreferencesRepositoryProvider).update(
+          (p) => p.copyWith(
+            fxRates: {...p.fxRates, key: saved},
+            fxRatesUpdatedEpochMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  String _formatFxUpdated(int? epochMs) {
+    if (epochMs == null) return 'Using built-in offline default rates';
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return 'Updated ${formatHumanDate(formatIsoDate(dt))} at $hh:$mm';
   }
 
   Future<void> _saveLimit(CurrencySpec spec) async {
@@ -741,6 +820,156 @@ class _CompactLedgerSettingsScreenState
                               ],
                             ],
                           ),
+                  ),
+                  const SizedBox(height: 22),
+                  const HyperSectionLabel('EXCHANGE RATES (FX)'),
+                  HyperGlassCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+                          child: Row(
+                            children: [
+                              const _SquircleIconBadge(
+                                icon: Icons.currency_exchange_rounded,
+                                color: Color(0xFFF59E0B),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Foreign Payment Rates',
+                                      style:
+                                          theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _formatFxUpdated(
+                                        prefs.fxRatesUpdatedEpochMs,
+                                      ),
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: _refreshingFx
+                                    ? null
+                                    : () => _refreshFxRates(activeSpec.code),
+                                icon: _refreshingFx
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.refresh_rounded,
+                                        size: 16,
+                                      ),
+                                label: const Text('Refresh'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const _InsetDivider(),
+                        () {
+                          final foreignCodes = CurrencyConverter
+                              .commonForeignCodes
+                              .where(
+                                (code) =>
+                                    code != activeSpec.code.toUpperCase(),
+                              )
+                              .take(8)
+                              .toList();
+                          return Column(
+                            children: [
+                              for (var i = 0; i < foreignCodes.length; i++) ...[
+                                if (i > 0) const _InsetDivider(),
+                                () {
+                                  final code = foreignCodes[i];
+                                  final fSpec = CurrencyConverter.specForCode(
+                                    code,
+                                    currencies,
+                                  );
+                                  final rate = CurrencyConverter.resolveRate(
+                                        code,
+                                        activeSpec.code,
+                                        prefs.fxRates,
+                                      ) ??
+                                      1.0;
+                                  final isLiveOrSaved =
+                                      CurrencyConverter.hasStoredRate(
+                                    code,
+                                    activeSpec.code,
+                                    prefs.fxRates,
+                                  );
+                                  return InkWell(
+                                    onTap: () => _editFxRateDialog(
+                                      foreignCode: code,
+                                      activeSpec: activeSpec,
+                                      currentRate: rate,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 12,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          SizedBox(
+                                            width: 44,
+                                            child: Text(
+                                              code,
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              '1 ${fSpec.symbol.trim()} $code = ${activeSpec.symbol}${CurrencyConverter.formatRate(rate)}',
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            isLiveOrSaved
+                                                ? 'Edit'
+                                                : 'Default · Edit',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }(),
+                              ],
+                            ],
+                          );
+                        }(),
+                      ],
+                    ),
                   ),
                 ],
               ),

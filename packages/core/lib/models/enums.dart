@@ -130,6 +130,7 @@ enum EntryStatus {
 enum ScheduleKind {
   bill('bill'),
   installment('installment'),
+  cardPayment('card_payment'),
   income('income');
 
   final String dbValue;

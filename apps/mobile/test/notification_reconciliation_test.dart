@@ -641,4 +641,230 @@ void main() {
         .fold<int>(0, (s, p) => s + p.debitMinor);
     expect(myExpensePostings, 51150);
   });
+
+  test(
+    'USD card alert converts into PHP ledger postings while keeping merchant clean and preserving USD memo note',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final parsed = NotificationParserV2.parse(
+        RawAndroidNotification(
+          packageName: 'com.paymaya',
+          title: 'You paid USD5.00 at Google CLOUD JMVBSD',
+          text:
+              'You paid USD5.00 at Google CLOUD JMVBSD using card ending in 5018. Ref. No. ac25dd48ce23',
+          postTimeMillis: nowMs,
+          notificationKey: 'maya:usd5',
+        ),
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.amountMinor, 500);
+      expect(parsed.currencyCode, 'USD');
+
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: nowMs,
+        androidPackage: parsed.effectivePackage,
+        rawTitle: 'You paid USD5.00 at Google CLOUD JMVBSD',
+        rawBody:
+            'You paid USD5.00 at Google CLOUD JMVBSD using card ending in 5018. Ref. No. ac25dd48ce23',
+        parsedAmountMinor: parsed.amountMinor,
+        parsedCurrency: parsed.currencyCode,
+        dedupeHash: parsed.dedupeHash,
+        notificationKey: 'maya:usd5',
+      );
+      await env.staged.insertIfNew(event);
+
+      // Convert $5.00 USD -> ₱292.50 PHP on a PHP credit card
+      final convertedMinor = CurrencyConverter.convertMinor(
+        sourceMinor: event.parsedAmountMinor!,
+        sourceSpec: CurrencySpec.usd,
+        targetSpec: CurrencySpec.php,
+        rate: 58.50,
+      );
+      expect(convertedMinor, 29250);
+
+      final memoWithNote = CurrencyConverter.appendForeignNote(
+        'Google CLOUD JMVBSD',
+        sourceMinor: 500,
+        sourceSpec: CurrencySpec.usd,
+        rate: 58.50,
+        targetSpec: CurrencySpec.php,
+      );
+
+      final entryUuid = await env.service.confirmStagedEvent(
+        event: event,
+        expenseOrIncomeAccountUuid: env.food.uuid,
+        paymentAccountUuid: env.bpiCard.uuid,
+        merchantName: 'Google CLOUD JMVBSD',
+        memo: memoWithNote,
+        overrideAmountMinor: convertedMinor,
+        overrideCurrencyCode: 'PHP',
+      );
+
+      final details = await env.ledger.watchEntryDetails(entryUuid).first;
+      expect(details, isNotNull);
+      expect(details!.entry.memo, r'Google CLOUD JMVBSD ($5.00 @ ₱58.50)');
+      expect(details.merchantName, 'Google CLOUD JMVBSD');
+      expect(details.postings, hasLength(2));
+      for (final p in details.postings) {
+        expect(p.currencyCode, 'PHP');
+      }
+      expect(details.totalDebitMinor, 29250);
+
+      // Verify PHP credit card balance reflects the converted PHP charge!
+      // (Starting opening balance is ₱1,000.00 = 100000 + ₱292.50 = 129250)
+      expect(await walletBalance(env.ledger, env.bpiCard.uuid), 129250);
+
+      // Also verify cross-currency duplicate matching detects this PHP entry
+      // against another USD5.00 alert within the ±6% FX spread.
+      final dupEvent = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: nowMs + 60000,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Google CLOUD JMVBSD',
+        rawBody: 'You paid USD5.00 at Google CLOUD JMVBSD using card 5018',
+        parsedAmountMinor: 500,
+        parsedCurrency: 'USD',
+        dedupeHash: 'dup-usd-check',
+        status: StagedEventStatus.pending,
+      );
+      final matches = await env.service.findReceiptMatches(dupEvent);
+      expect(matches.any((m) => m.entryUuid == entryUuid), isTrue);
+      expect(
+        matches.firstWhere((m) => m.entryUuid == entryUuid).currencyCode,
+        'PHP',
+      );
+    },
+  );
+
+  test(
+    'Credit Card payment alerts auto-classify as cardPayment, lower card balance, and raise remaining limit',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      // 1. Parser recognizes credit card payments as isCardPayment = true (not isTransfer / isIncome)
+      final paymentParsed = NotificationParserV2.parse(
+        RawAndroidNotification(
+          packageName: 'com.bpi.ng.mobilebanking',
+          title: 'BPI Credit Card Payment',
+          text: 'Your credit card payment of PHP 500.00 was processed',
+          postTimeMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      expect(paymentParsed, isNotNull);
+      expect(paymentParsed!.isCardPayment, isTrue);
+      expect(paymentParsed.isTransfer, isFalse);
+      expect(paymentParsed.isIncome, isFalse);
+
+      // 2. Normal credit card purchases are NOT misclassified as card payments
+      final purchaseParsed = NotificationParserV2.parse(
+        RawAndroidNotification(
+          packageName: 'com.paymaya',
+          title: 'Jollibee',
+          text: 'You paid PHP 250.00 at Jollibee using your Maya Credit Card',
+          postTimeMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      expect(purchaseParsed, isNotNull);
+      expect(purchaseParsed!.isCardPayment, isFalse);
+
+      // 3. Staged card payment alert suggests StagedEventActionKind.cardPayment
+      // with asset wallet -> credit card preselected!
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: DateTime.now().millisecondsSinceEpoch,
+        androidPackage: 'com.bpi.ng.mobilebanking',
+        rawTitle: 'BPI Credit Card Payment',
+        rawBody: 'Your credit card payment of PHP 500.00 was processed',
+        parsedAmountMinor: 50000,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'hash-cc-pay-500',
+      );
+      await env.staged.insertIfNew(event);
+
+      final suggestion = await env.service.prepareStagedEventReview(event);
+      expect(suggestion.suggestedAction, StagedEventActionKind.cardPayment);
+      expect(suggestion.suggestedToWalletUuid, env.bpiCard.uuid);
+
+      // 4. Confirming as isCardPayment lowers asset wallet AND lowers card owed
+      final beforeSavings = await walletBalance(env.ledger, env.bpiSavings.uuid);
+      final beforeCard = await walletBalance(env.ledger, env.bpiCard.uuid);
+
+      final entryUuid = await env.service.confirmStagedEvent(
+        event: event,
+        paymentAccountUuid: env.bpiSavings.uuid,
+        transferToAccountUuid: env.bpiCard.uuid,
+        isCardPayment: true,
+        merchantName: 'BPI Card Payment',
+      );
+
+      final afterSavings = await walletBalance(env.ledger, env.bpiSavings.uuid);
+      final afterCard = await walletBalance(env.ledger, env.bpiCard.uuid);
+      expect(afterSavings, beforeSavings - 50000);
+      expect(afterCard, beforeCard - 50000);
+
+      final details = await env.ledger.watchEntryDetails(entryUuid).first;
+      expect(details?.entry.kind, EntryKind.transfer);
+    },
+  );
+
+  test(
+    'Card payment alert with interest split posts 3-line balanced entry (principal reduces card, only fee hits expense)',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      // Alert arrives for ₱1,050.00 payment (₱1,000.00 principal + ₱50.00 5% interest fee)
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: DateTime.now().millisecondsSinceEpoch,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Maya Easy Credit Payment',
+        rawBody: 'Your credit card payment of PHP 1,050.00 was processed',
+        parsedAmountMinor: 105000,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'hash-ec-pay-1050',
+      );
+      await env.staged.insertIfNew(event);
+
+      final beforeSavings = await walletBalance(env.ledger, env.bpiSavings.uuid);
+      final beforeCard = await walletBalance(env.ledger, env.bpiCard.uuid);
+      final beforeFeeExp = await walletBalance(env.ledger, env.food.uuid);
+
+      final entryUuid = await env.service.confirmStagedEvent(
+        event: event,
+        paymentAccountUuid: env.bpiSavings.uuid,
+        transferToAccountUuid: env.bpiCard.uuid,
+        isCardPayment: true,
+        cardPaymentInterestMinor: 5000, // ₱50.00 fee
+        cardPaymentInterestAccountUuid: env.food.uuid,
+        merchantName: 'Maya Easy Credit Payment',
+      );
+
+      // Wallet drops by full ₱1,050.00
+      expect(
+        await walletBalance(env.ledger, env.bpiSavings.uuid),
+        beforeSavings - 105000,
+      );
+      // Card liability drops by ₱1,000.00 principal ONLY
+      expect(
+        await walletBalance(env.ledger, env.bpiCard.uuid),
+        beforeCard - 100000,
+      );
+      // Expense increases by ₱50.00 interest/fee ONLY
+      expect(
+        await walletBalance(env.ledger, env.food.uuid),
+        beforeFeeExp + 5000,
+      );
+
+      final details = await env.ledger.watchEntryDetails(entryUuid).first;
+      expect(details, isNotNull);
+      expect(details!.postings, hasLength(3));
+      expect(details.totalDebitMinor, 105000);
+    },
+  );
 }

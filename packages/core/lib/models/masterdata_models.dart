@@ -137,6 +137,10 @@ class LedgerAccount {
   final int? creditLimitMinor;
   final int? statementDay;
   final int? dueDay;
+
+  /// Optional fixed/default interest or service fee rate in basis points
+  /// (100 bps = 1.00%, e.g. 500 = 5%, 699 = 6.99%) for credit lines / BNPL.
+  final int? interestRateBps;
   final String? iconKey;
   final String? colorHex;
   final String? lastFourDigits;
@@ -160,6 +164,7 @@ class LedgerAccount {
     this.creditLimitMinor,
     this.statementDay,
     this.dueDay,
+    this.interestRateBps,
     this.iconKey,
     this.colorHex,
     this.lastFourDigits,
@@ -173,6 +178,9 @@ class LedgerAccount {
 
   bool get isCreditCard =>
       nature == AccountNature.liability && creditLimitMinor != null;
+
+  double? get interestRatePercent =>
+      interestRateBps == null ? null : interestRateBps! / 100.0;
 
   LedgerAccount copyWith({
     String? uuid,
@@ -193,6 +201,8 @@ class LedgerAccount {
     bool clearStatementDay = false,
     int? dueDay,
     bool clearDueDay = false,
+    int? interestRateBps,
+    bool clearInterestRateBps = false,
     String? iconKey,
     bool clearIconKey = false,
     String? colorHex,
@@ -223,6 +233,9 @@ class LedgerAccount {
       statementDay:
           clearStatementDay ? null : (statementDay ?? this.statementDay),
       dueDay: clearDueDay ? null : (dueDay ?? this.dueDay),
+      interestRateBps: clearInterestRateBps
+          ? null
+          : (interestRateBps ?? this.interestRateBps),
       iconKey: clearIconKey ? null : (iconKey ?? this.iconKey),
       colorHex: clearColorHex ? null : (colorHex ?? this.colorHex),
       lastFourDigits:
@@ -252,6 +265,7 @@ class LedgerAccount {
           creditLimitMinor == other.creditLimitMinor &&
           statementDay == other.statementDay &&
           dueDay == other.dueDay &&
+          interestRateBps == other.interestRateBps &&
           iconKey == other.iconKey &&
           colorHex == other.colorHex &&
           lastFourDigits == other.lastFourDigits &&
@@ -276,6 +290,7 @@ class LedgerAccount {
         creditLimitMinor,
         statementDay,
         dueDay,
+        interestRateBps,
         iconKey,
         colorHex,
         lastFourDigits,

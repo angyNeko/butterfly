@@ -1,0 +1,382 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'package:butterfly_core/core.dart';
+import 'package:butterfly_mobile/db/app_db.dart';
+import 'package:butterfly_mobile/native/ocr/gemini_ocr_service.dart';
+import 'package:butterfly_mobile/repos/entity_repos.dart';
+import 'package:butterfly_mobile/repos/ledger_repo.dart';
+import 'package:butterfly_mobile/repos/payslip_repo.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late AppDatabase db;
+  late DriftLedgerRepository ledger;
+  late DriftStagedEventRepository stagedRepo;
+  late DriftPayslipRepository payslipRepo;
+
+  setUp(() async {
+    db = AppDatabase.inMemory();
+    ledger = DriftLedgerRepository(db);
+    stagedRepo = DriftStagedEventRepository(db);
+    payslipRepo = DriftPayslipRepository(
+      db: db,
+      ledgerRepo: ledger,
+      stagedEventRepo: stagedRepo,
+    );
+    // Trigger onCreate + seedInitialMasterdata.
+    await db.select(db.accounts).get();
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  Future<AccountRow> findAccount({String? code, String? nameContains}) async {
+    final all = await db.select(db.accounts).get();
+    if (code != null) {
+      return all.firstWhere((a) => a.code == code);
+    }
+    return all.firstWhere(
+      (a) => a.name.toLowerCase().contains(nameContains!.toLowerCase()),
+    );
+  }
+
+  Future<int> getBalanceMinor(String accountUuid) async {
+    final balances = await ledger.watchAccountBalances().first;
+    return balances.firstWhere((b) => b.account.uuid == accountUuid).balanceMinor;
+  }
+
+  test('seeds compiled statutory account 5915 with TaxTag.statutory', () async {
+    final compiled = await findAccount(code: '5915');
+    expect(compiled.name, 'Statutory Contributions (SSS/PHIC/HDMF)');
+    expect(compiled.taxTag, TaxTag.statutory.dbValue);
+  });
+
+  test(
+    'two-stage salary deposit on Nov 25 -> late payslip on Dec 2 reconciles cleanly without changing bank balance',
+    () async {
+      final wallet = await findAccount(nameContains: 'cash');
+      final grossAcc = await findAccount(code: '4000');
+      final allowAcc = await findAccount(code: '4100');
+      final wtaxAcc = await findAccount(code: '5900');
+      final compiledStatAcc = await findAccount(code: '5915');
+
+      // Stage 1: On Nov 25 payday, user receives ₱17,832.68 without payslip yet.
+      final pendingId = await payslipRepo.recordProvisionalSalary(
+        paydayDate: '2026-11-25',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 1783268,
+        currencyCode: 'PHP',
+        periodLabel: 'Nov 2nd Half 2026',
+        employerName: 'H. DE JESUS AND COMPANY',
+      );
+
+      final pending = await payslipRepo.getByUuid(pendingId);
+      expect(pending, isNotNull);
+      expect(pending!.isPending, isTrue);
+      expect(pending.payslipReceivedDate, isNull);
+      expect(pending.linkedEntryUuid, isNotNull);
+      expect(await getBalanceMinor(wallet.uuid), 1783268);
+
+      final provisionalEntryUuid = pending.linkedEntryUuid!;
+
+      // Stage 2: On Dec 2, payslip PDF arrives late with compiled statutory
+      // deductions and lumped Transportation + Meal allowance.
+      final completedId = await payslipRepo.saveCompletedPayslip(
+        payslipUuid: pendingId,
+        paydayDate: '2026-11-25',
+        payslipReceivedDate: '2026-12-02',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 1783268,
+        currencyCode: 'PHP',
+        periodLabel: 'Nov 2nd Half 2026',
+        employerName: 'H. DE JESUS AND COMPANY',
+        employerGrossYtdMinor: 41467009,
+        employerTaxWithheldYtdMinor: 1546000,
+        lines: [
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Basic pay',
+            category: PayslipLineCategory.earningTaxable,
+            amountMinor: 1495000,
+            accountUuid: grossAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Overtime pay',
+            category: PayslipLineCategory.earningTaxable,
+            amountMinor: 265018,
+            accountUuid: grossAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Transportation allowance',
+            category: PayslipLineCategory.earningNonTaxable,
+            amountMinor: 326000,
+            accountUuid: allowAcc.uuid,
+            isLumped: true,
+            subSplits: [
+              PayslipSubSplit(
+                id: newUuidV7(),
+                label: 'Transportation Allowance',
+                amountMinor: 176000,
+                accountUuid: allowAcc.uuid,
+              ),
+              PayslipSubSplit(
+                id: newUuidV7(),
+                label: 'Meal Allowance',
+                amountMinor: 150000,
+                accountUuid: allowAcc.uuid,
+              ),
+            ],
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Communication allowance',
+            category: PayslipLineCategory.earningNonTaxable,
+            amountMinor: 60000,
+            accountUuid: allowAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Withholding Tax',
+            category: PayslipLineCategory.deductionTax,
+            amountMinor: 118000,
+            accountUuid: wtaxAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'SSS, PHIC & HDMF Contributions',
+            category: PayslipLineCategory.deductionStatutory,
+            amountMinor: 244750,
+            accountUuid: compiledStatAcc.uuid,
+            isLumped: true,
+          ),
+        ],
+      );
+
+      expect(completedId, pendingId);
+
+      // Bank wallet balance MUST remain strictly unchanged at ₱17,832.68.
+      expect(await getBalanceMinor(wallet.uuid), 1783268);
+
+      // Old provisional entry is voided; new posted entry stays on 2026-11-25.
+      final completed = await payslipRepo.getByUuid(completedId);
+      expect(completed!.isCompleted, isTrue);
+      expect(completed.delayDays, 7);
+      expect(completed.linkedEntryUuid, isNot(provisionalEntryUuid));
+      expect(completed.employerGrossYtdMinor, 41467009);
+      expect(completed.employerTaxWithheldYtdMinor, 1546000);
+      expect(completed.hasSubSplitLines, isTrue);
+
+      final oldEntry =
+          await ledger.watchEntryDetails(provisionalEntryUuid).first;
+      expect(oldEntry!.entry.status, EntryStatus.voided);
+
+      final newEntry =
+          await ledger.watchEntryDetails(completed.linkedEntryUuid!).first;
+      expect(newEntry!.entry.status, EntryStatus.posted);
+      expect(newEntry.entry.date, '2026-11-25');
+
+      // Tax YTD for 2026 reflects exact itemized gross, allowances, tax & compiled statutory.
+      final ytd = await ledger.watchTaxYtd(2026).first;
+      expect(ytd.taxableIncomeMinor, 1760018);
+      expect(ytd.nonTaxableIncomeMinor, 386000);
+      expect(ytd.withholdingTaxMinor, 118000);
+      expect(ytd.statutoryDeductionsMinor, 244750);
+    },
+  );
+
+  test(
+    'linking existing bank deposit entry creates no duplicate posting and relinks staged events on completion',
+    () async {
+      final wallet = await findAccount(nameContains: 'cash');
+      final grossAcc = await findAccount(code: '4000');
+      final wtaxAcc = await findAccount(code: '5900');
+
+      // Existing bank income entry (e.g. confirmed from a bank credit alert).
+      final existingEntryUuid = await ledger.postEntry(
+        EntryDraft(
+          date: '2026-11-10',
+          kind: EntryKind.income,
+          memo: 'Payroll credit alert',
+          postings: [
+            PostingDraft.debit(
+              accountUuid: wallet.uuid,
+              amountMinor: 1500000,
+              currencyCode: 'PHP',
+            ),
+            PostingDraft.credit(
+              accountUuid: grossAcc.uuid,
+              amountMinor: 1500000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+      );
+
+      final stagedUuid = newUuidV7();
+      await stagedRepo.insertIfNew(
+        StagedEvent(
+          uuid: stagedUuid,
+          receivedAt: DateTime.now().millisecondsSinceEpoch,
+          androidPackage: 'com.bpi.ng.mobilebanking',
+          rawTitle: 'Payroll Credit',
+          rawBody: 'You received PHP 15,000.00',
+          parsedAmountMinor: 1500000,
+          parsedCurrency: 'PHP',
+          dedupeHash: 'hash-payroll-1',
+          status: StagedEventStatus.confirmed,
+          linkedEntryUuid: existingEntryUuid,
+        ),
+      );
+
+      final pendingId = await payslipRepo.recordProvisionalSalary(
+        paydayDate: '2026-11-10',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 1500000,
+        currencyCode: 'PHP',
+        existingEntryUuid: existingEntryUuid,
+      );
+
+      // No duplicate deposit created!
+      expect(await getBalanceMinor(wallet.uuid), 1500000);
+
+      await payslipRepo.saveCompletedPayslip(
+        payslipUuid: pendingId,
+        paydayDate: '2026-11-10',
+        payslipReceivedDate: '2026-11-14',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 1500000,
+        currencyCode: 'PHP',
+        lines: [
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Basic pay',
+            category: PayslipLineCategory.earningTaxable,
+            amountMinor: 1600000,
+            accountUuid: grossAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: newUuidV7(),
+            label: 'Withholding Tax',
+            category: PayslipLineCategory.deductionTax,
+            amountMinor: 100000,
+            accountUuid: wtaxAcc.uuid,
+          ),
+        ],
+      );
+
+      expect(await getBalanceMinor(wallet.uuid), 1500000);
+      final updated = await payslipRepo.getByUuid(pendingId);
+      final stagedAfter = await stagedRepo.getByUuid(stagedUuid);
+      expect(stagedAfter!.linkedEntryUuid, updated!.linkedEntryUuid);
+
+      // Deleting payslip voids the linked entry and restores wallet balance to 0.
+      await payslipRepo.deletePayslip(pendingId);
+      expect(await payslipRepo.getByUuid(pendingId), isNull);
+      expect(await getBalanceMinor(wallet.uuid), 0);
+    },
+  );
+
+  test(
+    'PayrollProfile persists cleanly and logs SalaryHistory automatically on initial setup & raises',
+    () async {
+      final wallet = await findAccount(nameContains: 'cash');
+
+      final profileId = await payslipRepo.saveProfile(
+        PayrollProfile(
+          uuid: '',
+          employerName: 'H. DE JESUS AND COMPANY',
+          depositAccountUuid: wallet.uuid,
+          firstPaydayDay: 10,
+          secondPaydayDay: 25,
+          basicPayPerCutoffMinor: 1495000,
+          standardWithholdingTaxMinor: 68000,
+          transpoMealSplitMode:
+              TranspoMealSplitMode.fixedPrimaryRemainderSecondary,
+          transpoMealFixedMinor: 200000,
+          allowances: const [
+            PayrollAllowanceTemplate(
+              id: 'a1',
+              label: 'Communication allowance',
+              amountMinor: 60000,
+            ),
+          ],
+        ),
+        effectiveDate: '2026-08-10',
+      );
+
+      final loaded = await payslipRepo.getDefaultProfile();
+      expect(loaded, isNotNull);
+      expect(loaded!.uuid, profileId);
+      expect(loaded.employerName, 'H. DE JESUS AND COMPANY');
+      expect(loaded.basicPayPerCutoffMinor, 1495000);
+      expect(loaded.allowances.single.label, 'Communication allowance');
+
+      var history = await payslipRepo.watchSalaryHistory().first;
+      expect(history.length, 1);
+      expect(history.first.basicPayPerCutoffMinor, 1495000);
+
+      // Saving profile without changing base pay does NOT add duplicate history
+      await payslipRepo.saveProfile(
+        loaded.copyWith(standardWithholdingTaxMinor: 70000),
+      );
+      history = await payslipRepo.watchSalaryHistory().first;
+      expect(history.length, 1);
+
+      // Base pay raise appends a new SalaryHistory entry
+      await payslipRepo.saveProfile(
+        loaded.copyWith(basicPayPerCutoffMinor: 1650000),
+        effectiveDate: '2027-01-10',
+        historyNotes: 'Annual raise',
+      );
+      history = await payslipRepo.watchSalaryHistory().first;
+      expect(history.length, 2);
+      expect(history.first.basicPayPerCutoffMinor, 1650000);
+      expect(history.first.notes, 'Annual raise');
+    },
+  );
+
+  test(
+    'MobileGeminiOcrService.parsePayslipJsonResponse parses PH payslip & DD-MMM-YYYY date accurately',
+    () {
+      const sampleJson = '''
+      {
+        "employerName": "H. DE JESUS AND COMPANY",
+        "paydayDate": "25-Nov-2026",
+        "currency": "PHP",
+        "netPay": 17832.68,
+        "employerGrossYtd": 414670.09,
+        "employerTaxWithheldYtd": 15460.00,
+        "lines": [
+          {"label": "Basic pay", "category": "earning_taxable", "amount": 14950.00},
+          {"label": "Overtime pay", "category": "earning_taxable", "amount": 2650.18},
+          {"label": "Withholding Tax", "category": "deduction_tax", "amount": 1180.00},
+          {"label": "SSS, PHIC & HDMF Contributions", "category": "deduction_statutory", "amount": 2447.50, "isLumped": true},
+          {"label": "Transportation allowance", "category": "earning_non_taxable", "amount": 3260.00},
+          {"label": "Communication allowance", "category": "earning_non_taxable", "amount": 600.00}
+        ]
+      }
+      ''';
+
+      final parsed = MobileGeminiOcrService.parsePayslipJsonResponse(
+        sampleJson,
+        modelUsed: 'Gemini 3.5 Flash-Lite',
+      );
+      expect(parsed.employerName, 'H. DE JESUS AND COMPANY');
+      expect(parsed.paydayDate, '2026-11-25');
+      expect(parsed.periodLabel, 'Nov 2nd Half 2026');
+      expect(parsed.netPayMinor, 1783268);
+      expect(parsed.employerGrossYtdMinor, 41467009);
+      expect(parsed.employerTaxWithheldYtdMinor, 1546000);
+      expect(parsed.lines.length, 6);
+      expect(parsed.warnings, isEmpty);
+      expect(
+        PayslipCalculator.summarizeLines(parsed.lines).computedNetMinor,
+        1783268,
+      );
+    },
+  );
+}

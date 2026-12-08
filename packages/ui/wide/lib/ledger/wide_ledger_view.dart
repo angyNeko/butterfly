@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../manage/wide_editors.dart';
+import '../payslips/wide_payslips_view.dart';
+import '../reports/wide_daily_report_view.dart';
 import '../reports/wide_monthly_report_view.dart';
 import '../reports/wide_weekly_report_view.dart';
 import '../schedules/wide_schedules_view.dart';
@@ -16,7 +18,9 @@ import 'wide_entry_dialogs.dart';
 enum _WideFinanceSection {
   overview,
   bills,
+  payslips,
   activities,
+  dailyReport,
   weeklyReport,
   monthlyReport,
 }
@@ -121,11 +125,13 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 ),
               ),
               SizedBox(
-                width: 240,
+                width: 320,
                 child: HyperSegmentedControl<_WideFinanceSection>(
                   selected: _section == _WideFinanceSection.bills
                       ? _WideFinanceSection.bills
-                      : _WideFinanceSection.overview,
+                      : (_section == _WideFinanceSection.payslips
+                          ? _WideFinanceSection.payslips
+                          : _WideFinanceSection.overview),
                   onChanged: (v) => setState(() => _section = v),
                   segments: const [
                     HyperSegment(
@@ -135,6 +141,10 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                     HyperSegment(
                       value: _WideFinanceSection.bills,
                       label: 'Bills',
+                    ),
+                    HyperSegment(
+                      value: _WideFinanceSection.payslips,
+                      label: 'Payslips',
                     ),
                   ],
                 ),
@@ -154,7 +164,17 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
             child: switch (_section) {
               _WideFinanceSection.overview => _buildOverview(context, theme),
               _WideFinanceSection.bills => const WideSchedulesView(),
+              _WideFinanceSection.payslips => const WidePayslipsView(),
               _WideFinanceSection.activities => _buildActivities(context, theme),
+              _WideFinanceSection.dailyReport => WideDailyReportView(
+                  onBack: () => setState(
+                    () => _section = _WideFinanceSection.overview,
+                  ),
+                  onSelectCategory: (accUuid) => setState(() {
+                    _selectedAccountUuid = accUuid;
+                    _section = _WideFinanceSection.activities;
+                  }),
+                ),
               _WideFinanceSection.weeklyReport => WideWeeklyReportView(
                   onBack: () => setState(
                     () => _section = _WideFinanceSection.overview,
@@ -425,6 +445,25 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
+                    ListTile(
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            const Color(0xFF10B981).withValues(alpha: 0.16),
+                        foregroundColor: const Color(0xFF10B981),
+                        child: const Icon(Icons.today_rounded, size: 18),
+                      ),
+                      title: const Text(
+                        'Daily Report',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('Day pace, dues & transactions'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => setState(
+                        () => _section = _WideFinanceSection.dailyReport,
+                      ),
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       leading: CircleAvatar(
                         radius: 18,
@@ -884,6 +923,30 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
             ?.value ??
         const [];
 
+    final isLiabilityCard =
+        selectedBalance?.account.nature == AccountNature.liability;
+    final cardFullFeed = isLiabilityCard
+        ? (ref
+                .watch(
+                  activityFeedProvider(
+                    ActivityFilter(accountUuid: selectedBalance!.account.uuid),
+                  ),
+                )
+                .asData
+                ?.value ??
+            const <EntryWithDetails>[])
+        : const <EntryWithDetails>[];
+    final cardSummary = isLiabilityCard
+        ? CreditCardCycleCalculator.compute(
+            account: selectedBalance!.account,
+            currentBalanceMinor: selectedBalance.balanceMinor,
+            entries: cardFullFeed,
+          )
+        : null;
+    final cardSpec = isLiabilityCard
+        ? wideResolveCurrency(currencies, selectedBalance!.account.currencyCode)
+        : null;
+
     return HyperGlassCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -899,6 +962,29 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 icon: const Icon(Icons.arrow_back_rounded, size: 18),
                 label: const Text('Back to Overview'),
               ),
+              if (isLiabilityCard && selectedBalance != null) ...[
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: () => showWidePayCreditCardDialog(
+                    context,
+                    ref,
+                    selectedBalance,
+                    statementSummary: cardSummary,
+                  ),
+                  icon: const Icon(Icons.payments_rounded, size: 16),
+                  label: const Text('Pay Card'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () => showWideDrawCreditLineDialog(
+                    context,
+                    ref,
+                    selectedBalance,
+                  ),
+                  icon: const Icon(Icons.call_received_rounded, size: 16),
+                  label: const Text('Draw'),
+                ),
+              ],
               if (selectedBalance != null) ...[
                 const SizedBox(width: 8),
                 FilledButton.tonalIcon(
@@ -974,6 +1060,10 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
               ),
             ],
           ),
+          if (cardSummary != null && cardSpec != null) ...[
+            const SizedBox(height: 10),
+            _WideCreditCardCycleStrip(summary: cardSummary, spec: cardSpec),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
@@ -1121,11 +1211,17 @@ class _WideAccountRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            wideFormatMinor(bal.balanceMinor, spec),
+            acc.nature == AccountNature.liability && bal.balanceMinor < 0
+                ? '+${wideFormatMinor(-bal.balanceMinor, spec)} credit'
+                : wideFormatMinor(bal.balanceMinor, spec),
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w800,
-              color: acc.nature == AccountNature.liability && bal.balanceMinor > 0
-                  ? const Color(0xFFEF4444)
+              color: acc.nature == AccountNature.liability
+                  ? (bal.balanceMinor > 0
+                      ? const Color(0xFFEF4444)
+                      : bal.balanceMinor < 0
+                          ? const Color(0xFF10B981)
+                          : null)
                   : null,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
@@ -1140,6 +1236,891 @@ class _WideAccountRow extends StatelessWidget {
               onPressed: onReconcile,
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WideCreditCardCycleStrip extends StatelessWidget {
+  final CreditCardStatementSummary summary;
+  final CurrencySpec spec;
+
+  const _WideCreditCardCycleStrip({
+    required this.summary,
+    required this.spec,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dueDays = summary.daysUntilDue;
+    final dueTag = !summary.hasDueDate
+        ? null
+        : summary.isStatementPaid
+            ? 'Statement Paid'
+            : summary.isOverdue
+                ? 'Overdue ${-dueDays!}d'
+                : dueDays == 0
+                    ? 'Due today'
+                    : 'Due in ${dueDays}d';
+    final dueColor = summary.isStatementPaid
+        ? const Color(0xFF10B981)
+        : summary.isOverdue
+            ? const Color(0xFFEF4444)
+            : (dueDays != null && dueDays <= 5)
+                ? const Color(0xFFF59E0B)
+                : theme.colorScheme.primary;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Wrap(
+        spacing: 20,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _WideSpendingStat(
+            icon: Icons.credit_card_rounded,
+            iconColor: summary.isOverpaid
+                ? const Color(0xFF10B981)
+                : const Color(0xFFF59E0B),
+            label: summary.isOverpaid ? 'Overpaid Credit' : 'Balance Owed',
+            value: summary.isOverpaid
+                ? '+${wideFormatMinor(summary.overpaidCreditMinor, spec)}'
+                : wideFormatMinor(summary.currentBalanceMinor, spec),
+            valueColor: summary.isOverpaid ? const Color(0xFF10B981) : null,
+          ),
+          if (summary.availableCreditMinor != null)
+            _WideSpendingStat(
+              icon: Icons.check_circle_outline_rounded,
+              iconColor: const Color(0xFF10B981),
+              label: 'Remaining Credit (${summary.utilizationPercent}% used)',
+              value: wideFormatMinor(summary.availableCreditMinor!, spec),
+              valueColor: const Color(0xFF10B981),
+            ),
+          if (summary.hasInterestRate && summary.currentBalanceMinor > 0) ...[
+            _WideSpendingStat(
+              icon: Icons.percent_rounded,
+              iconColor: const Color(0xFFF59E0B),
+              label:
+                  'Est. Fee (${CreditCardCycleCalculator.formatInterestRatePercent(summary.interestRateBps!)}%)',
+              value: wideFormatMinor(summary.estimatedInterestMinor, spec),
+              valueColor: const Color(0xFFF59E0B),
+            ),
+            _WideSpendingStat(
+              icon: Icons.payments_outlined,
+              iconColor: const Color(0xFFF59E0B),
+              label: 'Est. Total to Pay',
+              value: wideFormatMinor(summary.estimatedTotalPayoffMinor, spec),
+              valueColor: const Color(0xFFF59E0B),
+            ),
+          ],
+          if (summary.hasStatementCycle) ...[
+            _WideSpendingStat(
+              icon: Icons.receipt_long_rounded,
+              iconColor: dueColor,
+              label: summary.isStatementPaid
+                  ? 'Statement Due (Paid)'
+                  : 'Statement Due',
+              value: wideFormatMinor(summary.remainingStatementDueMinor, spec),
+              valueColor: summary.remainingStatementDueMinor > 0
+                  ? dueColor
+                  : const Color(0xFF10B981),
+            ),
+            _WideSpendingStat(
+              icon: Icons.schedule_rounded,
+              iconColor: theme.colorScheme.secondary,
+              label: 'Unbilled (closes ${summary.nextStatementDate})',
+              value: wideFormatMinor(summary.unbilledChargesMinor, spec),
+            ),
+          ],
+          if (summary.dueDate != null && dueTag != null)
+            Chip(
+              avatar: Icon(Icons.event_rounded, size: 15, color: dueColor),
+              label: Text('${summary.dueDate} · $dueTag'),
+              labelStyle: theme.textTheme.labelSmall?.copyWith(
+                color: dueColor,
+                fontWeight: FontWeight.w800,
+              ),
+              backgroundColor: dueColor.withValues(alpha: 0.14),
+              side: BorderSide.none,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String? _widePickDefaultInterestExpenseUuid(
+  List<LedgerAccount> expenseAccounts,
+) {
+  if (expenseAccounts.isEmpty) return null;
+  const keywords = ['interest', 'fee', 'finance', 'bank', 'charge'];
+  for (final kw in keywords) {
+    final hit = expenseAccounts
+        .where((a) => a.name.toLowerCase().contains(kw))
+        .firstOrNull;
+    if (hit != null) return hit.uuid;
+  }
+  return expenseAccounts.first.uuid;
+}
+
+/// Wide-layout dialog for drawing principal from a credit line into a wallet
+/// (e.g. Maya Easy Credit → Maya Wallet).
+Future<String?> showWideDrawCreditLineDialog(
+  BuildContext context,
+  WidgetRef ref,
+  AccountBalance cardBalance,
+) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: _WideDrawCreditLineDialog(cardBalance: cardBalance),
+      ),
+    ),
+  );
+}
+
+class _WideDrawCreditLineDialog extends ConsumerStatefulWidget {
+  final AccountBalance cardBalance;
+
+  const _WideDrawCreditLineDialog({required this.cardBalance});
+
+  @override
+  ConsumerState<_WideDrawCreditLineDialog> createState() =>
+      _WideDrawCreditLineDialogState();
+}
+
+class _WideDrawCreditLineDialogState
+    extends ConsumerState<_WideDrawCreditLineDialog> {
+  final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _rateCtrl = TextEditingController();
+  final TextEditingController _memoCtrl = TextEditingController();
+  late String _date = todayIsoDate();
+  String? _toWalletUuid;
+  bool _init = false;
+  bool _rateEdited = false;
+  bool _updateCardDefaultRate = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _rateCtrl.dispose();
+    _memoCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final liveBal = balances
+            .where((b) => b.account.uuid == widget.cardBalance.account.uuid)
+            .firstOrNull ??
+        widget.cardBalance;
+    final card = liveBal.account;
+    final spec = wideResolveCurrency(currencies, card.currencyCode);
+    final ccy = card.currencyCode.toUpperCase();
+
+    final matching = balances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              !b.account.archived &&
+              b.account.nature == AccountNature.asset &&
+              b.account.currencyCode.toUpperCase() == ccy,
+        )
+        .toList();
+    final wallets = matching.isNotEmpty
+        ? matching
+        : balances
+            .where(
+              (b) =>
+                  !b.account.isSystem &&
+                  !b.account.archived &&
+                  b.account.nature == AccountNature.asset,
+            )
+            .toList();
+
+    if (!_init) {
+      _init = true;
+      if (card.interestRateBps != null && card.interestRateBps! > 0) {
+        _rateCtrl.text = CreditCardCycleCalculator.formatInterestRatePercent(
+          card.interestRateBps!,
+        );
+      }
+      _memoCtrl.text = 'Draw from ${card.name}';
+      final sameProv = card.providerUuid == null
+          ? null
+          : wallets
+              .where((w) => w.account.providerUuid == card.providerUuid)
+              .firstOrNull;
+      _toWalletUuid = sameProv?.account.uuid ?? wallets.firstOrNull?.account.uuid;
+    }
+
+    final drawMinor = wideParseMinor(_amountCtrl.text, spec) ?? 0;
+    final parsedBps = CreditCardCycleCalculator.parseInterestRateBps(
+      _rateCtrl.text,
+    );
+    final normalizedBps =
+        (parsedBps != null && parsedBps > 0) ? parsedBps : null;
+    final rateChanged = _rateEdited && normalizedBps != card.interestRateBps;
+    final estFee = (drawMinor > 0 && normalizedBps != null)
+        ? CreditCardCycleCalculator.computeInterestMinor(
+            drawMinor,
+            normalizedBps,
+          )
+        : 0;
+    final newOwed = liveBal.balanceMinor + drawMinor;
+    final newAvail = card.creditLimitMinor != null
+        ? card.creditLimitMinor! - newOwed
+        : null;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Draw from ${card.name}',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Transfers principal to your wallet. Remaining credit reflects principal only — interest is logged when repaid.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _amountCtrl,
+                  onChanged: (_) => setState(() => _error = null),
+                  decoration: InputDecoration(
+                    labelText: 'Draw Principal (${spec.code})',
+                    prefixText: '${spec.symbol} ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _rateCtrl,
+                  onChanged: (_) => setState(() {
+                    _rateEdited = true;
+                    _error = null;
+                  }),
+                  decoration: const InputDecoration(
+                    labelText: 'Interest %',
+                    suffixText: '%',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await widePickDate(context, _date);
+                  if (picked != null) setState(() => _date = picked);
+                },
+                icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                label: Text(_date),
+              ),
+            ],
+          ),
+          if (rateChanged) ...[
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: _updateCardDefaultRate,
+              onChanged: (v) => setState(() => _updateCardDefaultRate = v),
+              title: Text(
+                normalizedBps != null
+                    ? 'Update default rate on ${card.name} to ${CreditCardCycleCalculator.formatInterestRatePercent(normalizedBps)}%'
+                    : 'Clear default rate on ${card.name}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: wallets.any((w) => w.account.uuid == _toWalletUuid)
+                ? _toWalletUuid
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Deposit Into Wallet / Bank',
+            ),
+            items: [
+              for (final w in wallets)
+                DropdownMenuItem(
+                  value: w.account.uuid,
+                  child: Text(
+                    '${w.account.name} (${wideFormatMinor(w.balanceMinor, wideResolveCurrency(currencies, w.account.currencyCode))})',
+                  ),
+                ),
+            ],
+            onChanged: (v) => setState(() => _toWalletUuid = v),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _memoCtrl,
+            decoration: const InputDecoration(labelText: 'Note'),
+          ),
+          if (drawMinor > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              'After draw: Principal ${wideFormatMinor(newOwed, spec)}'
+              '${newAvail != null ? ' · Remaining Credit ${wideFormatMinor(newAvail, spec)}' : ''}'
+              '${estFee > 0 ? ' · Est. Payoff ${wideFormatMinor(drawMinor + estFee, spec)}' : ''}',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: const Color(0xFF0EA5E9),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                onPressed: _saving || wallets.isEmpty
+                    ? null
+                    : () async {
+                        final minor = wideParseMinor(_amountCtrl.text, spec);
+                        if (minor == null ||
+                            minor <= 0 ||
+                            _toWalletUuid == null) {
+                          setState(
+                            () => _error =
+                                'Enter a draw amount > 0 and pick a wallet.',
+                          );
+                          return;
+                        }
+                        setState(() => _saving = true);
+                        try {
+                          final memo = _memoCtrl.text.trim();
+                          final id = await ref
+                              .read(ledgerRepositoryProvider)
+                              .postTransfer(
+                                date: _date,
+                                fromAccountUuid: card.uuid,
+                                toAccountUuid: _toWalletUuid!,
+                                amountMinor: minor,
+                                currencyCode: spec.code,
+                                memo: memo.isEmpty
+                                    ? 'Draw from ${card.name}'
+                                    : memo,
+                              );
+                          if (rateChanged && _updateCardDefaultRate) {
+                            await ref.read(accountRepositoryProvider).upsert(
+                                  card.copyWith(
+                                    interestRateBps: normalizedBps,
+                                    clearInterestRateBps: normalizedBps == null,
+                                  ),
+                                );
+                          }
+                          if (context.mounted) Navigator.pop(context, id);
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() {
+                              _error = e.toString();
+                              _saving = false;
+                            });
+                          }
+                        }
+                      },
+                icon: const Icon(Icons.call_received_rounded, size: 16),
+                label: const Text('Draw to Wallet'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Wide-layout dialog for paying a credit card / credit line from an asset
+/// wallet/bank with optional Principal + Interest/Fee split.
+Future<String?> showWidePayCreditCardDialog(
+  BuildContext context,
+  WidgetRef ref,
+  AccountBalance cardBalance, {
+  CreditCardStatementSummary? statementSummary,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: _WidePayCreditCardDialog(
+          cardBalance: cardBalance,
+          statementSummary: statementSummary,
+        ),
+      ),
+    ),
+  );
+}
+
+class _WidePayCreditCardDialog extends ConsumerStatefulWidget {
+  final AccountBalance cardBalance;
+  final CreditCardStatementSummary? statementSummary;
+
+  const _WidePayCreditCardDialog({
+    required this.cardBalance,
+    this.statementSummary,
+  });
+
+  @override
+  ConsumerState<_WidePayCreditCardDialog> createState() =>
+      _WidePayCreditCardDialogState();
+}
+
+class _WidePayCreditCardDialogState
+    extends ConsumerState<_WidePayCreditCardDialog> {
+  final TextEditingController _principalCtrl = TextEditingController();
+  final TextEditingController _rateCtrl = TextEditingController();
+  final TextEditingController _feeCtrl = TextEditingController();
+  final TextEditingController _memoCtrl = TextEditingController();
+  late String _date = todayIsoDate();
+  String? _fromWalletUuid;
+  String? _interestExpenseUuid;
+  bool _init = false;
+  bool _rateOrFeeEdited = false;
+  bool _updateCardDefaultRate = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _principalCtrl.dispose();
+    _rateCtrl.dispose();
+    _feeCtrl.dispose();
+    _memoCtrl.dispose();
+    super.dispose();
+  }
+
+  void _recalcFeeFromRate(CurrencySpec spec) {
+    final principal = wideParseMinor(_principalCtrl.text, spec) ?? 0;
+    final bps = CreditCardCycleCalculator.parseInterestRateBps(_rateCtrl.text);
+    if (principal > 0 && bps != null && bps > 0) {
+      final fee = CreditCardCycleCalculator.computeInterestMinor(
+        principal,
+        bps,
+      );
+      _feeCtrl.text = fee > 0 ? wideEditableMajor(fee, spec) : '';
+    } else {
+      _feeCtrl.text = '';
+    }
+  }
+
+  void _recalcRateFromFee(CurrencySpec spec) {
+    final principal = wideParseMinor(_principalCtrl.text, spec) ?? 0;
+    final fee = wideParseMinor(_feeCtrl.text, spec) ?? 0;
+    if (principal > 0 && fee > 0) {
+      final bps = CreditCardCycleCalculator.impliedInterestRateBps(
+        principalMinor: principal,
+        feeMinor: fee,
+      );
+      _rateCtrl.text = bps != null && bps > 0
+          ? CreditCardCycleCalculator.formatInterestRatePercent(bps)
+          : '';
+    } else if (_feeCtrl.text.trim().isEmpty || fee == 0) {
+      _rateCtrl.text = '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final liveBal = balances
+            .where((b) => b.account.uuid == widget.cardBalance.account.uuid)
+            .firstOrNull ??
+        widget.cardBalance;
+    final card = liveBal.account;
+    final spec = wideResolveCurrency(currencies, card.currencyCode);
+    final ccy = card.currencyCode.toUpperCase();
+
+    final matching = balances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              !b.account.archived &&
+              b.account.nature == AccountNature.asset &&
+              b.account.currencyCode.toUpperCase() == ccy,
+        )
+        .toList();
+    final wallets = matching.isNotEmpty
+        ? matching
+        : balances
+            .where(
+              (b) =>
+                  !b.account.isSystem &&
+                  !b.account.archived &&
+                  b.account.nature == AccountNature.asset,
+            )
+            .toList();
+    final expenseCategories = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none &&
+              a.code != SystemAccountCodes.roundingVariance,
+        )
+        .toList();
+
+    final stmtDue = widget.statementSummary?.remainingStatementDueMinor ?? 0;
+    final fullOwed = liveBal.balanceMinor > 0 ? liveBal.balanceMinor : 0;
+
+    if (!_init) {
+      _init = true;
+      final defaultMinor = stmtDue > 0 ? stmtDue : fullOwed;
+      if (defaultMinor > 0) {
+        _principalCtrl.text = wideEditableMajor(defaultMinor, spec);
+      }
+      if (card.interestRateBps != null && card.interestRateBps! > 0) {
+        _rateCtrl.text = CreditCardCycleCalculator.formatInterestRatePercent(
+          card.interestRateBps!,
+        );
+        if (defaultMinor > 0) {
+          final fee = CreditCardCycleCalculator.computeInterestMinor(
+            defaultMinor,
+            card.interestRateBps!,
+          );
+          if (fee > 0) _feeCtrl.text = wideEditableMajor(fee, spec);
+        }
+      }
+      _memoCtrl.text = 'Payment to ${card.name}';
+      final sameProv = card.providerUuid == null
+          ? null
+          : wallets
+              .where((w) => w.account.providerUuid == card.providerUuid)
+              .firstOrNull;
+      _fromWalletUuid =
+          sameProv?.account.uuid ?? wallets.firstOrNull?.account.uuid;
+      _interestExpenseUuid =
+          _widePickDefaultInterestExpenseUuid(expenseCategories);
+    }
+
+    if (!expenseCategories.any((c) => c.uuid == _interestExpenseUuid)) {
+      _interestExpenseUuid =
+          _widePickDefaultInterestExpenseUuid(expenseCategories);
+    }
+
+    final principalMinor = wideParseMinor(_principalCtrl.text, spec) ?? 0;
+    final feeMinor = wideParseMinor(_feeCtrl.text, spec) ?? 0;
+    final totalOutflow = principalMinor + feeMinor;
+
+    final parsedBps = CreditCardCycleCalculator.parseInterestRateBps(
+      _rateCtrl.text,
+    );
+    final normalizedBps =
+        (parsedBps != null && parsedBps > 0) ? parsedBps : null;
+    final rateChanged =
+        _rateOrFeeEdited && normalizedBps != card.interestRateBps;
+
+    final newOwed = liveBal.balanceMinor - principalMinor;
+    final newAvail = card.creditLimitMinor != null
+        ? card.creditLimitMinor! - newOwed
+        : null;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Pay ${card.name}',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Principal reduces card debt & restores credit limit; optional interest/fee is logged separately as an expense.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (stmtDue > 0 || fullOwed > 0) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (stmtDue > 0)
+                  ActionChip(
+                    label: Text(
+                      'Statement Due (${wideFormatMinor(stmtDue, spec)})',
+                    ),
+                    onPressed: () => setState(() {
+                      _principalCtrl.text = wideEditableMajor(stmtDue, spec);
+                      _recalcFeeFromRate(spec);
+                    }),
+                  ),
+                if (fullOwed > 0 && fullOwed != stmtDue)
+                  ActionChip(
+                    label: Text(
+                      'Full Principal (${wideFormatMinor(fullOwed, spec)})',
+                    ),
+                    onPressed: () => setState(() {
+                      _principalCtrl.text = wideEditableMajor(fullOwed, spec);
+                      _recalcFeeFromRate(spec);
+                    }),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _principalCtrl,
+                  onChanged: (_) => setState(() {
+                    _recalcFeeFromRate(spec);
+                    _error = null;
+                  }),
+                  decoration: InputDecoration(
+                    labelText: 'Principal Paid (${spec.code})',
+                    prefixText: '${spec.symbol} ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await widePickDate(context, _date);
+                  if (picked != null) setState(() => _date = picked);
+                },
+                icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                label: Text(_date),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _rateCtrl,
+                  onChanged: (_) => setState(() {
+                    _rateOrFeeEdited = true;
+                    _recalcFeeFromRate(spec);
+                    _error = null;
+                  }),
+                  decoration: const InputDecoration(
+                    labelText: 'Interest / Fee %',
+                    suffixText: '%',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _feeCtrl,
+                  onChanged: (_) => setState(() {
+                    _rateOrFeeEdited = true;
+                    _recalcRateFromFee(spec);
+                    _error = null;
+                  }),
+                  decoration: InputDecoration(
+                    labelText: 'Interest / Fee (${spec.code})',
+                    prefixText: '${spec.symbol} ',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (rateChanged) ...[
+            const SizedBox(height: 6),
+            SwitchListTile.adaptive(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: _updateCardDefaultRate,
+              onChanged: (v) => setState(() => _updateCardDefaultRate = v),
+              title: Text(
+                normalizedBps != null
+                    ? 'Update default rate on ${card.name} to ${CreditCardCycleCalculator.formatInterestRatePercent(normalizedBps)}%'
+                    : 'Clear default rate on ${card.name}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ],
+          if (feeMinor > 0 && expenseCategories.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: expenseCategories
+                      .any((c) => c.uuid == _interestExpenseUuid)
+                  ? _interestExpenseUuid
+                  : null,
+              decoration: const InputDecoration(
+                labelText: 'Interest / Fee Expense Category',
+              ),
+              items: [
+                for (final c in expenseCategories)
+                  DropdownMenuItem(value: c.uuid, child: Text(c.name)),
+              ],
+              onChanged: (v) => setState(() => _interestExpenseUuid = v),
+            ),
+          ],
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: wallets.any((w) => w.account.uuid == _fromWalletUuid)
+                ? _fromWalletUuid
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Pay From Wallet / Bank',
+            ),
+            items: [
+              for (final w in wallets)
+                DropdownMenuItem(
+                  value: w.account.uuid,
+                  child: Text(
+                    '${w.account.name} (${wideFormatMinor(w.balanceMinor, wideResolveCurrency(currencies, w.account.currencyCode))})',
+                  ),
+                ),
+            ],
+            onChanged: (v) => setState(() => _fromWalletUuid = v),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _memoCtrl,
+            decoration: const InputDecoration(labelText: 'Note'),
+          ),
+          if (principalMinor > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Total from wallet: ${wideFormatMinor(totalOutflow, spec)} · '
+              'Owed ${newOwed < 0 ? 'Credit +${wideFormatMinor(-newOwed, spec)}' : wideFormatMinor(newOwed, spec)}'
+              '${newAvail != null ? ' · Remaining Credit ${wideFormatMinor(newAvail, spec)}' : ''}'
+              '${feeMinor > 0 ? ' · Interest Expense ${wideFormatMinor(feeMinor, spec)}' : ''}',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: const Color(0xFF10B981),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                onPressed: _saving || wallets.isEmpty
+                    ? null
+                    : () async {
+                        final principal =
+                            wideParseMinor(_principalCtrl.text, spec);
+                        final fee = wideParseMinor(_feeCtrl.text, spec) ?? 0;
+                        if (principal == null ||
+                            principal <= 0 ||
+                            _fromWalletUuid == null) {
+                          setState(
+                            () => _error =
+                                'Enter a principal amount > 0 and pick a wallet.',
+                          );
+                          return;
+                        }
+                        if (fee > 0 && _interestExpenseUuid == null) {
+                          setState(
+                            () => _error =
+                                'Select an expense category for the interest/fee.',
+                          );
+                          return;
+                        }
+                        setState(() => _saving = true);
+                        try {
+                          final memo = _memoCtrl.text.trim();
+                          final id = await ref
+                              .read(ledgerRepositoryProvider)
+                              .postCardPayment(
+                                date: _date,
+                                fromAccountUuid: _fromWalletUuid!,
+                                cardAccountUuid: card.uuid,
+                                principalMinor: principal,
+                                interestFeeMinor: fee,
+                                interestExpenseAccountUuid:
+                                    fee > 0 ? _interestExpenseUuid : null,
+                                currencyCode: spec.code,
+                                memo: memo.isEmpty
+                                    ? 'Payment to ${card.name}'
+                                    : memo,
+                              );
+                          if (rateChanged && _updateCardDefaultRate) {
+                            await ref.read(accountRepositoryProvider).upsert(
+                                  card.copyWith(
+                                    interestRateBps: normalizedBps,
+                                    clearInterestRateBps: normalizedBps == null,
+                                  ),
+                                );
+                          }
+                          if (context.mounted) Navigator.pop(context, id);
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() {
+                              _error = e.toString();
+                              _saving = false;
+                            });
+                          }
+                        }
+                      },
+                icon: const Icon(Icons.payments_rounded, size: 16),
+                label: Text(
+                  totalOutflow > 0
+                      ? 'Pay ${wideFormatMinor(totalOutflow, spec)}'
+                      : 'Record Payment',
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );

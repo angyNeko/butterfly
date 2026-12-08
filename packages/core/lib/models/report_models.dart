@@ -684,3 +684,132 @@ class MonthlyReportData {
   bool get hasProjection =>
       windowProjectedTotalSpendMinor > 0 || windowProjectedIncomeMinor > 0;
 }
+
+/// Complete analytics & forecast payload for the Daily Report page.
+class DailyReportData {
+  final DateTime date;
+  final String isoDate;
+  final String currencyCode;
+  final ReportPeriodState periodState;
+  final ReportSpendMode spendMode;
+  final ReportProjectionBasis projectionBasis;
+
+  final int dailyLimitMinor;
+  final int historicalDailyAvgMinor;
+  final int projectionDailyRateMinor;
+  final int sameWeekdayAvgMinor;
+
+  // Actual totals recorded on [date]
+  final int actualDiscretionaryMinor;
+  final int actualBillsMinor;
+  final int actualIncomeMinor;
+  final int entryCount;
+
+  // Projected totals on [date] (today's unpaid bills / future day projection)
+  final int projectedDiscretionaryMinor;
+  final int projectedBillsMinor;
+  final int projectedIncomeMinor;
+
+  // Yesterday totals for day-over-day comparison
+  final int previousDaySpendMinor;
+  final int previousDayIncomeMinor;
+
+  /// 7-day trend ending on [date] (for daily context bar chart).
+  final List<ReportDayPoint> contextDays;
+  final List<ReportCategorySlice> categories;
+  final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportMerchantStat> topMerchants;
+  final List<ProjectedScheduleItem> scheduledItems;
+  final List<String> insights;
+
+  const DailyReportData({
+    required this.date,
+    required this.isoDate,
+    required this.currencyCode,
+    required this.periodState,
+    required this.spendMode,
+    required this.projectionBasis,
+    required this.dailyLimitMinor,
+    required this.historicalDailyAvgMinor,
+    required this.projectionDailyRateMinor,
+    required this.sameWeekdayAvgMinor,
+    required this.actualDiscretionaryMinor,
+    required this.actualBillsMinor,
+    required this.actualIncomeMinor,
+    required this.entryCount,
+    required this.projectedDiscretionaryMinor,
+    required this.projectedBillsMinor,
+    required this.projectedIncomeMinor,
+    required this.previousDaySpendMinor,
+    required this.previousDayIncomeMinor,
+    required this.contextDays,
+    required this.categories,
+    required this.paymentSources,
+    required this.topMerchants,
+    required this.scheduledItems,
+    required this.insights,
+  });
+
+  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get projectedTotalSpendMinor =>
+      projectedDiscretionaryMinor + projectedBillsMinor;
+
+  int get actualHeadlineSpendMinor => spendMode == ReportSpendMode.discretionary
+      ? actualDiscretionaryMinor
+      : actualTotalSpendMinor;
+
+  int get projectedHeadlineSpendMinor =>
+      spendMode == ReportSpendMode.discretionary
+          ? projectedDiscretionaryMinor
+          : projectedTotalSpendMinor;
+
+  int get forecastTotalSpendMinor =>
+      actualHeadlineSpendMinor + projectedHeadlineSpendMinor;
+
+  int get forecastTotalIncomeMinor => actualIncomeMinor + projectedIncomeMinor;
+
+  int get forecastNetCashflowMinor =>
+      forecastTotalIncomeMinor -
+      (actualTotalSpendMinor + projectedTotalSpendMinor);
+
+  int get combinedDiscretionaryMinor =>
+      actualDiscretionaryMinor + projectedDiscretionaryMinor;
+
+  int get dailyBudgetRemainingMinor =>
+      dailyLimitMinor - combinedDiscretionaryMinor;
+
+  double get dailyBudgetUsedFraction {
+    if (dailyLimitMinor <= 0) return 0.0;
+    return (combinedDiscretionaryMinor / dailyLimitMinor).clamp(0.0, 1.5);
+  }
+
+  bool get isOverDailyLimit =>
+      dailyLimitMinor > 0 && combinedDiscretionaryMinor > dailyLimitMinor;
+
+  int get dayOverDayDeltaMinor =>
+      forecastTotalSpendMinor - previousDaySpendMinor;
+
+  double? get dayOverDayDeltaPercent {
+    if (previousDaySpendMinor <= 0) return null;
+    return (dayOverDayDeltaMinor / previousDaySpendMinor) * 100.0;
+  }
+
+  double? get displayDayOverDayPercent {
+    final pct = dayOverDayDeltaPercent;
+    if (pct == null || pct.abs() > 999.0) return null;
+    return pct;
+  }
+
+  int get vsDailyAvgDeltaMinor =>
+      forecastTotalSpendMinor - historicalDailyAvgMinor;
+
+  double? get vsDailyAvgDeltaPercent {
+    if (historicalDailyAvgMinor <= 0) return null;
+    final pct = (vsDailyAvgDeltaMinor / historicalDailyAvgMinor) * 100.0;
+    if (pct.abs() > 999.0) return null;
+    return pct;
+  }
+
+  bool get hasProjection =>
+      projectedTotalSpendMinor > 0 || projectedIncomeMinor > 0;
+}

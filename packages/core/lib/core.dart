@@ -5,6 +5,7 @@
 /// sync abstractions for Butterfly.
 library;
 
+export 'cards/credit_card_cycle_calculator.dart';
 export 'models/ai_models.dart';
 export 'models/derived_models.dart';
 export 'models/entity_models.dart';
@@ -12,10 +13,13 @@ export 'models/enums.dart';
 export 'models/ledger_exceptions.dart';
 export 'models/ledger_models.dart';
 export 'models/masterdata_models.dart';
+export 'models/payslip_models.dart';
 export 'models/report_models.dart';
 export 'models/sync_meta.dart';
+export 'money/currency_converter.dart';
 export 'money/money.dart';
 export 'native/platform_bridges.dart';
+export 'payslips/payslip_calculator.dart';
 export 'reports/report_calculator.dart';
 export 'repos/providers.dart';
 export 'repos/repositories.dart';

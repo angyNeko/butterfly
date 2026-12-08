@@ -590,6 +590,78 @@ class DriftLedgerRepository implements LedgerRepository {
   }
 
   @override
+  Future<String> postCardPayment({
+    required String date,
+    required String fromAccountUuid,
+    required String cardAccountUuid,
+    required int principalMinor,
+    int interestFeeMinor = 0,
+    String? interestExpenseAccountUuid,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  }) {
+    if (principalMinor < 0 || interestFeeMinor < 0) {
+      return Future.error(
+        const InvalidPostingException(
+          'Principal and interest/fee amounts must be non-negative.',
+        ),
+      );
+    }
+    final totalOutflowMinor = principalMinor + interestFeeMinor;
+    if (totalOutflowMinor <= 0) {
+      return Future.error(
+        const InvalidPostingException('Card payment amount must be positive.'),
+      );
+    }
+    if (fromAccountUuid == cardAccountUuid) {
+      return Future.error(
+        const InvalidPostingException(
+          'Paying wallet and credit card accounts must differ.',
+        ),
+      );
+    }
+    if (interestFeeMinor > 0 &&
+        (interestExpenseAccountUuid == null ||
+            interestExpenseAccountUuid.isEmpty)) {
+      return Future.error(
+        const InvalidPostingException(
+          'Select an expense category for the interest/fee portion.',
+        ),
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    final postings = <PostingDraft>[
+      if (principalMinor > 0)
+        PostingDraft.debit(
+          accountUuid: cardAccountUuid,
+          amountMinor: principalMinor,
+          currencyCode: currency,
+        ),
+      if (interestFeeMinor > 0)
+        PostingDraft.debit(
+          accountUuid: interestExpenseAccountUuid!,
+          amountMinor: interestFeeMinor,
+          currencyCode: currency,
+        ),
+      PostingDraft.credit(
+        accountUuid: fromAccountUuid,
+        amountMinor: totalOutflowMinor,
+        currencyCode: currency,
+      ),
+    ];
+    return postEntry(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.transfer,
+        memo: memo,
+        externalRef: externalRef,
+        postings: postings,
+      ),
+    );
+  }
+
+  @override
   Future<String> postReceipt({
     required String date,
     required String payerPersonUuid,

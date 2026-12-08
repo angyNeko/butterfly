@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'db/app_db.dart';
+import 'native/fx/fx_rate_service.dart';
 import 'native/notifications/notification_capture_service.dart';
 import 'native/ocr/gemini_ocr_service.dart';
 import 'native/ota/ota_update_bridge_impl.dart';
@@ -23,6 +24,7 @@ import 'native/widgets/home_widget_bridge.dart';
 import 'repos/ai_config_repo.dart';
 import 'repos/entity_repos.dart';
 import 'repos/ledger_repo.dart';
+import 'repos/payslip_repo.dart';
 
 const MethodChannel _configChannel = MethodChannel(
   'com.angyorg.butterfly/config',
@@ -91,6 +93,13 @@ List<Override> buildMobileRepositoryOverrides({
     ),
     appPreferencesRepositoryProvider.overrideWithValue(prefsRepo),
     ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
+    payslipRepositoryProvider.overrideWithValue(
+      DriftPayslipRepository(
+        db: db,
+        ledgerRepo: ledgerRepo,
+        stagedEventRepo: stagedRepo,
+      ),
+    ),
     aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
     backupBridgeProvider.overrideWithValue(
       SafBackupService(db: db, preferencesRepo: prefsRepo),
@@ -107,6 +116,9 @@ List<Override> buildMobileRepositoryOverrides({
       MobileOtaUpdateService(
         preferAutoFlavor: capabilities.supportsNotificationCapture,
       ),
+    ),
+    fxRateBridgeProvider.overrideWithValue(
+      MobileFxRateService(preferencesRepo: prefsRepo),
     ),
   ];
 }

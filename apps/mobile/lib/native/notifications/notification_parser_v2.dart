@@ -68,6 +68,7 @@ class ParsedNotificationV2 {
   final String currencyCode;
   final bool isIncome;
   final bool isTransfer;
+  final bool isCardPayment;
   final String merchantLabel;
   final String normalizedMerchant;
   final String? lastFourDigits;
@@ -80,6 +81,7 @@ class ParsedNotificationV2 {
     required this.currencyCode,
     required this.isIncome,
     required this.isTransfer,
+    this.isCardPayment = false,
     required this.merchantLabel,
     required this.normalizedMerchant,
     this.lastFourDigits,
@@ -372,10 +374,12 @@ class NotificationParserV2 {
     if (money == null || money.amountMinor <= 0) return null;
 
     final lower = combined.toLowerCase();
-    final isIncome = _incomeKeywords.any(lower.contains);
+    final isCardPayment = _isCreditCardPaymentText(lower);
+    final isIncome = !isCardPayment && _incomeKeywords.any(lower.contains);
     final mentionsCreditCard = lower.contains('credit card');
-    // Wallet-to-wallet transfers only — never auto-classify credit card payments as transfers.
-    final isTransfer = !mentionsCreditCard &&
+    // Wallet-to-wallet transfers only — credit card payments use `isCardPayment`.
+    final isTransfer = !isCardPayment &&
+        !mentionsCreditCard &&
         _transferKeywords.any(lower.contains) &&
         (lower.contains('savings') ||
             lower.contains('to your') ||
@@ -400,12 +404,34 @@ class NotificationParserV2 {
       currencyCode: money.currencyCode,
       isIncome: isIncome,
       isTransfer: isTransfer,
+      isCardPayment: isCardPayment,
       merchantLabel: resolveBrandDisplayName(merchantLabel),
       normalizedMerchant: normMerchant,
       lastFourDigits: last4,
       cardNetwork: network,
       dedupeHash: dedupeHash,
     );
+  }
+
+  static final RegExp _cardPurchaseGuardRegex = RegExp(
+    r'\b(?:credit\s*card\s+purchase|(?:using|used|with|charged\s+to)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}card)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _cardPaymentPositiveRegex = RegExp(
+    r'\b(?:'
+    r'(?:credit\s*)?card\s+(?:bill\s+)?payment'
+    r'|paid\s+(?:your\s+)?(?:[\w-]+\s+){0,4}(?:credit\s*card|card\s+bill)'
+    r'|payment\s+(?:of\s+[^\n]{1,28}?\s+)?(?:to|for)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}credit\s*card'
+    r'|payment\s+(?:has\s+been\s+)?(?:posted|received|credited)\s+(?:to|for|on)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}credit\s*card'
+    r'|thank\s+you\s+for\s+(?:your\s+)?(?:[\w-]+\s+){0,3}(?:credit\s*)?card\s+payment'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  static bool _isCreditCardPaymentText(String lowerText) {
+    if (_cardPurchaseGuardRegex.hasMatch(lowerText)) return false;
+    return _cardPaymentPositiveRegex.hasMatch(lowerText);
   }
 
   static String resolveBrandDisplayName(String raw) {

@@ -2046,6 +2046,17 @@ class $AccountsTable extends Accounts
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _interestRateBpsMeta = const VerificationMeta(
+    'interestRateBps',
+  );
+  @override
+  late final GeneratedColumn<int> interestRateBps = GeneratedColumn<int>(
+    'interest_rate_bps',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _iconKeyMeta = const VerificationMeta(
     'iconKey',
   );
@@ -2167,6 +2178,7 @@ class $AccountsTable extends Accounts
     creditLimitMinor,
     statementDay,
     dueDay,
+    interestRateBps,
     iconKey,
     colorHex,
     lastFourDigits,
@@ -2317,6 +2329,15 @@ class $AccountsTable extends Accounts
         dueDay.isAcceptableOrUnknown(data['due_day']!, _dueDayMeta),
       );
     }
+    if (data.containsKey('interest_rate_bps')) {
+      context.handle(
+        _interestRateBpsMeta,
+        interestRateBps.isAcceptableOrUnknown(
+          data['interest_rate_bps']!,
+          _interestRateBpsMeta,
+        ),
+      );
+    }
     if (data.containsKey('icon_key')) {
       context.handle(
         _iconKeyMeta,
@@ -2451,6 +2472,10 @@ class $AccountsTable extends Accounts
         DriftSqlType.int,
         data['${effectivePrefix}due_day'],
       ),
+      interestRateBps: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}interest_rate_bps'],
+      ),
       iconKey: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}icon_key'],
@@ -2521,6 +2546,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   final int? creditLimitMinor;
   final int? statementDay;
   final int? dueDay;
+  final int? interestRateBps;
   final String? iconKey;
   final String? colorHex;
   final String? lastFourDigits;
@@ -2547,6 +2573,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     this.creditLimitMinor,
     this.statementDay,
     this.dueDay,
+    this.interestRateBps,
     this.iconKey,
     this.colorHex,
     this.lastFourDigits,
@@ -2589,6 +2616,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     }
     if (!nullToAbsent || dueDay != null) {
       map['due_day'] = Variable<int>(dueDay);
+    }
+    if (!nullToAbsent || interestRateBps != null) {
+      map['interest_rate_bps'] = Variable<int>(interestRateBps);
     }
     if (!nullToAbsent || iconKey != null) {
       map['icon_key'] = Variable<String>(iconKey);
@@ -2640,6 +2670,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       dueDay: dueDay == null && nullToAbsent
           ? const Value.absent()
           : Value(dueDay),
+      interestRateBps: interestRateBps == null && nullToAbsent
+          ? const Value.absent()
+          : Value(interestRateBps),
       iconKey: iconKey == null && nullToAbsent
           ? const Value.absent()
           : Value(iconKey),
@@ -2682,6 +2715,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       creditLimitMinor: serializer.fromJson<int?>(json['creditLimitMinor']),
       statementDay: serializer.fromJson<int?>(json['statementDay']),
       dueDay: serializer.fromJson<int?>(json['dueDay']),
+      interestRateBps: serializer.fromJson<int?>(json['interestRateBps']),
       iconKey: serializer.fromJson<String?>(json['iconKey']),
       colorHex: serializer.fromJson<String?>(json['colorHex']),
       lastFourDigits: serializer.fromJson<String?>(json['lastFourDigits']),
@@ -2715,6 +2749,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       'creditLimitMinor': serializer.toJson<int?>(creditLimitMinor),
       'statementDay': serializer.toJson<int?>(statementDay),
       'dueDay': serializer.toJson<int?>(dueDay),
+      'interestRateBps': serializer.toJson<int?>(interestRateBps),
       'iconKey': serializer.toJson<String?>(iconKey),
       'colorHex': serializer.toJson<String?>(colorHex),
       'lastFourDigits': serializer.toJson<String?>(lastFourDigits),
@@ -2744,6 +2779,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     Value<int?> creditLimitMinor = const Value.absent(),
     Value<int?> statementDay = const Value.absent(),
     Value<int?> dueDay = const Value.absent(),
+    Value<int?> interestRateBps = const Value.absent(),
     Value<String?> iconKey = const Value.absent(),
     Value<String?> colorHex = const Value.absent(),
     Value<String?> lastFourDigits = const Value.absent(),
@@ -2772,6 +2808,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
         : this.creditLimitMinor,
     statementDay: statementDay.present ? statementDay.value : this.statementDay,
     dueDay: dueDay.present ? dueDay.value : this.dueDay,
+    interestRateBps: interestRateBps.present
+        ? interestRateBps.value
+        : this.interestRateBps,
     iconKey: iconKey.present ? iconKey.value : this.iconKey,
     colorHex: colorHex.present ? colorHex.value : this.colorHex,
     lastFourDigits: lastFourDigits.present
@@ -2816,6 +2855,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ? data.statementDay.value
           : this.statementDay,
       dueDay: data.dueDay.present ? data.dueDay.value : this.dueDay,
+      interestRateBps: data.interestRateBps.present
+          ? data.interestRateBps.value
+          : this.interestRateBps,
       iconKey: data.iconKey.present ? data.iconKey.value : this.iconKey,
       colorHex: data.colorHex.present ? data.colorHex.value : this.colorHex,
       lastFourDigits: data.lastFourDigits.present
@@ -2853,6 +2895,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ..write('creditLimitMinor: $creditLimitMinor, ')
           ..write('statementDay: $statementDay, ')
           ..write('dueDay: $dueDay, ')
+          ..write('interestRateBps: $interestRateBps, ')
           ..write('iconKey: $iconKey, ')
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
@@ -2884,6 +2927,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     creditLimitMinor,
     statementDay,
     dueDay,
+    interestRateBps,
     iconKey,
     colorHex,
     lastFourDigits,
@@ -2914,6 +2958,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           other.creditLimitMinor == this.creditLimitMinor &&
           other.statementDay == this.statementDay &&
           other.dueDay == this.dueDay &&
+          other.interestRateBps == this.interestRateBps &&
           other.iconKey == this.iconKey &&
           other.colorHex == this.colorHex &&
           other.lastFourDigits == this.lastFourDigits &&
@@ -2942,6 +2987,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
   final Value<int?> creditLimitMinor;
   final Value<int?> statementDay;
   final Value<int?> dueDay;
+  final Value<int?> interestRateBps;
   final Value<String?> iconKey;
   final Value<String?> colorHex;
   final Value<String?> lastFourDigits;
@@ -2969,6 +3015,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.creditLimitMinor = const Value.absent(),
     this.statementDay = const Value.absent(),
     this.dueDay = const Value.absent(),
+    this.interestRateBps = const Value.absent(),
     this.iconKey = const Value.absent(),
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
@@ -2997,6 +3044,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.creditLimitMinor = const Value.absent(),
     this.statementDay = const Value.absent(),
     this.dueDay = const Value.absent(),
+    this.interestRateBps = const Value.absent(),
     this.iconKey = const Value.absent(),
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
@@ -3030,6 +3078,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Expression<int>? creditLimitMinor,
     Expression<int>? statementDay,
     Expression<int>? dueDay,
+    Expression<int>? interestRateBps,
     Expression<String>? iconKey,
     Expression<String>? colorHex,
     Expression<String>? lastFourDigits,
@@ -3058,6 +3107,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       if (creditLimitMinor != null) 'credit_limit_minor': creditLimitMinor,
       if (statementDay != null) 'statement_day': statementDay,
       if (dueDay != null) 'due_day': dueDay,
+      if (interestRateBps != null) 'interest_rate_bps': interestRateBps,
       if (iconKey != null) 'icon_key': iconKey,
       if (colorHex != null) 'color_hex': colorHex,
       if (lastFourDigits != null) 'last_four_digits': lastFourDigits,
@@ -3088,6 +3138,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Value<int?>? creditLimitMinor,
     Value<int?>? statementDay,
     Value<int?>? dueDay,
+    Value<int?>? interestRateBps,
     Value<String?>? iconKey,
     Value<String?>? colorHex,
     Value<String?>? lastFourDigits,
@@ -3116,6 +3167,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       creditLimitMinor: creditLimitMinor ?? this.creditLimitMinor,
       statementDay: statementDay ?? this.statementDay,
       dueDay: dueDay ?? this.dueDay,
+      interestRateBps: interestRateBps ?? this.interestRateBps,
       iconKey: iconKey ?? this.iconKey,
       colorHex: colorHex ?? this.colorHex,
       lastFourDigits: lastFourDigits ?? this.lastFourDigits,
@@ -3182,6 +3234,9 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     if (dueDay.present) {
       map['due_day'] = Variable<int>(dueDay.value);
     }
+    if (interestRateBps.present) {
+      map['interest_rate_bps'] = Variable<int>(interestRateBps.value);
+    }
     if (iconKey.present) {
       map['icon_key'] = Variable<String>(iconKey.value);
     }
@@ -3232,6 +3287,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('creditLimitMinor: $creditLimitMinor, ')
           ..write('statementDay: $statementDay, ')
           ..write('dueDay: $dueDay, ')
+          ..write('interestRateBps: $interestRateBps, ')
           ..write('iconKey: $iconKey, ')
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
@@ -18374,6 +18430,3413 @@ class DailyRollupMetaCompanion extends UpdateCompanion<DailyRollupMetaRow> {
   }
 }
 
+class $PayslipsTable extends Payslips
+    with TableInfo<$PayslipsTable, PayslipRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PayslipsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _paydayDateMeta = const VerificationMeta(
+    'paydayDate',
+  );
+  @override
+  late final GeneratedColumn<String> paydayDate = GeneratedColumn<String>(
+    'payday_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payslipReceivedDateMeta =
+      const VerificationMeta('payslipReceivedDate');
+  @override
+  late final GeneratedColumn<String> payslipReceivedDate =
+      GeneratedColumn<String>(
+        'payslip_received_date',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _periodLabelMeta = const VerificationMeta(
+    'periodLabel',
+  );
+  @override
+  late final GeneratedColumn<String> periodLabel = GeneratedColumn<String>(
+    'period_label',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _employerNameMeta = const VerificationMeta(
+    'employerName',
+  );
+  @override
+  late final GeneratedColumn<String> employerName = GeneratedColumn<String>(
+    'employer_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending_payslip'),
+  );
+  static const VerificationMeta _depositAccountUuidMeta =
+      const VerificationMeta('depositAccountUuid');
+  @override
+  late final GeneratedColumn<String> depositAccountUuid =
+      GeneratedColumn<String>(
+        'deposit_account_uuid',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES accounts (uuid) ON DELETE RESTRICT',
+        ),
+      );
+  static const VerificationMeta _netPayMinorMeta = const VerificationMeta(
+    'netPayMinor',
+  );
+  @override
+  late final GeneratedColumn<int> netPayMinor = GeneratedColumn<int>(
+    'net_pay_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES currencies (code) ON DELETE RESTRICT',
+    ),
+  );
+  static const VerificationMeta _linkedEntryUuidMeta = const VerificationMeta(
+    'linkedEntryUuid',
+  );
+  @override
+  late final GeneratedColumn<String> linkedEntryUuid = GeneratedColumn<String>(
+    'linked_entry_uuid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES entries (uuid) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _attachmentUuidMeta = const VerificationMeta(
+    'attachmentUuid',
+  );
+  @override
+  late final GeneratedColumn<String> attachmentUuid = GeneratedColumn<String>(
+    'attachment_uuid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES attachments (uuid) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _linesJsonMeta = const VerificationMeta(
+    'linesJson',
+  );
+  @override
+  late final GeneratedColumn<String> linesJson = GeneratedColumn<String>(
+    'lines_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _employerGrossYtdMinorMeta =
+      const VerificationMeta('employerGrossYtdMinor');
+  @override
+  late final GeneratedColumn<int> employerGrossYtdMinor = GeneratedColumn<int>(
+    'employer_gross_ytd_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _employerTaxWithheldYtdMinorMeta =
+      const VerificationMeta('employerTaxWithheldYtdMinor');
+  @override
+  late final GeneratedColumn<int> employerTaxWithheldYtdMinor =
+      GeneratedColumn<int>(
+        'employer_tax_withheld_ytd_minor',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    paydayDate,
+    payslipReceivedDate,
+    periodLabel,
+    employerName,
+    status,
+    depositAccountUuid,
+    netPayMinor,
+    currencyCode,
+    linkedEntryUuid,
+    attachmentUuid,
+    linesJson,
+    employerGrossYtdMinor,
+    employerTaxWithheldYtdMinor,
+    notes,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'payslips';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PayslipRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('payday_date')) {
+      context.handle(
+        _paydayDateMeta,
+        paydayDate.isAcceptableOrUnknown(data['payday_date']!, _paydayDateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_paydayDateMeta);
+    }
+    if (data.containsKey('payslip_received_date')) {
+      context.handle(
+        _payslipReceivedDateMeta,
+        payslipReceivedDate.isAcceptableOrUnknown(
+          data['payslip_received_date']!,
+          _payslipReceivedDateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('period_label')) {
+      context.handle(
+        _periodLabelMeta,
+        periodLabel.isAcceptableOrUnknown(
+          data['period_label']!,
+          _periodLabelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('employer_name')) {
+      context.handle(
+        _employerNameMeta,
+        employerName.isAcceptableOrUnknown(
+          data['employer_name']!,
+          _employerNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('deposit_account_uuid')) {
+      context.handle(
+        _depositAccountUuidMeta,
+        depositAccountUuid.isAcceptableOrUnknown(
+          data['deposit_account_uuid']!,
+          _depositAccountUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_depositAccountUuidMeta);
+    }
+    if (data.containsKey('net_pay_minor')) {
+      context.handle(
+        _netPayMinorMeta,
+        netPayMinor.isAcceptableOrUnknown(
+          data['net_pay_minor']!,
+          _netPayMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_netPayMinorMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('linked_entry_uuid')) {
+      context.handle(
+        _linkedEntryUuidMeta,
+        linkedEntryUuid.isAcceptableOrUnknown(
+          data['linked_entry_uuid']!,
+          _linkedEntryUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('attachment_uuid')) {
+      context.handle(
+        _attachmentUuidMeta,
+        attachmentUuid.isAcceptableOrUnknown(
+          data['attachment_uuid']!,
+          _attachmentUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('lines_json')) {
+      context.handle(
+        _linesJsonMeta,
+        linesJson.isAcceptableOrUnknown(data['lines_json']!, _linesJsonMeta),
+      );
+    }
+    if (data.containsKey('employer_gross_ytd_minor')) {
+      context.handle(
+        _employerGrossYtdMinorMeta,
+        employerGrossYtdMinor.isAcceptableOrUnknown(
+          data['employer_gross_ytd_minor']!,
+          _employerGrossYtdMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('employer_tax_withheld_ytd_minor')) {
+      context.handle(
+        _employerTaxWithheldYtdMinorMeta,
+        employerTaxWithheldYtdMinor.isAcceptableOrUnknown(
+          data['employer_tax_withheld_ytd_minor']!,
+          _employerTaxWithheldYtdMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  PayslipRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PayslipRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      paydayDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payday_date'],
+      )!,
+      payslipReceivedDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payslip_received_date'],
+      ),
+      periodLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}period_label'],
+      ),
+      employerName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}employer_name'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      depositAccountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}deposit_account_uuid'],
+      )!,
+      netPayMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}net_pay_minor'],
+      )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      linkedEntryUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}linked_entry_uuid'],
+      ),
+      attachmentUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attachment_uuid'],
+      ),
+      linesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}lines_json'],
+      )!,
+      employerGrossYtdMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}employer_gross_ytd_minor'],
+      ),
+      employerTaxWithheldYtdMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}employer_tax_withheld_ytd_minor'],
+      ),
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
+    );
+  }
+
+  @override
+  $PayslipsTable createAlias(String alias) {
+    return $PayslipsTable(attachedDatabase, alias);
+  }
+}
+
+class PayslipRow extends DataClass implements Insertable<PayslipRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String paydayDate;
+  final String? payslipReceivedDate;
+  final String? periodLabel;
+  final String? employerName;
+  final String status;
+  final String depositAccountUuid;
+  final int netPayMinor;
+  final String currencyCode;
+  final String? linkedEntryUuid;
+  final String? attachmentUuid;
+  final String linesJson;
+  final int? employerGrossYtdMinor;
+  final int? employerTaxWithheldYtdMinor;
+  final String? notes;
+  const PayslipRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.paydayDate,
+    this.payslipReceivedDate,
+    this.periodLabel,
+    this.employerName,
+    required this.status,
+    required this.depositAccountUuid,
+    required this.netPayMinor,
+    required this.currencyCode,
+    this.linkedEntryUuid,
+    this.attachmentUuid,
+    required this.linesJson,
+    this.employerGrossYtdMinor,
+    this.employerTaxWithheldYtdMinor,
+    this.notes,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['payday_date'] = Variable<String>(paydayDate);
+    if (!nullToAbsent || payslipReceivedDate != null) {
+      map['payslip_received_date'] = Variable<String>(payslipReceivedDate);
+    }
+    if (!nullToAbsent || periodLabel != null) {
+      map['period_label'] = Variable<String>(periodLabel);
+    }
+    if (!nullToAbsent || employerName != null) {
+      map['employer_name'] = Variable<String>(employerName);
+    }
+    map['status'] = Variable<String>(status);
+    map['deposit_account_uuid'] = Variable<String>(depositAccountUuid);
+    map['net_pay_minor'] = Variable<int>(netPayMinor);
+    map['currency_code'] = Variable<String>(currencyCode);
+    if (!nullToAbsent || linkedEntryUuid != null) {
+      map['linked_entry_uuid'] = Variable<String>(linkedEntryUuid);
+    }
+    if (!nullToAbsent || attachmentUuid != null) {
+      map['attachment_uuid'] = Variable<String>(attachmentUuid);
+    }
+    map['lines_json'] = Variable<String>(linesJson);
+    if (!nullToAbsent || employerGrossYtdMinor != null) {
+      map['employer_gross_ytd_minor'] = Variable<int>(employerGrossYtdMinor);
+    }
+    if (!nullToAbsent || employerTaxWithheldYtdMinor != null) {
+      map['employer_tax_withheld_ytd_minor'] = Variable<int>(
+        employerTaxWithheldYtdMinor,
+      );
+    }
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
+    return map;
+  }
+
+  PayslipsCompanion toCompanion(bool nullToAbsent) {
+    return PayslipsCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      paydayDate: Value(paydayDate),
+      payslipReceivedDate: payslipReceivedDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(payslipReceivedDate),
+      periodLabel: periodLabel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(periodLabel),
+      employerName: employerName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(employerName),
+      status: Value(status),
+      depositAccountUuid: Value(depositAccountUuid),
+      netPayMinor: Value(netPayMinor),
+      currencyCode: Value(currencyCode),
+      linkedEntryUuid: linkedEntryUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(linkedEntryUuid),
+      attachmentUuid: attachmentUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(attachmentUuid),
+      linesJson: Value(linesJson),
+      employerGrossYtdMinor: employerGrossYtdMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(employerGrossYtdMinor),
+      employerTaxWithheldYtdMinor:
+          employerTaxWithheldYtdMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(employerTaxWithheldYtdMinor),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
+    );
+  }
+
+  factory PayslipRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PayslipRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      paydayDate: serializer.fromJson<String>(json['paydayDate']),
+      payslipReceivedDate: serializer.fromJson<String?>(
+        json['payslipReceivedDate'],
+      ),
+      periodLabel: serializer.fromJson<String?>(json['periodLabel']),
+      employerName: serializer.fromJson<String?>(json['employerName']),
+      status: serializer.fromJson<String>(json['status']),
+      depositAccountUuid: serializer.fromJson<String>(
+        json['depositAccountUuid'],
+      ),
+      netPayMinor: serializer.fromJson<int>(json['netPayMinor']),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      linkedEntryUuid: serializer.fromJson<String?>(json['linkedEntryUuid']),
+      attachmentUuid: serializer.fromJson<String?>(json['attachmentUuid']),
+      linesJson: serializer.fromJson<String>(json['linesJson']),
+      employerGrossYtdMinor: serializer.fromJson<int?>(
+        json['employerGrossYtdMinor'],
+      ),
+      employerTaxWithheldYtdMinor: serializer.fromJson<int?>(
+        json['employerTaxWithheldYtdMinor'],
+      ),
+      notes: serializer.fromJson<String?>(json['notes']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'paydayDate': serializer.toJson<String>(paydayDate),
+      'payslipReceivedDate': serializer.toJson<String?>(payslipReceivedDate),
+      'periodLabel': serializer.toJson<String?>(periodLabel),
+      'employerName': serializer.toJson<String?>(employerName),
+      'status': serializer.toJson<String>(status),
+      'depositAccountUuid': serializer.toJson<String>(depositAccountUuid),
+      'netPayMinor': serializer.toJson<int>(netPayMinor),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'linkedEntryUuid': serializer.toJson<String?>(linkedEntryUuid),
+      'attachmentUuid': serializer.toJson<String?>(attachmentUuid),
+      'linesJson': serializer.toJson<String>(linesJson),
+      'employerGrossYtdMinor': serializer.toJson<int?>(employerGrossYtdMinor),
+      'employerTaxWithheldYtdMinor': serializer.toJson<int?>(
+        employerTaxWithheldYtdMinor,
+      ),
+      'notes': serializer.toJson<String?>(notes),
+    };
+  }
+
+  PayslipRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? paydayDate,
+    Value<String?> payslipReceivedDate = const Value.absent(),
+    Value<String?> periodLabel = const Value.absent(),
+    Value<String?> employerName = const Value.absent(),
+    String? status,
+    String? depositAccountUuid,
+    int? netPayMinor,
+    String? currencyCode,
+    Value<String?> linkedEntryUuid = const Value.absent(),
+    Value<String?> attachmentUuid = const Value.absent(),
+    String? linesJson,
+    Value<int?> employerGrossYtdMinor = const Value.absent(),
+    Value<int?> employerTaxWithheldYtdMinor = const Value.absent(),
+    Value<String?> notes = const Value.absent(),
+  }) => PayslipRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    paydayDate: paydayDate ?? this.paydayDate,
+    payslipReceivedDate: payslipReceivedDate.present
+        ? payslipReceivedDate.value
+        : this.payslipReceivedDate,
+    periodLabel: periodLabel.present ? periodLabel.value : this.periodLabel,
+    employerName: employerName.present ? employerName.value : this.employerName,
+    status: status ?? this.status,
+    depositAccountUuid: depositAccountUuid ?? this.depositAccountUuid,
+    netPayMinor: netPayMinor ?? this.netPayMinor,
+    currencyCode: currencyCode ?? this.currencyCode,
+    linkedEntryUuid: linkedEntryUuid.present
+        ? linkedEntryUuid.value
+        : this.linkedEntryUuid,
+    attachmentUuid: attachmentUuid.present
+        ? attachmentUuid.value
+        : this.attachmentUuid,
+    linesJson: linesJson ?? this.linesJson,
+    employerGrossYtdMinor: employerGrossYtdMinor.present
+        ? employerGrossYtdMinor.value
+        : this.employerGrossYtdMinor,
+    employerTaxWithheldYtdMinor: employerTaxWithheldYtdMinor.present
+        ? employerTaxWithheldYtdMinor.value
+        : this.employerTaxWithheldYtdMinor,
+    notes: notes.present ? notes.value : this.notes,
+  );
+  PayslipRow copyWithCompanion(PayslipsCompanion data) {
+    return PayslipRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      paydayDate: data.paydayDate.present
+          ? data.paydayDate.value
+          : this.paydayDate,
+      payslipReceivedDate: data.payslipReceivedDate.present
+          ? data.payslipReceivedDate.value
+          : this.payslipReceivedDate,
+      periodLabel: data.periodLabel.present
+          ? data.periodLabel.value
+          : this.periodLabel,
+      employerName: data.employerName.present
+          ? data.employerName.value
+          : this.employerName,
+      status: data.status.present ? data.status.value : this.status,
+      depositAccountUuid: data.depositAccountUuid.present
+          ? data.depositAccountUuid.value
+          : this.depositAccountUuid,
+      netPayMinor: data.netPayMinor.present
+          ? data.netPayMinor.value
+          : this.netPayMinor,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      linkedEntryUuid: data.linkedEntryUuid.present
+          ? data.linkedEntryUuid.value
+          : this.linkedEntryUuid,
+      attachmentUuid: data.attachmentUuid.present
+          ? data.attachmentUuid.value
+          : this.attachmentUuid,
+      linesJson: data.linesJson.present ? data.linesJson.value : this.linesJson,
+      employerGrossYtdMinor: data.employerGrossYtdMinor.present
+          ? data.employerGrossYtdMinor.value
+          : this.employerGrossYtdMinor,
+      employerTaxWithheldYtdMinor: data.employerTaxWithheldYtdMinor.present
+          ? data.employerTaxWithheldYtdMinor.value
+          : this.employerTaxWithheldYtdMinor,
+      notes: data.notes.present ? data.notes.value : this.notes,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PayslipRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('paydayDate: $paydayDate, ')
+          ..write('payslipReceivedDate: $payslipReceivedDate, ')
+          ..write('periodLabel: $periodLabel, ')
+          ..write('employerName: $employerName, ')
+          ..write('status: $status, ')
+          ..write('depositAccountUuid: $depositAccountUuid, ')
+          ..write('netPayMinor: $netPayMinor, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('linkedEntryUuid: $linkedEntryUuid, ')
+          ..write('attachmentUuid: $attachmentUuid, ')
+          ..write('linesJson: $linesJson, ')
+          ..write('employerGrossYtdMinor: $employerGrossYtdMinor, ')
+          ..write('employerTaxWithheldYtdMinor: $employerTaxWithheldYtdMinor, ')
+          ..write('notes: $notes')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    paydayDate,
+    payslipReceivedDate,
+    periodLabel,
+    employerName,
+    status,
+    depositAccountUuid,
+    netPayMinor,
+    currencyCode,
+    linkedEntryUuid,
+    attachmentUuid,
+    linesJson,
+    employerGrossYtdMinor,
+    employerTaxWithheldYtdMinor,
+    notes,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PayslipRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.paydayDate == this.paydayDate &&
+          other.payslipReceivedDate == this.payslipReceivedDate &&
+          other.periodLabel == this.periodLabel &&
+          other.employerName == this.employerName &&
+          other.status == this.status &&
+          other.depositAccountUuid == this.depositAccountUuid &&
+          other.netPayMinor == this.netPayMinor &&
+          other.currencyCode == this.currencyCode &&
+          other.linkedEntryUuid == this.linkedEntryUuid &&
+          other.attachmentUuid == this.attachmentUuid &&
+          other.linesJson == this.linesJson &&
+          other.employerGrossYtdMinor == this.employerGrossYtdMinor &&
+          other.employerTaxWithheldYtdMinor ==
+              this.employerTaxWithheldYtdMinor &&
+          other.notes == this.notes);
+}
+
+class PayslipsCompanion extends UpdateCompanion<PayslipRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> paydayDate;
+  final Value<String?> payslipReceivedDate;
+  final Value<String?> periodLabel;
+  final Value<String?> employerName;
+  final Value<String> status;
+  final Value<String> depositAccountUuid;
+  final Value<int> netPayMinor;
+  final Value<String> currencyCode;
+  final Value<String?> linkedEntryUuid;
+  final Value<String?> attachmentUuid;
+  final Value<String> linesJson;
+  final Value<int?> employerGrossYtdMinor;
+  final Value<int?> employerTaxWithheldYtdMinor;
+  final Value<String?> notes;
+  final Value<int> rowid;
+  const PayslipsCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.paydayDate = const Value.absent(),
+    this.payslipReceivedDate = const Value.absent(),
+    this.periodLabel = const Value.absent(),
+    this.employerName = const Value.absent(),
+    this.status = const Value.absent(),
+    this.depositAccountUuid = const Value.absent(),
+    this.netPayMinor = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.linkedEntryUuid = const Value.absent(),
+    this.attachmentUuid = const Value.absent(),
+    this.linesJson = const Value.absent(),
+    this.employerGrossYtdMinor = const Value.absent(),
+    this.employerTaxWithheldYtdMinor = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PayslipsCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String paydayDate,
+    this.payslipReceivedDate = const Value.absent(),
+    this.periodLabel = const Value.absent(),
+    this.employerName = const Value.absent(),
+    this.status = const Value.absent(),
+    required String depositAccountUuid,
+    required int netPayMinor,
+    required String currencyCode,
+    this.linkedEntryUuid = const Value.absent(),
+    this.attachmentUuid = const Value.absent(),
+    this.linesJson = const Value.absent(),
+    this.employerGrossYtdMinor = const Value.absent(),
+    this.employerTaxWithheldYtdMinor = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       paydayDate = Value(paydayDate),
+       depositAccountUuid = Value(depositAccountUuid),
+       netPayMinor = Value(netPayMinor),
+       currencyCode = Value(currencyCode);
+  static Insertable<PayslipRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? paydayDate,
+    Expression<String>? payslipReceivedDate,
+    Expression<String>? periodLabel,
+    Expression<String>? employerName,
+    Expression<String>? status,
+    Expression<String>? depositAccountUuid,
+    Expression<int>? netPayMinor,
+    Expression<String>? currencyCode,
+    Expression<String>? linkedEntryUuid,
+    Expression<String>? attachmentUuid,
+    Expression<String>? linesJson,
+    Expression<int>? employerGrossYtdMinor,
+    Expression<int>? employerTaxWithheldYtdMinor,
+    Expression<String>? notes,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (paydayDate != null) 'payday_date': paydayDate,
+      if (payslipReceivedDate != null)
+        'payslip_received_date': payslipReceivedDate,
+      if (periodLabel != null) 'period_label': periodLabel,
+      if (employerName != null) 'employer_name': employerName,
+      if (status != null) 'status': status,
+      if (depositAccountUuid != null)
+        'deposit_account_uuid': depositAccountUuid,
+      if (netPayMinor != null) 'net_pay_minor': netPayMinor,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (linkedEntryUuid != null) 'linked_entry_uuid': linkedEntryUuid,
+      if (attachmentUuid != null) 'attachment_uuid': attachmentUuid,
+      if (linesJson != null) 'lines_json': linesJson,
+      if (employerGrossYtdMinor != null)
+        'employer_gross_ytd_minor': employerGrossYtdMinor,
+      if (employerTaxWithheldYtdMinor != null)
+        'employer_tax_withheld_ytd_minor': employerTaxWithheldYtdMinor,
+      if (notes != null) 'notes': notes,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PayslipsCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? paydayDate,
+    Value<String?>? payslipReceivedDate,
+    Value<String?>? periodLabel,
+    Value<String?>? employerName,
+    Value<String>? status,
+    Value<String>? depositAccountUuid,
+    Value<int>? netPayMinor,
+    Value<String>? currencyCode,
+    Value<String?>? linkedEntryUuid,
+    Value<String?>? attachmentUuid,
+    Value<String>? linesJson,
+    Value<int?>? employerGrossYtdMinor,
+    Value<int?>? employerTaxWithheldYtdMinor,
+    Value<String?>? notes,
+    Value<int>? rowid,
+  }) {
+    return PayslipsCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      paydayDate: paydayDate ?? this.paydayDate,
+      payslipReceivedDate: payslipReceivedDate ?? this.payslipReceivedDate,
+      periodLabel: periodLabel ?? this.periodLabel,
+      employerName: employerName ?? this.employerName,
+      status: status ?? this.status,
+      depositAccountUuid: depositAccountUuid ?? this.depositAccountUuid,
+      netPayMinor: netPayMinor ?? this.netPayMinor,
+      currencyCode: currencyCode ?? this.currencyCode,
+      linkedEntryUuid: linkedEntryUuid ?? this.linkedEntryUuid,
+      attachmentUuid: attachmentUuid ?? this.attachmentUuid,
+      linesJson: linesJson ?? this.linesJson,
+      employerGrossYtdMinor:
+          employerGrossYtdMinor ?? this.employerGrossYtdMinor,
+      employerTaxWithheldYtdMinor:
+          employerTaxWithheldYtdMinor ?? this.employerTaxWithheldYtdMinor,
+      notes: notes ?? this.notes,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (paydayDate.present) {
+      map['payday_date'] = Variable<String>(paydayDate.value);
+    }
+    if (payslipReceivedDate.present) {
+      map['payslip_received_date'] = Variable<String>(
+        payslipReceivedDate.value,
+      );
+    }
+    if (periodLabel.present) {
+      map['period_label'] = Variable<String>(periodLabel.value);
+    }
+    if (employerName.present) {
+      map['employer_name'] = Variable<String>(employerName.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (depositAccountUuid.present) {
+      map['deposit_account_uuid'] = Variable<String>(depositAccountUuid.value);
+    }
+    if (netPayMinor.present) {
+      map['net_pay_minor'] = Variable<int>(netPayMinor.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (linkedEntryUuid.present) {
+      map['linked_entry_uuid'] = Variable<String>(linkedEntryUuid.value);
+    }
+    if (attachmentUuid.present) {
+      map['attachment_uuid'] = Variable<String>(attachmentUuid.value);
+    }
+    if (linesJson.present) {
+      map['lines_json'] = Variable<String>(linesJson.value);
+    }
+    if (employerGrossYtdMinor.present) {
+      map['employer_gross_ytd_minor'] = Variable<int>(
+        employerGrossYtdMinor.value,
+      );
+    }
+    if (employerTaxWithheldYtdMinor.present) {
+      map['employer_tax_withheld_ytd_minor'] = Variable<int>(
+        employerTaxWithheldYtdMinor.value,
+      );
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PayslipsCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('paydayDate: $paydayDate, ')
+          ..write('payslipReceivedDate: $payslipReceivedDate, ')
+          ..write('periodLabel: $periodLabel, ')
+          ..write('employerName: $employerName, ')
+          ..write('status: $status, ')
+          ..write('depositAccountUuid: $depositAccountUuid, ')
+          ..write('netPayMinor: $netPayMinor, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('linkedEntryUuid: $linkedEntryUuid, ')
+          ..write('attachmentUuid: $attachmentUuid, ')
+          ..write('linesJson: $linesJson, ')
+          ..write('employerGrossYtdMinor: $employerGrossYtdMinor, ')
+          ..write('employerTaxWithheldYtdMinor: $employerTaxWithheldYtdMinor, ')
+          ..write('notes: $notes, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PayrollProfilesTable extends PayrollProfiles
+    with TableInfo<$PayrollProfilesTable, PayrollProfileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PayrollProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _employerNameMeta = const VerificationMeta(
+    'employerName',
+  );
+  @override
+  late final GeneratedColumn<String> employerName = GeneratedColumn<String>(
+    'employer_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _depositAccountUuidMeta =
+      const VerificationMeta('depositAccountUuid');
+  @override
+  late final GeneratedColumn<String> depositAccountUuid =
+      GeneratedColumn<String>(
+        'deposit_account_uuid',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES accounts (uuid) ON DELETE SET NULL',
+        ),
+      );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('PHP'),
+  );
+  static const VerificationMeta _firstPaydayDayMeta = const VerificationMeta(
+    'firstPaydayDay',
+  );
+  @override
+  late final GeneratedColumn<int> firstPaydayDay = GeneratedColumn<int>(
+    'first_payday_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(10),
+  );
+  static const VerificationMeta _secondPaydayDayMeta = const VerificationMeta(
+    'secondPaydayDay',
+  );
+  @override
+  late final GeneratedColumn<int> secondPaydayDay = GeneratedColumn<int>(
+    'second_payday_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(25),
+  );
+  static const VerificationMeta _basicPayPerCutoffMinorMeta =
+      const VerificationMeta('basicPayPerCutoffMinor');
+  @override
+  late final GeneratedColumn<int> basicPayPerCutoffMinor = GeneratedColumn<int>(
+    'basic_pay_per_cutoff_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _standardWithholdingTaxMinorMeta =
+      const VerificationMeta('standardWithholdingTaxMinor');
+  @override
+  late final GeneratedColumn<int> standardWithholdingTaxMinor =
+      GeneratedColumn<int>(
+        'standard_withholding_tax_minor',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(0),
+      );
+  static const VerificationMeta _statutoryScheduleMeta = const VerificationMeta(
+    'statutorySchedule',
+  );
+  @override
+  late final GeneratedColumn<String> statutorySchedule =
+      GeneratedColumn<String>(
+        'statutory_schedule',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('second_cutoff'),
+      );
+  static const VerificationMeta _autoCalcPhStatutoryMeta =
+      const VerificationMeta('autoCalcPhStatutory');
+  @override
+  late final GeneratedColumn<bool> autoCalcPhStatutory = GeneratedColumn<bool>(
+    'auto_calc_ph_statutory',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("auto_calc_ph_statutory" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _autoUncompileStatutoryMeta =
+      const VerificationMeta('autoUncompileStatutory');
+  @override
+  late final GeneratedColumn<bool> autoUncompileStatutory =
+      GeneratedColumn<bool>(
+        'auto_uncompile_statutory',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("auto_uncompile_statutory" IN (0, 1))',
+        ),
+        defaultValue: const Constant(true),
+      );
+  static const VerificationMeta _customStatutoryMinorMeta =
+      const VerificationMeta('customStatutoryMinor');
+  @override
+  late final GeneratedColumn<int> customStatutoryMinor = GeneratedColumn<int>(
+    'custom_statutory_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _allowancesJsonMeta = const VerificationMeta(
+    'allowancesJson',
+  );
+  @override
+  late final GeneratedColumn<String> allowancesJson = GeneratedColumn<String>(
+    'allowances_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _transpoMealSplitModeMeta =
+      const VerificationMeta('transpoMealSplitMode');
+  @override
+  late final GeneratedColumn<String> transpoMealSplitMode =
+      GeneratedColumn<String>(
+        'transpo_meal_split_mode',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('none'),
+      );
+  static const VerificationMeta _transpoMealPrimaryLabelMeta =
+      const VerificationMeta('transpoMealPrimaryLabel');
+  @override
+  late final GeneratedColumn<String> transpoMealPrimaryLabel =
+      GeneratedColumn<String>(
+        'transpo_meal_primary_label',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('Transportation Allowance'),
+      );
+  static const VerificationMeta _transpoMealSecondaryLabelMeta =
+      const VerificationMeta('transpoMealSecondaryLabel');
+  @override
+  late final GeneratedColumn<String> transpoMealSecondaryLabel =
+      GeneratedColumn<String>(
+        'transpo_meal_secondary_label',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('Meal Allowance'),
+      );
+  static const VerificationMeta _transpoMealFixedMinorMeta =
+      const VerificationMeta('transpoMealFixedMinor');
+  @override
+  late final GeneratedColumn<int> transpoMealFixedMinor = GeneratedColumn<int>(
+    'transpo_meal_fixed_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _transpoMealPrimaryPctMeta =
+      const VerificationMeta('transpoMealPrimaryPct');
+  @override
+  late final GeneratedColumn<int> transpoMealPrimaryPct = GeneratedColumn<int>(
+    'transpo_meal_primary_pct',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(50),
+  );
+  static const VerificationMeta _overtimeOnSecondCutoffMeta =
+      const VerificationMeta('overtimeOnSecondCutoff');
+  @override
+  late final GeneratedColumn<bool> overtimeOnSecondCutoff =
+      GeneratedColumn<bool>(
+        'overtime_on_second_cutoff',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("overtime_on_second_cutoff" IN (0, 1))',
+        ),
+        defaultValue: const Constant(true),
+      );
+  static const VerificationMeta _paydayAlertMatchingEnabledMeta =
+      const VerificationMeta('paydayAlertMatchingEnabled');
+  @override
+  late final GeneratedColumn<bool> paydayAlertMatchingEnabled =
+      GeneratedColumn<bool>(
+        'payday_alert_matching_enabled',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("payday_alert_matching_enabled" IN (0, 1))',
+        ),
+        defaultValue: const Constant(true),
+      );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    employerName,
+    depositAccountUuid,
+    currencyCode,
+    firstPaydayDay,
+    secondPaydayDay,
+    basicPayPerCutoffMinor,
+    standardWithholdingTaxMinor,
+    statutorySchedule,
+    autoCalcPhStatutory,
+    autoUncompileStatutory,
+    customStatutoryMinor,
+    allowancesJson,
+    transpoMealSplitMode,
+    transpoMealPrimaryLabel,
+    transpoMealSecondaryLabel,
+    transpoMealFixedMinor,
+    transpoMealPrimaryPct,
+    overtimeOnSecondCutoff,
+    paydayAlertMatchingEnabled,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'payroll_profiles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PayrollProfileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('employer_name')) {
+      context.handle(
+        _employerNameMeta,
+        employerName.isAcceptableOrUnknown(
+          data['employer_name']!,
+          _employerNameMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_employerNameMeta);
+    }
+    if (data.containsKey('deposit_account_uuid')) {
+      context.handle(
+        _depositAccountUuidMeta,
+        depositAccountUuid.isAcceptableOrUnknown(
+          data['deposit_account_uuid']!,
+          _depositAccountUuidMeta,
+        ),
+      );
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('first_payday_day')) {
+      context.handle(
+        _firstPaydayDayMeta,
+        firstPaydayDay.isAcceptableOrUnknown(
+          data['first_payday_day']!,
+          _firstPaydayDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('second_payday_day')) {
+      context.handle(
+        _secondPaydayDayMeta,
+        secondPaydayDay.isAcceptableOrUnknown(
+          data['second_payday_day']!,
+          _secondPaydayDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('basic_pay_per_cutoff_minor')) {
+      context.handle(
+        _basicPayPerCutoffMinorMeta,
+        basicPayPerCutoffMinor.isAcceptableOrUnknown(
+          data['basic_pay_per_cutoff_minor']!,
+          _basicPayPerCutoffMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_basicPayPerCutoffMinorMeta);
+    }
+    if (data.containsKey('standard_withholding_tax_minor')) {
+      context.handle(
+        _standardWithholdingTaxMinorMeta,
+        standardWithholdingTaxMinor.isAcceptableOrUnknown(
+          data['standard_withholding_tax_minor']!,
+          _standardWithholdingTaxMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('statutory_schedule')) {
+      context.handle(
+        _statutoryScheduleMeta,
+        statutorySchedule.isAcceptableOrUnknown(
+          data['statutory_schedule']!,
+          _statutoryScheduleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('auto_calc_ph_statutory')) {
+      context.handle(
+        _autoCalcPhStatutoryMeta,
+        autoCalcPhStatutory.isAcceptableOrUnknown(
+          data['auto_calc_ph_statutory']!,
+          _autoCalcPhStatutoryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('auto_uncompile_statutory')) {
+      context.handle(
+        _autoUncompileStatutoryMeta,
+        autoUncompileStatutory.isAcceptableOrUnknown(
+          data['auto_uncompile_statutory']!,
+          _autoUncompileStatutoryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('custom_statutory_minor')) {
+      context.handle(
+        _customStatutoryMinorMeta,
+        customStatutoryMinor.isAcceptableOrUnknown(
+          data['custom_statutory_minor']!,
+          _customStatutoryMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('allowances_json')) {
+      context.handle(
+        _allowancesJsonMeta,
+        allowancesJson.isAcceptableOrUnknown(
+          data['allowances_json']!,
+          _allowancesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transpo_meal_split_mode')) {
+      context.handle(
+        _transpoMealSplitModeMeta,
+        transpoMealSplitMode.isAcceptableOrUnknown(
+          data['transpo_meal_split_mode']!,
+          _transpoMealSplitModeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transpo_meal_primary_label')) {
+      context.handle(
+        _transpoMealPrimaryLabelMeta,
+        transpoMealPrimaryLabel.isAcceptableOrUnknown(
+          data['transpo_meal_primary_label']!,
+          _transpoMealPrimaryLabelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transpo_meal_secondary_label')) {
+      context.handle(
+        _transpoMealSecondaryLabelMeta,
+        transpoMealSecondaryLabel.isAcceptableOrUnknown(
+          data['transpo_meal_secondary_label']!,
+          _transpoMealSecondaryLabelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transpo_meal_fixed_minor')) {
+      context.handle(
+        _transpoMealFixedMinorMeta,
+        transpoMealFixedMinor.isAcceptableOrUnknown(
+          data['transpo_meal_fixed_minor']!,
+          _transpoMealFixedMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('transpo_meal_primary_pct')) {
+      context.handle(
+        _transpoMealPrimaryPctMeta,
+        transpoMealPrimaryPct.isAcceptableOrUnknown(
+          data['transpo_meal_primary_pct']!,
+          _transpoMealPrimaryPctMeta,
+        ),
+      );
+    }
+    if (data.containsKey('overtime_on_second_cutoff')) {
+      context.handle(
+        _overtimeOnSecondCutoffMeta,
+        overtimeOnSecondCutoff.isAcceptableOrUnknown(
+          data['overtime_on_second_cutoff']!,
+          _overtimeOnSecondCutoffMeta,
+        ),
+      );
+    }
+    if (data.containsKey('payday_alert_matching_enabled')) {
+      context.handle(
+        _paydayAlertMatchingEnabledMeta,
+        paydayAlertMatchingEnabled.isAcceptableOrUnknown(
+          data['payday_alert_matching_enabled']!,
+          _paydayAlertMatchingEnabledMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  PayrollProfileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PayrollProfileRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      employerName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}employer_name'],
+      )!,
+      depositAccountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}deposit_account_uuid'],
+      ),
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      firstPaydayDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}first_payday_day'],
+      )!,
+      secondPaydayDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}second_payday_day'],
+      )!,
+      basicPayPerCutoffMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}basic_pay_per_cutoff_minor'],
+      )!,
+      standardWithholdingTaxMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}standard_withholding_tax_minor'],
+      )!,
+      statutorySchedule: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}statutory_schedule'],
+      )!,
+      autoCalcPhStatutory: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}auto_calc_ph_statutory'],
+      )!,
+      autoUncompileStatutory: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}auto_uncompile_statutory'],
+      )!,
+      customStatutoryMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}custom_statutory_minor'],
+      ),
+      allowancesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}allowances_json'],
+      )!,
+      transpoMealSplitMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}transpo_meal_split_mode'],
+      )!,
+      transpoMealPrimaryLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}transpo_meal_primary_label'],
+      )!,
+      transpoMealSecondaryLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}transpo_meal_secondary_label'],
+      )!,
+      transpoMealFixedMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}transpo_meal_fixed_minor'],
+      )!,
+      transpoMealPrimaryPct: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}transpo_meal_primary_pct'],
+      )!,
+      overtimeOnSecondCutoff: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}overtime_on_second_cutoff'],
+      )!,
+      paydayAlertMatchingEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}payday_alert_matching_enabled'],
+      )!,
+    );
+  }
+
+  @override
+  $PayrollProfilesTable createAlias(String alias) {
+    return $PayrollProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class PayrollProfileRow extends DataClass
+    implements Insertable<PayrollProfileRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String employerName;
+  final String? depositAccountUuid;
+  final String currencyCode;
+  final int firstPaydayDay;
+  final int secondPaydayDay;
+  final int basicPayPerCutoffMinor;
+  final int standardWithholdingTaxMinor;
+  final String statutorySchedule;
+  final bool autoCalcPhStatutory;
+  final bool autoUncompileStatutory;
+  final int? customStatutoryMinor;
+  final String allowancesJson;
+  final String transpoMealSplitMode;
+  final String transpoMealPrimaryLabel;
+  final String transpoMealSecondaryLabel;
+  final int transpoMealFixedMinor;
+  final int transpoMealPrimaryPct;
+  final bool overtimeOnSecondCutoff;
+  final bool paydayAlertMatchingEnabled;
+  const PayrollProfileRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.employerName,
+    this.depositAccountUuid,
+    required this.currencyCode,
+    required this.firstPaydayDay,
+    required this.secondPaydayDay,
+    required this.basicPayPerCutoffMinor,
+    required this.standardWithholdingTaxMinor,
+    required this.statutorySchedule,
+    required this.autoCalcPhStatutory,
+    required this.autoUncompileStatutory,
+    this.customStatutoryMinor,
+    required this.allowancesJson,
+    required this.transpoMealSplitMode,
+    required this.transpoMealPrimaryLabel,
+    required this.transpoMealSecondaryLabel,
+    required this.transpoMealFixedMinor,
+    required this.transpoMealPrimaryPct,
+    required this.overtimeOnSecondCutoff,
+    required this.paydayAlertMatchingEnabled,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['employer_name'] = Variable<String>(employerName);
+    if (!nullToAbsent || depositAccountUuid != null) {
+      map['deposit_account_uuid'] = Variable<String>(depositAccountUuid);
+    }
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['first_payday_day'] = Variable<int>(firstPaydayDay);
+    map['second_payday_day'] = Variable<int>(secondPaydayDay);
+    map['basic_pay_per_cutoff_minor'] = Variable<int>(basicPayPerCutoffMinor);
+    map['standard_withholding_tax_minor'] = Variable<int>(
+      standardWithholdingTaxMinor,
+    );
+    map['statutory_schedule'] = Variable<String>(statutorySchedule);
+    map['auto_calc_ph_statutory'] = Variable<bool>(autoCalcPhStatutory);
+    map['auto_uncompile_statutory'] = Variable<bool>(autoUncompileStatutory);
+    if (!nullToAbsent || customStatutoryMinor != null) {
+      map['custom_statutory_minor'] = Variable<int>(customStatutoryMinor);
+    }
+    map['allowances_json'] = Variable<String>(allowancesJson);
+    map['transpo_meal_split_mode'] = Variable<String>(transpoMealSplitMode);
+    map['transpo_meal_primary_label'] = Variable<String>(
+      transpoMealPrimaryLabel,
+    );
+    map['transpo_meal_secondary_label'] = Variable<String>(
+      transpoMealSecondaryLabel,
+    );
+    map['transpo_meal_fixed_minor'] = Variable<int>(transpoMealFixedMinor);
+    map['transpo_meal_primary_pct'] = Variable<int>(transpoMealPrimaryPct);
+    map['overtime_on_second_cutoff'] = Variable<bool>(overtimeOnSecondCutoff);
+    map['payday_alert_matching_enabled'] = Variable<bool>(
+      paydayAlertMatchingEnabled,
+    );
+    return map;
+  }
+
+  PayrollProfilesCompanion toCompanion(bool nullToAbsent) {
+    return PayrollProfilesCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      employerName: Value(employerName),
+      depositAccountUuid: depositAccountUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(depositAccountUuid),
+      currencyCode: Value(currencyCode),
+      firstPaydayDay: Value(firstPaydayDay),
+      secondPaydayDay: Value(secondPaydayDay),
+      basicPayPerCutoffMinor: Value(basicPayPerCutoffMinor),
+      standardWithholdingTaxMinor: Value(standardWithholdingTaxMinor),
+      statutorySchedule: Value(statutorySchedule),
+      autoCalcPhStatutory: Value(autoCalcPhStatutory),
+      autoUncompileStatutory: Value(autoUncompileStatutory),
+      customStatutoryMinor: customStatutoryMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(customStatutoryMinor),
+      allowancesJson: Value(allowancesJson),
+      transpoMealSplitMode: Value(transpoMealSplitMode),
+      transpoMealPrimaryLabel: Value(transpoMealPrimaryLabel),
+      transpoMealSecondaryLabel: Value(transpoMealSecondaryLabel),
+      transpoMealFixedMinor: Value(transpoMealFixedMinor),
+      transpoMealPrimaryPct: Value(transpoMealPrimaryPct),
+      overtimeOnSecondCutoff: Value(overtimeOnSecondCutoff),
+      paydayAlertMatchingEnabled: Value(paydayAlertMatchingEnabled),
+    );
+  }
+
+  factory PayrollProfileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PayrollProfileRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      employerName: serializer.fromJson<String>(json['employerName']),
+      depositAccountUuid: serializer.fromJson<String?>(
+        json['depositAccountUuid'],
+      ),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      firstPaydayDay: serializer.fromJson<int>(json['firstPaydayDay']),
+      secondPaydayDay: serializer.fromJson<int>(json['secondPaydayDay']),
+      basicPayPerCutoffMinor: serializer.fromJson<int>(
+        json['basicPayPerCutoffMinor'],
+      ),
+      standardWithholdingTaxMinor: serializer.fromJson<int>(
+        json['standardWithholdingTaxMinor'],
+      ),
+      statutorySchedule: serializer.fromJson<String>(json['statutorySchedule']),
+      autoCalcPhStatutory: serializer.fromJson<bool>(
+        json['autoCalcPhStatutory'],
+      ),
+      autoUncompileStatutory: serializer.fromJson<bool>(
+        json['autoUncompileStatutory'],
+      ),
+      customStatutoryMinor: serializer.fromJson<int?>(
+        json['customStatutoryMinor'],
+      ),
+      allowancesJson: serializer.fromJson<String>(json['allowancesJson']),
+      transpoMealSplitMode: serializer.fromJson<String>(
+        json['transpoMealSplitMode'],
+      ),
+      transpoMealPrimaryLabel: serializer.fromJson<String>(
+        json['transpoMealPrimaryLabel'],
+      ),
+      transpoMealSecondaryLabel: serializer.fromJson<String>(
+        json['transpoMealSecondaryLabel'],
+      ),
+      transpoMealFixedMinor: serializer.fromJson<int>(
+        json['transpoMealFixedMinor'],
+      ),
+      transpoMealPrimaryPct: serializer.fromJson<int>(
+        json['transpoMealPrimaryPct'],
+      ),
+      overtimeOnSecondCutoff: serializer.fromJson<bool>(
+        json['overtimeOnSecondCutoff'],
+      ),
+      paydayAlertMatchingEnabled: serializer.fromJson<bool>(
+        json['paydayAlertMatchingEnabled'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'employerName': serializer.toJson<String>(employerName),
+      'depositAccountUuid': serializer.toJson<String?>(depositAccountUuid),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'firstPaydayDay': serializer.toJson<int>(firstPaydayDay),
+      'secondPaydayDay': serializer.toJson<int>(secondPaydayDay),
+      'basicPayPerCutoffMinor': serializer.toJson<int>(basicPayPerCutoffMinor),
+      'standardWithholdingTaxMinor': serializer.toJson<int>(
+        standardWithholdingTaxMinor,
+      ),
+      'statutorySchedule': serializer.toJson<String>(statutorySchedule),
+      'autoCalcPhStatutory': serializer.toJson<bool>(autoCalcPhStatutory),
+      'autoUncompileStatutory': serializer.toJson<bool>(autoUncompileStatutory),
+      'customStatutoryMinor': serializer.toJson<int?>(customStatutoryMinor),
+      'allowancesJson': serializer.toJson<String>(allowancesJson),
+      'transpoMealSplitMode': serializer.toJson<String>(transpoMealSplitMode),
+      'transpoMealPrimaryLabel': serializer.toJson<String>(
+        transpoMealPrimaryLabel,
+      ),
+      'transpoMealSecondaryLabel': serializer.toJson<String>(
+        transpoMealSecondaryLabel,
+      ),
+      'transpoMealFixedMinor': serializer.toJson<int>(transpoMealFixedMinor),
+      'transpoMealPrimaryPct': serializer.toJson<int>(transpoMealPrimaryPct),
+      'overtimeOnSecondCutoff': serializer.toJson<bool>(overtimeOnSecondCutoff),
+      'paydayAlertMatchingEnabled': serializer.toJson<bool>(
+        paydayAlertMatchingEnabled,
+      ),
+    };
+  }
+
+  PayrollProfileRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? employerName,
+    Value<String?> depositAccountUuid = const Value.absent(),
+    String? currencyCode,
+    int? firstPaydayDay,
+    int? secondPaydayDay,
+    int? basicPayPerCutoffMinor,
+    int? standardWithholdingTaxMinor,
+    String? statutorySchedule,
+    bool? autoCalcPhStatutory,
+    bool? autoUncompileStatutory,
+    Value<int?> customStatutoryMinor = const Value.absent(),
+    String? allowancesJson,
+    String? transpoMealSplitMode,
+    String? transpoMealPrimaryLabel,
+    String? transpoMealSecondaryLabel,
+    int? transpoMealFixedMinor,
+    int? transpoMealPrimaryPct,
+    bool? overtimeOnSecondCutoff,
+    bool? paydayAlertMatchingEnabled,
+  }) => PayrollProfileRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    employerName: employerName ?? this.employerName,
+    depositAccountUuid: depositAccountUuid.present
+        ? depositAccountUuid.value
+        : this.depositAccountUuid,
+    currencyCode: currencyCode ?? this.currencyCode,
+    firstPaydayDay: firstPaydayDay ?? this.firstPaydayDay,
+    secondPaydayDay: secondPaydayDay ?? this.secondPaydayDay,
+    basicPayPerCutoffMinor:
+        basicPayPerCutoffMinor ?? this.basicPayPerCutoffMinor,
+    standardWithholdingTaxMinor:
+        standardWithholdingTaxMinor ?? this.standardWithholdingTaxMinor,
+    statutorySchedule: statutorySchedule ?? this.statutorySchedule,
+    autoCalcPhStatutory: autoCalcPhStatutory ?? this.autoCalcPhStatutory,
+    autoUncompileStatutory:
+        autoUncompileStatutory ?? this.autoUncompileStatutory,
+    customStatutoryMinor: customStatutoryMinor.present
+        ? customStatutoryMinor.value
+        : this.customStatutoryMinor,
+    allowancesJson: allowancesJson ?? this.allowancesJson,
+    transpoMealSplitMode: transpoMealSplitMode ?? this.transpoMealSplitMode,
+    transpoMealPrimaryLabel:
+        transpoMealPrimaryLabel ?? this.transpoMealPrimaryLabel,
+    transpoMealSecondaryLabel:
+        transpoMealSecondaryLabel ?? this.transpoMealSecondaryLabel,
+    transpoMealFixedMinor: transpoMealFixedMinor ?? this.transpoMealFixedMinor,
+    transpoMealPrimaryPct: transpoMealPrimaryPct ?? this.transpoMealPrimaryPct,
+    overtimeOnSecondCutoff:
+        overtimeOnSecondCutoff ?? this.overtimeOnSecondCutoff,
+    paydayAlertMatchingEnabled:
+        paydayAlertMatchingEnabled ?? this.paydayAlertMatchingEnabled,
+  );
+  PayrollProfileRow copyWithCompanion(PayrollProfilesCompanion data) {
+    return PayrollProfileRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      employerName: data.employerName.present
+          ? data.employerName.value
+          : this.employerName,
+      depositAccountUuid: data.depositAccountUuid.present
+          ? data.depositAccountUuid.value
+          : this.depositAccountUuid,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      firstPaydayDay: data.firstPaydayDay.present
+          ? data.firstPaydayDay.value
+          : this.firstPaydayDay,
+      secondPaydayDay: data.secondPaydayDay.present
+          ? data.secondPaydayDay.value
+          : this.secondPaydayDay,
+      basicPayPerCutoffMinor: data.basicPayPerCutoffMinor.present
+          ? data.basicPayPerCutoffMinor.value
+          : this.basicPayPerCutoffMinor,
+      standardWithholdingTaxMinor: data.standardWithholdingTaxMinor.present
+          ? data.standardWithholdingTaxMinor.value
+          : this.standardWithholdingTaxMinor,
+      statutorySchedule: data.statutorySchedule.present
+          ? data.statutorySchedule.value
+          : this.statutorySchedule,
+      autoCalcPhStatutory: data.autoCalcPhStatutory.present
+          ? data.autoCalcPhStatutory.value
+          : this.autoCalcPhStatutory,
+      autoUncompileStatutory: data.autoUncompileStatutory.present
+          ? data.autoUncompileStatutory.value
+          : this.autoUncompileStatutory,
+      customStatutoryMinor: data.customStatutoryMinor.present
+          ? data.customStatutoryMinor.value
+          : this.customStatutoryMinor,
+      allowancesJson: data.allowancesJson.present
+          ? data.allowancesJson.value
+          : this.allowancesJson,
+      transpoMealSplitMode: data.transpoMealSplitMode.present
+          ? data.transpoMealSplitMode.value
+          : this.transpoMealSplitMode,
+      transpoMealPrimaryLabel: data.transpoMealPrimaryLabel.present
+          ? data.transpoMealPrimaryLabel.value
+          : this.transpoMealPrimaryLabel,
+      transpoMealSecondaryLabel: data.transpoMealSecondaryLabel.present
+          ? data.transpoMealSecondaryLabel.value
+          : this.transpoMealSecondaryLabel,
+      transpoMealFixedMinor: data.transpoMealFixedMinor.present
+          ? data.transpoMealFixedMinor.value
+          : this.transpoMealFixedMinor,
+      transpoMealPrimaryPct: data.transpoMealPrimaryPct.present
+          ? data.transpoMealPrimaryPct.value
+          : this.transpoMealPrimaryPct,
+      overtimeOnSecondCutoff: data.overtimeOnSecondCutoff.present
+          ? data.overtimeOnSecondCutoff.value
+          : this.overtimeOnSecondCutoff,
+      paydayAlertMatchingEnabled: data.paydayAlertMatchingEnabled.present
+          ? data.paydayAlertMatchingEnabled.value
+          : this.paydayAlertMatchingEnabled,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PayrollProfileRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('employerName: $employerName, ')
+          ..write('depositAccountUuid: $depositAccountUuid, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('firstPaydayDay: $firstPaydayDay, ')
+          ..write('secondPaydayDay: $secondPaydayDay, ')
+          ..write('basicPayPerCutoffMinor: $basicPayPerCutoffMinor, ')
+          ..write('standardWithholdingTaxMinor: $standardWithholdingTaxMinor, ')
+          ..write('statutorySchedule: $statutorySchedule, ')
+          ..write('autoCalcPhStatutory: $autoCalcPhStatutory, ')
+          ..write('autoUncompileStatutory: $autoUncompileStatutory, ')
+          ..write('customStatutoryMinor: $customStatutoryMinor, ')
+          ..write('allowancesJson: $allowancesJson, ')
+          ..write('transpoMealSplitMode: $transpoMealSplitMode, ')
+          ..write('transpoMealPrimaryLabel: $transpoMealPrimaryLabel, ')
+          ..write('transpoMealSecondaryLabel: $transpoMealSecondaryLabel, ')
+          ..write('transpoMealFixedMinor: $transpoMealFixedMinor, ')
+          ..write('transpoMealPrimaryPct: $transpoMealPrimaryPct, ')
+          ..write('overtimeOnSecondCutoff: $overtimeOnSecondCutoff, ')
+          ..write('paydayAlertMatchingEnabled: $paydayAlertMatchingEnabled')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    employerName,
+    depositAccountUuid,
+    currencyCode,
+    firstPaydayDay,
+    secondPaydayDay,
+    basicPayPerCutoffMinor,
+    standardWithholdingTaxMinor,
+    statutorySchedule,
+    autoCalcPhStatutory,
+    autoUncompileStatutory,
+    customStatutoryMinor,
+    allowancesJson,
+    transpoMealSplitMode,
+    transpoMealPrimaryLabel,
+    transpoMealSecondaryLabel,
+    transpoMealFixedMinor,
+    transpoMealPrimaryPct,
+    overtimeOnSecondCutoff,
+    paydayAlertMatchingEnabled,
+  ]);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PayrollProfileRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.employerName == this.employerName &&
+          other.depositAccountUuid == this.depositAccountUuid &&
+          other.currencyCode == this.currencyCode &&
+          other.firstPaydayDay == this.firstPaydayDay &&
+          other.secondPaydayDay == this.secondPaydayDay &&
+          other.basicPayPerCutoffMinor == this.basicPayPerCutoffMinor &&
+          other.standardWithholdingTaxMinor ==
+              this.standardWithholdingTaxMinor &&
+          other.statutorySchedule == this.statutorySchedule &&
+          other.autoCalcPhStatutory == this.autoCalcPhStatutory &&
+          other.autoUncompileStatutory == this.autoUncompileStatutory &&
+          other.customStatutoryMinor == this.customStatutoryMinor &&
+          other.allowancesJson == this.allowancesJson &&
+          other.transpoMealSplitMode == this.transpoMealSplitMode &&
+          other.transpoMealPrimaryLabel == this.transpoMealPrimaryLabel &&
+          other.transpoMealSecondaryLabel == this.transpoMealSecondaryLabel &&
+          other.transpoMealFixedMinor == this.transpoMealFixedMinor &&
+          other.transpoMealPrimaryPct == this.transpoMealPrimaryPct &&
+          other.overtimeOnSecondCutoff == this.overtimeOnSecondCutoff &&
+          other.paydayAlertMatchingEnabled == this.paydayAlertMatchingEnabled);
+}
+
+class PayrollProfilesCompanion extends UpdateCompanion<PayrollProfileRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> employerName;
+  final Value<String?> depositAccountUuid;
+  final Value<String> currencyCode;
+  final Value<int> firstPaydayDay;
+  final Value<int> secondPaydayDay;
+  final Value<int> basicPayPerCutoffMinor;
+  final Value<int> standardWithholdingTaxMinor;
+  final Value<String> statutorySchedule;
+  final Value<bool> autoCalcPhStatutory;
+  final Value<bool> autoUncompileStatutory;
+  final Value<int?> customStatutoryMinor;
+  final Value<String> allowancesJson;
+  final Value<String> transpoMealSplitMode;
+  final Value<String> transpoMealPrimaryLabel;
+  final Value<String> transpoMealSecondaryLabel;
+  final Value<int> transpoMealFixedMinor;
+  final Value<int> transpoMealPrimaryPct;
+  final Value<bool> overtimeOnSecondCutoff;
+  final Value<bool> paydayAlertMatchingEnabled;
+  final Value<int> rowid;
+  const PayrollProfilesCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.employerName = const Value.absent(),
+    this.depositAccountUuid = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.firstPaydayDay = const Value.absent(),
+    this.secondPaydayDay = const Value.absent(),
+    this.basicPayPerCutoffMinor = const Value.absent(),
+    this.standardWithholdingTaxMinor = const Value.absent(),
+    this.statutorySchedule = const Value.absent(),
+    this.autoCalcPhStatutory = const Value.absent(),
+    this.autoUncompileStatutory = const Value.absent(),
+    this.customStatutoryMinor = const Value.absent(),
+    this.allowancesJson = const Value.absent(),
+    this.transpoMealSplitMode = const Value.absent(),
+    this.transpoMealPrimaryLabel = const Value.absent(),
+    this.transpoMealSecondaryLabel = const Value.absent(),
+    this.transpoMealFixedMinor = const Value.absent(),
+    this.transpoMealPrimaryPct = const Value.absent(),
+    this.overtimeOnSecondCutoff = const Value.absent(),
+    this.paydayAlertMatchingEnabled = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PayrollProfilesCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String employerName,
+    this.depositAccountUuid = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.firstPaydayDay = const Value.absent(),
+    this.secondPaydayDay = const Value.absent(),
+    required int basicPayPerCutoffMinor,
+    this.standardWithholdingTaxMinor = const Value.absent(),
+    this.statutorySchedule = const Value.absent(),
+    this.autoCalcPhStatutory = const Value.absent(),
+    this.autoUncompileStatutory = const Value.absent(),
+    this.customStatutoryMinor = const Value.absent(),
+    this.allowancesJson = const Value.absent(),
+    this.transpoMealSplitMode = const Value.absent(),
+    this.transpoMealPrimaryLabel = const Value.absent(),
+    this.transpoMealSecondaryLabel = const Value.absent(),
+    this.transpoMealFixedMinor = const Value.absent(),
+    this.transpoMealPrimaryPct = const Value.absent(),
+    this.overtimeOnSecondCutoff = const Value.absent(),
+    this.paydayAlertMatchingEnabled = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       employerName = Value(employerName),
+       basicPayPerCutoffMinor = Value(basicPayPerCutoffMinor);
+  static Insertable<PayrollProfileRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? employerName,
+    Expression<String>? depositAccountUuid,
+    Expression<String>? currencyCode,
+    Expression<int>? firstPaydayDay,
+    Expression<int>? secondPaydayDay,
+    Expression<int>? basicPayPerCutoffMinor,
+    Expression<int>? standardWithholdingTaxMinor,
+    Expression<String>? statutorySchedule,
+    Expression<bool>? autoCalcPhStatutory,
+    Expression<bool>? autoUncompileStatutory,
+    Expression<int>? customStatutoryMinor,
+    Expression<String>? allowancesJson,
+    Expression<String>? transpoMealSplitMode,
+    Expression<String>? transpoMealPrimaryLabel,
+    Expression<String>? transpoMealSecondaryLabel,
+    Expression<int>? transpoMealFixedMinor,
+    Expression<int>? transpoMealPrimaryPct,
+    Expression<bool>? overtimeOnSecondCutoff,
+    Expression<bool>? paydayAlertMatchingEnabled,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (employerName != null) 'employer_name': employerName,
+      if (depositAccountUuid != null)
+        'deposit_account_uuid': depositAccountUuid,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (firstPaydayDay != null) 'first_payday_day': firstPaydayDay,
+      if (secondPaydayDay != null) 'second_payday_day': secondPaydayDay,
+      if (basicPayPerCutoffMinor != null)
+        'basic_pay_per_cutoff_minor': basicPayPerCutoffMinor,
+      if (standardWithholdingTaxMinor != null)
+        'standard_withholding_tax_minor': standardWithholdingTaxMinor,
+      if (statutorySchedule != null) 'statutory_schedule': statutorySchedule,
+      if (autoCalcPhStatutory != null)
+        'auto_calc_ph_statutory': autoCalcPhStatutory,
+      if (autoUncompileStatutory != null)
+        'auto_uncompile_statutory': autoUncompileStatutory,
+      if (customStatutoryMinor != null)
+        'custom_statutory_minor': customStatutoryMinor,
+      if (allowancesJson != null) 'allowances_json': allowancesJson,
+      if (transpoMealSplitMode != null)
+        'transpo_meal_split_mode': transpoMealSplitMode,
+      if (transpoMealPrimaryLabel != null)
+        'transpo_meal_primary_label': transpoMealPrimaryLabel,
+      if (transpoMealSecondaryLabel != null)
+        'transpo_meal_secondary_label': transpoMealSecondaryLabel,
+      if (transpoMealFixedMinor != null)
+        'transpo_meal_fixed_minor': transpoMealFixedMinor,
+      if (transpoMealPrimaryPct != null)
+        'transpo_meal_primary_pct': transpoMealPrimaryPct,
+      if (overtimeOnSecondCutoff != null)
+        'overtime_on_second_cutoff': overtimeOnSecondCutoff,
+      if (paydayAlertMatchingEnabled != null)
+        'payday_alert_matching_enabled': paydayAlertMatchingEnabled,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PayrollProfilesCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? employerName,
+    Value<String?>? depositAccountUuid,
+    Value<String>? currencyCode,
+    Value<int>? firstPaydayDay,
+    Value<int>? secondPaydayDay,
+    Value<int>? basicPayPerCutoffMinor,
+    Value<int>? standardWithholdingTaxMinor,
+    Value<String>? statutorySchedule,
+    Value<bool>? autoCalcPhStatutory,
+    Value<bool>? autoUncompileStatutory,
+    Value<int?>? customStatutoryMinor,
+    Value<String>? allowancesJson,
+    Value<String>? transpoMealSplitMode,
+    Value<String>? transpoMealPrimaryLabel,
+    Value<String>? transpoMealSecondaryLabel,
+    Value<int>? transpoMealFixedMinor,
+    Value<int>? transpoMealPrimaryPct,
+    Value<bool>? overtimeOnSecondCutoff,
+    Value<bool>? paydayAlertMatchingEnabled,
+    Value<int>? rowid,
+  }) {
+    return PayrollProfilesCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      employerName: employerName ?? this.employerName,
+      depositAccountUuid: depositAccountUuid ?? this.depositAccountUuid,
+      currencyCode: currencyCode ?? this.currencyCode,
+      firstPaydayDay: firstPaydayDay ?? this.firstPaydayDay,
+      secondPaydayDay: secondPaydayDay ?? this.secondPaydayDay,
+      basicPayPerCutoffMinor:
+          basicPayPerCutoffMinor ?? this.basicPayPerCutoffMinor,
+      standardWithholdingTaxMinor:
+          standardWithholdingTaxMinor ?? this.standardWithholdingTaxMinor,
+      statutorySchedule: statutorySchedule ?? this.statutorySchedule,
+      autoCalcPhStatutory: autoCalcPhStatutory ?? this.autoCalcPhStatutory,
+      autoUncompileStatutory:
+          autoUncompileStatutory ?? this.autoUncompileStatutory,
+      customStatutoryMinor: customStatutoryMinor ?? this.customStatutoryMinor,
+      allowancesJson: allowancesJson ?? this.allowancesJson,
+      transpoMealSplitMode: transpoMealSplitMode ?? this.transpoMealSplitMode,
+      transpoMealPrimaryLabel:
+          transpoMealPrimaryLabel ?? this.transpoMealPrimaryLabel,
+      transpoMealSecondaryLabel:
+          transpoMealSecondaryLabel ?? this.transpoMealSecondaryLabel,
+      transpoMealFixedMinor:
+          transpoMealFixedMinor ?? this.transpoMealFixedMinor,
+      transpoMealPrimaryPct:
+          transpoMealPrimaryPct ?? this.transpoMealPrimaryPct,
+      overtimeOnSecondCutoff:
+          overtimeOnSecondCutoff ?? this.overtimeOnSecondCutoff,
+      paydayAlertMatchingEnabled:
+          paydayAlertMatchingEnabled ?? this.paydayAlertMatchingEnabled,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (employerName.present) {
+      map['employer_name'] = Variable<String>(employerName.value);
+    }
+    if (depositAccountUuid.present) {
+      map['deposit_account_uuid'] = Variable<String>(depositAccountUuid.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (firstPaydayDay.present) {
+      map['first_payday_day'] = Variable<int>(firstPaydayDay.value);
+    }
+    if (secondPaydayDay.present) {
+      map['second_payday_day'] = Variable<int>(secondPaydayDay.value);
+    }
+    if (basicPayPerCutoffMinor.present) {
+      map['basic_pay_per_cutoff_minor'] = Variable<int>(
+        basicPayPerCutoffMinor.value,
+      );
+    }
+    if (standardWithholdingTaxMinor.present) {
+      map['standard_withholding_tax_minor'] = Variable<int>(
+        standardWithholdingTaxMinor.value,
+      );
+    }
+    if (statutorySchedule.present) {
+      map['statutory_schedule'] = Variable<String>(statutorySchedule.value);
+    }
+    if (autoCalcPhStatutory.present) {
+      map['auto_calc_ph_statutory'] = Variable<bool>(autoCalcPhStatutory.value);
+    }
+    if (autoUncompileStatutory.present) {
+      map['auto_uncompile_statutory'] = Variable<bool>(
+        autoUncompileStatutory.value,
+      );
+    }
+    if (customStatutoryMinor.present) {
+      map['custom_statutory_minor'] = Variable<int>(customStatutoryMinor.value);
+    }
+    if (allowancesJson.present) {
+      map['allowances_json'] = Variable<String>(allowancesJson.value);
+    }
+    if (transpoMealSplitMode.present) {
+      map['transpo_meal_split_mode'] = Variable<String>(
+        transpoMealSplitMode.value,
+      );
+    }
+    if (transpoMealPrimaryLabel.present) {
+      map['transpo_meal_primary_label'] = Variable<String>(
+        transpoMealPrimaryLabel.value,
+      );
+    }
+    if (transpoMealSecondaryLabel.present) {
+      map['transpo_meal_secondary_label'] = Variable<String>(
+        transpoMealSecondaryLabel.value,
+      );
+    }
+    if (transpoMealFixedMinor.present) {
+      map['transpo_meal_fixed_minor'] = Variable<int>(
+        transpoMealFixedMinor.value,
+      );
+    }
+    if (transpoMealPrimaryPct.present) {
+      map['transpo_meal_primary_pct'] = Variable<int>(
+        transpoMealPrimaryPct.value,
+      );
+    }
+    if (overtimeOnSecondCutoff.present) {
+      map['overtime_on_second_cutoff'] = Variable<bool>(
+        overtimeOnSecondCutoff.value,
+      );
+    }
+    if (paydayAlertMatchingEnabled.present) {
+      map['payday_alert_matching_enabled'] = Variable<bool>(
+        paydayAlertMatchingEnabled.value,
+      );
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PayrollProfilesCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('employerName: $employerName, ')
+          ..write('depositAccountUuid: $depositAccountUuid, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('firstPaydayDay: $firstPaydayDay, ')
+          ..write('secondPaydayDay: $secondPaydayDay, ')
+          ..write('basicPayPerCutoffMinor: $basicPayPerCutoffMinor, ')
+          ..write('standardWithholdingTaxMinor: $standardWithholdingTaxMinor, ')
+          ..write('statutorySchedule: $statutorySchedule, ')
+          ..write('autoCalcPhStatutory: $autoCalcPhStatutory, ')
+          ..write('autoUncompileStatutory: $autoUncompileStatutory, ')
+          ..write('customStatutoryMinor: $customStatutoryMinor, ')
+          ..write('allowancesJson: $allowancesJson, ')
+          ..write('transpoMealSplitMode: $transpoMealSplitMode, ')
+          ..write('transpoMealPrimaryLabel: $transpoMealPrimaryLabel, ')
+          ..write('transpoMealSecondaryLabel: $transpoMealSecondaryLabel, ')
+          ..write('transpoMealFixedMinor: $transpoMealFixedMinor, ')
+          ..write('transpoMealPrimaryPct: $transpoMealPrimaryPct, ')
+          ..write('overtimeOnSecondCutoff: $overtimeOnSecondCutoff, ')
+          ..write('paydayAlertMatchingEnabled: $paydayAlertMatchingEnabled, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SalaryHistoryTable extends SalaryHistory
+    with TableInfo<$SalaryHistoryTable, SalaryHistoryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SalaryHistoryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _profileUuidMeta = const VerificationMeta(
+    'profileUuid',
+  );
+  @override
+  late final GeneratedColumn<String> profileUuid = GeneratedColumn<String>(
+    'profile_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES payroll_profiles (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _effectiveDateMeta = const VerificationMeta(
+    'effectiveDate',
+  );
+  @override
+  late final GeneratedColumn<String> effectiveDate = GeneratedColumn<String>(
+    'effective_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _basicPayPerCutoffMinorMeta =
+      const VerificationMeta('basicPayPerCutoffMinor');
+  @override
+  late final GeneratedColumn<int> basicPayPerCutoffMinor = GeneratedColumn<int>(
+    'basic_pay_per_cutoff_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _withholdingTaxMinorMeta =
+      const VerificationMeta('withholdingTaxMinor');
+  @override
+  late final GeneratedColumn<int> withholdingTaxMinor = GeneratedColumn<int>(
+    'withholding_tax_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    profileUuid,
+    effectiveDate,
+    basicPayPerCutoffMinor,
+    withholdingTaxMinor,
+    notes,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'salary_history';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SalaryHistoryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('profile_uuid')) {
+      context.handle(
+        _profileUuidMeta,
+        profileUuid.isAcceptableOrUnknown(
+          data['profile_uuid']!,
+          _profileUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_profileUuidMeta);
+    }
+    if (data.containsKey('effective_date')) {
+      context.handle(
+        _effectiveDateMeta,
+        effectiveDate.isAcceptableOrUnknown(
+          data['effective_date']!,
+          _effectiveDateMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_effectiveDateMeta);
+    }
+    if (data.containsKey('basic_pay_per_cutoff_minor')) {
+      context.handle(
+        _basicPayPerCutoffMinorMeta,
+        basicPayPerCutoffMinor.isAcceptableOrUnknown(
+          data['basic_pay_per_cutoff_minor']!,
+          _basicPayPerCutoffMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_basicPayPerCutoffMinorMeta);
+    }
+    if (data.containsKey('withholding_tax_minor')) {
+      context.handle(
+        _withholdingTaxMinorMeta,
+        withholdingTaxMinor.isAcceptableOrUnknown(
+          data['withholding_tax_minor']!,
+          _withholdingTaxMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  SalaryHistoryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SalaryHistoryRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      profileUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_uuid'],
+      )!,
+      effectiveDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}effective_date'],
+      )!,
+      basicPayPerCutoffMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}basic_pay_per_cutoff_minor'],
+      )!,
+      withholdingTaxMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}withholding_tax_minor'],
+      ),
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
+    );
+  }
+
+  @override
+  $SalaryHistoryTable createAlias(String alias) {
+    return $SalaryHistoryTable(attachedDatabase, alias);
+  }
+}
+
+class SalaryHistoryRow extends DataClass
+    implements Insertable<SalaryHistoryRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String profileUuid;
+  final String effectiveDate;
+  final int basicPayPerCutoffMinor;
+  final int? withholdingTaxMinor;
+  final String? notes;
+  const SalaryHistoryRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.profileUuid,
+    required this.effectiveDate,
+    required this.basicPayPerCutoffMinor,
+    this.withholdingTaxMinor,
+    this.notes,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['profile_uuid'] = Variable<String>(profileUuid);
+    map['effective_date'] = Variable<String>(effectiveDate);
+    map['basic_pay_per_cutoff_minor'] = Variable<int>(basicPayPerCutoffMinor);
+    if (!nullToAbsent || withholdingTaxMinor != null) {
+      map['withholding_tax_minor'] = Variable<int>(withholdingTaxMinor);
+    }
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
+    return map;
+  }
+
+  SalaryHistoryCompanion toCompanion(bool nullToAbsent) {
+    return SalaryHistoryCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      profileUuid: Value(profileUuid),
+      effectiveDate: Value(effectiveDate),
+      basicPayPerCutoffMinor: Value(basicPayPerCutoffMinor),
+      withholdingTaxMinor: withholdingTaxMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(withholdingTaxMinor),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
+    );
+  }
+
+  factory SalaryHistoryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SalaryHistoryRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      profileUuid: serializer.fromJson<String>(json['profileUuid']),
+      effectiveDate: serializer.fromJson<String>(json['effectiveDate']),
+      basicPayPerCutoffMinor: serializer.fromJson<int>(
+        json['basicPayPerCutoffMinor'],
+      ),
+      withholdingTaxMinor: serializer.fromJson<int?>(
+        json['withholdingTaxMinor'],
+      ),
+      notes: serializer.fromJson<String?>(json['notes']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'profileUuid': serializer.toJson<String>(profileUuid),
+      'effectiveDate': serializer.toJson<String>(effectiveDate),
+      'basicPayPerCutoffMinor': serializer.toJson<int>(basicPayPerCutoffMinor),
+      'withholdingTaxMinor': serializer.toJson<int?>(withholdingTaxMinor),
+      'notes': serializer.toJson<String?>(notes),
+    };
+  }
+
+  SalaryHistoryRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? profileUuid,
+    String? effectiveDate,
+    int? basicPayPerCutoffMinor,
+    Value<int?> withholdingTaxMinor = const Value.absent(),
+    Value<String?> notes = const Value.absent(),
+  }) => SalaryHistoryRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    profileUuid: profileUuid ?? this.profileUuid,
+    effectiveDate: effectiveDate ?? this.effectiveDate,
+    basicPayPerCutoffMinor:
+        basicPayPerCutoffMinor ?? this.basicPayPerCutoffMinor,
+    withholdingTaxMinor: withholdingTaxMinor.present
+        ? withholdingTaxMinor.value
+        : this.withholdingTaxMinor,
+    notes: notes.present ? notes.value : this.notes,
+  );
+  SalaryHistoryRow copyWithCompanion(SalaryHistoryCompanion data) {
+    return SalaryHistoryRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      profileUuid: data.profileUuid.present
+          ? data.profileUuid.value
+          : this.profileUuid,
+      effectiveDate: data.effectiveDate.present
+          ? data.effectiveDate.value
+          : this.effectiveDate,
+      basicPayPerCutoffMinor: data.basicPayPerCutoffMinor.present
+          ? data.basicPayPerCutoffMinor.value
+          : this.basicPayPerCutoffMinor,
+      withholdingTaxMinor: data.withholdingTaxMinor.present
+          ? data.withholdingTaxMinor.value
+          : this.withholdingTaxMinor,
+      notes: data.notes.present ? data.notes.value : this.notes,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SalaryHistoryRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('profileUuid: $profileUuid, ')
+          ..write('effectiveDate: $effectiveDate, ')
+          ..write('basicPayPerCutoffMinor: $basicPayPerCutoffMinor, ')
+          ..write('withholdingTaxMinor: $withholdingTaxMinor, ')
+          ..write('notes: $notes')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    profileUuid,
+    effectiveDate,
+    basicPayPerCutoffMinor,
+    withholdingTaxMinor,
+    notes,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SalaryHistoryRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.profileUuid == this.profileUuid &&
+          other.effectiveDate == this.effectiveDate &&
+          other.basicPayPerCutoffMinor == this.basicPayPerCutoffMinor &&
+          other.withholdingTaxMinor == this.withholdingTaxMinor &&
+          other.notes == this.notes);
+}
+
+class SalaryHistoryCompanion extends UpdateCompanion<SalaryHistoryRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> profileUuid;
+  final Value<String> effectiveDate;
+  final Value<int> basicPayPerCutoffMinor;
+  final Value<int?> withholdingTaxMinor;
+  final Value<String?> notes;
+  final Value<int> rowid;
+  const SalaryHistoryCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.profileUuid = const Value.absent(),
+    this.effectiveDate = const Value.absent(),
+    this.basicPayPerCutoffMinor = const Value.absent(),
+    this.withholdingTaxMinor = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SalaryHistoryCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String profileUuid,
+    required String effectiveDate,
+    required int basicPayPerCutoffMinor,
+    this.withholdingTaxMinor = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       profileUuid = Value(profileUuid),
+       effectiveDate = Value(effectiveDate),
+       basicPayPerCutoffMinor = Value(basicPayPerCutoffMinor);
+  static Insertable<SalaryHistoryRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? profileUuid,
+    Expression<String>? effectiveDate,
+    Expression<int>? basicPayPerCutoffMinor,
+    Expression<int>? withholdingTaxMinor,
+    Expression<String>? notes,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (profileUuid != null) 'profile_uuid': profileUuid,
+      if (effectiveDate != null) 'effective_date': effectiveDate,
+      if (basicPayPerCutoffMinor != null)
+        'basic_pay_per_cutoff_minor': basicPayPerCutoffMinor,
+      if (withholdingTaxMinor != null)
+        'withholding_tax_minor': withholdingTaxMinor,
+      if (notes != null) 'notes': notes,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SalaryHistoryCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? profileUuid,
+    Value<String>? effectiveDate,
+    Value<int>? basicPayPerCutoffMinor,
+    Value<int?>? withholdingTaxMinor,
+    Value<String?>? notes,
+    Value<int>? rowid,
+  }) {
+    return SalaryHistoryCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      profileUuid: profileUuid ?? this.profileUuid,
+      effectiveDate: effectiveDate ?? this.effectiveDate,
+      basicPayPerCutoffMinor:
+          basicPayPerCutoffMinor ?? this.basicPayPerCutoffMinor,
+      withholdingTaxMinor: withholdingTaxMinor ?? this.withholdingTaxMinor,
+      notes: notes ?? this.notes,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (profileUuid.present) {
+      map['profile_uuid'] = Variable<String>(profileUuid.value);
+    }
+    if (effectiveDate.present) {
+      map['effective_date'] = Variable<String>(effectiveDate.value);
+    }
+    if (basicPayPerCutoffMinor.present) {
+      map['basic_pay_per_cutoff_minor'] = Variable<int>(
+        basicPayPerCutoffMinor.value,
+      );
+    }
+    if (withholdingTaxMinor.present) {
+      map['withholding_tax_minor'] = Variable<int>(withholdingTaxMinor.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SalaryHistoryCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('profileUuid: $profileUuid, ')
+          ..write('effectiveDate: $effectiveDate, ')
+          ..write('basicPayPerCutoffMinor: $basicPayPerCutoffMinor, ')
+          ..write('withholdingTaxMinor: $withholdingTaxMinor, ')
+          ..write('notes: $notes, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -18419,6 +21882,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $DailyRollupMetaTable dailyRollupMeta = $DailyRollupMetaTable(
     this,
   );
+  late final $PayslipsTable payslips = $PayslipsTable(this);
+  late final $PayrollProfilesTable payrollProfiles = $PayrollProfilesTable(
+    this,
+  );
+  late final $SalaryHistoryTable salaryHistory = $SalaryHistoryTable(this);
   late final Index idxCurrenciesActiveDefault = Index(
     'idx_currencies_active_default',
     'CREATE INDEX idx_currencies_active_default ON currencies (active, is_default)',
@@ -18571,6 +22039,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_daily_rollups_date',
     'CREATE INDEX idx_daily_rollups_date ON daily_ledger_rollups (date)',
   );
+  late final Index idxPayslipsPaydayStatus = Index(
+    'idx_payslips_payday_status',
+    'CREATE INDEX idx_payslips_payday_status ON payslips (payday_date, status)',
+  );
+  late final Index idxPayslipsLinkedEntry = Index(
+    'idx_payslips_linked_entry',
+    'CREATE INDEX idx_payslips_linked_entry ON payslips (linked_entry_uuid)',
+  );
+  late final Index idxSalaryHistoryProfileDate = Index(
+    'idx_salary_history_profile_date',
+    'CREATE INDEX idx_salary_history_profile_date ON salary_history (profile_uuid, effective_date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -18603,6 +22083,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     aiPipelineSteps,
     dailyLedgerRollups,
     dailyRollupMeta,
+    payslips,
+    payrollProfiles,
+    salaryHistory,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
     idxAccountsNatureArchivedSort,
@@ -18641,6 +22124,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxAiPipelineTaskOrder,
     idxDailyRollupsCcyDate,
     idxDailyRollupsDate,
+    idxPayslipsPaydayStatus,
+    idxPayslipsLinkedEntry,
+    idxSalaryHistoryProfileDate,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -18805,6 +22291,34 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       ),
       result: [TableUpdate('ai_pipeline_steps', kind: UpdateKind.delete)],
     ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'entries',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('payslips', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'attachments',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('payslips', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'accounts',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('payroll_profiles', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'payroll_profiles',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('salary_history', kind: UpdateKind.delete)],
+    ),
   ]);
 }
 
@@ -18897,6 +22411,23 @@ final class $$CurrenciesTableReferences
     final cache = $_typedResult.readTableOrNull(
       _scheduleOccurrencesRefsTable($_db),
     );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$PayslipsTable, List<PayslipRow>>
+  _payslipsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.payslips,
+    aliasName: 'currencies__code__payslips__currency_code',
+  );
+
+  $$PayslipsTableProcessedTableManager get payslipsRefs {
+    final manager = $$PayslipsTableTableManager($_db, $_db.payslips).filter(
+      (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_payslipsRefsTable($_db));
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -19033,6 +22564,31 @@ class $$CurrenciesTableFilterComposer
           }) => $$ScheduleOccurrencesTableFilterComposer(
             $db: $db,
             $table: $db.scheduleOccurrences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> payslipsRefs(
+    Expression<bool> Function($$PayslipsTableFilterComposer f) f,
+  ) {
+    final $$PayslipsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableFilterComposer(
+            $db: $db,
+            $table: $db.payslips,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -19227,6 +22783,31 @@ class $$CurrenciesTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> payslipsRefs<T extends Object>(
+    Expression<T> Function($$PayslipsTableAnnotationComposer a) f,
+  ) {
+    final $$PayslipsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$CurrenciesTableTableManager
@@ -19246,6 +22827,7 @@ class $$CurrenciesTableTableManager
             bool accountsRefs,
             bool postingsRefs,
             bool scheduleOccurrencesRefs,
+            bool payslipsRefs,
           })
         > {
   $$CurrenciesTableTableManager(_$AppDatabase db, $CurrenciesTable table)
@@ -19328,6 +22910,7 @@ class $$CurrenciesTableTableManager
                 accountsRefs = false,
                 postingsRefs = false,
                 scheduleOccurrencesRefs = false,
+                payslipsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -19335,6 +22918,7 @@ class $$CurrenciesTableTableManager
                     if (accountsRefs) db.accounts,
                     if (postingsRefs) db.postings,
                     if (scheduleOccurrencesRefs) db.scheduleOccurrences,
+                    if (payslipsRefs) db.payslips,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -19399,6 +22983,26 @@ class $$CurrenciesTableTableManager
                           referencedColumn: 'currency_code',
                           typedResults: items,
                         ),
+                      if (payslipsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          CurrencyRow,
+                          $CurrenciesTable,
+                          PayslipRow,
+                          $PayslipsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$CurrenciesTableReferences
+                              ._payslipsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$CurrenciesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).payslipsRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -19423,6 +23027,7 @@ typedef $$CurrenciesTableProcessedTableManager =
         bool accountsRefs,
         bool postingsRefs,
         bool scheduleOccurrencesRefs,
+        bool payslipsRefs,
       })
     >;
 typedef $$AccountGroupsTableCreateCompanionBuilder =
@@ -20505,6 +24110,7 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   Value<int?> creditLimitMinor,
   Value<int?> statementDay,
   Value<int?> dueDay,
+  Value<int?> interestRateBps,
   Value<String?> iconKey,
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
@@ -20533,6 +24139,7 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<int?> creditLimitMinor,
   Value<int?> statementDay,
   Value<int?> dueDay,
+  Value<int?> interestRateBps,
   Value<String?> iconKey,
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
@@ -20711,6 +24318,45 @@ final class $$AccountsTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$PayslipsTable, List<PayslipRow>>
+  _payslipsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.payslips,
+    aliasName: 'accounts__uuid__payslips__deposit_account_uuid',
+  );
+
+  $$PayslipsTableProcessedTableManager get payslipsRefs {
+    final manager = $$PayslipsTableTableManager($_db, $_db.payslips).filter(
+      (f) => f.depositAccountUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_payslipsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$PayrollProfilesTable, List<PayrollProfileRow>>
+  _payrollProfilesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.payrollProfiles,
+    aliasName: 'accounts__uuid__payroll_profiles__deposit_account_uuid',
+  );
+
+  $$PayrollProfilesTableProcessedTableManager get payrollProfilesRefs {
+    final manager =
+        $$PayrollProfilesTableTableManager($_db, $_db.payrollProfiles).filter(
+          (f) => f.depositAccountUuid.uuid.sqlEquals(
+            $_itemColumn<String>('uuid')!,
+          ),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _payrollProfilesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$AccountsTableFilterComposer
@@ -20784,6 +24430,11 @@ class $$AccountsTableFilterComposer
 
   ColumnFilters<int> get dueDay => $composableBuilder(
     column: $table.dueDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -21043,6 +24694,56 @@ class $$AccountsTableFilterComposer
     );
     return f(composer);
   }
+
+  Expression<bool> payslipsRefs(
+    Expression<bool> Function($$PayslipsTableFilterComposer f) f,
+  ) {
+    final $$PayslipsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.depositAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableFilterComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> payrollProfilesRefs(
+    Expression<bool> Function($$PayrollProfilesTableFilterComposer f) f,
+  ) {
+    final $$PayrollProfilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payrollProfiles,
+      getReferencedColumn: (t) => t.depositAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayrollProfilesTableFilterComposer(
+            $db: $db,
+            $table: $db.payrollProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$AccountsTableOrderingComposer
@@ -21116,6 +24817,11 @@ class $$AccountsTableOrderingComposer
 
   ColumnOrderings<int> get dueDay => $composableBuilder(
     column: $table.dueDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -21303,6 +25009,11 @@ class $$AccountsTableAnnotationComposer
 
   GeneratedColumn<int> get dueDay =>
       $composableBuilder(column: $table.dueDay, builder: (column) => column);
+
+  GeneratedColumn<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get iconKey =>
       $composableBuilder(column: $table.iconKey, builder: (column) => column);
@@ -21550,6 +25261,56 @@ class $$AccountsTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> payslipsRefs<T extends Object>(
+    Expression<T> Function($$PayslipsTableAnnotationComposer a) f,
+  ) {
+    final $$PayslipsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.depositAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> payrollProfilesRefs<T extends Object>(
+    Expression<T> Function($$PayrollProfilesTableAnnotationComposer a) f,
+  ) {
+    final $$PayrollProfilesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payrollProfiles,
+      getReferencedColumn: (t) => t.depositAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayrollProfilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payrollProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$AccountsTableTableManager
@@ -21575,6 +25336,8 @@ class $$AccountsTableTableManager
             bool merchantAliasesRefs,
             bool receiptItemsRefs,
             bool schedulesRefs,
+            bool payslipsRefs,
+            bool payrollProfilesRefs,
           })
         > {
   $$AccountsTableTableManager(_$AppDatabase db, $AccountsTable table)
@@ -21607,6 +25370,7 @@ class $$AccountsTableTableManager
                 Value<int?> creditLimitMinor = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
+                Value<int?> interestRateBps = const Value.absent(),
                 Value<String?> iconKey = const Value.absent(),
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
@@ -21634,6 +25398,7 @@ class $$AccountsTableTableManager
                 creditLimitMinor: creditLimitMinor,
                 statementDay: statementDay,
                 dueDay: dueDay,
+                interestRateBps: interestRateBps,
                 iconKey: iconKey,
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
@@ -21663,6 +25428,7 @@ class $$AccountsTableTableManager
                 Value<int?> creditLimitMinor = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
+                Value<int?> interestRateBps = const Value.absent(),
                 Value<String?> iconKey = const Value.absent(),
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
@@ -21690,6 +25456,7 @@ class $$AccountsTableTableManager
                 creditLimitMinor: creditLimitMinor,
                 statementDay: statementDay,
                 dueDay: dueDay,
+                interestRateBps: interestRateBps,
                 iconKey: iconKey,
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
@@ -21719,6 +25486,8 @@ class $$AccountsTableTableManager
                 merchantAliasesRefs = false,
                 receiptItemsRefs = false,
                 schedulesRefs = false,
+                payslipsRefs = false,
+                payrollProfilesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -21728,6 +25497,8 @@ class $$AccountsTableTableManager
                     if (merchantAliasesRefs) db.merchantAliases,
                     if (receiptItemsRefs) db.receiptItems,
                     if (schedulesRefs) db.schedules,
+                    if (payslipsRefs) db.payslips,
+                    if (payrollProfilesRefs) db.payrollProfiles,
                   ],
                   addJoins:
                       <
@@ -21894,6 +25665,46 @@ class $$AccountsTableTableManager
                           referencedColumn: 'account_uuid',
                           typedResults: items,
                         ),
+                      if (payslipsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          PayslipRow,
+                          $PayslipsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._payslipsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).payslipsRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'deposit_account_uuid',
+                          typedResults: items,
+                        ),
+                      if (payrollProfilesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          PayrollProfileRow,
+                          $PayrollProfilesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._payrollProfilesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).payrollProfilesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'deposit_account_uuid',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -21924,6 +25735,8 @@ typedef $$AccountsTableProcessedTableManager =
         bool merchantAliasesRefs,
         bool receiptItemsRefs,
         bool schedulesRefs,
+        bool payslipsRefs,
+        bool payrollProfilesRefs,
       })
     >;
 typedef $$LedgerTagsTableCreateCompanionBuilder = LedgerTagsCompanion Function({
@@ -23497,6 +27310,23 @@ final class $$EntriesTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$PayslipsTable, List<PayslipRow>>
+  _payslipsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.payslips,
+    aliasName: 'entries__uuid__payslips__linked_entry_uuid',
+  );
+
+  $$PayslipsTableProcessedTableManager get payslipsRefs {
+    final manager = $$PayslipsTableTableManager($_db, $_db.payslips).filter(
+      (f) => f.linkedEntryUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_payslipsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$EntriesTableFilterComposer
@@ -23700,6 +27530,31 @@ class $$EntriesTableFilterComposer
           }) => $$ScheduleOccurrencesTableFilterComposer(
             $db: $db,
             $table: $db.scheduleOccurrences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> payslipsRefs(
+    Expression<bool> Function($$PayslipsTableFilterComposer f) f,
+  ) {
+    final $$PayslipsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.linkedEntryUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableFilterComposer(
+            $db: $db,
+            $table: $db.payslips,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -24011,6 +27866,31 @@ class $$EntriesTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> payslipsRefs<T extends Object>(
+    Expression<T> Function($$PayslipsTableAnnotationComposer a) f,
+  ) {
+    final $$PayslipsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.linkedEntryUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$EntriesTableTableManager
@@ -24033,6 +27913,7 @@ class $$EntriesTableTableManager
             bool receiptItemsRefs,
             bool attachmentsRefs,
             bool scheduleOccurrencesRefs,
+            bool payslipsRefs,
           })
         > {
   $$EntriesTableTableManager(_$AppDatabase db, $EntriesTable table)
@@ -24126,6 +28007,7 @@ class $$EntriesTableTableManager
                 receiptItemsRefs = false,
                 attachmentsRefs = false,
                 scheduleOccurrencesRefs = false,
+                payslipsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -24134,6 +28016,7 @@ class $$EntriesTableTableManager
                     if (receiptItemsRefs) db.receiptItems,
                     if (attachmentsRefs) db.attachments,
                     if (scheduleOccurrencesRefs) db.scheduleOccurrences,
+                    if (payslipsRefs) db.payslips,
                   ],
                   addJoins:
                       <
@@ -24258,6 +28141,26 @@ class $$EntriesTableTableManager
                           referencedColumn: 'linked_entry_uuid',
                           typedResults: items,
                         ),
+                      if (payslipsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          EntryRow,
+                          $EntriesTable,
+                          PayslipRow,
+                          $PayslipsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$EntriesTableReferences
+                              ._payslipsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$EntriesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).payslipsRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'linked_entry_uuid',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -24285,6 +28188,7 @@ typedef $$EntriesTableProcessedTableManager =
         bool receiptItemsRefs,
         bool attachmentsRefs,
         bool scheduleOccurrencesRefs,
+        bool payslipsRefs,
       })
     >;
 typedef $$PeopleTableCreateCompanionBuilder = PeopleCompanion Function({
@@ -30254,6 +34158,23 @@ final class $$AttachmentsTableReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<$PayslipsTable, List<PayslipRow>>
+  _payslipsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.payslips,
+    aliasName: 'attachments__uuid__payslips__attachment_uuid',
+  );
+
+  $$PayslipsTableProcessedTableManager get payslipsRefs {
+    final manager = $$PayslipsTableTableManager($_db, $_db.payslips).filter(
+      (f) => f.attachmentUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_payslipsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$AttachmentsTableFilterComposer
@@ -30331,6 +34252,31 @@ class $$AttachmentsTableFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> payslipsRefs(
+    Expression<bool> Function($$PayslipsTableFilterComposer f) f,
+  ) {
+    final $$PayslipsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.attachmentUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableFilterComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 }
 
@@ -30472,6 +34418,31 @@ class $$AttachmentsTableAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> payslipsRefs<T extends Object>(
+    Expression<T> Function($$PayslipsTableAnnotationComposer a) f,
+  ) {
+    final $$PayslipsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.payslips,
+      getReferencedColumn: (t) => t.attachmentUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayslipsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payslips,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$AttachmentsTableTableManager
@@ -30487,7 +34458,7 @@ class $$AttachmentsTableTableManager
           $$AttachmentsTableUpdateCompanionBuilder,
           (AttachmentRow, $$AttachmentsTableReferences),
           AttachmentRow,
-          PrefetchHooks Function({bool entryUuid})
+          PrefetchHooks Function({bool entryUuid, bool payslipsRefs})
         > {
   $$AttachmentsTableTableManager(_$AppDatabase db, $AttachmentsTable table)
     : super(
@@ -30560,10 +34531,10 @@ class $$AttachmentsTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({entryUuid = false}) {
+          prefetchHooksCallback: ({entryUuid = false, payslipsRefs = false}) {
             return PrefetchHooks(
               db: db,
-              explicitlyWatchedTables: [],
+              explicitlyWatchedTables: [if (payslipsRefs) db.payslips],
               addJoins:
                   <
                     T extends TableManagerState<
@@ -30595,7 +34566,28 @@ class $$AttachmentsTableTableManager
                     return state;
                   },
               getPrefetchedDataCallback: (items) async {
-                return [];
+                return [
+                  if (payslipsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      AttachmentRow,
+                      $AttachmentsTable,
+                      PayslipRow,
+                      $PayslipsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$AttachmentsTableReferences
+                          ._payslipsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$AttachmentsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).payslipsRefs,
+                      currentColumn: 'uuid',
+                      referencedColumn: 'attachment_uuid',
+                      typedResults: items,
+                    ),
+                ];
               },
             );
           },
@@ -30615,7 +34607,7 @@ typedef $$AttachmentsTableProcessedTableManager =
       $$AttachmentsTableUpdateCompanionBuilder,
       (AttachmentRow, $$AttachmentsTableReferences),
       AttachmentRow,
-      PrefetchHooks Function({bool entryUuid})
+      PrefetchHooks Function({bool entryUuid, bool payslipsRefs})
     >;
 typedef $$SchedulesTableCreateCompanionBuilder = SchedulesCompanion Function({
   required String uuid,
@@ -34552,6 +38544,2166 @@ typedef $$DailyRollupMetaTableProcessedTableManager =
       DailyRollupMetaRow,
       PrefetchHooks Function()
     >;
+typedef $$PayslipsTableCreateCompanionBuilder = PayslipsCompanion Function({
+  required String uuid,
+  Value<String> ownerId,
+  Value<int> syncSeq,
+  required int updatedAt,
+  Value<int?> deletedAt,
+  Value<String> syncScope,
+  required String paydayDate,
+  Value<String?> payslipReceivedDate,
+  Value<String?> periodLabel,
+  Value<String?> employerName,
+  Value<String> status,
+  required String depositAccountUuid,
+  required int netPayMinor,
+  required String currencyCode,
+  Value<String?> linkedEntryUuid,
+  Value<String?> attachmentUuid,
+  Value<String> linesJson,
+  Value<int?> employerGrossYtdMinor,
+  Value<int?> employerTaxWithheldYtdMinor,
+  Value<String?> notes,
+  Value<int> rowid,
+});
+typedef $$PayslipsTableUpdateCompanionBuilder = PayslipsCompanion Function({
+  Value<String> uuid,
+  Value<String> ownerId,
+  Value<int> syncSeq,
+  Value<int> updatedAt,
+  Value<int?> deletedAt,
+  Value<String> syncScope,
+  Value<String> paydayDate,
+  Value<String?> payslipReceivedDate,
+  Value<String?> periodLabel,
+  Value<String?> employerName,
+  Value<String> status,
+  Value<String> depositAccountUuid,
+  Value<int> netPayMinor,
+  Value<String> currencyCode,
+  Value<String?> linkedEntryUuid,
+  Value<String?> attachmentUuid,
+  Value<String> linesJson,
+  Value<int?> employerGrossYtdMinor,
+  Value<int?> employerTaxWithheldYtdMinor,
+  Value<String?> notes,
+  Value<int> rowid,
+});
+
+final class $$PayslipsTableReferences
+    extends BaseReferences<_$AppDatabase, $PayslipsTable, PayslipRow> {
+  $$PayslipsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $AccountsTable _depositAccountUuidTable(_$AppDatabase db) =>
+      db.accounts.createAlias('payslips__deposit_account_uuid__accounts__uuid');
+
+  $$AccountsTableProcessedTableManager get depositAccountUuid {
+    final $_column = $_itemColumn<String>('deposit_account_uuid')!;
+
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_depositAccountUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $CurrenciesTable _currencyCodeTable(_$AppDatabase db) =>
+      db.currencies.createAlias('payslips__currency_code__currencies__code');
+
+  $$CurrenciesTableProcessedTableManager get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code')!;
+
+    final manager = $$CurrenciesTableTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $EntriesTable _linkedEntryUuidTable(_$AppDatabase db) =>
+      db.entries.createAlias('payslips__linked_entry_uuid__entries__uuid');
+
+  $$EntriesTableProcessedTableManager? get linkedEntryUuid {
+    final $_column = $_itemColumn<String>('linked_entry_uuid');
+    if ($_column == null) return null;
+    final manager = $$EntriesTableTableManager(
+      $_db,
+      $_db.entries,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_linkedEntryUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $AttachmentsTable _attachmentUuidTable(_$AppDatabase db) => db
+      .attachments
+      .createAlias('payslips__attachment_uuid__attachments__uuid');
+
+  $$AttachmentsTableProcessedTableManager? get attachmentUuid {
+    final $_column = $_itemColumn<String>('attachment_uuid');
+    if ($_column == null) return null;
+    final manager = $$AttachmentsTableTableManager(
+      $_db,
+      $_db.attachments,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_attachmentUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$PayslipsTableFilterComposer
+    extends Composer<_$AppDatabase, $PayslipsTable> {
+  $$PayslipsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get paydayDate => $composableBuilder(
+    column: $table.paydayDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payslipReceivedDate => $composableBuilder(
+    column: $table.payslipReceivedDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get periodLabel => $composableBuilder(
+    column: $table.periodLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get netPayMinor => $composableBuilder(
+    column: $table.netPayMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get linesJson => $composableBuilder(
+    column: $table.linesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get employerGrossYtdMinor => $composableBuilder(
+    column: $table.employerGrossYtdMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get employerTaxWithheldYtdMinor => $composableBuilder(
+    column: $table.employerTaxWithheldYtdMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AccountsTableFilterComposer get depositAccountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableFilterComposer get currencyCode {
+    final $$CurrenciesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableFilterComposer get linkedEntryUuid {
+    final $$EntriesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableFilterComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AttachmentsTableFilterComposer get attachmentUuid {
+    final $$AttachmentsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.attachmentUuid,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableFilterComposer(
+            $db: $db,
+            $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PayslipsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PayslipsTable> {
+  $$PayslipsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get paydayDate => $composableBuilder(
+    column: $table.paydayDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payslipReceivedDate => $composableBuilder(
+    column: $table.payslipReceivedDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get periodLabel => $composableBuilder(
+    column: $table.periodLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get netPayMinor => $composableBuilder(
+    column: $table.netPayMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get linesJson => $composableBuilder(
+    column: $table.linesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get employerGrossYtdMinor => $composableBuilder(
+    column: $table.employerGrossYtdMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get employerTaxWithheldYtdMinor => $composableBuilder(
+    column: $table.employerTaxWithheldYtdMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AccountsTableOrderingComposer get depositAccountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableOrderingComposer get currencyCode {
+    final $$CurrenciesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableOrderingComposer get linkedEntryUuid {
+    final $$EntriesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableOrderingComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AttachmentsTableOrderingComposer get attachmentUuid {
+    final $$AttachmentsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.attachmentUuid,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableOrderingComposer(
+            $db: $db,
+            $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PayslipsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PayslipsTable> {
+  $$PayslipsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get paydayDate => $composableBuilder(
+    column: $table.paydayDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payslipReceivedDate => $composableBuilder(
+    column: $table.payslipReceivedDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get periodLabel => $composableBuilder(
+    column: $table.periodLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get netPayMinor => $composableBuilder(
+    column: $table.netPayMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get linesJson =>
+      $composableBuilder(column: $table.linesJson, builder: (column) => column);
+
+  GeneratedColumn<int> get employerGrossYtdMinor => $composableBuilder(
+    column: $table.employerGrossYtdMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get employerTaxWithheldYtdMinor => $composableBuilder(
+    column: $table.employerTaxWithheldYtdMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  $$AccountsTableAnnotationComposer get depositAccountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$CurrenciesTableAnnotationComposer get currencyCode {
+    final $$CurrenciesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableAnnotationComposer get linkedEntryUuid {
+    final $$EntriesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.linkedEntryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AttachmentsTableAnnotationComposer get attachmentUuid {
+    final $$AttachmentsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.attachmentUuid,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PayslipsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PayslipsTable,
+          PayslipRow,
+          $$PayslipsTableFilterComposer,
+          $$PayslipsTableOrderingComposer,
+          $$PayslipsTableAnnotationComposer,
+          $$PayslipsTableCreateCompanionBuilder,
+          $$PayslipsTableUpdateCompanionBuilder,
+          (PayslipRow, $$PayslipsTableReferences),
+          PayslipRow,
+          PrefetchHooks Function({
+            bool depositAccountUuid,
+            bool currencyCode,
+            bool linkedEntryUuid,
+            bool attachmentUuid,
+          })
+        > {
+  $$PayslipsTableTableManager(_$AppDatabase db, $PayslipsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PayslipsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PayslipsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PayslipsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> paydayDate = const Value.absent(),
+                Value<String?> payslipReceivedDate = const Value.absent(),
+                Value<String?> periodLabel = const Value.absent(),
+                Value<String?> employerName = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> depositAccountUuid = const Value.absent(),
+                Value<int> netPayMinor = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<String?> linkedEntryUuid = const Value.absent(),
+                Value<String?> attachmentUuid = const Value.absent(),
+                Value<String> linesJson = const Value.absent(),
+                Value<int?> employerGrossYtdMinor = const Value.absent(),
+                Value<int?> employerTaxWithheldYtdMinor = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PayslipsCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                paydayDate: paydayDate,
+                payslipReceivedDate: payslipReceivedDate,
+                periodLabel: periodLabel,
+                employerName: employerName,
+                status: status,
+                depositAccountUuid: depositAccountUuid,
+                netPayMinor: netPayMinor,
+                currencyCode: currencyCode,
+                linkedEntryUuid: linkedEntryUuid,
+                attachmentUuid: attachmentUuid,
+                linesJson: linesJson,
+                employerGrossYtdMinor: employerGrossYtdMinor,
+                employerTaxWithheldYtdMinor: employerTaxWithheldYtdMinor,
+                notes: notes,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String paydayDate,
+                Value<String?> payslipReceivedDate = const Value.absent(),
+                Value<String?> periodLabel = const Value.absent(),
+                Value<String?> employerName = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required String depositAccountUuid,
+                required int netPayMinor,
+                required String currencyCode,
+                Value<String?> linkedEntryUuid = const Value.absent(),
+                Value<String?> attachmentUuid = const Value.absent(),
+                Value<String> linesJson = const Value.absent(),
+                Value<int?> employerGrossYtdMinor = const Value.absent(),
+                Value<int?> employerTaxWithheldYtdMinor = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PayslipsCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                paydayDate: paydayDate,
+                payslipReceivedDate: payslipReceivedDate,
+                periodLabel: periodLabel,
+                employerName: employerName,
+                status: status,
+                depositAccountUuid: depositAccountUuid,
+                netPayMinor: netPayMinor,
+                currencyCode: currencyCode,
+                linkedEntryUuid: linkedEntryUuid,
+                attachmentUuid: attachmentUuid,
+                linesJson: linesJson,
+                employerGrossYtdMinor: employerGrossYtdMinor,
+                employerTaxWithheldYtdMinor: employerTaxWithheldYtdMinor,
+                notes: notes,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PayslipsTable, PayslipRow>(table),
+                  $$PayslipsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                depositAccountUuid = false,
+                currencyCode = false,
+                linkedEntryUuid = false,
+                attachmentUuid = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (depositAccountUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.depositAccountUuid,
+                            referencedTable: $$PayslipsTableReferences
+                                ._depositAccountUuidTable(db),
+                            referencedColumn: $$PayslipsTableReferences
+                                ._depositAccountUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+                        if (currencyCode) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.currencyCode,
+                            referencedTable: $$PayslipsTableReferences
+                                ._currencyCodeTable(db),
+                            referencedColumn: $$PayslipsTableReferences
+                                ._currencyCodeTable(db)
+                                .code,
+                          ) as T;
+                        }
+                        if (linkedEntryUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.linkedEntryUuid,
+                            referencedTable: $$PayslipsTableReferences
+                                ._linkedEntryUuidTable(db),
+                            referencedColumn: $$PayslipsTableReferences
+                                ._linkedEntryUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+                        if (attachmentUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.attachmentUuid,
+                            referencedTable: $$PayslipsTableReferences
+                                ._attachmentUuidTable(db),
+                            referencedColumn: $$PayslipsTableReferences
+                                ._attachmentUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$PayslipsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PayslipsTable,
+      PayslipRow,
+      $$PayslipsTableFilterComposer,
+      $$PayslipsTableOrderingComposer,
+      $$PayslipsTableAnnotationComposer,
+      $$PayslipsTableCreateCompanionBuilder,
+      $$PayslipsTableUpdateCompanionBuilder,
+      (PayslipRow, $$PayslipsTableReferences),
+      PayslipRow,
+      PrefetchHooks Function({
+        bool depositAccountUuid,
+        bool currencyCode,
+        bool linkedEntryUuid,
+        bool attachmentUuid,
+      })
+    >;
+typedef $$PayrollProfilesTableCreateCompanionBuilder =
+    PayrollProfilesCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String employerName,
+      Value<String?> depositAccountUuid,
+      Value<String> currencyCode,
+      Value<int> firstPaydayDay,
+      Value<int> secondPaydayDay,
+      required int basicPayPerCutoffMinor,
+      Value<int> standardWithholdingTaxMinor,
+      Value<String> statutorySchedule,
+      Value<bool> autoCalcPhStatutory,
+      Value<bool> autoUncompileStatutory,
+      Value<int?> customStatutoryMinor,
+      Value<String> allowancesJson,
+      Value<String> transpoMealSplitMode,
+      Value<String> transpoMealPrimaryLabel,
+      Value<String> transpoMealSecondaryLabel,
+      Value<int> transpoMealFixedMinor,
+      Value<int> transpoMealPrimaryPct,
+      Value<bool> overtimeOnSecondCutoff,
+      Value<bool> paydayAlertMatchingEnabled,
+      Value<int> rowid,
+    });
+typedef $$PayrollProfilesTableUpdateCompanionBuilder =
+    PayrollProfilesCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> employerName,
+      Value<String?> depositAccountUuid,
+      Value<String> currencyCode,
+      Value<int> firstPaydayDay,
+      Value<int> secondPaydayDay,
+      Value<int> basicPayPerCutoffMinor,
+      Value<int> standardWithholdingTaxMinor,
+      Value<String> statutorySchedule,
+      Value<bool> autoCalcPhStatutory,
+      Value<bool> autoUncompileStatutory,
+      Value<int?> customStatutoryMinor,
+      Value<String> allowancesJson,
+      Value<String> transpoMealSplitMode,
+      Value<String> transpoMealPrimaryLabel,
+      Value<String> transpoMealSecondaryLabel,
+      Value<int> transpoMealFixedMinor,
+      Value<int> transpoMealPrimaryPct,
+      Value<bool> overtimeOnSecondCutoff,
+      Value<bool> paydayAlertMatchingEnabled,
+      Value<int> rowid,
+    });
+
+final class $$PayrollProfilesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $PayrollProfilesTable,
+          PayrollProfileRow
+        > {
+  $$PayrollProfilesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AccountsTable _depositAccountUuidTable(_$AppDatabase db) => db
+      .accounts
+      .createAlias('payroll_profiles__deposit_account_uuid__accounts__uuid');
+
+  $$AccountsTableProcessedTableManager? get depositAccountUuid {
+    final $_column = $_itemColumn<String>('deposit_account_uuid');
+    if ($_column == null) return null;
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_depositAccountUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$SalaryHistoryTable, List<SalaryHistoryRow>>
+  _salaryHistoryRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.salaryHistory,
+    aliasName: 'payroll_profiles__uuid__salary_history__profile_uuid',
+  );
+
+  $$SalaryHistoryTableProcessedTableManager get salaryHistoryRefs {
+    final manager = $$SalaryHistoryTableTableManager($_db, $_db.salaryHistory)
+        .filter(
+          (f) => f.profileUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(_salaryHistoryRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$PayrollProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $PayrollProfilesTable> {
+  $$PayrollProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get standardWithholdingTaxMinor => $composableBuilder(
+    column: $table.standardWithholdingTaxMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get statutorySchedule => $composableBuilder(
+    column: $table.statutorySchedule,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get autoCalcPhStatutory => $composableBuilder(
+    column: $table.autoCalcPhStatutory,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get autoUncompileStatutory => $composableBuilder(
+    column: $table.autoUncompileStatutory,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get customStatutoryMinor => $composableBuilder(
+    column: $table.customStatutoryMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get allowancesJson => $composableBuilder(
+    column: $table.allowancesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get transpoMealSplitMode => $composableBuilder(
+    column: $table.transpoMealSplitMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get transpoMealPrimaryLabel => $composableBuilder(
+    column: $table.transpoMealPrimaryLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get transpoMealSecondaryLabel => $composableBuilder(
+    column: $table.transpoMealSecondaryLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get transpoMealFixedMinor => $composableBuilder(
+    column: $table.transpoMealFixedMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get transpoMealPrimaryPct => $composableBuilder(
+    column: $table.transpoMealPrimaryPct,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get overtimeOnSecondCutoff => $composableBuilder(
+    column: $table.overtimeOnSecondCutoff,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get paydayAlertMatchingEnabled => $composableBuilder(
+    column: $table.paydayAlertMatchingEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AccountsTableFilterComposer get depositAccountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> salaryHistoryRefs(
+    Expression<bool> Function($$SalaryHistoryTableFilterComposer f) f,
+  ) {
+    final $$SalaryHistoryTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.salaryHistory,
+      getReferencedColumn: (t) => t.profileUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SalaryHistoryTableFilterComposer(
+            $db: $db,
+            $table: $db.salaryHistory,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$PayrollProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PayrollProfilesTable> {
+  $$PayrollProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get standardWithholdingTaxMinor => $composableBuilder(
+    column: $table.standardWithholdingTaxMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get statutorySchedule => $composableBuilder(
+    column: $table.statutorySchedule,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get autoCalcPhStatutory => $composableBuilder(
+    column: $table.autoCalcPhStatutory,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get autoUncompileStatutory => $composableBuilder(
+    column: $table.autoUncompileStatutory,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get customStatutoryMinor => $composableBuilder(
+    column: $table.customStatutoryMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get allowancesJson => $composableBuilder(
+    column: $table.allowancesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get transpoMealSplitMode => $composableBuilder(
+    column: $table.transpoMealSplitMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get transpoMealPrimaryLabel => $composableBuilder(
+    column: $table.transpoMealPrimaryLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get transpoMealSecondaryLabel => $composableBuilder(
+    column: $table.transpoMealSecondaryLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get transpoMealFixedMinor => $composableBuilder(
+    column: $table.transpoMealFixedMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get transpoMealPrimaryPct => $composableBuilder(
+    column: $table.transpoMealPrimaryPct,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get overtimeOnSecondCutoff => $composableBuilder(
+    column: $table.overtimeOnSecondCutoff,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get paydayAlertMatchingEnabled => $composableBuilder(
+    column: $table.paydayAlertMatchingEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AccountsTableOrderingComposer get depositAccountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PayrollProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PayrollProfilesTable> {
+  $$PayrollProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get employerName => $composableBuilder(
+    column: $table.employerName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get standardWithholdingTaxMinor => $composableBuilder(
+    column: $table.standardWithholdingTaxMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get statutorySchedule => $composableBuilder(
+    column: $table.statutorySchedule,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get autoCalcPhStatutory => $composableBuilder(
+    column: $table.autoCalcPhStatutory,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get autoUncompileStatutory => $composableBuilder(
+    column: $table.autoUncompileStatutory,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get customStatutoryMinor => $composableBuilder(
+    column: $table.customStatutoryMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get allowancesJson => $composableBuilder(
+    column: $table.allowancesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get transpoMealSplitMode => $composableBuilder(
+    column: $table.transpoMealSplitMode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get transpoMealPrimaryLabel => $composableBuilder(
+    column: $table.transpoMealPrimaryLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get transpoMealSecondaryLabel => $composableBuilder(
+    column: $table.transpoMealSecondaryLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get transpoMealFixedMinor => $composableBuilder(
+    column: $table.transpoMealFixedMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get transpoMealPrimaryPct => $composableBuilder(
+    column: $table.transpoMealPrimaryPct,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get overtimeOnSecondCutoff => $composableBuilder(
+    column: $table.overtimeOnSecondCutoff,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get paydayAlertMatchingEnabled => $composableBuilder(
+    column: $table.paydayAlertMatchingEnabled,
+    builder: (column) => column,
+  );
+
+  $$AccountsTableAnnotationComposer get depositAccountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.depositAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> salaryHistoryRefs<T extends Object>(
+    Expression<T> Function($$SalaryHistoryTableAnnotationComposer a) f,
+  ) {
+    final $$SalaryHistoryTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.salaryHistory,
+      getReferencedColumn: (t) => t.profileUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SalaryHistoryTableAnnotationComposer(
+            $db: $db,
+            $table: $db.salaryHistory,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$PayrollProfilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PayrollProfilesTable,
+          PayrollProfileRow,
+          $$PayrollProfilesTableFilterComposer,
+          $$PayrollProfilesTableOrderingComposer,
+          $$PayrollProfilesTableAnnotationComposer,
+          $$PayrollProfilesTableCreateCompanionBuilder,
+          $$PayrollProfilesTableUpdateCompanionBuilder,
+          (PayrollProfileRow, $$PayrollProfilesTableReferences),
+          PayrollProfileRow,
+          PrefetchHooks Function({
+            bool depositAccountUuid,
+            bool salaryHistoryRefs,
+          })
+        > {
+  $$PayrollProfilesTableTableManager(
+    _$AppDatabase db,
+    $PayrollProfilesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PayrollProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PayrollProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PayrollProfilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> employerName = const Value.absent(),
+                Value<String?> depositAccountUuid = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<int> firstPaydayDay = const Value.absent(),
+                Value<int> secondPaydayDay = const Value.absent(),
+                Value<int> basicPayPerCutoffMinor = const Value.absent(),
+                Value<int> standardWithholdingTaxMinor = const Value.absent(),
+                Value<String> statutorySchedule = const Value.absent(),
+                Value<bool> autoCalcPhStatutory = const Value.absent(),
+                Value<bool> autoUncompileStatutory = const Value.absent(),
+                Value<int?> customStatutoryMinor = const Value.absent(),
+                Value<String> allowancesJson = const Value.absent(),
+                Value<String> transpoMealSplitMode = const Value.absent(),
+                Value<String> transpoMealPrimaryLabel = const Value.absent(),
+                Value<String> transpoMealSecondaryLabel = const Value.absent(),
+                Value<int> transpoMealFixedMinor = const Value.absent(),
+                Value<int> transpoMealPrimaryPct = const Value.absent(),
+                Value<bool> overtimeOnSecondCutoff = const Value.absent(),
+                Value<bool> paydayAlertMatchingEnabled = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PayrollProfilesCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                employerName: employerName,
+                depositAccountUuid: depositAccountUuid,
+                currencyCode: currencyCode,
+                firstPaydayDay: firstPaydayDay,
+                secondPaydayDay: secondPaydayDay,
+                basicPayPerCutoffMinor: basicPayPerCutoffMinor,
+                standardWithholdingTaxMinor: standardWithholdingTaxMinor,
+                statutorySchedule: statutorySchedule,
+                autoCalcPhStatutory: autoCalcPhStatutory,
+                autoUncompileStatutory: autoUncompileStatutory,
+                customStatutoryMinor: customStatutoryMinor,
+                allowancesJson: allowancesJson,
+                transpoMealSplitMode: transpoMealSplitMode,
+                transpoMealPrimaryLabel: transpoMealPrimaryLabel,
+                transpoMealSecondaryLabel: transpoMealSecondaryLabel,
+                transpoMealFixedMinor: transpoMealFixedMinor,
+                transpoMealPrimaryPct: transpoMealPrimaryPct,
+                overtimeOnSecondCutoff: overtimeOnSecondCutoff,
+                paydayAlertMatchingEnabled: paydayAlertMatchingEnabled,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String employerName,
+                Value<String?> depositAccountUuid = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<int> firstPaydayDay = const Value.absent(),
+                Value<int> secondPaydayDay = const Value.absent(),
+                required int basicPayPerCutoffMinor,
+                Value<int> standardWithholdingTaxMinor = const Value.absent(),
+                Value<String> statutorySchedule = const Value.absent(),
+                Value<bool> autoCalcPhStatutory = const Value.absent(),
+                Value<bool> autoUncompileStatutory = const Value.absent(),
+                Value<int?> customStatutoryMinor = const Value.absent(),
+                Value<String> allowancesJson = const Value.absent(),
+                Value<String> transpoMealSplitMode = const Value.absent(),
+                Value<String> transpoMealPrimaryLabel = const Value.absent(),
+                Value<String> transpoMealSecondaryLabel = const Value.absent(),
+                Value<int> transpoMealFixedMinor = const Value.absent(),
+                Value<int> transpoMealPrimaryPct = const Value.absent(),
+                Value<bool> overtimeOnSecondCutoff = const Value.absent(),
+                Value<bool> paydayAlertMatchingEnabled = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PayrollProfilesCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                employerName: employerName,
+                depositAccountUuid: depositAccountUuid,
+                currencyCode: currencyCode,
+                firstPaydayDay: firstPaydayDay,
+                secondPaydayDay: secondPaydayDay,
+                basicPayPerCutoffMinor: basicPayPerCutoffMinor,
+                standardWithholdingTaxMinor: standardWithholdingTaxMinor,
+                statutorySchedule: statutorySchedule,
+                autoCalcPhStatutory: autoCalcPhStatutory,
+                autoUncompileStatutory: autoUncompileStatutory,
+                customStatutoryMinor: customStatutoryMinor,
+                allowancesJson: allowancesJson,
+                transpoMealSplitMode: transpoMealSplitMode,
+                transpoMealPrimaryLabel: transpoMealPrimaryLabel,
+                transpoMealSecondaryLabel: transpoMealSecondaryLabel,
+                transpoMealFixedMinor: transpoMealFixedMinor,
+                transpoMealPrimaryPct: transpoMealPrimaryPct,
+                overtimeOnSecondCutoff: overtimeOnSecondCutoff,
+                paydayAlertMatchingEnabled: paydayAlertMatchingEnabled,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PayrollProfilesTable, PayrollProfileRow>(table),
+                  $$PayrollProfilesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({depositAccountUuid = false, salaryHistoryRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (salaryHistoryRefs) db.salaryHistory,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (depositAccountUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.depositAccountUuid,
+                            referencedTable: $$PayrollProfilesTableReferences
+                                ._depositAccountUuidTable(db),
+                            referencedColumn: $$PayrollProfilesTableReferences
+                                ._depositAccountUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (salaryHistoryRefs)
+                        await $_getPrefetchedDataByColumns<
+                          PayrollProfileRow,
+                          $PayrollProfilesTable,
+                          SalaryHistoryRow,
+                          $SalaryHistoryTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$PayrollProfilesTableReferences
+                              ._salaryHistoryRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$PayrollProfilesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).salaryHistoryRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'profile_uuid',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$PayrollProfilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PayrollProfilesTable,
+      PayrollProfileRow,
+      $$PayrollProfilesTableFilterComposer,
+      $$PayrollProfilesTableOrderingComposer,
+      $$PayrollProfilesTableAnnotationComposer,
+      $$PayrollProfilesTableCreateCompanionBuilder,
+      $$PayrollProfilesTableUpdateCompanionBuilder,
+      (PayrollProfileRow, $$PayrollProfilesTableReferences),
+      PayrollProfileRow,
+      PrefetchHooks Function({bool depositAccountUuid, bool salaryHistoryRefs})
+    >;
+typedef $$SalaryHistoryTableCreateCompanionBuilder =
+    SalaryHistoryCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String profileUuid,
+      required String effectiveDate,
+      required int basicPayPerCutoffMinor,
+      Value<int?> withholdingTaxMinor,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+typedef $$SalaryHistoryTableUpdateCompanionBuilder =
+    SalaryHistoryCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> profileUuid,
+      Value<String> effectiveDate,
+      Value<int> basicPayPerCutoffMinor,
+      Value<int?> withholdingTaxMinor,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+
+final class $$SalaryHistoryTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $SalaryHistoryTable, SalaryHistoryRow> {
+  $$SalaryHistoryTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PayrollProfilesTable _profileUuidTable(_$AppDatabase db) => db
+      .payrollProfiles
+      .createAlias('salary_history__profile_uuid__payroll_profiles__uuid');
+
+  $$PayrollProfilesTableProcessedTableManager get profileUuid {
+    final $_column = $_itemColumn<String>('profile_uuid')!;
+
+    final manager = $$PayrollProfilesTableTableManager(
+      $_db,
+      $_db.payrollProfiles,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_profileUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$SalaryHistoryTableFilterComposer
+    extends Composer<_$AppDatabase, $SalaryHistoryTable> {
+  $$SalaryHistoryTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get withholdingTaxMinor => $composableBuilder(
+    column: $table.withholdingTaxMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PayrollProfilesTableFilterComposer get profileUuid {
+    final $$PayrollProfilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileUuid,
+      referencedTable: $db.payrollProfiles,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayrollProfilesTableFilterComposer(
+            $db: $db,
+            $table: $db.payrollProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SalaryHistoryTableOrderingComposer
+    extends Composer<_$AppDatabase, $SalaryHistoryTable> {
+  $$SalaryHistoryTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get withholdingTaxMinor => $composableBuilder(
+    column: $table.withholdingTaxMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PayrollProfilesTableOrderingComposer get profileUuid {
+    final $$PayrollProfilesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileUuid,
+      referencedTable: $db.payrollProfiles,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayrollProfilesTableOrderingComposer(
+            $db: $db,
+            $table: $db.payrollProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SalaryHistoryTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SalaryHistoryTable> {
+  $$SalaryHistoryTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get basicPayPerCutoffMinor => $composableBuilder(
+    column: $table.basicPayPerCutoffMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get withholdingTaxMinor => $composableBuilder(
+    column: $table.withholdingTaxMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  $$PayrollProfilesTableAnnotationComposer get profileUuid {
+    final $$PayrollProfilesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileUuid,
+      referencedTable: $db.payrollProfiles,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PayrollProfilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.payrollProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SalaryHistoryTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SalaryHistoryTable,
+          SalaryHistoryRow,
+          $$SalaryHistoryTableFilterComposer,
+          $$SalaryHistoryTableOrderingComposer,
+          $$SalaryHistoryTableAnnotationComposer,
+          $$SalaryHistoryTableCreateCompanionBuilder,
+          $$SalaryHistoryTableUpdateCompanionBuilder,
+          (SalaryHistoryRow, $$SalaryHistoryTableReferences),
+          SalaryHistoryRow,
+          PrefetchHooks Function({bool profileUuid})
+        > {
+  $$SalaryHistoryTableTableManager(_$AppDatabase db, $SalaryHistoryTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SalaryHistoryTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SalaryHistoryTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SalaryHistoryTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> profileUuid = const Value.absent(),
+                Value<String> effectiveDate = const Value.absent(),
+                Value<int> basicPayPerCutoffMinor = const Value.absent(),
+                Value<int?> withholdingTaxMinor = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SalaryHistoryCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                profileUuid: profileUuid,
+                effectiveDate: effectiveDate,
+                basicPayPerCutoffMinor: basicPayPerCutoffMinor,
+                withholdingTaxMinor: withholdingTaxMinor,
+                notes: notes,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String profileUuid,
+                required String effectiveDate,
+                required int basicPayPerCutoffMinor,
+                Value<int?> withholdingTaxMinor = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SalaryHistoryCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                profileUuid: profileUuid,
+                effectiveDate: effectiveDate,
+                basicPayPerCutoffMinor: basicPayPerCutoffMinor,
+                withholdingTaxMinor: withholdingTaxMinor,
+                notes: notes,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SalaryHistoryTable, SalaryHistoryRow>(table),
+                  $$SalaryHistoryTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({profileUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (profileUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.profileUuid,
+                        referencedTable: $$SalaryHistoryTableReferences
+                            ._profileUuidTable(db),
+                        referencedColumn: $$SalaryHistoryTableReferences
+                            ._profileUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$SalaryHistoryTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SalaryHistoryTable,
+      SalaryHistoryRow,
+      $$SalaryHistoryTableFilterComposer,
+      $$SalaryHistoryTableOrderingComposer,
+      $$SalaryHistoryTableAnnotationComposer,
+      $$SalaryHistoryTableCreateCompanionBuilder,
+      $$SalaryHistoryTableUpdateCompanionBuilder,
+      (SalaryHistoryRow, $$SalaryHistoryTableReferences),
+      SalaryHistoryRow,
+      PrefetchHooks Function({bool profileUuid})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -34610,4 +40762,10 @@ class $AppDatabaseManager {
       $$DailyLedgerRollupsTableTableManager(_db, _db.dailyLedgerRollups);
   $$DailyRollupMetaTableTableManager get dailyRollupMeta =>
       $$DailyRollupMetaTableTableManager(_db, _db.dailyRollupMeta);
+  $$PayslipsTableTableManager get payslips =>
+      $$PayslipsTableTableManager(_db, _db.payslips);
+  $$PayrollProfilesTableTableManager get payrollProfiles =>
+      $$PayrollProfilesTableTableManager(_db, _db.payrollProfiles);
+  $$SalaryHistoryTableTableManager get salaryHistory =>
+      $$SalaryHistoryTableTableManager(_db, _db.salaryHistory);
 }

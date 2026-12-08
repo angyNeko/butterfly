@@ -131,6 +131,7 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
   late final TextEditingController _creditLimitCtrl;
   late final TextEditingController _statementDayCtrl;
   late final TextEditingController _dueDayCtrl;
+  late final TextEditingController _interestRateCtrl;
   late final TextEditingController _lastFourCtrl;
   late final TextEditingController _keywordsCtrl;
 
@@ -157,6 +158,13 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
       text: e?.statementDay?.toString() ?? '',
     );
     _dueDayCtrl = TextEditingController(text: e?.dueDay?.toString() ?? '');
+    _interestRateCtrl = TextEditingController(
+      text: e?.interestRateBps != null
+          ? CreditCardCycleCalculator.formatInterestRatePercent(
+              e!.interestRateBps!,
+            )
+          : '',
+    );
     _lastFourCtrl = TextEditingController(text: e?.lastFourDigits ?? '');
     _keywordsCtrl = TextEditingController(
       text: e?.matchKeywords.join(', ') ?? '',
@@ -177,6 +185,7 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
     _creditLimitCtrl.dispose();
     _statementDayCtrl.dispose();
     _dueDayCtrl.dispose();
+    _interestRateCtrl.dispose();
     _lastFourCtrl.dispose();
     _keywordsCtrl.dispose();
     super.dispose();
@@ -222,6 +231,9 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
         creditLimitMinor: creditLimitMinor,
         statementDay: int.tryParse(_statementDayCtrl.text.trim()),
         dueDay: int.tryParse(_dueDayCtrl.text.trim()),
+        interestRateBps: CreditCardCycleCalculator.parseInterestRateBps(
+          _interestRateCtrl.text,
+        ),
         iconKey: existing?.iconKey,
         colorHex: _colorHex,
         lastFourDigits:
@@ -362,6 +374,17 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _interestRateCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Default Interest / Fee % (optional)',
+                  hintText: 'e.g. 5 or 6.99 (for Maya Easy Credit / loans)',
+                  suffixText: '%',
+                ),
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
               ),
             ],
             if (isWalletOrLiability) ...[

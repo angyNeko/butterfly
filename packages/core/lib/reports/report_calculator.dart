@@ -113,6 +113,9 @@ abstract final class ReportCalculator {
       }
       final sched = schedById[occ.scheduleUuid];
       if (sched == null) continue;
+      // Credit card payment schedules transfer from wallet -> liability and
+      // must NOT be projected as new expenses (swipes are already expenses).
+      if (sched.kind == ScheduleKind.cardPayment) continue;
       if (!sched.active && occ.status != ScheduleOccurrenceStatus.paid) {
         continue;
       }
@@ -145,6 +148,7 @@ abstract final class ReportCalculator {
       if (!sched.active || sched.timingMode != ScheduleTimingMode.staticTiming) {
         continue;
       }
+      if (sched.kind == ScheduleKind.cardPayment) continue;
       final cadence =
           sched.cadenceUuid == null ? null : cadenceById[sched.cadenceUuid!];
       if (cadence == null) continue;
@@ -1146,6 +1150,378 @@ abstract final class ReportCalculator {
         savingsPct >= 0
             ? 'Projected net savings rate across ${windowMonths}M is $savingsPct%.'
             : 'Projected spending exceeds income by ${savingsPct.abs()}% over this ${windowMonths}M window.',
+      );
+    }
+
+    return List.unmodifiable(insights);
+  }
+
+  /// Builds the full Daily Report analytics & forecast model for a single
+  /// calendar [date], plus a 7-day trailing context window ending on [date].
+  ///
+  /// Supports past days (100% actuals), today (actuals so far + unpaid bills
+  /// due today), and future days (projected daily average/limit + scheduled
+  /// bills, installments, and recurring income due on that day).
+  static DailyReportData buildDailyReport({
+    required DateTime date,
+    required DateTime today,
+    required String currencyCode,
+    required int dailyLimitMinor,
+    required List<DailyRollupBucket> rollups,
+    required List<DailyRollupBucket> baselineRollups,
+    required List<LedgerAccount> accounts,
+    required List<Merchant> merchants,
+    required List<LedgerSchedule> schedules,
+    required List<ScheduleOccurrence> occurrences,
+    required List<ScheduleCadence> cadences,
+    ReportSpendMode spendMode = ReportSpendMode.actual,
+    ReportProjectionBasis projectionBasis =
+        ReportProjectionBasis.historicalDailyAvg,
+  }) {
+    final targetDate = dateOnly(date);
+    final todayDate = dateOnly(today);
+    final upperCcy = currencyCode.toUpperCase();
+
+    final targetIso = formatIsoDate(targetDate);
+    final prevIso = formatIsoDate(targetDate.subtract(const Duration(days: 1)));
+    final todayIso = formatIsoDate(todayDate);
+    final contextStart = targetDate.subtract(const Duration(days: 6));
+    final contextStartIso = formatIsoDate(contextStart);
+
+    final periodState = targetDate.isBefore(todayDate)
+        ? ReportPeriodState.past
+        : (targetDate.isAfter(todayDate)
+            ? ReportPeriodState.future
+            : ReportPeriodState.current);
+
+    final historicalDailyAvg = computeRollingDailyBaseline(
+      buckets: baselineRollups,
+      today: todayDate,
+      currencyCode: upperCcy,
+    );
+    final projectionRate = projectionBasis == ReportProjectionBasis.dailyLimit
+        ? dailyLimitMinor
+        : (historicalDailyAvg > 0 ? historicalDailyAvg : dailyLimitMinor);
+
+    // Compute same-weekday average over the trailing 28 days (excluding targetDate).
+    final weekdayWindowStart = todayDate.subtract(const Duration(days: 28));
+    final weekdaySpendByDay = <String, int>{};
+    for (final b in baselineRollups) {
+      if (b.currencyCode.toUpperCase() != upperCcy) continue;
+      if (b.date == targetIso) continue;
+      final d = parseIsoDate(b.date);
+      if (d == null ||
+          d.isBefore(weekdayWindowStart) ||
+          d.isAfter(todayDate) ||
+          d.weekday != targetDate.weekday) {
+        continue;
+      }
+      if (spendMode == ReportSpendMode.discretionary && b.excludedFromDaily) {
+        continue;
+      }
+      if (b.expenseMinor != 0) {
+        weekdaySpendByDay[b.date] =
+            (weekdaySpendByDay[b.date] ?? 0) + b.expenseMinor;
+      }
+    }
+    var matchingWeekdays = 0;
+    for (var cursor = weekdayWindowStart;
+        !cursor.isAfter(todayDate);
+        cursor = cursor.add(const Duration(days: 1))) {
+      if (cursor.weekday == targetDate.weekday &&
+          formatIsoDate(cursor) != targetIso) {
+        matchingWeekdays++;
+      }
+    }
+    final sameWeekdayTotal = weekdaySpendByDay.values
+        .fold<int>(0, (s, v) => s + (v > 0 ? v : 0));
+    final sameWeekdayAvg = matchingWeekdays > 0 && sameWeekdayTotal > 0
+        ? (sameWeekdayTotal / matchingWeekdays).round()
+        : 0;
+
+    // Project scheduled items across the 7-day context window ending on targetDate.
+    final contextScheduled = projectScheduledItemsInRange(
+      range: DateRange(startDate: contextStartIso, endDate: targetIso),
+      schedules: schedules,
+      occurrences: occurrences,
+      cadences: cadences,
+      currencyCode: upperCcy,
+    );
+    final dayScheduled = contextScheduled
+        .where((s) => s.date == targetIso)
+        .toList(growable: false);
+
+    final schedBillsByDay = <String, int>{};
+    final schedIncByDay = <String, int>{};
+    for (final item in contextScheduled) {
+      if (!item.isPending) continue;
+      if (item.isOutflow) {
+        schedBillsByDay[item.date] =
+            (schedBillsByDay[item.date] ?? 0) + item.amountMinor;
+      } else if (item.isInflow) {
+        schedIncByDay[item.date] =
+            (schedIncByDay[item.date] ?? 0) + item.amountMinor;
+      }
+    }
+
+    final accById = {for (final a in accounts) a.uuid: a};
+    final merchantById = {for (final m in merchants) m.uuid: m};
+
+    final actualDiscByDay = <String, int>{};
+    final actualExclByDay = <String, int>{};
+    final actualIncByDay = <String, int>{};
+
+    final catCurr = <String, int>{};
+    final catCurrCount = <String, int>{};
+    final catPrev = <String, int>{};
+    final paySourceCurr = <String, int>{};
+    final paySourceCount = <String, int>{};
+    final merchantCurr = <String, int>{};
+    final merchantCount = <String, int>{};
+
+    var dayEntryCount = 0;
+    var prevDaySpend = 0;
+    var prevDayIncome = 0;
+
+    for (final b in rollups) {
+      if (b.currencyCode.toUpperCase() != upperCcy) continue;
+
+      if (b.date.compareTo(contextStartIso) >= 0 &&
+          b.date.compareTo(targetIso) <= 0) {
+        if (b.expenseMinor != 0) {
+          if (b.excludedFromDaily) {
+            actualExclByDay[b.date] =
+                (actualExclByDay[b.date] ?? 0) + b.expenseMinor;
+          } else {
+            actualDiscByDay[b.date] =
+                (actualDiscByDay[b.date] ?? 0) + b.expenseMinor;
+          }
+        }
+        if (b.incomeMinor != 0) {
+          actualIncByDay[b.date] =
+              (actualIncByDay[b.date] ?? 0) + b.incomeMinor;
+        }
+      }
+
+      if (b.date == targetIso) {
+        final includeInMode =
+            spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
+        if (b.expenseMinor != 0 && includeInMode) {
+          dayEntryCount += b.entryCount;
+          catCurr[b.accountUuid] =
+              (catCurr[b.accountUuid] ?? 0) + b.expenseMinor;
+          catCurrCount[b.accountUuid] =
+              (catCurrCount[b.accountUuid] ?? 0) + b.entryCount;
+          if (b.paymentAccountUuid != null &&
+              b.paymentAccountUuid!.isNotEmpty) {
+            paySourceCurr[b.paymentAccountUuid!] =
+                (paySourceCurr[b.paymentAccountUuid!] ?? 0) + b.expenseMinor;
+            paySourceCount[b.paymentAccountUuid!] =
+                (paySourceCount[b.paymentAccountUuid!] ?? 0) + b.entryCount;
+          }
+          if (b.merchantUuid != null && b.merchantUuid!.isNotEmpty) {
+            merchantCurr[b.merchantUuid!] =
+                (merchantCurr[b.merchantUuid!] ?? 0) + b.expenseMinor;
+            merchantCount[b.merchantUuid!] =
+                (merchantCount[b.merchantUuid!] ?? 0) + b.entryCount;
+          }
+        }
+      } else if (b.date == prevIso) {
+        final includeInMode =
+            spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
+        if (b.expenseMinor != 0 && includeInMode) {
+          prevDaySpend += b.expenseMinor;
+          catPrev[b.accountUuid] =
+              (catPrev[b.accountUuid] ?? 0) + b.expenseMinor;
+        }
+        if (b.incomeMinor != 0) {
+          prevDayIncome += b.incomeMinor;
+        }
+      }
+    }
+
+    // Build 7-day context series ending on targetDate.
+    final contextDays = <ReportDayPoint>[];
+    for (var i = 0; i < 7; i++) {
+      final d = contextStart.add(Duration(days: i));
+      final iso = formatIsoDate(d);
+      final isToday = iso == todayIso;
+      final isFuture = d.isAfter(todayDate);
+
+      final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aInc = (actualIncByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final pDisc = isFuture ? projectionRate : 0;
+      final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
+      final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
+
+      contextDays.add(
+        ReportDayPoint(
+          date: d,
+          isoDate: iso,
+          actualDiscretionaryMinor: aDisc,
+          actualExcludedMinor: aExcl,
+          actualIncomeMinor: aInc,
+          projectedDiscretionaryMinor: pDisc,
+          projectedBillsMinor: pBills,
+          projectedIncomeMinor: pInc,
+          isToday: isToday,
+          isFuture: isFuture,
+        ),
+      );
+    }
+
+    final targetPoint = contextDays.last;
+    final categories = _buildCategorySlices(
+      currentByAcc: catCurr,
+      currentCountByAcc: catCurrCount,
+      prevByAcc: catPrev,
+      accById: accById,
+    );
+    final paymentSources = _buildPaymentSourceStats(
+      amountByAcc: paySourceCurr,
+      countByAcc: paySourceCount,
+      accById: accById,
+    );
+    final topMerchants = _buildMerchantStats(
+      amountByMerchant: merchantCurr,
+      countByMerchant: merchantCount,
+      merchantById: merchantById,
+    );
+
+    final insights = _buildDailyInsights(
+      periodState: periodState,
+      targetDate: targetDate,
+      spendMode: spendMode,
+      dailyLimitMinor: dailyLimitMinor,
+      historicalDailyAvg: historicalDailyAvg,
+      sameWeekdayAvg: sameWeekdayAvg,
+      actualDisc: targetPoint.actualDiscretionaryMinor,
+      actualBills: targetPoint.actualExcludedMinor,
+      projDisc: targetPoint.projectedDiscretionaryMinor,
+      projBills: targetPoint.projectedBillsMinor,
+      categories: categories,
+      scheduledItems: dayScheduled,
+    );
+
+    return DailyReportData(
+      date: targetDate,
+      isoDate: targetIso,
+      currencyCode: upperCcy,
+      periodState: periodState,
+      spendMode: spendMode,
+      projectionBasis: projectionBasis,
+      dailyLimitMinor: dailyLimitMinor,
+      historicalDailyAvgMinor: historicalDailyAvg,
+      projectionDailyRateMinor: projectionRate,
+      sameWeekdayAvgMinor: sameWeekdayAvg,
+      actualDiscretionaryMinor: targetPoint.actualDiscretionaryMinor,
+      actualBillsMinor: targetPoint.actualExcludedMinor,
+      actualIncomeMinor: targetPoint.actualIncomeMinor,
+      entryCount: dayEntryCount,
+      projectedDiscretionaryMinor: targetPoint.projectedDiscretionaryMinor,
+      projectedBillsMinor: targetPoint.projectedBillsMinor,
+      projectedIncomeMinor: targetPoint.projectedIncomeMinor,
+      previousDaySpendMinor: prevDaySpend < 0 ? 0 : prevDaySpend,
+      previousDayIncomeMinor: prevDayIncome < 0 ? 0 : prevDayIncome,
+      contextDays: List.unmodifiable(contextDays),
+      categories: categories,
+      paymentSources: paymentSources,
+      topMerchants: topMerchants,
+      scheduledItems: dayScheduled,
+      insights: insights,
+    );
+  }
+
+  static List<String> _buildDailyInsights({
+    required ReportPeriodState periodState,
+    required DateTime targetDate,
+    required ReportSpendMode spendMode,
+    required int dailyLimitMinor,
+    required int historicalDailyAvg,
+    required int sameWeekdayAvg,
+    required int actualDisc,
+    required int actualBills,
+    required int projDisc,
+    required int projBills,
+    required List<ReportCategorySlice> categories,
+    required List<ProjectedScheduleItem> scheduledItems,
+  }) {
+    final insights = <String>[];
+    final combinedDisc = actualDisc + projDisc;
+    final headlineTotal = spendMode == ReportSpendMode.discretionary
+        ? combinedDisc
+        : (combinedDisc + actualBills + projBills);
+
+    if (periodState == ReportPeriodState.future) {
+      final pendingOut = scheduledItems
+          .where((s) => s.isPending && s.isOutflow)
+          .length;
+      if (pendingOut > 0) {
+        insights.add(
+          '$pendingOut scheduled bill${pendingOut == 1 ? '' : 's'} due on this date factored into the daily forecast.',
+        );
+      } else {
+        insights.add(
+          'No scheduled bills due on this date — forecast reflects your daily spending baseline.',
+        );
+      }
+      if (sameWeekdayAvg > 0) {
+        final wk = _weekdayNames[targetDate.weekday - 1];
+        insights.add(
+          'Past 4-week $wk spending pattern is tracked in your hero comparison above.',
+        );
+      }
+      return List.unmodifiable(insights);
+    }
+
+    if (actualDisc == 0 && actualBills == 0) {
+      insights.add(
+        periodState == ReportPeriodState.current
+            ? 'No expenses logged yet today — great start toward a no-spend day.'
+            : 'No-spend day — zero expenses recorded on this date.',
+      );
+    } else if (dailyLimitMinor > 0) {
+      if (combinedDisc <= dailyLimitMinor) {
+        final pct = ((combinedDisc / dailyLimitMinor) * 100).round();
+        insights.add(
+          'Daily budget spend is on track at $pct% of your daily target.',
+        );
+      } else {
+        final overPct =
+            (((combinedDisc - dailyLimitMinor) / dailyLimitMinor) * 100)
+                .round();
+        insights.add(
+          'Daily budget spend exceeded your daily limit by $overPct%.',
+        );
+      }
+    }
+
+    if (categories.isNotEmpty) {
+      final top = categories.first;
+      final pct = (top.shareFraction * 100).round();
+      insights.add('Top category: ${top.name} ($pct% of the day).');
+    }
+
+    if (historicalDailyAvg > 0 && headlineTotal > 0) {
+      final diffPct =
+          (((headlineTotal - historicalDailyAvg) / historicalDailyAvg) * 100)
+              .round();
+      if (diffPct.abs() >= 10 && diffPct.abs() <= 999) {
+        insights.add(
+          diffPct > 0
+              ? 'Spending is $diffPct% above your 30-day daily average.'
+              : 'Spending is ${diffPct.abs()}% below your 30-day daily average.',
+        );
+      }
+    }
+
+    final pendingDue = scheduledItems
+        .where((s) => s.isPending && s.isOutflow)
+        .length;
+    if (pendingDue > 0 && periodState == ReportPeriodState.current) {
+      insights.add(
+        '$pendingDue scheduled bill${pendingDue == 1 ? '' : 's'} still due today.',
       );
     }
 

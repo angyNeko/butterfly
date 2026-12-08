@@ -393,6 +393,31 @@ class MobileNotificationCaptureService
         )
         .first;
 
+    final prefs = await preferencesRepo.load();
+    final activeCurrency = prefs.activeCurrencyCode.toUpperCase();
+    final hasFxFallback = activeCurrency != currency;
+    int? convertedActiveAmount;
+    int? convertedTolerance;
+    if (hasFxFallback) {
+      final rate = CurrencyConverter.resolveRate(
+        currency,
+        activeCurrency,
+        prefs.fxRates,
+      );
+      if (rate != null) {
+        final currencies = await DriftCurrencyRepository(db).watchAll().first;
+        convertedActiveAmount = CurrencyConverter.convertMinor(
+          sourceMinor: amount,
+          sourceSpec: CurrencyConverter.specForCode(currency, currencies),
+          targetSpec: CurrencyConverter.specForCode(activeCurrency, currencies),
+          rate: rate,
+        );
+        // Allow ±6% spread for bank/card foreign transaction markups.
+        final fxTol = (convertedActiveAmount * 0.06).round();
+        convertedTolerance = fxTol > 1500 ? fxTol : 1500;
+      }
+    }
+
     final matches = <StagedEventReceiptMatch>[];
     for (final detail in feed) {
       if (detail.entry.status != EntryStatus.posted ||
@@ -410,7 +435,18 @@ class MobileNotificationCaptureService
       // Skip entries already linked to this exact notification.
       if (detail.entry.externalRef == 'notif:${event.uuid}') continue;
 
-      final movement = _entryCashMovement(detail, accById, currency);
+      var matchedCurrency = currency;
+      var targetAmount = amount;
+      var activeTolerance = tolerance;
+      var movement = _entryCashMovement(detail, accById, currency);
+      if ((movement == null || movement.amountMinor <= 0) &&
+          convertedActiveAmount != null &&
+          convertedTolerance != null) {
+        movement = _entryCashMovement(detail, accById, activeCurrency);
+        matchedCurrency = activeCurrency;
+        targetAmount = convertedActiveAmount;
+        activeTolerance = convertedTolerance;
+      }
       if (movement == null || movement.amountMinor <= 0) continue;
 
       // Enforce direction compatibility except for receipts/transfers where
@@ -423,8 +459,8 @@ class MobileNotificationCaptureService
         }
       }
 
-      final diff = amount - movement.amountMinor;
-      if (diff.abs() > tolerance) continue;
+      final diff = targetAmount - movement.amountMinor;
+      if (diff.abs() > activeTolerance) continue;
 
       String? personUuid;
       String? personName;
@@ -454,7 +490,7 @@ class MobileNotificationCaptureService
                           : 'Transaction'),
           date: detail.entry.date,
           amountMinor: movement.amountMinor,
-          currencyCode: currency,
+          currencyCode: matchedCurrency,
           kind: kind,
           differenceMinor: diff,
           personUuid: personUuid,
@@ -600,14 +636,56 @@ class MobileNotificationCaptureService
       }
     }
 
-    // Wallet-to-wallet transfer destination suggestion (assets ONLY, never credit cards).
+    // Wallet-to-wallet transfer & Credit Card payment suggestions.
     final assetWallets = accounts
         .where(
           (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
         )
         .toList();
+    final liabilityCards = accounts
+        .where(
+          (a) =>
+              !a.isSystem && !a.archived && a.nature == AccountNature.liability,
+        )
+        .toList();
+
+    String? suggestedWalletUuid = matchedWallet?.uuid;
     String? suggestedToWalletUuid;
-    if (parsed?.isTransfer == true && assetWallets.length >= 2) {
+    if (parsed?.isCardPayment == true &&
+        assetWallets.isNotEmpty &&
+        liabilityCards.isNotEmpty) {
+      LedgerAccount? targetCard;
+      if (matchedWallet != null &&
+          matchedWallet.nature == AccountNature.liability) {
+        targetCard = matchedWallet;
+      } else {
+        targetCard = liabilityCards
+                .where(
+                  (c) =>
+                      c.providerUuid != null &&
+                      c.providerUuid == event.resolvedProviderUuid,
+                )
+                .firstOrNull ??
+            liabilityCards.firstOrNull;
+      }
+      LedgerAccount? fromWallet;
+      if (matchedWallet != null &&
+          matchedWallet.nature == AccountNature.asset) {
+        fromWallet = matchedWallet;
+      } else {
+        fromWallet = assetWallets
+                .where(
+                  (w) =>
+                      w.providerUuid != null &&
+                      (w.providerUuid == event.resolvedProviderUuid ||
+                          w.providerUuid == targetCard?.providerUuid),
+                )
+                .firstOrNull ??
+            assetWallets.firstOrNull;
+      }
+      suggestedWalletUuid = fromWallet?.uuid;
+      suggestedToWalletUuid = targetCard?.uuid;
+    } else if (parsed?.isTransfer == true && assetWallets.length >= 2) {
       final others =
           assetWallets.where((a) => a.uuid != matchedWallet?.uuid).toList();
       final byText = others
@@ -617,7 +695,11 @@ class MobileNotificationCaptureService
     }
 
     StagedEventActionKind suggestedAction;
-    if (bestPerson != null && bestScore >= 38) {
+    if (parsed?.isCardPayment == true &&
+        assetWallets.isNotEmpty &&
+        liabilityCards.isNotEmpty) {
+      suggestedAction = StagedEventActionKind.cardPayment;
+    } else if (bestPerson != null && bestScore >= 38) {
       suggestedAction = StagedEventActionKind.collection;
     } else if (parsed?.isTransfer == true &&
         (matchedWallet == null || matchedWallet.nature == AccountNature.asset)) {
@@ -631,7 +713,7 @@ class MobileNotificationCaptureService
     return StagedEventReviewSuggestion(
       suggestedAction: suggestedAction,
       collectionIsReceiving: alertIsIncome,
-      suggestedWalletUuid: matchedWallet?.uuid,
+      suggestedWalletUuid: suggestedWalletUuid,
       suggestedToWalletUuid: suggestedToWalletUuid,
       suggestedCategoryUuid: suggestedCategoryUuid,
       suggestedMerchantName: suggestedMerchantName,
@@ -927,8 +1009,14 @@ class MobileNotificationCaptureService
     String? paymentAccountUuid,
     String? transferToAccountUuid,
     String? merchantName,
+    String? memo,
+    int? overrideAmountMinor,
+    String? overrideCurrencyCode,
     bool isIncome = false,
     bool isTransfer = false,
+    bool isCardPayment = false,
+    int cardPaymentInterestMinor = 0,
+    String? cardPaymentInterestAccountUuid,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,
@@ -939,7 +1027,7 @@ class MobileNotificationCaptureService
     // One-tap reconciliation link to an existing entry (zero duplicates!).
     if (linkToExistingEntryUuid != null && linkToExistingEntryUuid.isNotEmpty) {
       var finalLinkedUuid = linkToExistingEntryUuid;
-      final alertAmount = event.parsedAmountMinor ?? 0;
+      final alertAmount = overrideAmountMinor ?? (event.parsedAmountMinor ?? 0);
 
       if (syncMatchedEntryAmount && alertAmount > 0) {
         final existing =
@@ -949,7 +1037,9 @@ class MobileNotificationCaptureService
             existing.entry.kind == EntryKind.payment) {
           final accounts = await DriftAccountRepository(db).watchAll().first;
           final accById = {for (final a in accounts) a.uuid: a};
-          final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
+          final currency =
+              (overrideCurrencyCode ?? event.parsedCurrency ?? 'PHP')
+                  .toUpperCase();
           final movement = _entryCashMovement(existing, accById, currency);
 
           // Locate AR/AP settled total & person from the existing payment.
@@ -997,16 +1087,19 @@ class MobileNotificationCaptureService
       return finalLinkedUuid;
     }
 
-    final amount = event.parsedAmountMinor ?? 0;
+    final amount = overrideAmountMinor ?? (event.parsedAmountMinor ?? 0);
     if (amount <= 0) {
       throw const InvalidPostingException('Notification has no valid amount.');
     }
-    final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
+    final currency =
+        (overrideCurrencyCode ?? event.parsedCurrency ?? 'PHP').toUpperCase();
     final d = DateTime.fromMillisecondsSinceEpoch(event.receivedAt);
     final dateIso = _fmtIsoDate(d);
 
     String? merchantUuid = event.resolvedMerchantUuid;
     final cleanMerchant = (merchantName ?? event.rawTitle).trim();
+    final effectiveMemo =
+        (memo != null && memo.trim().isNotEmpty) ? memo.trim() : cleanMerchant;
 
     // Collection settlement (reimbursements / friends AR & AP)
     if (isCollection) {
@@ -1026,9 +1119,9 @@ class MobileNotificationCaptureService
         currencyCode: currency,
         isReceivingFromFriend: collectionIsReceiving,
         roundingWriteOffMinor: collectionRoundingWriteOffMinor,
-        memo: cleanMerchant.isEmpty
+        memo: effectiveMemo.isEmpty
             ? (collectionIsReceiving ? 'Collection received' : 'Collection paid')
-            : cleanMerchant,
+            : effectiveMemo,
         externalRef: 'notif:${event.uuid}',
       );
       await stagedEventRepo.updateStatus(
@@ -1039,6 +1132,53 @@ class MobileNotificationCaptureService
       await _learnPersonSenderAlias(
         personUuid: collectionPersonUuid,
         event: event,
+      );
+      return entryUuid;
+    }
+
+    // Credit card payment (Asset wallet -> Liability card transfer).
+    if (isCardPayment) {
+      if (paymentAccountUuid == null ||
+          transferToAccountUuid == null ||
+          paymentAccountUuid == transferToAccountUuid) {
+        throw const InvalidPostingException(
+          'Select both a wallet to pay from and a credit card to pay.',
+        );
+      }
+      final accountRepo = DriftAccountRepository(db);
+      final fromAcc = await accountRepo.getByUuid(paymentAccountUuid);
+      final toAcc = await accountRepo.getByUuid(transferToAccountUuid);
+      if (fromAcc == null ||
+          toAcc == null ||
+          fromAcc.nature != AccountNature.asset ||
+          toAcc.nature != AccountNature.liability) {
+        throw const InvalidPostingException(
+          'Card payments must be from an asset wallet to a credit card / liability.',
+        );
+      }
+      if (cardPaymentInterestMinor < 0 || cardPaymentInterestMinor >= amount) {
+        throw const InvalidPostingException(
+          'Interest/fee portion must be less than the total payment amount.',
+        );
+      }
+      final principalMinor = amount - cardPaymentInterestMinor;
+      final entryUuid = await ledgerRepo.postCardPayment(
+        date: dateIso,
+        fromAccountUuid: paymentAccountUuid,
+        cardAccountUuid: transferToAccountUuid,
+        principalMinor: principalMinor,
+        interestFeeMinor: cardPaymentInterestMinor,
+        interestExpenseAccountUuid: cardPaymentInterestAccountUuid,
+        currencyCode: currency,
+        memo: effectiveMemo.isEmpty
+            ? 'Payment to ${toAcc.name}'
+            : effectiveMemo,
+        externalRef: 'notif:${event.uuid}',
+      );
+      await stagedEventRepo.updateStatus(
+        event.uuid,
+        StagedEventStatus.confirmed,
+        linkedEntryUuid: entryUuid,
       );
       return entryUuid;
     }
@@ -1069,7 +1209,7 @@ class MobileNotificationCaptureService
         toAccountUuid: transferToAccountUuid,
         amountMinor: amount,
         currencyCode: currency,
-        memo: cleanMerchant.isEmpty ? 'Wallet Transfer' : cleanMerchant,
+        memo: effectiveMemo.isEmpty ? 'Wallet Transfer' : effectiveMemo,
         externalRef: 'notif:${event.uuid}',
       );
       await stagedEventRepo.updateStatus(
@@ -1126,7 +1266,7 @@ class MobileNotificationCaptureService
           date: dateIso,
           kind: EntryKind.income,
           merchantUuid: merchantUuid,
-          memo: cleanMerchant.isEmpty ? 'Money Received' : cleanMerchant,
+          memo: effectiveMemo.isEmpty ? 'Money Received' : effectiveMemo,
           externalRef: 'notif:${event.uuid}',
           postings: [
             PostingDraft.debit(
@@ -1155,7 +1295,7 @@ class MobileNotificationCaptureService
         amountMinor: amount,
         currencyCode: currency,
         merchantUuid: merchantUuid,
-        memo: cleanMerchant.isEmpty ? 'Expense' : cleanMerchant,
+        memo: effectiveMemo.isEmpty ? 'Expense' : effectiveMemo,
         externalRef: 'notif:${event.uuid}',
       );
     }

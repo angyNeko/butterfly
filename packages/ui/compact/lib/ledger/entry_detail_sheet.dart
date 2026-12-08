@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../payslips/payslip_sheets.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../shared/ui_helpers.dart';
 import 'entry_composer_sheet.dart';
@@ -377,6 +378,10 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final providers =
         ref.watch(providersListProvider).asData?.value ?? const [];
+    final allPayslips = ref.watch(payslipsProvider).asData?.value ?? const [];
+    final linkedPayslip = allPayslips
+        .where((p) => p.linkedEntryUuid == _currentEntryUuid)
+        .firstOrNull;
 
     final accById = {for (final a in accounts) a.uuid: a};
     final personById = {for (final p in people) p.uuid: p};
@@ -514,6 +519,64 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                               ],
                             ),
                           ],
+                          () {
+                            if (!canModify) return const SizedBox.shrink();
+                            LedgerAccount? mismatchedWallet;
+                            String? postedCcy;
+                            for (final p in details.postings) {
+                              final acc = accById[p.accountUuid];
+                              if (acc == null || acc.isSystem) continue;
+                              if (acc.nature == AccountNature.asset ||
+                                  acc.nature == AccountNature.liability) {
+                                if (p.currencyCode.toUpperCase() !=
+                                    acc.currencyCode.toUpperCase()) {
+                                  mismatchedWallet = acc;
+                                  postedCcy = p.currencyCode.toUpperCase();
+                                  break;
+                                }
+                              }
+                            }
+                            if (mismatchedWallet == null || postedCcy == null) {
+                              return const SizedBox.shrink();
+                            }
+                            final targetCcy =
+                                mismatchedWallet.currencyCode.toUpperCase();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF59E0B)
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B)
+                                        .withValues(alpha: 0.40),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.currency_exchange_rounded,
+                                      size: 18,
+                                      color: Color(0xFFF59E0B),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Posted in $postedCcy on a $targetCcy account (${mismatchedWallet.name}). Excluded from $targetCcy balances & reports — tap Edit & Replace to convert to $targetCcy.',
+                                        style:
+                                            theme.textTheme.bodySmall?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }(),
                         ],
                       ),
                     ),
@@ -673,6 +736,133 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                             ],
                           ),
                           const SizedBox(height: 8),
+                        ] else if (entry.kind == EntryKind.income) ...[
+                          () {
+                            if (linkedPayslip != null) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: FilledButton.tonalIcon(
+                                  icon: Icon(
+                                    linkedPayslip.isPending
+                                        ? Icons.playlist_add_check_rounded
+                                        : Icons.payments_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    linkedPayslip.isPending
+                                        ? 'Add Payslip Breakdown'
+                                        : 'View Payslip',
+                                  ),
+                                  onPressed: () {
+                                    final nav = Navigator.of(context);
+                                    nav.pop();
+                                    if (linkedPayslip.isPending) {
+                                      showPayslipEditorSheet(
+                                        nav.context,
+                                        ref,
+                                        existing: linkedPayslip,
+                                      );
+                                    } else {
+                                      showPayslipDetailSheet(
+                                        nav.context,
+                                        ref,
+                                        payslip: linkedPayslip,
+                                      );
+                                    }
+                                  },
+                                ),
+                              );
+                            }
+
+                            final depPosting = details.postings
+                                .where((p) {
+                                  final acc = accById[p.accountUuid];
+                                  return p.debitMinor > 0 &&
+                                      acc != null &&
+                                      !acc.isSystem &&
+                                      acc.nature == AccountNature.asset;
+                                })
+                                .firstOrNull;
+                            if (depPosting == null) {
+                              return const SizedBox.shrink();
+                            }
+
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      icon: const Icon(
+                                        Icons.playlist_add_check_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Attach Payslip'),
+                                      onPressed: () {
+                                        final nav = Navigator.of(context);
+                                        nav.pop();
+                                        showPayslipEditorSheet(
+                                          nav.context,
+                                          ref,
+                                          linkExistingEntryUuid: entry.uuid,
+                                          prefillPaydayDate: entry.date,
+                                          prefillDepositAccountUuid:
+                                              depPosting.accountUuid,
+                                          prefillNetPayMinor:
+                                              depPosting.debitMinor,
+                                          prefillCurrencyCode:
+                                              depPosting.currencyCode,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      icon: const Icon(
+                                        Icons.hourglass_top_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Mark Pending'),
+                                      onPressed: () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
+                                        final latestEmp = allPayslips
+                                            .where((p) => p.employerName != null)
+                                            .firstOrNull
+                                            ?.employerName;
+                                        await ref
+                                            .read(payslipRepositoryProvider)
+                                            .recordProvisionalSalary(
+                                              paydayDate: entry.date,
+                                              depositAccountUuid:
+                                                  depPosting.accountUuid,
+                                              netPayMinor:
+                                                  depPosting.debitMinor,
+                                              currencyCode:
+                                                  depPosting.currencyCode,
+                                              periodLabel: PayslipCalculator
+                                                  .suggestPeriodLabel(
+                                                entry.date,
+                                              ),
+                                              employerName: latestEmp,
+                                              existingEntryUuid: entry.uuid,
+                                            );
+                                        if (!context.mounted) return;
+                                        messenger.showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Added to Pending Payslips',
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }(),
                         ] else if (linkedNotifications.isEmpty &&
                             (capabilities.supportsNotificationCapture ||
                                 allStagedEvents.isNotEmpty)) ...[

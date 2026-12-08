@@ -366,6 +366,15 @@ class EntryWithDetails {
       );
 }
 
+bool _fxMapEquals(Map<String, double> a, Map<String, double> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
 /// Non-ledger local app preferences stored outside the 20 Drift tables.
 class AppPreferences {
   final AppThemePreference themeMode;
@@ -377,6 +386,12 @@ class AppPreferences {
   final bool notificationCaptureEnabled;
   final int? lastStatusBarScanEpochMs;
 
+  /// Cached or user-edited FX rates keyed by `'FROM->TO'` (e.g. `'USD->PHP': 58.50`).
+  final Map<String, double> fxRates;
+
+  /// Epoch milliseconds when [fxRates] were last fetched or edited.
+  final int? fxRatesUpdatedEpochMs;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -384,6 +399,8 @@ class AppPreferences {
     this.activeCurrencyCode = 'PHP',
     this.notificationCaptureEnabled = true,
     this.lastStatusBarScanEpochMs,
+    this.fxRates = const {},
+    this.fxRatesUpdatedEpochMs,
   });
 
   AppPreferences copyWith({
@@ -394,6 +411,9 @@ class AppPreferences {
     bool? notificationCaptureEnabled,
     int? lastStatusBarScanEpochMs,
     bool clearLastStatusBarScanEpochMs = false,
+    Map<String, double>? fxRates,
+    int? fxRatesUpdatedEpochMs,
+    bool clearFxRatesUpdatedEpochMs = false,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -405,6 +425,10 @@ class AppPreferences {
       lastStatusBarScanEpochMs: clearLastStatusBarScanEpochMs
           ? null
           : (lastStatusBarScanEpochMs ?? this.lastStatusBarScanEpochMs),
+      fxRates: fxRates ?? this.fxRates,
+      fxRatesUpdatedEpochMs: clearFxRatesUpdatedEpochMs
+          ? null
+          : (fxRatesUpdatedEpochMs ?? this.fxRatesUpdatedEpochMs),
     );
   }
 
@@ -417,7 +441,9 @@ class AppPreferences {
           appDisplayName == other.appDisplayName &&
           activeCurrencyCode == other.activeCurrencyCode &&
           notificationCaptureEnabled == other.notificationCaptureEnabled &&
-          lastStatusBarScanEpochMs == other.lastStatusBarScanEpochMs;
+          lastStatusBarScanEpochMs == other.lastStatusBarScanEpochMs &&
+          _fxMapEquals(fxRates, other.fxRates) &&
+          fxRatesUpdatedEpochMs == other.fxRatesUpdatedEpochMs;
 
   @override
   int get hashCode => Object.hash(
@@ -427,5 +453,9 @@ class AppPreferences {
         activeCurrencyCode,
         notificationCaptureEnabled,
         lastStatusBarScanEpochMs,
+        Object.hashAll(
+          fxRates.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+        fxRatesUpdatedEpochMs,
       );
 }

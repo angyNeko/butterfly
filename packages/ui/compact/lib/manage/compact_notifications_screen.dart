@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ledger/pay_credit_card_sheet.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../shared/ui_helpers.dart';
 
@@ -250,6 +251,48 @@ class _CompactNotificationsScreenState
                           onIgnore: () async {
                             await bridge.ignoreStagedEvent(ev.uuid);
                           },
+                          onQuickLogPendingPayslip: (match) async {
+                            final depositUuid =
+                                match.profile.depositAccountUuid;
+                            final amountMinor = ev.parsedAmountMinor ?? 0;
+                            if (depositUuid == null || amountMinor <= 0) {
+                              if (context.mounted) {
+                                await showStagedEventConfirmSheet(
+                                  context,
+                                  ref,
+                                  ev,
+                                );
+                              }
+                              return;
+                            }
+                            final entryUuid = await bridge.confirmStagedEvent(
+                              event: ev,
+                              paymentAccountUuid: depositUuid,
+                              merchantName: match.profile.employerName,
+                              isIncome: true,
+                            );
+                            await ref
+                                .read(payslipRepositoryProvider)
+                                .recordProvisionalSalary(
+                                  paydayDate: match.paydayDate,
+                                  depositAccountUuid: depositUuid,
+                                  netPayMinor: amountMinor,
+                                  currencyCode:
+                                      (ev.parsedCurrency ?? 'PHP').toUpperCase(),
+                                  periodLabel: match.suggestedPeriodLabel,
+                                  employerName: match.profile.employerName,
+                                  existingEntryUuid: entryUuid,
+                                );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Logged ${match.suggestedPeriodLabel} to Pending Payslips',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
                         ),
                         const SizedBox(height: 10),
                       ],
@@ -317,20 +360,162 @@ class _StagedEventConfirmSheetState
         ? widget.suggestion.suggestedMerchantName!.trim()
         : widget.event.rawTitle,
   );
+  final TextEditingController _fxRateCtrl = TextEditingController();
+  final TextEditingController _fxConvertedCtrl = TextEditingController();
+  final TextEditingController _cardRatePctCtrl = TextEditingController();
+  final TextEditingController _cardFeeCtrl = TextEditingController();
 
   String? _selectedWallet;
   String? _selectedToWallet;
   String? _selectedCategory;
+  String? _selectedInterestExpenseUuid;
   String? _selectedPersonUuid;
+  String? _seededCardFeeKey;
+  bool _cardRateOrFeeEdited = false;
+  bool _updateCardDefaultRate = true;
   bool _closeFullBalanceWithRounding = true;
+  bool _convertForeignCurrency = true;
+  String? _seededFxPair;
+  bool _userEditedFx = false;
+  bool _fetchingFx = false;
+  bool _autoFxAttempted = false;
+  String? _fxStatusMessage;
   bool _initialized = false;
   bool _saving = false;
+  bool? _logAsPendingPayslip;
   String? _error;
 
   @override
   void dispose() {
     _merchantCtrl.dispose();
+    _fxRateCtrl.dispose();
+    _fxConvertedCtrl.dispose();
+    _cardRatePctCtrl.dispose();
+    _cardFeeCtrl.dispose();
     super.dispose();
+  }
+
+  void _seedCardInterestFromCard({
+    required LedgerAccount? card,
+    required int grossMinor,
+    required CurrencySpec spec,
+    bool force = false,
+  }) {
+    final key = '${card?.uuid ?? ''}:$grossMinor';
+    if (!force && _seededCardFeeKey == key) return;
+    _seededCardFeeKey = key;
+    _cardRateOrFeeEdited = false;
+    final bps = card?.interestRateBps;
+    if (bps != null && bps > 0 && grossMinor > 0) {
+      _cardRatePctCtrl.text =
+          CreditCardCycleCalculator.formatInterestRatePercent(bps);
+      final split = CreditCardCycleCalculator.splitGrossPayment(
+        grossMinor: grossMinor,
+        rateBps: bps,
+      );
+      _cardFeeCtrl.text =
+          split.feeMinor > 0 ? editableMajor(split.feeMinor, spec) : '';
+    } else {
+      _cardRatePctCtrl.text = '';
+      _cardFeeCtrl.text = '';
+    }
+  }
+
+  void _syncFxFieldsForPair({
+    required String fromCcy,
+    required String toCcy,
+    required int sourceMinor,
+    required CurrencySpec sourceSpec,
+    required CurrencySpec targetSpec,
+    required AppPreferences prefs,
+    bool force = false,
+  }) {
+    final pair = CurrencyConverter.pairKey(fromCcy, toCcy);
+    if (!force && _seededFxPair == pair) return;
+    _seededFxPair = pair;
+    _userEditedFx = false;
+    final rate =
+        CurrencyConverter.resolveRate(fromCcy, toCcy, prefs.fxRates) ?? 1.0;
+    _fxRateCtrl.text = CurrencyConverter.formatRate(rate);
+    final convertedMinor = CurrencyConverter.convertMinor(
+      sourceMinor: sourceMinor,
+      sourceSpec: sourceSpec,
+      targetSpec: targetSpec,
+      rate: rate,
+    );
+    _fxConvertedCtrl.text = editableMajor(convertedMinor, targetSpec);
+
+    // Refresh live rates once in the background if stale (>12h) or never fetched.
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final updatedMs = prefs.fxRatesUpdatedEpochMs;
+    final isStale =
+        updatedMs == null || (nowMs - updatedMs) > 12 * 60 * 60 * 1000;
+    if (!_autoFxAttempted && isStale) {
+      _autoFxAttempted = true;
+      Future.microtask(
+        () => _refreshLiveFxRate(
+          fromCcy: fromCcy,
+          toCcy: toCcy,
+          sourceMinor: sourceMinor,
+          sourceSpec: sourceSpec,
+          targetSpec: targetSpec,
+          silent: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _refreshLiveFxRate({
+    required String fromCcy,
+    required String toCcy,
+    required int sourceMinor,
+    required CurrencySpec sourceSpec,
+    required CurrencySpec targetSpec,
+    bool silent = false,
+  }) async {
+    if (_fetchingFx) return;
+    if (mounted) {
+      setState(() {
+        _fetchingFx = true;
+        if (!silent) _fxStatusMessage = null;
+      });
+    }
+    try {
+      final result = await ref
+          .read(fxRateBridgeProvider)
+          .fetchLatestRates(baseCurrency: toCcy);
+      if (!mounted) return;
+      if (result.success) {
+        final rate = CurrencyConverter.resolveRate(
+          fromCcy,
+          toCcy,
+          result.rates,
+        );
+        if (rate != null && (!silent || !_userEditedFx)) {
+          _fxRateCtrl.text = CurrencyConverter.formatRate(rate);
+          final convertedMinor = CurrencyConverter.convertMinor(
+            sourceMinor: sourceMinor,
+            sourceSpec: sourceSpec,
+            targetSpec: targetSpec,
+            rate: rate,
+          );
+          _fxConvertedCtrl.text = editableMajor(convertedMinor, targetSpec);
+          _userEditedFx = false;
+        }
+        setState(() {
+          _fxStatusMessage = 'Live rate updated (${result.source ?? 'FX'})';
+        });
+      } else if (!silent) {
+        setState(() {
+          _fxStatusMessage =
+              result.error ?? 'Offline — enter rate or billed amount manually.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _fetchingFx = false);
+      }
+    }
   }
 
   static String _matchKindLabel(EntryKind kind) => switch (kind) {
@@ -347,6 +532,7 @@ class _StagedEventConfirmSheetState
         StagedEventActionKind.income => 'Money In',
         StagedEventActionKind.collection => 'Collection',
         StagedEventActionKind.transfer => 'Transfer',
+        StagedEventActionKind.cardPayment => 'Pay Card',
       };
 
   @override
@@ -357,7 +543,23 @@ class _StagedEventConfirmSheetState
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final peopleBalances =
         ref.watch(peopleBalancesProvider).asData?.value ?? const [];
+    final prefs =
+        ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final bridge = ref.read(notificationCaptureBridgeProvider);
+    final payrollProfile = ref.watch(defaultPayrollProfileProvider);
+    final allPayslips = ref.watch(payslipsProvider).asData?.value ?? const [];
+    final paydayMatch = payrollProfile == null
+        ? null
+        : PayslipCalculator.matchPaydayAlert(
+            event: widget.event,
+            profile: payrollProfile,
+            suggestedWalletUuid:
+                _selectedWallet ?? widget.suggestion.suggestedWalletUuid,
+            isLikelyIncome: _mode == StagedEventActionKind.income,
+            existingPayslips: allPayslips,
+          );
+    final shouldLogAsPendingPayslip =
+        _logAsPendingPayslip ?? (paydayMatch != null);
 
     final ccy = (widget.event.parsedCurrency ?? 'PHP').toUpperCase();
     final spec = resolveCurrencySpec(currencies, ccy);
@@ -372,9 +574,12 @@ class _StagedEventConfirmSheetState
                   a.nature == AccountNature.liability),
         )
         .toList();
-    // Transfers are strictly wallet-to-wallet (assets only — never credit cards).
+    // Asset wallets (Cash / E-Wallet / Bank) vs Credit Cards / Liabilities.
     final assetWallets = allWallets
         .where((a) => a.nature == AccountNature.asset)
+        .toList();
+    final liabilityCards = allWallets
+        .where((a) => a.nature == AccountNature.liability)
         .toList();
     final expenses = accounts
         .where(
@@ -406,13 +611,20 @@ class _StagedEventConfirmSheetState
           allWallets.any((w) => w.uuid == widget.suggestion.suggestedWalletUuid)
               ? widget.suggestion.suggestedWalletUuid
               : allWallets.firstOrNull?.uuid;
-      _selectedToWallet = assetWallets
-              .any((w) => w.uuid == widget.suggestion.suggestedToWalletUuid)
-          ? widget.suggestion.suggestedToWalletUuid
-          : assetWallets
-              .where((w) => w.uuid != _selectedWallet)
-              .firstOrNull
-              ?.uuid;
+      if (_mode == StagedEventActionKind.cardPayment) {
+        _selectedToWallet = liabilityCards
+                .any((c) => c.uuid == widget.suggestion.suggestedToWalletUuid)
+            ? widget.suggestion.suggestedToWalletUuid
+            : liabilityCards.firstOrNull?.uuid;
+      } else {
+        _selectedToWallet = assetWallets
+                .any((w) => w.uuid == widget.suggestion.suggestedToWalletUuid)
+            ? widget.suggestion.suggestedToWalletUuid
+            : assetWallets
+                .where((w) => w.uuid != _selectedWallet)
+                .firstOrNull
+                ?.uuid;
+      }
       _selectedCategory = expenses.any(
               (c) => c.uuid == widget.suggestion.suggestedCategoryUuid)
           ? widget.suggestion.suggestedCategoryUuid
@@ -431,8 +643,10 @@ class _StagedEventConfirmSheetState
     if (!activeCats.any((c) => c.uuid == _selectedCategory)) {
       _selectedCategory = activeCats.firstOrNull?.uuid;
     }
-    final activeWallets =
-        _mode == StagedEventActionKind.transfer ? assetWallets : allWallets;
+    final activeWallets = (_mode == StagedEventActionKind.transfer ||
+            _mode == StagedEventActionKind.cardPayment)
+        ? assetWallets
+        : allWallets;
     if (!activeWallets.any((w) => w.uuid == _selectedWallet)) {
       _selectedWallet = activeWallets.firstOrNull?.uuid;
     }
@@ -444,7 +658,72 @@ class _StagedEventConfirmSheetState
           .where((w) => w.uuid != _selectedWallet)
           .firstOrNull
           ?.uuid;
+    } else if (_mode == StagedEventActionKind.cardPayment &&
+        (_selectedToWallet == null ||
+            !liabilityCards.any((c) => c.uuid == _selectedToWallet))) {
+      _selectedToWallet = liabilityCards.firstOrNull?.uuid;
     }
+
+    // Detect foreign-currency alert vs selected wallet's ledger currency
+    // (e.g. USD 5.00 alert on a PHP card like Maya Landers).
+    final selectedWalletAccount = allWallets
+        .where((w) => w.uuid == _selectedWallet)
+        .firstOrNull;
+    final walletCcy =
+        (selectedWalletAccount?.currencyCode ?? prefs.activeCurrencyCode)
+            .toUpperCase();
+    final walletSpec = resolveCurrencySpec(currencies, walletCcy);
+    final hasCurrencyMismatch = alertAmount > 0 && ccy != walletCcy;
+    if (hasCurrencyMismatch) {
+      _syncFxFieldsForPair(
+        fromCcy: ccy,
+        toCcy: walletCcy,
+        sourceMinor: alertAmount,
+        sourceSpec: spec,
+        targetSpec: walletSpec,
+        prefs: prefs,
+      );
+    }
+    final convertedMinorPreview = hasCurrencyMismatch && _convertForeignCurrency
+        ? parseMinorInput(_fxConvertedCtrl.text, walletSpec)
+        : null;
+    final effectiveAmountForCalc =
+        (hasCurrencyMismatch && _convertForeignCurrency && convertedMinorPreview != null)
+            ? convertedMinorPreview
+            : alertAmount;
+    final effectiveSpecForCalc =
+        (hasCurrencyMismatch && _convertForeignCurrency) ? walletSpec : spec;
+
+    final selectedCardForPayment = _mode == StagedEventActionKind.cardPayment
+        ? liabilityCards.where((c) => c.uuid == _selectedToWallet).firstOrNull
+        : null;
+    if (_mode == StagedEventActionKind.cardPayment &&
+        selectedCardForPayment != null) {
+      _seedCardInterestFromCard(
+        card: selectedCardForPayment,
+        grossMinor: effectiveAmountForCalc,
+        spec: effectiveSpecForCalc,
+      );
+    }
+    if (!expenses.any((e) => e.uuid == _selectedInterestExpenseUuid)) {
+      _selectedInterestExpenseUuid = pickDefaultInterestExpenseUuid(expenses);
+    }
+    final cardFeeMinor = _mode == StagedEventActionKind.cardPayment
+        ? (parseMinorInput(_cardFeeCtrl.text, effectiveSpecForCalc) ?? 0)
+        : 0;
+    final cardPrincipalMinor =
+        (effectiveAmountForCalc - cardFeeMinor).clamp(0, effectiveAmountForCalc);
+    final parsedCardRateBps = CreditCardCycleCalculator.parseInterestRateBps(
+      _cardRatePctCtrl.text,
+    );
+    final normalizedCardRateBps =
+        (parsedCardRateBps != null && parsedCardRateBps > 0)
+            ? parsedCardRateBps
+            : null;
+    final cardRateChanged = _mode == StagedEventActionKind.cardPayment &&
+        selectedCardForPayment != null &&
+        _cardRateOrFeeEdited &&
+        normalizedCardRateBps != selectedCardForPayment.interestRateBps;
 
     // Compute automatic rounding adjustment for Collection mode when the alert
     // is within ±₱5.00 of the selected person's open balance in the same direction.
@@ -453,12 +732,13 @@ class _StagedEventConfirmSheetState
     final personOpenInDirection = _collectionIsReceiving
         ? (selectedPersonBal > 0 ? selectedPersonBal : 0)
         : (selectedPersonBal < 0 ? -selectedPersonBal : 0);
-    final autoRoundingDiff = personOpenInDirection > 0 && alertAmount > 0
-        ? (personOpenInDirection - alertAmount)
-        : 0;
+    final autoRoundingDiff =
+        personOpenInDirection > 0 && effectiveAmountForCalc > 0
+            ? (personOpenInDirection - effectiveAmountForCalc)
+            : 0;
     final canAutoRound = autoRoundingDiff != 0 &&
         autoRoundingDiff.abs() <= 500 &&
-        (alertAmount + autoRoundingDiff) > 0;
+        (effectiveAmountForCalc + autoRoundingDiff) > 0;
 
     final matches = widget.suggestion.existingEntryMatches;
 
@@ -494,7 +774,11 @@ class _StagedEventConfirmSheetState
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
-                      formatMinor(alertAmount, spec),
+                      hasCurrencyMismatch &&
+                              _convertForeignCurrency &&
+                              convertedMinorPreview != null
+                          ? '${formatMinor(alertAmount, spec)} → ${formatMinor(convertedMinorPreview, walletSpec)}'
+                          : formatMinor(alertAmount, spec),
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: theme.colorScheme.onPrimaryContainer,
                         fontWeight: FontWeight.w800,
@@ -511,6 +795,166 @@ class _StagedEventConfirmSheetState
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+
+            // 0. Foreign Currency Conversion Card (when alert currency != wallet currency)
+            if (hasCurrencyMismatch) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.currency_exchange_rounded,
+                          size: 18,
+                          color: Color(0xFFF59E0B),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Convert $ccy → $walletCcy',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Refresh Live FX Rate',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _fetchingFx
+                              ? null
+                              : () => _refreshLiveFxRate(
+                                    fromCcy: ccy,
+                                    toCcy: walletCcy,
+                                    sourceMinor: alertAmount,
+                                    sourceSpec: spec,
+                                    targetSpec: walletSpec,
+                                  ),
+                          icon: _fetchingFx
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded, size: 18),
+                        ),
+                        Switch.adaptive(
+                          value: _convertForeignCurrency,
+                          onChanged: (v) =>
+                              setState(() => _convertForeignCurrency = v),
+                        ),
+                      ],
+                    ),
+                    if (_convertForeignCurrency) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _fxRateCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Rate (1 $ccy)',
+                                prefixText: '${walletSpec.symbol} ',
+                                isDense: true,
+                              ),
+                              onChanged: (val) {
+                                _userEditedFx = true;
+                                final parsedRate =
+                                    CurrencyConverter.parseRate(val);
+                                if (parsedRate != null) {
+                                  final converted =
+                                      CurrencyConverter.convertMinor(
+                                    sourceMinor: alertAmount,
+                                    sourceSpec: spec,
+                                    targetSpec: walletSpec,
+                                    rate: parsedRate,
+                                  );
+                                  _fxConvertedCtrl.text =
+                                      editableMajor(converted, walletSpec);
+                                }
+                                setState(() {});
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _fxConvertedCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Billed ($walletCcy)',
+                                prefixText: '${walletSpec.symbol} ',
+                                isDense: true,
+                              ),
+                              onChanged: (val) {
+                                _userEditedFx = true;
+                                final billedMinor =
+                                    parseMinorInput(val, walletSpec);
+                                if (billedMinor != null && billedMinor > 0) {
+                                  final imp = CurrencyConverter.impliedRate(
+                                    sourceMinor: alertAmount,
+                                    sourceSpec: spec,
+                                    targetMinor: billedMinor,
+                                    targetSpec: walletSpec,
+                                  );
+                                  if (imp != null) {
+                                    _fxRateCtrl.text =
+                                        CurrencyConverter.formatRate(imp);
+                                  }
+                                }
+                                setState(() {});
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _fxStatusMessage ??
+                            (CurrencyConverter.hasStoredRate(
+                              ccy,
+                              walletCcy,
+                              prefs.fxRates,
+                            )
+                                ? 'Tip: Enter exact $walletCcy billed by your card if FX fees apply.'
+                                : 'Offline default rate — tap refresh or enter exact $walletCcy billed.'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Warning: Posting in $ccy on a $walletCcy wallet excludes this charge from $walletCcy balances & reports.',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
 
             // 1. Existing Entry / Duplicate Matches (Receipts, Collections, Expenses, Transfers)
             if (matches.isNotEmpty) ...[
@@ -549,66 +993,75 @@ class _StagedEventConfirmSheetState
                     ),
                     const SizedBox(height: 8),
                     for (final m in matches.take(3)) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${_matchKindLabel(m.kind)} · ${m.title}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13,
-                                    ),
+                      Builder(
+                        builder: (_) {
+                          final mSpec =
+                              resolveCurrencySpec(currencies, m.currencyCode);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${_matchKindLabel(m.kind)} · ${m.title}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      Text(
+                                        m.differenceMinor == 0
+                                            ? '${m.date} · ${formatMinor(m.amountMinor, mSpec)} (exact)'
+                                            : '${m.date} · ${formatMinor(m.amountMinor, mSpec)} (diff ${formatMinor(m.differenceMinor.abs(), mSpec)})',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    m.differenceMinor == 0
-                                        ? '${m.date} · ${formatMinor(m.amountMinor, spec)} (exact)'
-                                        : '${m.date} · ${formatMinor(m.amountMinor, spec)} (diff ${formatMinor(m.differenceMinor.abs(), spec)})',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                if (m.kind == EntryKind.payment &&
+                                    m.differenceMinor != 0)
+                                  FilledButton.tonal(
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _linkExisting(
+                                              bridge,
+                                              m,
+                                              syncAmount: true,
+                                            ),
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
                                     ),
+                                    child: const Text('Link & Sync'),
+                                  )
+                                else
+                                  FilledButton(
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _linkExisting(
+                                              bridge,
+                                              m,
+                                              syncAmount: false,
+                                            ),
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    child: const Text('Link'),
                                   ),
-                                ],
-                              ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            if (m.kind == EntryKind.payment &&
-                                m.differenceMinor != 0)
-                              FilledButton.tonal(
-                                onPressed: _saving
-                                    ? null
-                                    : () => _linkExisting(
-                                          bridge,
-                                          m,
-                                          syncAmount: true,
-                                        ),
-                                style: FilledButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                child: const Text('Link & Sync'),
-                              )
-                            else
-                              FilledButton(
-                                onPressed: _saving
-                                    ? null
-                                    : () => _linkExisting(
-                                          bridge,
-                                          m,
-                                          syncAmount: false,
-                                        ),
-                                style: FilledButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                child: const Text('Link'),
-                              ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ],
                   ],
@@ -753,7 +1206,7 @@ class _StagedEventConfirmSheetState
                     onChanged: (v) =>
                         setState(() => _closeFullBalanceWithRounding = v),
                     title: Text(
-                      'Close full ${formatMinor(personOpenInDirection, spec)} balance',
+                      'Close full ${formatMinor(personOpenInDirection, effectiveSpecForCalc)} balance',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13,
@@ -761,12 +1214,228 @@ class _StagedEventConfirmSheetState
                     ),
                     subtitle: Text(
                       autoRoundingDiff > 0
-                          ? 'Absorbs ${formatMinor(autoRoundingDiff, spec)} rounding difference'
-                          : 'Absorbs ${formatMinor(-autoRoundingDiff, spec)} rounded-up overpayment',
+                          ? 'Absorbs ${formatMinor(autoRoundingDiff, effectiveSpecForCalc)} rounding difference'
+                          : 'Absorbs ${formatMinor(-autoRoundingDiff, effectiveSpecForCalc)} rounded-up overpayment',
                       style: theme.textTheme.labelSmall,
                     ),
                   ),
                 ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: _merchantCtrl,
+                decoration: const InputDecoration(labelText: 'Note'),
+              ),
+            ] else if (_mode == StagedEventActionKind.cardPayment) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Text(
+                  'Lowers your card owed balance and increases remaining credit without double-counting expenses.',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFF10B981),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (assetWallets.isEmpty || liabilityCards.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Add at least one wallet/bank and one credit card to log a card payment.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                )
+              else ...[
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      assetWallets.any((w) => w.uuid == _selectedWallet)
+                          ? _selectedWallet
+                          : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Paid From Wallet / Bank',
+                  ),
+                  items: [
+                    for (final w in assetWallets)
+                      DropdownMenuItem(value: w.uuid, child: Text(w.name)),
+                  ],
+                  onChanged: (v) => setState(() => _selectedWallet = v),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      liabilityCards.any((c) => c.uuid == _selectedToWallet)
+                          ? _selectedToWallet
+                          : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Credit Card Paid',
+                  ),
+                  items: [
+                    for (final c in liabilityCards)
+                      DropdownMenuItem(value: c.uuid, child: Text(c.name)),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _selectedToWallet = v;
+                    final nextCard =
+                        liabilityCards.where((c) => c.uuid == v).firstOrNull;
+                    _seedCardInterestFromCard(
+                      card: nextCard,
+                      grossMinor: effectiveAmountForCalc,
+                      spec: effectiveSpecForCalc,
+                      force: true,
+                    );
+                  }),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _cardRatePctCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() {
+                          _cardRateOrFeeEdited = true;
+                          final bps =
+                              CreditCardCycleCalculator.parseInterestRateBps(
+                            _cardRatePctCtrl.text,
+                          );
+                          if (bps != null &&
+                              bps > 0 &&
+                              effectiveAmountForCalc > 0) {
+                            final split =
+                                CreditCardCycleCalculator.splitGrossPayment(
+                              grossMinor: effectiveAmountForCalc,
+                              rateBps: bps,
+                            );
+                            _cardFeeCtrl.text = split.feeMinor > 0
+                                ? editableMajor(
+                                    split.feeMinor,
+                                    effectiveSpecForCalc,
+                                  )
+                                : '';
+                          } else {
+                            _cardFeeCtrl.text = '';
+                          }
+                          _error = null;
+                        }),
+                        decoration: const InputDecoration(
+                          labelText: 'Interest / Fee %',
+                          hintText: 'optional',
+                          suffixText: '%',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _cardFeeCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() {
+                          _cardRateOrFeeEdited = true;
+                          final fee = parseMinorInput(
+                                _cardFeeCtrl.text,
+                                effectiveSpecForCalc,
+                              ) ??
+                              0;
+                          final principal = effectiveAmountForCalc - fee;
+                          if (fee > 0 && principal > 0) {
+                            final bps = CreditCardCycleCalculator
+                                .impliedInterestRateBps(
+                              principalMinor: principal,
+                              feeMinor: fee,
+                            );
+                            _cardRatePctCtrl.text = bps != null && bps > 0
+                                ? CreditCardCycleCalculator
+                                    .formatInterestRatePercent(bps)
+                                : '';
+                          } else if (_cardFeeCtrl.text.trim().isEmpty ||
+                              fee == 0) {
+                            _cardRatePctCtrl.text = '';
+                          }
+                          _error = null;
+                        }),
+                        decoration: InputDecoration(
+                          labelText:
+                              'Interest / Fee (${effectiveSpecForCalc.code})',
+                          prefixText: '${effectiveSpecForCalc.symbol} ',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (cardFeeMinor > 0 && effectiveAmountForCalc > 0) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Principal ${formatMinor(cardPrincipalMinor, effectiveSpecForCalc)} + Interest/Fee ${formatMinor(cardFeeMinor, effectiveSpecForCalc)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFFF59E0B),
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+                if (cardRateChanged) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondaryContainer
+                          .withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: SwitchListTile.adaptive(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: _updateCardDefaultRate,
+                      onChanged: (v) =>
+                          setState(() => _updateCardDefaultRate = v),
+                      title: Text(
+                        normalizedCardRateBps != null
+                            ? 'Update default rate on ${selectedCardForPayment.name} to ${CreditCardCycleCalculator.formatInterestRatePercent(normalizedCardRateBps)}%'
+                            : 'Clear default rate on ${selectedCardForPayment.name}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (cardFeeMinor > 0 && expenses.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: expenses
+                            .any((e) => e.uuid == _selectedInterestExpenseUuid)
+                        ? _selectedInterestExpenseUuid
+                        : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Interest / Fee Expense Category',
+                    ),
+                    items: [
+                      for (final e in expenses)
+                        DropdownMenuItem(value: e.uuid, child: Text(e.name)),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _selectedInterestExpenseUuid = v),
+                  ),
+                ],
               ],
               const SizedBox(height: 10),
               TextField(
@@ -785,7 +1454,7 @@ class _StagedEventConfirmSheetState
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  'Wallet-to-wallet transfers only (excludes credit cards).',
+                  'Wallet-to-wallet transfers only. Use "Pay Card" to pay a credit card.',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -882,6 +1551,101 @@ class _StagedEventConfirmSheetState
                 ],
                 onChanged: (v) => setState(() => _selectedCategory = v),
               ),
+              if (_mode == StagedEventActionKind.income) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (paydayMatch != null
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFF59E0B))
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: (paydayMatch != null
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B))
+                          .withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: shouldLogAsPendingPayslip,
+                    onChanged: (v) =>
+                        setState(() => _logAsPendingPayslip = v),
+                    title: const Text(
+                      'Log as Pending Payslip',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    subtitle: Text(
+                      paydayMatch != null
+                          ? '${paydayMatch.reason} · Attach payslip when HR sends it'
+                          : 'Track in Payslips queue to itemize later without double-counting',
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+
+            if (paydayMatch != null &&
+                _mode != StagedEventActionKind.income) ...[
+              const SizedBox(height: 10),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(() {
+                  _mode = StagedEventActionKind.income;
+                  _logAsPendingPayslip = true;
+                  if (payrollProfile?.depositAccountUuid != null &&
+                      allWallets.any(
+                        (w) => w.uuid == payrollProfile!.depositAccountUuid,
+                      )) {
+                    _selectedWallet = payrollProfile!.depositAccountUuid;
+                  }
+                  if (incomes.isNotEmpty) {
+                    _selectedCategory = incomes.first.uuid;
+                  }
+                }),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.payments_rounded,
+                        size: 18,
+                        color: Color(0xFF10B981),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${paydayMatch.reason} — Tap to log as Pending Payslip',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: const Color(0xFF10B981),
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
 
             const SizedBox(height: 16),
@@ -914,14 +1678,36 @@ class _StagedEventConfirmSheetState
                             canAutoRound && _closeFullBalanceWithRounding
                                 ? autoRoundingDiff
                                 : 0,
+                        convertCurrency: hasCurrencyMismatch &&
+                            _convertForeignCurrency,
+                        sourceAmountMinor: alertAmount,
+                        sourceSpec: spec,
+                        targetSpec: walletSpec,
+                        cardPaymentInterestMinor: cardFeeMinor,
+                        cardPaymentInterestAccountUuid:
+                            cardFeeMinor > 0 ? _selectedInterestExpenseUuid : null,
+                        cardToUpdateRate:
+                            cardRateChanged && _updateCardDefaultRate
+                                ? selectedCardForPayment
+                                : null,
+                        newCardRateBps: normalizedCardRateBps,
+                        logAsPendingPayslip:
+                            _mode == StagedEventActionKind.income &&
+                                shouldLogAsPendingPayslip,
+                        payrollProfile: payrollProfile,
                       ),
               icon: const Icon(Icons.check_rounded),
               label: Text(
                 switch (_mode) {
                   StagedEventActionKind.collection => 'Save Collection',
                   StagedEventActionKind.transfer => 'Save Transfer',
+                  StagedEventActionKind.cardPayment => 'Save Card Payment',
                   StagedEventActionKind.income => 'Save Money In',
-                  StagedEventActionKind.expense => 'Save to History',
+                  StagedEventActionKind.expense => hasCurrencyMismatch &&
+                          _convertForeignCurrency &&
+                          convertedMinorPreview != null
+                      ? 'Save ${formatMinor(convertedMinorPreview, walletSpec)}'
+                      : 'Save to History',
                 },
               ),
             ),
@@ -1128,30 +1914,122 @@ class _StagedEventConfirmSheetState
   Future<void> _submit(
     NotificationCaptureBridgeContract bridge, {
     required int roundingWriteOffMinor,
+    required bool convertCurrency,
+    required int sourceAmountMinor,
+    required CurrencySpec sourceSpec,
+    required CurrencySpec targetSpec,
+    int cardPaymentInterestMinor = 0,
+    String? cardPaymentInterestAccountUuid,
+    LedgerAccount? cardToUpdateRate,
+    int? newCardRateBps,
+    bool logAsPendingPayslip = false,
+    PayrollProfile? payrollProfile,
   }) async {
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await bridge.confirmStagedEvent(
+      int? overrideAmountMinor;
+      String? overrideCurrencyCode;
+      String? memo;
+      final merchant = _merchantCtrl.text.trim();
+
+      if (convertCurrency) {
+        final convertedMinor =
+            parseMinorInput(_fxConvertedCtrl.text, targetSpec);
+        if (convertedMinor == null || convertedMinor <= 0) {
+          throw StateError(
+            'Enter a valid converted ${targetSpec.code} amount greater than 0.',
+          );
+        }
+        overrideAmountMinor = convertedMinor;
+        overrideCurrencyCode = targetSpec.code;
+        final effectiveRate = CurrencyConverter.impliedRate(
+              sourceMinor: sourceAmountMinor,
+              sourceSpec: sourceSpec,
+              targetMinor: convertedMinor,
+              targetSpec: targetSpec,
+            ) ??
+            CurrencyConverter.parseRate(_fxRateCtrl.text) ??
+            1.0;
+        memo = CurrencyConverter.appendForeignNote(
+          merchant.isEmpty ? widget.event.rawTitle : merchant,
+          sourceMinor: sourceAmountMinor,
+          sourceSpec: sourceSpec,
+          rate: effectiveRate,
+          targetSpec: targetSpec,
+        );
+      }
+
+      if (_mode == StagedEventActionKind.cardPayment &&
+          cardPaymentInterestMinor > 0) {
+        final effectiveGross = overrideAmountMinor ?? sourceAmountMinor;
+        if (cardPaymentInterestMinor >= effectiveGross) {
+          throw StateError(
+            'Interest / fee must be less than the total payment amount.',
+          );
+        }
+        if (cardPaymentInterestAccountUuid == null) {
+          throw StateError(
+            'Select an expense category for the interest / fee portion.',
+          );
+        }
+      }
+
+      final createdEntryUuid = await bridge.confirmStagedEvent(
         event: widget.event,
         expenseOrIncomeAccountUuid: _selectedCategory,
         paymentAccountUuid: _selectedWallet,
         transferToAccountUuid: _selectedToWallet,
-        merchantName: _merchantCtrl.text.trim(),
+        merchantName: merchant,
+        memo: memo,
+        overrideAmountMinor: overrideAmountMinor,
+        overrideCurrencyCode: overrideCurrencyCode,
         isIncome: _mode == StagedEventActionKind.income,
         isTransfer: _mode == StagedEventActionKind.transfer,
+        isCardPayment: _mode == StagedEventActionKind.cardPayment,
+        cardPaymentInterestMinor: cardPaymentInterestMinor,
+        cardPaymentInterestAccountUuid: cardPaymentInterestAccountUuid,
         isCollection: _mode == StagedEventActionKind.collection,
         collectionIsReceiving: _collectionIsReceiving,
         collectionPersonUuid: _selectedPersonUuid,
         collectionRoundingWriteOffMinor: roundingWriteOffMinor,
       );
+      if (logAsPendingPayslip &&
+          _mode == StagedEventActionKind.income &&
+          _selectedWallet != null) {
+        final effectiveNet = overrideAmountMinor ?? sourceAmountMinor;
+        final effectiveCcy = overrideCurrencyCode ?? sourceSpec.code;
+        final dt = DateTime.fromMillisecondsSinceEpoch(widget.event.receivedAt)
+            .toLocal();
+        final paydayDate = formatIsoDate(dt);
+        if (effectiveNet > 0) {
+          await ref.read(payslipRepositoryProvider).recordProvisionalSalary(
+                paydayDate: paydayDate,
+                depositAccountUuid: _selectedWallet!,
+                netPayMinor: effectiveNet,
+                currencyCode: effectiveCcy,
+                periodLabel: PayslipCalculator.suggestPeriodLabel(paydayDate),
+                employerName: payrollProfile?.employerName ??
+                    (merchant.isEmpty ? null : merchant),
+                existingEntryUuid: createdEntryUuid,
+              );
+        }
+      }
+      if (cardToUpdateRate != null) {
+        await ref.read(accountRepositoryProvider).upsert(
+              cardToUpdateRate.copyWith(
+                interestRateBps: newCardRateBps,
+                clearInterestRateBps: newCardRateBps == null,
+              ),
+            );
+      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          _error = e.toString().replaceFirst('Bad state: ', '');
           _saving = false;
         });
       }
@@ -1159,33 +2037,97 @@ class _StagedEventConfirmSheetState
   }
 }
 
-class _PendingAlertCard extends StatelessWidget {
+class _PendingAlertCard extends ConsumerWidget {
   final StagedEvent event;
   final List<CurrencyRecord> currencies;
   final VoidCallback onConfirm;
   final VoidCallback onIgnore;
+  final Future<void> Function(PaydayAlertMatch match)? onQuickLogPendingPayslip;
 
   const _PendingAlertCard({
     required this.event,
     required this.currencies,
     required this.onConfirm,
     required this.onIgnore,
+    this.onQuickLogPendingPayslip,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final ccy = event.parsedCurrency ?? 'PHP';
+    final prefs =
+        ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final profile = ref.watch(defaultPayrollProfileProvider);
+    final allPayslips = ref.watch(payslipsProvider).asData?.value ?? const [];
+    final paydayMatch = profile == null
+        ? null
+        : PayslipCalculator.matchPaydayAlert(
+            event: event,
+            profile: profile,
+            existingPayslips: allPayslips,
+          );
+    final ccy = (event.parsedCurrency ?? 'PHP').toUpperCase();
     final spec = resolveCurrencySpec(currencies, ccy);
     final amountText = event.parsedAmountMinor != null
         ? Money(event.parsedAmountMinor!, spec.code).format(spec)
         : '—';
 
+    String? approxLocalText;
+    final activeCcy = prefs.activeCurrencyCode.toUpperCase();
+    if (event.parsedAmountMinor != null &&
+        event.parsedAmountMinor! > 0 &&
+        ccy != activeCcy) {
+      final rate = CurrencyConverter.resolveRate(ccy, activeCcy, prefs.fxRates);
+      if (rate != null) {
+        final localSpec = resolveCurrencySpec(currencies, activeCcy);
+        final converted = CurrencyConverter.convertMinor(
+          sourceMinor: event.parsedAmountMinor!,
+          sourceSpec: spec,
+          targetSpec: localSpec,
+          rate: rate,
+        );
+        approxLocalText = '≈ ${formatMinor(converted, localSpec)}';
+      }
+    }
+
     return HyperGlassCard(
+      tintColor: paydayMatch != null ? const Color(0xFF10B981) : null,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (paydayMatch != null) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.payments_rounded,
+                    size: 14,
+                    color: Color(0xFF10B981),
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      paydayMatch.reason,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: const Color(0xFF10B981),
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           Row(
             children: [
               Expanded(
@@ -1197,12 +2139,25 @@ class _PendingAlertCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                amountText,
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: theme.colorScheme.primary,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    amountText,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  if (approxLocalText != null)
+                    Text(
+                      approxLocalText,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: const Color(0xFFF59E0B),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -1216,14 +2171,21 @@ class _PendingAlertCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               TextButton(
                 onPressed: onIgnore,
                 child: const Text('Ignore'),
               ),
-              const SizedBox(width: 8),
+              if (paydayMatch != null && onQuickLogPendingPayslip != null)
+                FilledButton.tonalIcon(
+                  onPressed: () => onQuickLogPendingPayslip!(paydayMatch),
+                  icon: const Icon(Icons.schedule_send_rounded, size: 16),
+                  label: const Text('Log Pending Payslip'),
+                ),
               FilledButton.tonal(
                 onPressed: onConfirm,
                 child: const Text('Review & Save'),

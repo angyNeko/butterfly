@@ -672,5 +672,51 @@ void main() {
         '2026-11-05',
       );
     });
+
+    test('snaps OCR-misread future years back to a valid current/recent year', () {
+      final dec8 = DateTime(2026, 12, 8, 13, 19);
+      // Thermal receipt 2026 misread as 2028 -> snaps to 2026-12-08
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('2028-12-08', now: dec8),
+        '2026-12-08',
+      );
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('08/12/2028', now: dec8),
+        '2026-12-08',
+      );
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('12/08/28', now: dec8),
+        '2026-12-08',
+      );
+      // Misread future year + inverted month/day -> heals both
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate('2028-08-12', now: dec8),
+        '2026-12-08',
+      );
+      // Dec -> Jan boundary with misread future year snaps to previous year
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate(
+          '2028-12-30',
+          now: DateTime(2026, 1, 3),
+        ),
+        '2025-12-30',
+      );
+      // Future year whose month/day is also future falls back to today
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate(
+          '2028-06-15',
+          now: DateTime(2026, 3, 10),
+        ),
+        '2026-03-10',
+      );
+      // 1-day timezone grace across New Year's Eve is preserved
+      expect(
+        MobileGeminiOcrService.normalizeIsoDate(
+          '2027-01-01',
+          now: DateTime(2026, 12, 31),
+        ),
+        '2027-01-01',
+      );
+    });
   });
 }

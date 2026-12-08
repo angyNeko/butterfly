@@ -22,5 +22,6 @@ For example, `2.5.1` produces `versionCode = 20501`.
 
 1. Ensure `dart analyze --fatal-infos --fatal-warnings`, `dart test packages/core/test`, and `(cd apps/mobile && flutter test)` all pass.
 2. Bump `version:` in lockstep across all 6 workspace `pubspec.yaml` files.
-3. Commit with a clear `Release vX.Y.Z: ...` message.
-4. Create and push tag `vX.Y.Z` to trigger `.github/workflows/release.yml`.
+3. Add a human-readable release overview at `docs/releases/vX.Y.Z.md` (published automatically as the GitHub Release body and displayed in the in-app **App Updates** screen).
+4. Commit with a clear `Release vX.Y.Z: ...` message.
+5. Create and push tag `vX.Y.Z` to trigger `.github/workflows/release.yml`.

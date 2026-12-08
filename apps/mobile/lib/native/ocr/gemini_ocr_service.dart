@@ -384,7 +384,7 @@ Respond ONLY with JSON:
     final todayIso =
         '${ref.year.toString().padLeft(4, '0')}-${ref.month.toString().padLeft(2, '0')}-${ref.day.toString().padLeft(2, '0')}';
     final base = isOnDevice ? _onDeviceReceiptPrompt : _cloudReceiptPrompt;
-    return '$base\nToday is $todayIso. If the receipt prints an ambiguous numeric date (DD/MM/YYYY or MM/DD/YYYY), choose the valid date on or closest before today.\n';
+    return '$base\nToday is $todayIso. Never return a future year after ${ref.year} (thermal receipts often blur 6/8 or 5/6 in the year). If the receipt prints an ambiguous numeric date (DD/MM/YYYY or MM/DD/YYYY), choose the valid date on or closest before today.\n';
   }
 
   final FlutterSecureStorage _secureStorage;
@@ -1772,9 +1772,10 @@ Respond ONLY with JSON:
   }
 
   /// Normalizes receipt date strings (`YYYY-MM-DD`, `DD/MM/YYYY`, `MM/DD/YYYY`,
-  /// `DD-MM-YY`, etc.) and disambiguates day/month swaps using [now] so PH
-  /// `DD/MM/YYYY` receipts (e.g., `04/12/2026` on Dec 4) don't get misread as
-  /// `2026-04-12`.
+  /// `DD-MM-YY`, etc.), guards against OCR-misread future years (e.g., thermal
+  /// receipt `2026` read as `2028`), and disambiguates day/month swaps using
+  /// [now] so PH `DD/MM/YYYY` receipts (e.g., `04/12/2026` on Dec 4) don't get
+  /// misread as `2026-04-12`.
   static String? normalizeIsoDate(String? raw, {DateTime? now}) {
     if (raw == null || raw.trim().isEmpty) return null;
     final clean = raw.trim();
@@ -1789,6 +1790,55 @@ Respond ONLY with JSON:
       final dt = DateTime(y, m, d);
       if (dt.year != y || dt.month != m || dt.day != d) return null;
       return dt;
+    }
+
+    /// Snaps an OCR-misread future year (e.g. `2028-12-08` on `2026-12-08`,
+    /// where `6` was misread as `8`) back to a realistic year on or before
+    /// [today]. Keeps a 1-day timezone grace (e.g. Jan 1 on Dec 31).
+    DateTime clampFutureYear(DateTime dt) {
+      if (dt.year <= today.year || dt.difference(today).inDays <= 1) {
+        return dt;
+      }
+      final sameYear = validDate(today.year, dt.month, dt.day) ??
+          (dt.month == 2 && dt.day == 29 ? DateTime(today.year, 2, 28) : null);
+      if (sameYear != null && !sameYear.isAfter(today)) {
+        return sameYear;
+      }
+      // Handle Dec->Jan year boundary (e.g. receipt from Dec 30 read as future
+      // year on Jan 3): check if previous year lands within the last 31 days.
+      final prevYear = validDate(today.year - 1, dt.month, dt.day) ??
+          (dt.month == 2 && dt.day == 29
+              ? DateTime(today.year - 1, 2, 28)
+              : null);
+      if (prevYear != null &&
+          !prevYear.isAfter(today) &&
+          today.difference(prevYear).inDays <= 31) {
+        return prevYear;
+      }
+      return today;
+    }
+
+    DateTime maybeHealDayMonthSwap(DateTime primary) {
+      final y = primary.year;
+      final m = primary.month;
+      final d = primary.day;
+      // Self-heal LLM day/month inversion on ambiguous dates (e.g., receipt
+      // printed 04/12/2026 on Dec 4, LLM returned 2026-04-12): if swapping
+      // month & day lands within 7 days of today while the unswapped date
+      // is > 30 days away (or in the future), prefer the swapped date.
+      if (m != d && d <= 12) {
+        final swapped = validDate(y, d, m);
+        if (swapped != null) {
+          final primaryAge = today.difference(primary).inDays;
+          final swappedAge = today.difference(swapped).inDays;
+          final swappedRecent = swappedAge >= 0 && swappedAge <= 7;
+          final primaryFarOrFuture = primaryAge < 0 || primaryAge > 30;
+          if (swappedRecent && primaryFarOrFuture) {
+            return swapped;
+          }
+        }
+      }
+      return primary;
     }
 
     DateTime pickBest(DateTime a, DateTime b) {
@@ -1809,23 +1859,18 @@ Respond ONLY with JSON:
       if (y != null && m != null && d != null) {
         final primary = validDate(y, m, d);
         if (primary != null) {
-          // Self-heal LLM day/month inversion on ambiguous dates (e.g., receipt
-          // printed 04/12/2026 on Dec 4, LLM returned 2026-04-12): if swapping
-          // month & day lands within 7 days of today while the unswapped date
-          // is > 30 days away (or in the future), prefer the swapped date.
-          if (m != d && d <= 12) {
-            final swapped = validDate(y, d, m);
-            if (swapped != null) {
-              final primaryAge = today.difference(primary).inDays;
-              final swappedAge = today.difference(swapped).inDays;
-              final swappedRecent = swappedAge >= 0 && swappedAge <= 7;
-              final primaryFarOrFuture = primaryAge < 0 || primaryAge > 30;
-              if (swappedRecent && primaryFarOrFuture) {
-                return fmt(swapped);
+          // If OCR misread both year AND inverted month/day (e.g. 2028-08-12
+          // on 2026-12-08), also test swapping under today.year before clamping.
+          if (y > today.year && m != d && d <= 12) {
+            final swappedThisYear = validDate(today.year, d, m);
+            if (swappedThisYear != null) {
+              final swappedAge = today.difference(swappedThisYear).inDays;
+              if (swappedAge >= 0 && swappedAge <= 7) {
+                return fmt(swappedThisYear);
               }
             }
           }
-          return fmt(primary);
+          return fmt(maybeHealDayMonthSwap(clampFutureYear(primary)));
         }
       }
     }
@@ -1840,17 +1885,19 @@ Respond ONLY with JSON:
         if (y < 100) y += 2000;
         final asMmDd = validDate(y, p1, p2);
         final asDdMm = validDate(y, p2, p1);
-        if (asMmDd != null && asDdMm != null) {
-          return fmt(pickBest(asMmDd, asDdMm));
+        final normMmDd = asMmDd != null ? clampFutureYear(asMmDd) : null;
+        final normDdMm = asDdMm != null ? clampFutureYear(asDdMm) : null;
+        if (normMmDd != null && normDdMm != null) {
+          return fmt(pickBest(normMmDd, normDdMm));
         }
-        final only = asMmDd ?? asDdMm;
+        final only = normMmDd ?? normDdMm;
         if (only != null) return fmt(only);
       }
     }
 
     final dt = DateTime.tryParse(clean);
     if (dt == null) return null;
-    return fmt(dt);
+    return fmt(clampFutureYear(DateTime(dt.year, dt.month, dt.day)));
   }
 
   static String _detectMimeType(Uint8List bytes) {

@@ -81,6 +81,14 @@ jobs:
           cp apps/mobile/build/app/outputs/flutter-apk/app-auto-release.apk "$AUTO_APK"
           cp apps/mobile/build/app/outputs/flutter-apk/app-standard-release.apk "$STANDARD_APK"
           sha256sum "$AUTO_APK" "$STANDARD_APK" > SHA256SUMS.txt
+          NOTES_FILE="docs/releases/${TAG}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            echo "body_path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+            echo "generate_notes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+            echo "generate_notes=true" >> "$GITHUB_OUTPUT"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "auto_apk=$AUTO_APK" >> "$GITHUB_OUTPUT"
           echo "standard_apk=$STANDARD_APK" >> "$GITHUB_OUTPUT"
@@ -90,7 +98,8 @@ jobs:
         with:
           tag_name: ${{ steps.artifacts.outputs.tag }}
           prerelease: false
-          generate_release_notes: true
+          body_path: ${{ steps.artifacts.outputs.body_path }}
+          generate_release_notes: ${{ steps.artifacts.outputs.generate_notes == 'true' }}
           files: |
             ${{ steps.artifacts.outputs.auto_apk }}
             ${{ steps.artifacts.outputs.standard_apk }}

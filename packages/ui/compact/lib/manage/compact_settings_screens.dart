@@ -2979,10 +2979,13 @@ class _CompactUpdatesSettingsScreenState
                       ],
                     ),
                   ),
-                  if (hasUpdate &&
-                      (summary?.releaseNotes ?? '').trim().isNotEmpty) ...[
+                  if ((summary?.releaseNotes ?? '').trim().isNotEmpty) ...[
                     const SizedBox(height: 22),
-                    const HyperSectionLabel('WHAT’S NEW'),
+                    HyperSectionLabel(
+                      hasUpdate
+                          ? 'WHAT’S NEW'
+                          : 'RELEASE OVERVIEW · v${summary!.latestVersion ?? summary.currentVersion}',
+                    ),
                     HyperGlassCard(
                       padding: const EdgeInsets.all(20),
                       child: Text(

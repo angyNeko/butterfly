@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:butterfly_core/core.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
@@ -12,85 +13,260 @@ import 'package:path_provider/path_provider.dart';
 
 /// GitHub Releases OTA updater implementation using `MainActivity.kt`'s
 /// `com.angyorg.butterfly/updater` FileProvider installer channel.
+///
+/// Queries the GitHub Releases API first and automatically falls back to
+/// `github.com` release tag redirects + `expanded_assets` when `api.github.com`
+/// hits the unauthenticated 60/hr IP rate limit (HTTP 403 / 429).
 class MobileOtaUpdateService implements OtaUpdateBridge {
   static const _repoOwner = 'angyNeko';
   static const _repoName = 'butterfly';
-  static const _latestReleaseUrl =
+  static const _defaultApiLatestUrl =
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
+  static const _defaultWebBaseUrl = 'https://github.com';
   static const _channel = MethodChannel('com.angyorg.butterfly/updater');
 
   final bool preferAutoFlavor;
+  final String apiLatestUrl;
+  final String webBaseUrl;
+  final String? currentVersionOverride;
 
-  const MobileOtaUpdateService({this.preferAutoFlavor = true});
+  const MobileOtaUpdateService({
+    this.preferAutoFlavor = true,
+    @visibleForTesting this.apiLatestUrl = _defaultApiLatestUrl,
+    @visibleForTesting this.webBaseUrl = _defaultWebBaseUrl,
+    @visibleForTesting this.currentVersionOverride,
+  });
 
   @override
   Future<OtaCheckSummary> checkForUpdate() async {
-    final info = await PackageInfo.fromPlatform();
+    final currentVersion = currentVersionOverride ??
+        (await PackageInfo.fromPlatform()).version;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     try {
-      final req = await client.getUrl(Uri.parse(_latestReleaseUrl));
-      req.headers.set(
-        HttpHeaders.userAgentHeader,
-        'Butterfly-Android/${info.version}',
+      final apiResult = await _tryGitHubApi(client, currentVersion);
+      if (apiResult.summary != null) {
+        return apiResult.summary!;
+      }
+
+      // If api.github.com is rate-limited (403/429) or transiently failing,
+      // fall back to github.com/releases/latest redirect + expanded_assets,
+      // which is not subject to the 60 req/hr REST API quota.
+      return await _fetchViaWebFallback(
+        client,
+        currentVersion,
+        apiStatusCode: apiResult.statusCode,
       );
-      req.headers.set(
-        HttpHeaders.acceptHeader,
-        'application/vnd.github+json',
-      );
-      final resp = await req.close().timeout(const Duration(seconds: 15));
-      final body = await resp.transform(utf8.decoder).join();
+    } finally {
+      client.close(force: true);
+    }
+  }
 
-      if (resp.statusCode != HttpStatus.ok) {
-        return OtaCheckSummary(
-          currentVersion: info.version,
-          updateAvailable: false,
-        );
+  Future<({OtaCheckSummary? summary, int statusCode})> _tryGitHubApi(
+    HttpClient client,
+    String currentVersion,
+  ) async {
+    final req = await client.getUrl(Uri.parse(apiLatestUrl));
+    req.headers.set(
+      HttpHeaders.userAgentHeader,
+      'Butterfly-Android/$currentVersion',
+    );
+    req.headers.set(
+      HttpHeaders.acceptHeader,
+      'application/vnd.github+json',
+    );
+    final resp = await req.close().timeout(const Duration(seconds: 15));
+    final body = await resp.transform(utf8.decoder).join();
+
+    if (resp.statusCode != HttpStatus.ok) {
+      return (summary: null, statusCode: resp.statusCode);
+    }
+
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) {
+      return (summary: null, statusCode: resp.statusCode);
+    }
+
+    final tag = decoded['tag_name']?.toString() ?? '';
+    final latestVersion = tag.replaceFirst(RegExp(r'^v'), '');
+    final notes = decoded['body']?.toString() ?? '';
+    final assets = (decoded['assets'] as List?) ?? const [];
+    final flavorMarker = preferAutoFlavor ? '-auto-' : '-standard-';
+    Map<String, dynamic>? apkAsset;
+    Map<String, dynamic>? fallbackApkAsset;
+    for (final a in assets) {
+      if (a is! Map<String, dynamic>) continue;
+      final name = a['name']?.toString().toLowerCase() ?? '';
+      if (!name.endsWith('.apk')) continue;
+      fallbackApkAsset ??= a;
+      if (name.contains(flavorMarker)) {
+        apkAsset = a;
+        break;
       }
+    }
+    apkAsset ??= fallbackApkAsset;
 
-      final decoded = jsonDecode(body);
-      if (decoded is! Map<String, dynamic>) {
-        return OtaCheckSummary(
-          currentVersion: info.version,
-          updateAvailable: false,
-        );
-      }
+    final hasUpdate = latestVersion.isNotEmpty &&
+        apkAsset != null &&
+        _isNewerVersion(latestVersion, currentVersion);
 
-      final tag = decoded['tag_name']?.toString() ?? '';
-      final latestVersion = tag.replaceFirst(RegExp(r'^v'), '');
-      final notes = decoded['body']?.toString() ?? '';
-      final assets = (decoded['assets'] as List?) ?? const [];
-      final flavorMarker = preferAutoFlavor ? '-auto-' : '-standard-';
-      Map<String, dynamic>? apkAsset;
-      Map<String, dynamic>? fallbackApkAsset;
-      for (final a in assets) {
-        if (a is! Map<String, dynamic>) continue;
-        final name = a['name']?.toString().toLowerCase() ?? '';
-        if (!name.endsWith('.apk')) continue;
-        fallbackApkAsset ??= a;
-        if (name.contains(flavorMarker)) {
-          apkAsset = a;
-          break;
-        }
-      }
-      apkAsset ??= fallbackApkAsset;
-
-      final hasUpdate = latestVersion.isNotEmpty &&
-          apkAsset != null &&
-          _isNewerVersion(latestVersion, info.version);
-
-      return OtaCheckSummary(
-        currentVersion: info.version,
+    return (
+      statusCode: resp.statusCode,
+      summary: OtaCheckSummary(
+        currentVersion: currentVersion,
         latestVersion: latestVersion.isEmpty ? null : latestVersion,
         releaseNotes: notes,
         downloadUrl: apkAsset?['browser_download_url']?.toString(),
         apkName: apkAsset?['name']?.toString(),
         apkSizeBytes: (apkAsset?['size'] as num?)?.toInt(),
         updateAvailable: hasUpdate,
+      ),
+    );
+  }
+
+  Future<OtaCheckSummary> _fetchViaWebFallback(
+    HttpClient client,
+    String currentVersion, {
+    required int apiStatusCode,
+  }) async {
+    final normalizedWebBase = webBaseUrl.replaceAll(RegExp(r'/+$'), '');
+    final latestReq = await client.getUrl(
+      Uri.parse('$normalizedWebBase/$_repoOwner/$_repoName/releases/latest'),
+    );
+    latestReq.followRedirects = false;
+    latestReq.headers.set(
+      HttpHeaders.userAgentHeader,
+      'Butterfly-Android/$currentVersion',
+    );
+    final latestResp =
+        await latestReq.close().timeout(const Duration(seconds: 15));
+    await latestResp.drain<void>();
+
+    final location = latestResp.headers.value(HttpHeaders.locationHeader) ?? '';
+    final tag = extractTagFromReleaseLocation(location);
+    if (tag == null || tag.isEmpty) {
+      throw HttpException(
+        'GitHub update check failed (API HTTP $apiStatusCode, Web HTTP ${latestResp.statusCode})',
       );
-    } finally {
-      client.close(force: true);
     }
+
+    final assetsReq = await client.getUrl(
+      Uri.parse(
+        '$normalizedWebBase/$_repoOwner/$_repoName/releases/expanded_assets/$tag',
+      ),
+    );
+    assetsReq.headers.set(
+      HttpHeaders.userAgentHeader,
+      'Butterfly-Android/$currentVersion',
+    );
+    final assetsResp =
+        await assetsReq.close().timeout(const Duration(seconds: 15));
+    final assetsHtml = await assetsResp.transform(utf8.decoder).join();
+
+    if (assetsResp.statusCode != HttpStatus.ok) {
+      throw HttpException(
+        'GitHub release assets failed (API HTTP $apiStatusCode, Assets HTTP ${assetsResp.statusCode})',
+      );
+    }
+
+    final selected = selectApkFromExpandedAssetsHtml(
+      html: assetsHtml,
+      tag: tag,
+      webBaseUrl: normalizedWebBase,
+      preferAutoFlavor: preferAutoFlavor,
+    );
+
+    final latestVersion = tag.replaceFirst(RegExp(r'^v'), '');
+    final hasUpdate = latestVersion.isNotEmpty &&
+        selected != null &&
+        _isNewerVersion(latestVersion, currentVersion);
+
+    var notes = '';
+    if (hasUpdate) {
+      notes = await _tryFetchReleaseNotesFromRaw(
+        client,
+        normalizedWebBase: normalizedWebBase,
+        tag: tag,
+        currentVersion: currentVersion,
+      );
+    }
+
+    return OtaCheckSummary(
+      currentVersion: currentVersion,
+      latestVersion: latestVersion.isEmpty ? null : latestVersion,
+      releaseNotes: notes,
+      downloadUrl: selected?.downloadUrl,
+      apkName: selected?.apkName,
+      updateAvailable: hasUpdate,
+    );
+  }
+
+  Future<String> _tryFetchReleaseNotesFromRaw(
+    HttpClient client, {
+    required String normalizedWebBase,
+    required String tag,
+    required String currentVersion,
+  }) async {
+    try {
+      final req = await client.getUrl(
+        Uri.parse(
+          '$normalizedWebBase/$_repoOwner/$_repoName/raw/$tag/docs/releases/$tag.md',
+        ),
+      );
+      req.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Butterfly-Android/$currentVersion',
+      );
+      final resp = await req.close().timeout(const Duration(seconds: 4));
+      final text = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == HttpStatus.ok) {
+        return text.trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  @visibleForTesting
+  static String? extractTagFromReleaseLocation(String location) {
+    final trimmed = location.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return null;
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final tagIdx = segments.indexOf('tag');
+    if (tagIdx == -1 || tagIdx + 1 >= segments.length) return null;
+    return segments[tagIdx + 1];
+  }
+
+  @visibleForTesting
+  static ({String apkName, String downloadUrl})?
+      selectApkFromExpandedAssetsHtml({
+    required String html,
+    required String tag,
+    required String webBaseUrl,
+    required bool preferAutoFlavor,
+  }) {
+    final escapedTag = RegExp.escape(tag);
+    final pattern = RegExp(
+      '(/$_repoOwner/$_repoName/releases/download/$escapedTag/([^"<>\\s]+\\.apk))',
+      caseSensitive: false,
+    );
+    final flavorMarker = preferAutoFlavor ? '-auto-' : '-standard-';
+    ({String apkName, String downloadUrl})? fallback;
+    for (final match in pattern.allMatches(html)) {
+      final relPath = match.group(1);
+      final fileName = match.group(2);
+      if (relPath == null || fileName == null) continue;
+      final candidate = (
+        apkName: Uri.decodeComponent(fileName),
+        downloadUrl: '$webBaseUrl$relPath',
+      );
+      fallback ??= candidate;
+      if (candidate.apkName.toLowerCase().contains(flavorMarker)) {
+        return candidate;
+      }
+    }
+    return fallback;
   }
 
   @override

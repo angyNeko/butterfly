@@ -702,6 +702,7 @@ abstract final class ReportCalculator {
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
           projectedIncomeMinor: pInc,
+          remainingFutureDays: remainingFutureDays,
           isCurrentMonth: isCurrent,
           isFutureMonth: isFuture,
         ),
@@ -883,6 +884,7 @@ abstract final class ReportCalculator {
       paymentSources: paymentSources,
       topMerchants: topMerchants,
       weekdayPattern: weekdayPattern,
+      windowScheduledItems: List.unmodifiable(allWindowSchedules),
       upcomingWindowScheduledItems: List.unmodifiable(upcomingWindowScheduled),
       insights: insights,
     );

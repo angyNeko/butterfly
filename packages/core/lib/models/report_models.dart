@@ -398,11 +398,30 @@ class WeeklyReportData {
   int get forecastDailyAverageMinor =>
       (forecastTotalSpendMinor / 7).round();
 
+  int get totalBillsMinor => actualBillsMinor + projectedBillsMinor;
+
+  int get totalDiscretionaryMinor =>
+      actualDiscretionaryMinor + projectedDiscretionaryMinor;
+
+  double get billsShareFraction {
+    final total = totalBillsMinor + totalDiscretionaryMinor;
+    if (total <= 0) return 0.0;
+    return (totalBillsMinor / total).clamp(0.0, 1.0);
+  }
+
   int get wowDeltaMinor => forecastTotalSpendMinor - previousWeekSpendMinor;
 
   double? get wowDeltaPercent {
     if (previousWeekSpendMinor <= 0) return null;
     return (wowDeltaMinor / previousWeekSpendMinor) * 100.0;
+  }
+
+  /// Display-safe WoW percentage that suppresses extreme sparse-history noise
+  /// (e.g. >999% when the prior week had near-zero activity).
+  double? get displayWowDeltaPercent {
+    final pct = wowDeltaPercent;
+    if (pct == null || pct.abs() > 999.0) return null;
+    return pct;
   }
 
   bool get hasProjection => projectedTotalSpendMinor > 0 || projectedIncomeMinor > 0;
@@ -418,6 +437,7 @@ class MonthlyBucketPoint {
   final int projectedDiscretionaryMinor;
   final int projectedBillsMinor;
   final int projectedIncomeMinor;
+  final int remainingFutureDays;
   final bool isCurrentMonth;
   final bool isFutureMonth;
 
@@ -430,6 +450,7 @@ class MonthlyBucketPoint {
     this.projectedDiscretionaryMinor = 0,
     this.projectedBillsMinor = 0,
     this.projectedIncomeMinor = 0,
+    this.remainingFutureDays = 0,
     this.isCurrentMonth = false,
     this.isFutureMonth = false,
   });
@@ -437,9 +458,22 @@ class MonthlyBucketPoint {
   int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
   int get projectedTotalSpendMinor =>
       projectedDiscretionaryMinor + projectedBillsMinor;
+  int get combinedBillsMinor => actualBillsMinor + projectedBillsMinor;
+  int get combinedDiscretionaryMinor =>
+      actualDiscretionaryMinor + projectedDiscretionaryMinor;
   int get combinedSpendMinor => actualTotalSpendMinor + projectedTotalSpendMinor;
   int get combinedIncomeMinor => actualIncomeMinor + projectedIncomeMinor;
   int get combinedNetMinor => combinedIncomeMinor - combinedSpendMinor;
+
+  bool get hasProjection =>
+      projectedTotalSpendMinor > 0 || projectedIncomeMinor > 0;
+
+  bool get hasAnyActivity => combinedSpendMinor > 0 || combinedIncomeMinor > 0;
+
+  double get billsShareFraction {
+    if (combinedSpendMinor <= 0) return 0.0;
+    return (combinedBillsMinor / combinedSpendMinor).clamp(0.0, 1.0);
+  }
 
   double? get savingsRate {
     if (combinedIncomeMinor <= 0) return null;
@@ -520,6 +554,7 @@ class MonthlyReportData {
   final List<ReportPaymentSourceStat> paymentSources;
   final List<ReportMerchantStat> topMerchants;
   final List<WeekdayAvgPoint> weekdayPattern;
+  final List<ProjectedScheduleItem> windowScheduledItems;
   final List<ProjectedScheduleItem> upcomingWindowScheduledItems;
   final List<String> insights;
 
@@ -554,6 +589,7 @@ class MonthlyReportData {
     required this.paymentSources,
     required this.topMerchants,
     required this.weekdayPattern,
+    this.windowScheduledItems = const [],
     required this.upcomingWindowScheduledItems,
     required this.insights,
   });
@@ -563,6 +599,18 @@ class MonthlyReportData {
 
   int get windowProjectedTotalSpendMinor =>
       windowProjectedDiscretionaryMinor + windowProjectedBillsMinor;
+
+  int get windowTotalBillsMinor =>
+      windowActualBillsMinor + windowProjectedBillsMinor;
+
+  int get windowTotalDiscretionaryMinor =>
+      windowActualDiscretionaryMinor + windowProjectedDiscretionaryMinor;
+
+  double get windowBillsShareFraction {
+    final total = windowTotalBillsMinor + windowTotalDiscretionaryMinor;
+    if (total <= 0) return 0.0;
+    return (windowTotalBillsMinor / total).clamp(0.0, 1.0);
+  }
 
   int get windowActualHeadlineSpendMinor =>
       spendMode == ReportSpendMode.discretionary
@@ -584,6 +632,23 @@ class MonthlyReportData {
       windowForecastIncomeMinor -
       (windowActualTotalSpendMinor + windowProjectedTotalSpendMinor);
 
+  int get windowRemainingFutureDays =>
+      months.fold<int>(0, (s, m) => s + m.remainingFutureDays);
+
+  /// Months in this window that have projected spend or income remaining.
+  List<MonthlyBucketPoint> get projectedMonths =>
+      months.where((m) => m.hasProjection).toList(growable: false);
+
+  /// Number of months in the window that have recorded or projected activity
+  /// (so sparse history like 2 tracked months inside a 6M window doesn't dilute
+  /// the displayed monthly average).
+  int get activeMonthCount {
+    final active = months
+        .where((m) => m.combinedSpendFor(spendMode) > 0 || m.combinedIncomeMinor > 0)
+        .length;
+    return active > 0 ? active : windowMonths;
+  }
+
   double? get windowSavingsRate {
     if (windowForecastIncomeMinor <= 0) return null;
     return (windowForecastNetMinor / windowForecastIncomeMinor) * 100.0;
@@ -592,12 +657,25 @@ class MonthlyReportData {
   int get monthlyAverageSpendMinor =>
       windowMonths > 0 ? (windowForecastSpendMinor / windowMonths).round() : 0;
 
+  int get activeMonthlyAverageSpendMinor =>
+      activeMonthCount > 0
+          ? (windowForecastSpendMinor / activeMonthCount).round()
+          : 0;
+
   int get windowDeltaMinor =>
       windowForecastSpendMinor - previousWindowSpendMinor;
 
   double? get windowDeltaPercent {
     if (previousWindowSpendMinor <= 0) return null;
     return (windowDeltaMinor / previousWindowSpendMinor) * 100.0;
+  }
+
+  /// Display-safe period-over-period percentage that suppresses noisy spikes
+  /// (e.g. `+18148%` when the prior window had only a tiny baseline).
+  double? get displayDeltaPercent {
+    final pct = windowDeltaPercent;
+    if (pct == null || pct.abs() > 999.0) return null;
+    return pct;
   }
 
   int get netTakeHomeMinor =>

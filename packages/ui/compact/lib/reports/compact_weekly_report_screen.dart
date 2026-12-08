@@ -154,24 +154,41 @@ class _CompactWeeklyReportScreenState
       ));
     }
 
+    final todayIso = formatIsoDate(today);
     final billBreakdown = <BillBreakdownItem>[];
     final scheduledOutflows = report.scheduledItems
-        .where((s) => s.isOutflow && !s.isSkipped)
+        .where(
+          (s) =>
+              s.isOutflow &&
+              !s.isSkipped &&
+              !(s.isPending && s.date.compareTo(todayIso) < 0) &&
+              !(s.isPaid && report.actualBillsMinor <= 0),
+        )
         .toList();
     final totalBillsInChart = report.actualBillsMinor + report.projectedBillsMinor;
-    if (scheduledOutflows.isNotEmpty) {
-      final billSum = scheduledOutflows.fold<int>(0, (s, e) => s + e.amountMinor);
-      final denom = billSum > 0 ? billSum : (totalBillsInChart > 0 ? totalBillsInChart : 1);
-      for (final s in scheduledOutflows.take(6)) {
-        billBreakdown.add(
-          BillBreakdownItem(
-            title: s.isPaid ? '${s.title} (Paid)' : s.title,
-            amountMinor: s.amountMinor,
-            isInstallment: s.kind == ScheduleKind.installment,
-            shareOfBills: (s.amountMinor / denom).clamp(0.0, 1.0),
-          ),
-        );
-      }
+    final billSum = scheduledOutflows.fold<int>(0, (s, e) => s + e.amountMinor);
+    final denom =
+        totalBillsInChart > billSum ? totalBillsInChart : (billSum > 0 ? billSum : 1);
+    for (final s in scheduledOutflows) {
+      billBreakdown.add(
+        BillBreakdownItem(
+          title: s.isPaid ? '${s.title} (Paid)' : '${s.title} (Due)',
+          amountMinor: s.amountMinor,
+          isInstallment: s.kind == ScheduleKind.installment,
+          shareOfBills: (s.amountMinor / denom).clamp(0.0, 1.0),
+        ),
+      );
+    }
+    if (totalBillsInChart > billSum) {
+      billBreakdown.add(
+        BillBreakdownItem(
+          title: 'Other fixed & tagged bills',
+          amountMinor: totalBillsInChart - billSum,
+          isInstallment: false,
+          shareOfBills:
+              ((totalBillsInChart - billSum) / denom).clamp(0.0, 1.0),
+        ),
+      );
     }
     final billsVsDaily = BillsVsDailyData(
       billsMinor: totalBillsInChart,
@@ -318,6 +335,10 @@ class _CompactWeeklyReportScreenState
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
                       averageMinor: report.actualDailyAverageMinor,
+                      projectionLabel:
+                          _projectionBasis == ReportProjectionBasis.dailyLimit
+                              ? 'Daily Limit'
+                              : 'Avg Spend',
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -331,6 +352,10 @@ class _CompactWeeklyReportScreenState
                       spendMode: _spendMode,
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
+                      projectionLabel:
+                          _projectionBasis == ReportProjectionBasis.dailyLimit
+                              ? 'Daily Limit'
+                              : 'Avg Spend',
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -338,7 +363,7 @@ class _CompactWeeklyReportScreenState
                   // 6. Spending Projection & Scheduled Items Breakdown
                   if (report.hasProjection ||
                       report.scheduledItems.isNotEmpty) ...[
-                    const HyperSectionLabel('PROJECTION & SCHEDULED ITEMS'),
+                    const HyperSectionLabel('HOW THE PROJECTION ADDS UP'),
                     HyperGlassCard(
                       padding: const EdgeInsets.all(16),
                       child: Column(
@@ -346,24 +371,69 @@ class _CompactWeeklyReportScreenState
                         children: [
                           if (report.periodState != ReportPeriodState.past) ...[
                             _ProjectionBreakdownRow(
-                              icon: Icons.trending_up_rounded,
-                              color: const Color(0xFF6366F1),
-                              label:
-                                  'Projected daily spend (${report.futureDays}d × ${formatMinor(report.projectionDailyRateMinor, spec)})',
+                              icon: Icons.receipt_long_rounded,
+                              color: theme.colorScheme.primary,
+                              label: 'Already spent this week',
                               value: formatMinor(
-                                report.projectedDiscretionaryMinor,
+                                report.actualHeadlineSpendMinor,
                                 spec,
                               ),
                             ),
                             const SizedBox(height: 8),
                             _ProjectionBreakdownRow(
-                              icon: Icons.event_repeat_rounded,
-                              color: const Color(0xFFF59E0B),
-                              label: 'Upcoming scheduled bills & installments',
-                              value: formatMinor(
-                                report.projectedBillsMinor,
-                                spec,
+                              icon: Icons.trending_up_rounded,
+                              color: const Color(0xFF6366F1),
+                              label:
+                                  '+ Projected daily (${report.futureDays}d × ${formatMinor(report.projectionDailyRateMinor, spec)})',
+                              value:
+                                  '+${formatMinor(report.projectedDiscretionaryMinor, spec)}',
+                            ),
+                            const SizedBox(height: 8),
+                            Opacity(
+                              opacity:
+                                  _spendMode == ReportSpendMode.discretionary
+                                      ? 0.55
+                                      : 1.0,
+                              child: _ProjectionBreakdownRow(
+                                icon: Icons.event_repeat_rounded,
+                                color: const Color(0xFFF59E0B),
+                                label: _spendMode ==
+                                        ReportSpendMode.discretionary
+                                    ? '+ Upcoming bills (excluded in Daily Budget)'
+                                    : '+ Upcoming scheduled bills & loans',
+                                value: _spendMode ==
+                                        ReportSpendMode.discretionary
+                                    ? 'Excluded'
+                                    : '+${formatMinor(report.projectedBillsMinor, spec)}',
                               ),
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Divider(height: 1),
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '= Projected Weekly Total',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  formatMinor(
+                                    report.forecastTotalSpendMinor,
+                                    spec,
+                                  ),
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w900,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                             if (report.projectedIncomeMinor > 0) ...[
                               const SizedBox(height: 8),
@@ -387,7 +457,7 @@ class _CompactWeeklyReportScreenState
                                 child: Divider(height: 1),
                               ),
                             Text(
-                              'Scheduled in this week',
+                              'Scheduled in this week (${report.scheduledItems.length})',
                               style: theme.textTheme.labelMedium?.copyWith(
                                 fontWeight: FontWeight.w800,
                                 color: theme.colorScheme.onSurfaceVariant,
@@ -417,6 +487,7 @@ class _CompactWeeklyReportScreenState
                     child: BillsVsDailyChart(
                       data: billsVsDaily,
                       currency: spec,
+                      periodLabel: 'week',
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -624,7 +695,7 @@ class _WeeklyHeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final wowPct = report.wowDeltaPercent;
+    final wowPct = report.displayWowDeltaPercent;
     final wowUp = report.wowDeltaMinor > 0;
     final headlineTitle = switch (report.periodState) {
       ReportPeriodState.past => 'Weekly Spending',

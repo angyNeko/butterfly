@@ -274,6 +274,7 @@ void main() {
         final decPoint = report.months
             .firstWhere((m) => m.year == 2026 && m.month == 12);
         expect(decPoint.isCurrentMonth, isTrue);
+        expect(decPoint.remainingFutureDays, 24);
         // 31 - 7 = 24 remaining days * 30000 = 720000
         expect(decPoint.projectedDiscretionaryMinor, 24 * 30000);
         // Fiber Internet (Dec 10)
@@ -284,10 +285,17 @@ void main() {
         final janPoint = report.months
             .firstWhere((m) => m.year == 2027 && m.month == 1);
         expect(janPoint.isFutureMonth, isTrue);
+        expect(janPoint.remainingFutureDays, 31);
         // Full 31 days * 30000
         expect(janPoint.projectedDiscretionaryMinor, 31 * 30000);
         expect(janPoint.projectedBillsMinor, 169900);
         expect(janPoint.projectedIncomeMinor, 5000000);
+
+        expect(report.windowRemainingFutureDays, 55);
+        expect(report.activeMonthCount, 2);
+        expect(report.projectedMonths.length, 2);
+        expect(report.windowScheduledItems.length, greaterThanOrEqualTo(6));
+        expect(decPoint.billsShareFraction, greaterThan(0));
 
         // Sparse-history weekday pattern clamps start to first recorded date
         // (Sun Dec 6 -> Mon Dec 7), so Sunday and Monday each have 1 active day
@@ -301,6 +309,68 @@ void main() {
         expect(mon.dayCount, 1);
         expect(mon.averageSpendMinor, 30000);
       }
+    });
+
+    test('activeMonthlyAverageSpendMinor avoids sparse dilution and displayDeltaPercent suppresses extreme spikes', () {
+      final today = DateTime(2026, 12, 8);
+      final rollups = [
+        // Tiny stray entry in prior 6M window -> would cause +18000% spike
+        const DailyRollupBucket(
+          date: '2026-05-10',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-food',
+          expenseMinor: 10000,
+          entryCount: 1,
+        ),
+        // Two active months in current 6M window: Nov (₱6,000) & Dec (₱4,000 bills + ₱2,000 daily)
+        const DailyRollupBucket(
+          date: '2026-11-20',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-food',
+          expenseMinor: 600000,
+          entryCount: 3,
+        ),
+        const DailyRollupBucket(
+          date: '2026-12-05',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-food',
+          expenseMinor: 200000,
+          entryCount: 2,
+        ),
+        const DailyRollupBucket(
+          date: '2026-12-06',
+          currencyCode: 'PHP',
+          accountUuid: 'acc-bills',
+          excludedFromDaily: true,
+          expenseMinor: 400000,
+          entryCount: 1,
+        ),
+      ];
+
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2026, 12, 1),
+        windowMonths: 6,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: rollups,
+        baselineRollups: rollups,
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [internetBill],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      expect(report.activeMonthCount, 2);
+      expect(
+        report.activeMonthlyAverageSpendMinor,
+        (report.windowForecastSpendMinor / 2).round(),
+      );
+      expect(report.windowDeltaPercent, greaterThan(1000));
+      expect(report.displayDeltaPercent, isNull);
+      expect(report.windowTotalBillsMinor, 400000 + 169900);
+      expect(report.windowBillsShareFraction, greaterThan(0));
     });
   });
 }

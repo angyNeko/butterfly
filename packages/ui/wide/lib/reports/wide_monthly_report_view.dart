@@ -167,35 +167,23 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
       ));
     }
 
-    final billByTitle = <String, ({int amount, int count, bool isInstallment})>{};
-    for (final s in report.upcomingWindowScheduledItems.where((e) => e.isOutflow)) {
-      final prev = billByTitle[s.title];
-      billByTitle[s.title] = (
-        amount: (prev?.amount ?? 0) + s.amountMinor,
-        count: (prev?.count ?? 0) + 1,
-        isInstallment: s.kind == ScheduleKind.installment,
-      );
-    }
-    final sortedBills = billByTitle.entries.toList()
-      ..sort((a, b) => b.value.amount.compareTo(a.value.amount));
-    final billsDenom = sortedBills.fold<int>(0, (s, e) => s + e.value.amount);
-    final billsVsDaily = BillsVsDailyData(
-      billsMinor:
-          report.windowActualBillsMinor + report.windowProjectedBillsMinor,
-      dailyMinor: report.windowActualDiscretionaryMinor +
-          report.windowProjectedDiscretionaryMinor,
-      items: [
-        for (final b in sortedBills.take(6))
-          BillBreakdownItem(
-            title: b.key,
-            amountMinor: b.value.amount,
-            count: b.value.count,
-            isInstallment: b.value.isInstallment,
-            shareOfBills: billsDenom > 0
-                ? (b.value.amount / billsDenom).clamp(0.0, 1.0)
-                : 0.0,
-          ),
-      ],
+    final shortFocusedLabel =
+        '${wideShortMonths[report.focusedMonth.month - 1]} \'${(report.focusedMonth.year % 100).toString().padLeft(2, '0')}';
+
+    final todayIso = formatIsoDate(today);
+    final focusedBillsVsDaily = _wideBuildBillsVsDaily(
+      actualBillsMinor: report.focusedMonthPoint.actualBillsMinor,
+      billsMinor: report.focusedMonthPoint.combinedBillsMinor,
+      dailyMinor: report.focusedMonthPoint.combinedDiscretionaryMinor,
+      scheduledItems: report.focusedMonthScheduledItems,
+      todayIso: todayIso,
+    );
+    final windowBillsVsDaily = _wideBuildBillsVsDaily(
+      actualBillsMinor: report.windowActualBillsMinor,
+      billsMinor: report.windowTotalBillsMinor,
+      dailyMinor: report.windowTotalDiscretionaryMinor,
+      scheduledItems: report.windowScheduledItems,
+      todayIso: todayIso,
     );
 
     return ListView(
@@ -337,7 +325,17 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                 value: wideFormatMinor(report.windowForecastSpendMinor, spec),
                 sub: report.hasProjection
                     ? '${wideFormatMinor(report.windowActualHeadlineSpendMinor, spec)} actual + ${wideFormatMinor(report.windowProjectedHeadlineSpendMinor, spec)} est.'
-                    : 'Avg ${wideFormatMinor(report.monthlyAverageSpendMinor, spec)}/mo',
+                    : 'Avg ${wideFormatMinor(report.activeMonthlyAverageSpendMinor, spec)}/mo (${report.activeMonthCount} active mo)',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _WideMonthlyKpi(
+                label: 'Bills & Fixed (${(report.windowBillsShareFraction * 100).round()}%)',
+                value: wideFormatMinor(report.windowTotalBillsMinor, spec),
+                valueColor: const Color(0xFF6366F1),
+                sub:
+                    '${wideFormatMinor(report.windowActualBillsMinor, spec)} paid + ${wideFormatMinor(report.windowProjectedBillsMinor, spec)} due',
               ),
             ),
             const SizedBox(width: 12),
@@ -364,7 +362,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                     ? const Color(0xFF10B981)
                     : theme.colorScheme.error,
                 sub:
-                    'Forecast daily rate ${wideFormatMinor(report.projectionDailyRateMinor, spec)}/day',
+                    'Avg ${wideFormatMinor(report.activeMonthlyAverageSpendMinor, spec)}/mo · ${wideFormatMinor(report.projectionDailyRateMinor, spec)}/day',
               ),
             ),
           ],
@@ -381,6 +379,10 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             currency: spec,
             focusedYear: report.focusedMonth.year,
             focusedMonth: report.focusedMonth.month,
+            projectionLabel:
+                _projectionBasis == ReportProjectionBasis.dailyLimit
+                    ? 'Daily Limit'
+                    : 'Avg Spend',
             onSelectMonth: (y, m) => setState(() {
               _focusedMonth = DateTime(y, m, 1);
             }),
@@ -389,8 +391,39 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
         ),
         const SizedBox(height: 16),
 
-        // Focused Month Deep Dive (Pace Line + Calendar Heatmap side-by-side)
+        // Crystal-Clear Projection Math Breakdown
+        if (report.hasProjection) ...[
+          const HyperSectionLabel('HOW THE PROJECTION ADDS UP'),
+          _WideMonthlyProjectionCard(
+            report: report,
+            spec: spec,
+          ),
+          const SizedBox(height: 16),
+        ],
+
+        // Focused Month Deep Dive: Bills vs Daily + Pace + Calendar Heatmap
         HyperSectionLabel('FOCUSED MONTH · ${focusedLabel.toUpperCase()}'),
+        HyperGlassCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Bills vs. Daily Spend ($shortFocusedLabel · Paid + Projected)',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 10),
+              BillsVsDailyChart(
+                data: focusedBillsVsDaily,
+                currency: spec,
+                periodLabel: shortFocusedLabel,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -412,6 +445,10 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                       spendMode: _spendMode,
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
+                      projectionLabel:
+                          _projectionBasis == ReportProjectionBasis.dailyLimit
+                              ? 'Daily Limit'
+                              : 'Avg Spend',
                       height: 186,
                     ),
                   ],
@@ -467,11 +504,11 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  HyperSectionLabel('BILLS VS. DAILY SPEND (${_windowMonths}M)'),
+                  HyperSectionLabel('BILLS VS. DAILY SPEND (${_windowMonths}M WINDOW)'),
                   HyperGlassCard(
                     padding: const EdgeInsets.all(16),
                     child: BillsVsDailyChart(
-                      data: billsVsDaily,
+                      data: windowBillsVsDaily,
                       currency: spec,
                       periodLabel: '${_windowMonths}M',
                     ),
@@ -722,6 +759,327 @@ class _WideMonthlyKpi extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+BillsVsDailyData _wideBuildBillsVsDaily({
+  required int actualBillsMinor,
+  required int billsMinor,
+  required int dailyMinor,
+  required List<ProjectedScheduleItem> scheduledItems,
+  required String todayIso,
+}) {
+  final billByTitle = <String, ({
+    int amount,
+    int paidCount,
+    int pendingCount,
+    bool isInstallment,
+  })>{};
+  for (final s in scheduledItems) {
+    if (!s.isOutflow || s.isSkipped) continue;
+    if (s.isPending && s.date.compareTo(todayIso) < 0) continue;
+    if (s.isPaid && actualBillsMinor <= 0) continue;
+    final prev = billByTitle[s.title];
+    billByTitle[s.title] = (
+      amount: (prev?.amount ?? 0) + s.amountMinor,
+      paidCount: (prev?.paidCount ?? 0) + (s.isPaid ? 1 : 0),
+      pendingCount: (prev?.pendingCount ?? 0) + (s.isPending ? 1 : 0),
+      isInstallment: (prev?.isInstallment ?? false) ||
+          s.kind == ScheduleKind.installment,
+    );
+  }
+  final sorted = billByTitle.entries.toList()
+    ..sort((a, b) => b.value.amount.compareTo(a.value.amount));
+  final scheduledTotal = sorted.fold<int>(0, (s, e) => s + e.value.amount);
+  final untaggedFixedDelta = billsMinor - scheduledTotal;
+  final denom = billsMinor > scheduledTotal ? billsMinor : scheduledTotal;
+
+  final items = <BillBreakdownItem>[];
+  for (final e in sorted) {
+    final v = e.value;
+    final totalCount = v.paidCount + v.pendingCount;
+    final String suffix;
+    if (v.paidCount > 0 && v.pendingCount > 0) {
+      suffix = ' (${v.paidCount} paid, ${v.pendingCount} due)';
+    } else if (v.paidCount > 0) {
+      suffix = ' (Paid)';
+    } else {
+      suffix = ' (Due)';
+    }
+    items.add(
+      BillBreakdownItem(
+        title: '${e.key}$suffix',
+        amountMinor: v.amount,
+        count: totalCount,
+        isInstallment: v.isInstallment,
+        shareOfBills: denom > 0 ? (v.amount / denom).clamp(0.0, 1.0) : 0.0,
+      ),
+    );
+  }
+  if (untaggedFixedDelta > 0) {
+    items.add(
+      BillBreakdownItem(
+        title: 'Other fixed & tagged bills',
+        amountMinor: untaggedFixedDelta,
+        count: 1,
+        isInstallment: false,
+        shareOfBills:
+            denom > 0 ? (untaggedFixedDelta / denom).clamp(0.0, 1.0) : 0.0,
+      ),
+    );
+  }
+
+  return BillsVsDailyData(
+    billsMinor: billsMinor,
+    dailyMinor: dailyMinor,
+    items: items,
+  );
+}
+
+class _WideMonthlyProjectionCard extends StatefulWidget {
+  final MonthlyReportData report;
+  final CurrencySpec spec;
+
+  const _WideMonthlyProjectionCard({
+    required this.report,
+    required this.spec,
+  });
+
+  @override
+  State<_WideMonthlyProjectionCard> createState() =>
+      _WideMonthlyProjectionCardState();
+}
+
+class _WideMonthlyProjectionCardState
+    extends State<_WideMonthlyProjectionCard> {
+  bool _showAllScheduled = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final report = widget.report;
+    final spec = widget.spec;
+    final isDiscretionary = report.spendMode == ReportSpendMode.discretionary;
+    final singleProjected = report.projectedMonths.length == 1
+        ? report.projectedMonths.first
+        : null;
+
+    final scopeLabel = singleProjected != null
+        ? '${wideShortMonths[singleProjected.month - 1]} ${singleProjected.year}'
+        : '${report.windowMonths}M Window';
+    final actualDisc = singleProjected?.actualDiscretionaryMinor ??
+        report.windowActualDiscretionaryMinor;
+    final actualBills =
+        singleProjected?.actualBillsMinor ?? report.windowActualBillsMinor;
+    final projDisc = singleProjected?.projectedDiscretionaryMinor ??
+        report.windowProjectedDiscretionaryMinor;
+    final projBills = singleProjected?.projectedBillsMinor ??
+        report.windowProjectedBillsMinor;
+    final projIncome = singleProjected?.projectedIncomeMinor ??
+        report.windowProjectedIncomeMinor;
+    final remainingDays = singleProjected?.remainingFutureDays ??
+        report.windowRemainingFutureDays;
+
+    final actualShown =
+        isDiscretionary ? actualDisc : (actualDisc + actualBills);
+    final totalProjSpend = projDisc + (isDiscretionary ? 0 : projBills);
+    final totalForecast = actualShown + totalProjSpend;
+    final totalBillsAll = actualBills + projBills;
+    final totalAllSpend = actualDisc + actualBills + projDisc + projBills;
+    final billsPct = totalAllSpend > 0
+        ? ((totalBillsAll / totalAllSpend) * 100).round()
+        : 0;
+    final basisLabel =
+        report.projectionBasis == ReportProjectionBasis.dailyLimit
+            ? 'Daily Limit'
+            : '30d Avg';
+    final rateText = wideFormatMinor(report.projectionDailyRateMinor, spec);
+    final upcoming = report.upcomingWindowScheduledItems;
+    final visibleCount = _showAllScheduled
+        ? upcoming.length
+        : (upcoming.length > 6 ? 6 : upcoming.length);
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '$scopeLabel · $remainingDays remaining day${remainingDays == 1 ? '' : 's'} ($basisLabel $rateText/day)',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: const Color(0xFF6366F1),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _wideProjLine(
+                  theme,
+                  'Already spent in $scopeLabel',
+                  wideFormatMinor(actualShown, spec),
+                ),
+                const SizedBox(height: 6),
+                _wideProjLine(
+                  theme,
+                  '+ Projected daily ($remainingDays d × $rateText)',
+                  '+${wideFormatMinor(projDisc, spec)}',
+                ),
+                const SizedBox(height: 6),
+                _wideProjLine(
+                  theme,
+                  isDiscretionary
+                      ? '+ Remaining bills (excluded in Daily Budget)'
+                      : '+ Remaining scheduled bills & loans',
+                  isDiscretionary
+                      ? 'Excluded'
+                      : '+${wideFormatMinor(projBills, spec)}',
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Divider(height: 1),
+                ),
+                _wideProjLine(
+                  theme,
+                  '= Projected $scopeLabel Spend',
+                  wideFormatMinor(totalForecast, spec),
+                  bold: true,
+                ),
+                if (!isDiscretionary && totalBillsAll > 0) ...[
+                  const SizedBox(height: 6),
+                  _wideProjLine(
+                    theme,
+                    'Bills & Loans share in $scopeLabel ($billsPct%)',
+                    '${wideFormatMinor(totalBillsAll, spec)} (${wideFormatMinor(actualBills, spec)} paid + ${wideFormatMinor(projBills, spec)} due)',
+                    valueColor: const Color(0xFF6366F1),
+                  ),
+                ],
+                if (projIncome > 0) ...[
+                  const SizedBox(height: 6),
+                  _wideProjLine(
+                    theme,
+                    'Expected recurring income',
+                    wideFormatMinor(projIncome, spec, showSign: true),
+                    valueColor: const Color(0xFF10B981),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (upcoming.isNotEmpty) ...[
+            const SizedBox(width: 20),
+            Expanded(
+              flex: 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Upcoming scheduled items (${upcoming.length})',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (var i = 0; i < visibleCount; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${upcoming[i].title} · ${wideFormatDate(upcoming[i].date)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            wideFormatMinor(
+                              upcoming[i].isInflow
+                                  ? upcoming[i].amountMinor
+                                  : -upcoming[i].amountMinor,
+                              spec,
+                              showSign: true,
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: upcoming[i].isInflow
+                                  ? const Color(0xFF10B981)
+                                  : null,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (upcoming.length > 6)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => setState(
+                          () => _showAllScheduled = !_showAllScheduled,
+                        ),
+                        child: Text(
+                          _showAllScheduled
+                              ? 'Show fewer'
+                              : 'Show all ${upcoming.length} items',
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _wideProjLine(
+    ThemeData theme,
+    String label,
+    String value, {
+    bool bold = false,
+    Color? valueColor,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: (bold
+                    ? theme.textTheme.titleSmall
+                    : theme.textTheme.bodySmall)
+                ?.copyWith(
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          value,
+          style: (bold
+                  ? theme.textTheme.titleSmall
+                  : theme.textTheme.bodySmall)
+              ?.copyWith(
+            color: valueColor,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
     );
   }
 }

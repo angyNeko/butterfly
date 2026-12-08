@@ -52,14 +52,16 @@ String _fmtReportCompact(int minor, CurrencySpec spec) {
 // ===========================================================================
 
 /// Interactive 7-day spending bar chart combining solid **Actual** spend bars
-/// with translucent/outlined **Projected** bars for remaining/future days, plus
-/// a dashed daily-limit reference line and tap-to-inspect callout.
+/// with stacked **Dues** (amber) and **Avg Spend / Daily Limit** (indigo)
+/// projected segments for remaining/future days, plus a dashed daily-limit
+/// reference line and tap-to-inspect component breakdown.
 class ForecastDailyBarChart extends StatefulWidget {
   final List<ReportDayPoint> days;
   final ReportSpendMode spendMode;
   final CurrencySpec currency;
   final int dailyLimitMinor;
   final int averageMinor;
+  final String projectionLabel;
   final double height;
 
   const ForecastDailyBarChart({
@@ -69,6 +71,7 @@ class ForecastDailyBarChart extends StatefulWidget {
     required this.currency,
     this.dailyLimitMinor = 0,
     this.averageMinor = 0,
+    this.projectionLabel = 'Avg Spend',
     this.height = 148,
   });
 
@@ -94,9 +97,18 @@ class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
     if (widget.days.isEmpty) return const SizedBox.shrink();
 
     var maxVal = 0;
+    var hasProjectedDues = false;
+    var hasProjectedAvg = false;
     for (final d in widget.days) {
       final total = d.totalCombinedSpendFor(widget.spendMode);
       if (total > maxVal) maxVal = total;
+      if (widget.spendMode == ReportSpendMode.actual &&
+          d.projectedBillsMinor > 0) {
+        hasProjectedDues = true;
+      }
+      if (d.projectedDiscretionaryMinor > 0) {
+        hasProjectedAvg = true;
+      }
     }
     if (widget.dailyLimitMinor > maxVal) maxVal = widget.dailyLimitMinor;
     if (widget.averageMinor > maxVal) maxVal = widget.averageMinor;
@@ -108,10 +120,12 @@ class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
     final actualColor = theme.colorScheme.primary;
     final overLimitColor =
         isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final duesColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
     final projectedColor =
         isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
     final limitLineColor =
-        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+        isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,11 +143,21 @@ class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _ChartLegendChip(color: actualColor, label: 'Actual'),
-                _ChartLegendChip(
-                  color: projectedColor,
-                  label: 'Projected',
-                  outlined: true,
-                ),
+                if (hasProjectedDues ||
+                    widget.spendMode == ReportSpendMode.actual)
+                  _ChartLegendChip(
+                    color: duesColor,
+                    label: 'Dues',
+                    outlined: true,
+                    fillAlpha: 0.42,
+                  ),
+                if (hasProjectedAvg ||
+                    widget.days.any((d) => d.isFuture))
+                  _ChartLegendChip(
+                    color: projectedColor,
+                    label: widget.projectionLabel,
+                    outlined: true,
+                  ),
                 if (widget.dailyLimitMinor > 0)
                   _ChartLegendChip(
                     color: limitLineColor,
@@ -206,6 +230,7 @@ class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
                             isSelected: _selectedIndex == i,
                             actualColor: actualColor,
                             overLimitColor: overLimitColor,
+                            duesColor: duesColor,
                             projectedColor: projectedColor,
                             onTap: () => setState(() {
                               _selectedIndex = _selectedIndex == i ? null : i;
@@ -227,14 +252,23 @@ class _ForecastDailyBarChartState extends State<ForecastDailyBarChart> {
     final dayName = _reportShortWeekdays[d.date.weekday - 1];
     final dateTag = '$dayName ${d.date.day}';
     final actual = d.actualSpendFor(widget.spendMode);
-    final proj = d.projectedSpendFor(widget.spendMode);
-    if (d.isFuture) {
-      return '$dateTag · Est. ${_fmtReportMoney(proj, widget.currency)}';
+    final dues = widget.spendMode == ReportSpendMode.actual
+        ? d.projectedBillsMinor
+        : 0;
+    final avg = d.projectedDiscretionaryMinor;
+    final parts = <String>[];
+    if (actual > 0 || (dues == 0 && avg == 0)) {
+      parts.add('Actual ${_fmtReportMoney(actual, widget.currency)}');
     }
-    if (proj > 0) {
-      return '$dateTag · ${_fmtReportMoney(actual, widget.currency)} + ${_fmtReportCompact(proj, widget.currency)} est.';
+    if (dues > 0) {
+      parts.add('Dues ${_fmtReportCompact(dues, widget.currency)}');
     }
-    return '$dateTag · ${_fmtReportMoney(actual, widget.currency)}';
+    if (avg > 0) {
+      parts.add(
+        '${widget.projectionLabel} ${_fmtReportCompact(avg, widget.currency)}',
+      );
+    }
+    return '$dateTag · ${parts.join(' + ')}';
   }
 }
 
@@ -248,6 +282,7 @@ class _ForecastBarColumn extends StatelessWidget {
   final bool isSelected;
   final Color actualColor;
   final Color overLimitColor;
+  final Color duesColor;
   final Color projectedColor;
   final VoidCallback onTap;
 
@@ -261,6 +296,7 @@ class _ForecastBarColumn extends StatelessWidget {
     required this.isSelected,
     required this.actualColor,
     required this.overLimitColor,
+    required this.duesColor,
     required this.projectedColor,
     required this.onTap,
   });
@@ -269,20 +305,29 @@ class _ForecastBarColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final actual = day.actualSpendFor(spendMode);
-    final proj = day.projectedSpendFor(spendMode);
-    final combined = actual + proj;
+    final dues = spendMode == ReportSpendMode.actual
+        ? day.projectedBillsMinor
+        : 0;
+    final avg = day.projectedDiscretionaryMinor;
+    final combined = actual + dues + avg;
 
-    final actualFrac = maxVal > 0 ? (actual / maxVal).clamp(0.0, 1.0) : 0.0;
-    final projFrac = maxVal > 0 ? (proj / maxVal).clamp(0.0, 1.0) : 0.0;
-
-    final actualH = actual > 0 ? math.max(5.0, actualFrac * barAreaH) : 0.0;
-    final projH = proj > 0 ? math.max(5.0, projFrac * barAreaH) : 0.0;
+    // Stacked bottom -> top: [actual, dues, avg]
+    final heights = _stackedSegmentHeights(
+      [actual, dues, avg],
+      maxVal,
+      barAreaH,
+      minSegmentH: 4.0,
+    );
+    final actualH = heights[0];
+    final duesH = heights[1];
+    final avgH = heights[2];
 
     final isOverLimit = dailyLimitMinor > 0 &&
         day.actualDiscretionaryMinor > dailyLimitMinor;
     final barColor = isOverLimit ? overLimitColor : actualColor;
 
     final weekdayLabel = _reportShortWeekdays[day.date.weekday - 1];
+    final barW = isSelected ? 24.0 : 20.0;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -307,7 +352,7 @@ class _ForecastBarColumn extends StatelessWidget {
                                   ? FontWeight.w800
                                   : FontWeight.w600,
                           color: day.isFuture
-                              ? projectedColor
+                              ? (dues > 0 ? duesColor : projectedColor)
                               : (isOverLimit
                                   ? overLimitColor
                                   : theme.colorScheme.onSurfaceVariant),
@@ -324,43 +369,65 @@ class _ForecastBarColumn extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (projH > 0)
+                    if (avgH > 0)
                       Container(
-                        width: isSelected ? 24 : 20,
-                        height: projH.clamp(0.0, barAreaH - actualH),
+                        width: barW,
+                        height: avgH,
                         decoration: BoxDecoration(
                           color: projectedColor.withValues(
-                            alpha: isSelected ? 0.34 : 0.20,
+                            alpha: isSelected ? 0.34 : 0.18,
                           ),
                           borderRadius: BorderRadius.vertical(
                             top: const Radius.circular(6),
-                            bottom: actualH > 0
+                            bottom: (duesH > 0 || actualH > 0)
                                 ? Radius.zero
                                 : const Radius.circular(6),
                           ),
                           border: Border.all(
                             color: projectedColor.withValues(alpha: 0.72),
-                            width: 1.2,
+                            width: 1.1,
+                          ),
+                        ),
+                      ),
+                    if (duesH > 0)
+                      Container(
+                        width: barW,
+                        height: duesH,
+                        decoration: BoxDecoration(
+                          color: duesColor.withValues(
+                            alpha: isSelected ? 0.56 : 0.38,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: avgH > 0
+                                ? Radius.zero
+                                : const Radius.circular(6),
+                            bottom: actualH > 0
+                                ? Radius.zero
+                                : const Radius.circular(6),
+                          ),
+                          border: Border.all(
+                            color: duesColor.withValues(alpha: 0.88),
+                            width: 1.1,
                           ),
                         ),
                       ),
                     if (actualH > 0)
                       Container(
-                        width: isSelected ? 24 : 20,
+                        width: barW,
                         height: actualH,
                         decoration: BoxDecoration(
                           color: barColor.withValues(
                             alpha: (day.isToday || isSelected) ? 1.0 : 0.80,
                           ),
                           borderRadius: BorderRadius.vertical(
-                            top: projH > 0
+                            top: (avgH > 0 || duesH > 0)
                                 ? Radius.zero
                                 : const Radius.circular(6),
                             bottom: const Radius.circular(6),
                           ),
                         ),
                       ),
-                    if (actualH == 0 && projH == 0)
+                    if (actualH == 0 && duesH == 0 && avgH == 0)
                       Container(
                         width: 18,
                         height: 4,
@@ -410,14 +477,17 @@ class _ForecastBarColumn extends StatelessWidget {
 // ===========================================================================
 
 /// Dual-trajectory cumulative spending line chart:
-/// - **Solid curve**: cumulative actual spend up to today/period end
-/// - **Dashed curve**: projected cumulative trajectory through end of period
-/// - **Reference line**: linear daily budget pace (`dailyLimitMinor × day`)
+/// - **Solid blue curve**: cumulative actual spend up to today/period end
+/// - **Dashed indigo curve**: projected daily average trajectory
+/// - **Amber shaded band + curve**: scheduled monthly dues stacked on top of
+///   the daily average projection
+/// - **Dashed teal reference line**: linear daily budget pace (`dailyLimitMinor × day`)
 class CumulativePaceLineChart extends StatefulWidget {
   final List<ReportDayPoint> days;
   final ReportSpendMode spendMode;
   final CurrencySpec currency;
   final int dailyLimitMinor;
+  final String projectionLabel;
   final double height;
 
   const CumulativePaceLineChart({
@@ -426,6 +496,7 @@ class CumulativePaceLineChart extends StatefulWidget {
     required this.spendMode,
     required this.currency,
     required this.dailyLimitMinor,
+    this.projectionLabel = 'Avg Spend',
     this.height = 152,
   });
 
@@ -453,16 +524,24 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
     if (n == 0) return const SizedBox.shrink();
 
     final actualCum = <int?>[];
+    final actualOnlyCum = <int>[];
+    final avgOnlyCum = <int>[];
+    final duesOnlyCum = <int>[];
+    final avgStackedCum = <int>[];
     final forecastCum = <int>[];
     final paceCum = <int>[];
     var runningActual = 0;
-    var runningForecast = 0;
+    var runningProjAvg = 0;
+    var runningProjDues = 0;
     var lastActualIdx = -1;
 
     for (var i = 0; i < n; i++) {
       final d = widget.days[i];
       final a = d.actualSpendFor(widget.spendMode);
-      final p = d.projectedSpendFor(widget.spendMode);
+      final pAvg = d.projectedDiscretionaryMinor;
+      final pDues = widget.spendMode == ReportSpendMode.actual
+          ? d.projectedBillsMinor
+          : 0;
       if (!d.isFuture) {
         runningActual += a;
         actualCum.add(runningActual);
@@ -470,10 +549,18 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
       } else {
         actualCum.add(null);
       }
-      runningForecast += a + p;
-      forecastCum.add(runningForecast);
+      runningProjAvg += pAvg;
+      runningProjDues += pDues;
+      actualOnlyCum.add(runningActual);
+      avgOnlyCum.add(runningProjAvg);
+      duesOnlyCum.add(runningProjDues);
+      avgStackedCum.add(runningActual + runningProjAvg);
+      forecastCum.add(runningActual + runningProjAvg + runningProjDues);
       paceCum.add(widget.dailyLimitMinor * (i + 1));
     }
+
+    final hasProjectedDues = runningProjDues > 0;
+    final hasProjectedAvg = runningProjAvg > 0;
 
     var maxY = 0;
     for (var i = 0; i < n; i++) {
@@ -482,18 +569,24 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
     }
     if (maxY <= 0) maxY = 1;
 
-    final activeIdx = _selectedIndex ?? (lastActualIdx >= 0 ? lastActualIdx : n - 1);
+    final activeIdx =
+        _selectedIndex ?? (lastActualIdx >= 0 ? lastActualIdx : n - 1);
     final activeDay = widget.days[activeIdx];
     final activeVal = activeDay.isFuture
         ? forecastCum[activeIdx]
         : (actualCum[activeIdx] ?? forecastCum[activeIdx]);
     final activePace = paceCum[activeIdx];
+    final activeActual = actualOnlyCum[activeIdx];
+    final activeDues = duesOnlyCum[activeIdx];
+    final activeAvg = avgOnlyCum[activeIdx];
 
     final actualColor = theme.colorScheme.primary;
+    final duesColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
     final forecastColor =
         isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
     final paceColor =
-        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+        isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -510,11 +603,19 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _ChartLegendChip(color: actualColor, label: 'Actual'),
-                _ChartLegendChip(
-                  color: forecastColor,
-                  label: 'Forecast',
-                  dashed: true,
-                ),
+                if (hasProjectedDues)
+                  _ChartLegendChip(
+                    color: duesColor,
+                    label: 'Dues',
+                    outlined: true,
+                    fillAlpha: 0.42,
+                  ),
+                if (hasProjectedAvg || !hasProjectedDues)
+                  _ChartLegendChip(
+                    color: forecastColor,
+                    label: widget.projectionLabel,
+                    dashed: true,
+                  ),
                 if (widget.dailyLimitMinor > 0)
                   _ChartLegendChip(
                     color: paceColor,
@@ -542,6 +643,33 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
             ),
           ],
         ),
+        if (activeDues > 0 || activeAvg > 0) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              if (activeActual > 0)
+                _ComponentInlinePill(
+                  color: actualColor,
+                  label: 'Actual',
+                  value: _fmtReportCompact(activeActual, widget.currency),
+                ),
+              if (activeDues > 0)
+                _ComponentInlinePill(
+                  color: duesColor,
+                  label: 'Dues',
+                  value: _fmtReportCompact(activeDues, widget.currency),
+                ),
+              if (activeAvg > 0)
+                _ComponentInlinePill(
+                  color: forecastColor,
+                  label: widget.projectionLabel,
+                  value: _fmtReportCompact(activeAvg, widget.currency),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         SizedBox(
           height: widget.height,
@@ -568,13 +696,16 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
                   size: Size(constraints.maxWidth, constraints.maxHeight),
                   painter: _CumulativePacePainter(
                     actualCum: actualCum,
+                    avgStackedCum: avgStackedCum,
                     forecastCum: forecastCum,
                     paceCum: paceCum,
                     maxY: maxY,
                     lastActualIdx: lastActualIdx,
                     selectedIdx: activeIdx,
                     showPace: widget.dailyLimitMinor > 0,
+                    hasProjectedDues: hasProjectedDues,
                     actualColor: actualColor,
+                    duesColor: duesColor,
                     forecastColor: forecastColor,
                     paceColor: paceColor,
                     gridColor: theme.colorScheme.outlineVariant
@@ -598,13 +729,16 @@ class _CumulativePaceLineChartState extends State<CumulativePaceLineChart> {
 
 class _CumulativePacePainter extends CustomPainter {
   final List<int?> actualCum;
+  final List<int> avgStackedCum;
   final List<int> forecastCum;
   final List<int> paceCum;
   final int maxY;
   final int lastActualIdx;
   final int selectedIdx;
   final bool showPace;
+  final bool hasProjectedDues;
   final Color actualColor;
+  final Color duesColor;
   final Color forecastColor;
   final Color paceColor;
   final Color gridColor;
@@ -615,13 +749,16 @@ class _CumulativePacePainter extends CustomPainter {
 
   _CumulativePacePainter({
     required this.actualCum,
+    required this.avgStackedCum,
     required this.forecastCum,
     required this.paceCum,
     required this.maxY,
     required this.lastActualIdx,
     required this.selectedIdx,
     required this.showPace,
+    required this.hasProjectedDues,
     required this.actualColor,
+    required this.duesColor,
     required this.forecastColor,
     required this.paceColor,
     required this.gridColor,
@@ -643,7 +780,8 @@ class _CumulativePacePainter extends CustomPainter {
     final chartW = math.max(1.0, size.width - padL - padR);
     final chartH = math.max(1.0, size.height - padT - padB);
 
-    double xFor(int i) => n == 1 ? padL + chartW / 2 : padL + (i / (n - 1)) * chartW;
+    double xFor(int i) =>
+        n == 1 ? padL + chartW / 2 : padL + (i / (n - 1)) * chartW;
     double yFor(int v) => padT + chartH * (1 - (v / maxY).clamp(0.0, 1.0));
 
     // Subtle horizontal grid lines
@@ -664,7 +802,7 @@ class _CumulativePacePainter extends CustomPainter {
         canvas,
         pacePath,
         Paint()
-          ..color = paceColor.withValues(alpha: 0.75)
+          ..color = paceColor.withValues(alpha: 0.72)
           ..strokeWidth = 1.6
           ..style = PaintingStyle.stroke,
         dashLength: 5,
@@ -672,28 +810,30 @@ class _CumulativePacePainter extends CustomPainter {
       );
     }
 
-    // 2. Projected / Forecast dashed continuation (or full curve for future periods)
+    // 2. Projected components:
+    //    - Lower indigo curve/fill: Actual + Avg Spend (smooth daily pace)
+    //    - Upper amber band/curve: + Monthly Dues stacked on top (step-ups on due dates)
     final forecastStartIdx = lastActualIdx >= 0 ? lastActualIdx : 0;
     if (forecastStartIdx < n - 1 || lastActualIdx < 0) {
-      final projPath = Path();
-      final startY = lastActualIdx >= 0
-          ? (actualCum[lastActualIdx] ?? forecastCum[lastActualIdx])
-          : forecastCum[0];
-      projPath.moveTo(xFor(forecastStartIdx), yFor(startY));
+      final avgStartY = lastActualIdx >= 0
+          ? (actualCum[lastActualIdx] ?? avgStackedCum[lastActualIdx])
+          : avgStackedCum[0];
+
+      final avgPath = Path()..moveTo(xFor(forecastStartIdx), yFor(avgStartY));
       for (var i = forecastStartIdx + 1; i < n; i++) {
-        projPath.lineTo(xFor(i), yFor(forecastCum[i]));
+        avgPath.lineTo(xFor(i), yFor(avgStackedCum[i]));
       }
       if (lastActualIdx < 0 && n == 1) {
-        projPath.lineTo(xFor(0) + 1, yFor(forecastCum[0]));
+        avgPath.lineTo(xFor(0) + 1, yFor(avgStackedCum[0]));
       }
 
-      // Soft projected fill
-      final fillPath = Path.from(projPath)
+      // Soft indigo fill under Avg Spend curve
+      final avgFillPath = Path.from(avgPath)
         ..lineTo(xFor(n - 1), padT + chartH)
         ..lineTo(xFor(forecastStartIdx), padT + chartH)
         ..close();
       canvas.drawPath(
-        fillPath,
+        avgFillPath,
         Paint()
           ..shader = LinearGradient(
             begin: Alignment.topCenter,
@@ -705,12 +845,52 @@ class _CumulativePacePainter extends CustomPainter {
           ).createShader(Rect.fromLTWH(padL, padT, chartW, chartH)),
       );
 
+      // Amber band between avgStackedCum and forecastCum showing Monthly Dues
+      if (hasProjectedDues) {
+        final totalStartY = lastActualIdx >= 0
+            ? (actualCum[lastActualIdx] ?? forecastCum[lastActualIdx])
+            : forecastCum[0];
+        final totalPath = Path()
+          ..moveTo(xFor(forecastStartIdx), yFor(totalStartY));
+        for (var i = forecastStartIdx + 1; i < n; i++) {
+          totalPath.lineTo(xFor(i), yFor(forecastCum[i]));
+        }
+
+        final duesBandPath = Path()
+          ..moveTo(xFor(forecastStartIdx), yFor(totalStartY));
+        for (var i = forecastStartIdx + 1; i < n; i++) {
+          duesBandPath.lineTo(xFor(i), yFor(forecastCum[i]));
+        }
+        for (var i = n - 1; i >= forecastStartIdx; i--) {
+          final lowerY = i == forecastStartIdx ? avgStartY : avgStackedCum[i];
+          duesBandPath.lineTo(xFor(i), yFor(lowerY));
+        }
+        duesBandPath.close();
+
+        canvas.drawPath(
+          duesBandPath,
+          Paint()..color = duesColor.withValues(alpha: 0.22),
+        );
+
+        _drawDashedPath(
+          canvas,
+          totalPath,
+          Paint()
+            ..color = duesColor
+            ..strokeWidth = 2.2
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round,
+          dashLength: 6,
+          gapLength: 3,
+        );
+      }
+
       _drawDashedPath(
         canvas,
-        projPath,
+        avgPath,
         Paint()
           ..color = forecastColor
-          ..strokeWidth = 2.4
+          ..strokeWidth = 2.1
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round,
         dashLength: 6,
@@ -758,7 +938,9 @@ class _CumulativePacePainter extends CustomPainter {
         ? forecastCum[selectedIdx]
         : (actualCum[selectedIdx] ?? 0);
     final selY = yFor(selVal);
-    final dotColor = isSelFuture ? forecastColor : actualColor;
+    final dotColor = isSelFuture
+        ? (hasProjectedDues ? duesColor : forecastColor)
+        : actualColor;
 
     canvas.drawLine(
       Offset(selX, padT),
@@ -851,6 +1033,7 @@ class _CumulativePacePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CumulativePacePainter oldDelegate) =>
       oldDelegate.actualCum != actualCum ||
+      oldDelegate.avgStackedCum != avgStackedCum ||
       oldDelegate.forecastCum != forecastCum ||
       oldDelegate.selectedIdx != selectedIdx ||
       oldDelegate.maxY != maxY;
@@ -861,8 +1044,11 @@ class _CumulativePacePainter extends CustomPainter {
 // ===========================================================================
 
 /// Interactive multi-month Spending vs. Income grouped bar chart designed for
-/// `3M`, `6M`, `9M`, and `12M` windows, clearly distinguishing actuals (solid)
-/// from projected remainders/future months (translucent/outlined).
+/// `3M`, `6M`, `9M`, and `12M` windows, stacking each month's spend bar into
+/// its visible components:
+/// - **Actual** (solid primary) — recorded spending so far
+/// - **Monthly Dues** (amber) — upcoming scheduled bills & loans
+/// - **Avg Spend / Daily Limit** (indigo) — projected daily spend
 class MultiMonthCashflowChart extends StatefulWidget {
   final List<MonthlyBucketPoint> months;
   final ReportSpendMode spendMode;
@@ -870,6 +1056,7 @@ class MultiMonthCashflowChart extends StatefulWidget {
   final int focusedYear;
   final int focusedMonth;
   final void Function(int year, int month)? onSelectMonth;
+  final String projectionLabel;
   final double height;
 
   const MultiMonthCashflowChart({
@@ -880,6 +1067,7 @@ class MultiMonthCashflowChart extends StatefulWidget {
     required this.focusedYear,
     required this.focusedMonth,
     this.onSelectMonth,
+    this.projectionLabel = 'Avg Spend',
     this.height = 176,
   });
 
@@ -986,104 +1174,171 @@ class _MultiMonthCashflowChartState extends State<MultiMonthCashflowChart> {
     final spendColor = theme.colorScheme.primary;
     final incomeColor =
         isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final duesColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
     final projSpendColor =
         isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
 
     final focusedLabel =
         '${_reportShortMonths[focused.month - 1]} ${focused.year}';
+    final focusedActualSpend = focused.actualSpendFor(widget.spendMode);
+    final focusedProjDues = widget.spendMode == ReportSpendMode.actual
+        ? focused.projectedBillsMinor
+        : 0;
+    final focusedProjAvg = focused.projectedDiscretionaryMinor;
     final focusedSpend = focused.combinedSpendFor(widget.spendMode);
     final focusedInc = focused.combinedIncomeMinor;
     final focusedNet = focusedInc - focused.combinedSpendMinor;
+    final focusedPaidDues = widget.spendMode == ReportSpendMode.actual
+        ? focused.actualBillsMinor
+        : 0;
+    final focusedBillsPct = (focused.billsShareFraction * 100).round();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Focused month detail strip
+        // Focused month detail strip with color-coded bar components
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest
                 .withValues(alpha: isDark ? 0.55 : 0.72),
             borderRadius: BorderRadius.circular(14),
           ),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Row(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        focusedLabel,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      if (focused.isFutureMonth || focused.isCurrentMonth) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: projSpendColor.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: Text(
-                            focused.isFutureMonth ? 'Forecast' : 'Live + Est.',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 9.5,
-                              color: projSpendColor,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            focusedLabel,
+                            style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                          if (focused.isFutureMonth ||
+                              focused.isCurrentMonth) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: projSpendColor.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                focused.isFutureMonth
+                                    ? 'Forecast'
+                                    : 'Live + Est.',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 9.5,
+                                  color: projSpendColor,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Net ${_fmtReportMoney(focusedNet, widget.currency, showSign: true)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: focusedNet >= 0
+                              ? incomeColor
+                              : theme.colorScheme.error,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                      ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Net ${_fmtReportMoney(focusedNet, widget.currency, showSign: true)}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: focusedNet >= 0
-                          ? incomeColor
-                          : theme.colorScheme.error,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Spend ${_fmtReportMoney(focusedSpend, widget.currency)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: spendColor,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Income ${_fmtReportMoney(focusedInc, widget.currency)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: incomeColor,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Spend ${_fmtReportMoney(focusedSpend, widget.currency)}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: spendColor,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Income ${_fmtReportMoney(focusedInc, widget.currency)}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: incomeColor,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+              if (focusedSpend > 0) ...[
+                const SizedBox(height: 7),
+                Divider(
+                  height: 1,
+                  color: theme.colorScheme.outlineVariant
+                      .withValues(alpha: isDark ? 0.28 : 0.4),
+                ),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 5,
+                  children: [
+                    if (focusedActualSpend > 0)
+                      _ComponentInlinePill(
+                        color: spendColor,
+                        label: 'Actual',
+                        value: _fmtReportMoney(
+                          focusedActualSpend,
+                          widget.currency,
+                        ),
+                      ),
+                    if (focusedProjDues > 0)
+                      _ComponentInlinePill(
+                        color: duesColor,
+                        label: 'Monthly Dues',
+                        value:
+                            '${_fmtReportMoney(focusedProjDues, widget.currency)}'
+                            '${focusedPaidDues == 0 ? ' ($focusedBillsPct%)' : ''}',
+                      ),
+                    if (focusedProjAvg > 0)
+                      _ComponentInlinePill(
+                        color: projSpendColor,
+                        label: widget.projectionLabel,
+                        value:
+                            '${_fmtReportMoney(focusedProjAvg, widget.currency)}'
+                            ' (${focused.remainingFutureDays}d)',
+                      ),
+                    if (focusedPaidDues > 0)
+                      _ComponentInlinePill(
+                        color: duesColor,
+                        label: 'Paid Dues',
+                        value:
+                            '${_fmtReportMoney(focusedPaidDues, widget.currency)}'
+                            '${focusedProjDues == 0 ? ' ($focusedBillsPct%)' : ''}',
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -1093,13 +1348,20 @@ class _MultiMonthCashflowChartState extends State<MultiMonthCashflowChart> {
           spacing: 12,
           runSpacing: 4,
           children: [
-            _ChartLegendChip(color: spendColor, label: 'Spend'),
-            _ChartLegendChip(color: incomeColor, label: 'Income'),
+            _ChartLegendChip(color: spendColor, label: 'Actual'),
+            if (widget.spendMode == ReportSpendMode.actual)
+              _ChartLegendChip(
+                color: duesColor,
+                label: 'Monthly Dues',
+                outlined: true,
+                fillAlpha: 0.44,
+              ),
             _ChartLegendChip(
               color: projSpendColor,
-              label: 'Projected',
+              label: widget.projectionLabel,
               outlined: true,
             ),
+            _ChartLegendChip(color: incomeColor, label: 'Income'),
           ],
         ),
         const SizedBox(height: 10),
@@ -1134,10 +1396,11 @@ class _MultiMonthCashflowChartState extends State<MultiMonthCashflowChart> {
                         currency: widget.currency,
                         maxVal: maxVal,
                         barAreaH: barAreaH,
-                        barWidth: colWidth < 52 ? 11.0 : 13.0,
+                        barWidth: colWidth < 52 ? 12.0 : 14.0,
                         isFocused: m.year == widget.focusedYear &&
                             m.month == widget.focusedMonth,
                         spendColor: spendColor,
+                        duesColor: duesColor,
                         projSpendColor: projSpendColor,
                         incomeColor: incomeColor,
                         onTap: () =>
@@ -1170,6 +1433,7 @@ class _MonthForecastColumn extends StatelessWidget {
   final double barWidth;
   final bool isFocused;
   final Color spendColor;
+  final Color duesColor;
   final Color projSpendColor;
   final Color incomeColor;
   final VoidCallback onTap;
@@ -1180,9 +1444,10 @@ class _MonthForecastColumn extends StatelessWidget {
     required this.currency,
     required this.maxVal,
     required this.barAreaH,
-    this.barWidth = 13.0,
+    this.barWidth = 14.0,
     required this.isFocused,
     required this.spendColor,
+    required this.duesColor,
     required this.projSpendColor,
     required this.incomeColor,
     required this.onTap,
@@ -1192,21 +1457,34 @@ class _MonthForecastColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final aSpend = point.actualSpendFor(spendMode);
-    final pSpend = point.projectedSpendFor(spendMode);
+    final pDues = spendMode == ReportSpendMode.actual
+        ? point.projectedBillsMinor
+        : 0;
+    final pAvg = point.projectedDiscretionaryMinor;
     final aInc = point.actualIncomeMinor;
     final pInc = point.projectedIncomeMinor;
 
-    double hFor(int v) =>
-        (maxVal > 0 && v > 0) ? math.max(4.0, (v / maxVal).clamp(0.0, 1.0) * barAreaH) : 0.0;
+    // Stacked spend segments bottom -> top: [Actual, Monthly Dues, Avg Spend]
+    final spendHeights = _stackedSegmentHeights(
+      [aSpend, pDues, pAvg],
+      maxVal,
+      barAreaH,
+      minSegmentH: 3.5,
+    );
+    final aSpendH = spendHeights[0];
+    final pDuesH = spendHeights[1];
+    final pAvgH = spendHeights[2];
 
-    final aSpendH = hFor(aSpend);
-    final pSpendH =
-        hFor(pSpend).clamp(0.0, math.max(0.0, barAreaH - aSpendH)).toDouble();
-    final aIncH = hFor(aInc);
-    final pIncH =
-        hFor(pInc).clamp(0.0, math.max(0.0, barAreaH - aIncH)).toDouble();
+    final incHeights = _stackedSegmentHeights(
+      [aInc, pInc],
+      maxVal,
+      barAreaH,
+      minSegmentH: 3.5,
+    );
+    final aIncH = incHeights[0];
+    final pIncH = incHeights[1];
 
-    final topSpend = aSpend + pSpend;
+    final topSpend = aSpend + pDues + pAvg;
     final shortM = _reportShortMonths[point.month - 1];
     final yrShort = (point.year % 100).toString().padLeft(2, '0');
 
@@ -1243,26 +1521,48 @@ class _MonthForecastColumn extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // Spend bar (actual + projected cap)
+                // Spend bar stacked: Avg Spend (top) + Monthly Dues (mid) + Actual (bottom)
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (pSpendH > 0)
+                    if (pAvgH > 0)
                       Container(
                         width: barWidth,
-                        height: pSpendH,
+                        height: pAvgH,
                         decoration: BoxDecoration(
                           color: projSpendColor.withValues(
-                            alpha: isFocused ? 0.34 : 0.20,
+                            alpha: isFocused ? 0.32 : 0.18,
                           ),
                           borderRadius: BorderRadius.vertical(
                             top: const Radius.circular(4),
-                            bottom: aSpendH > 0
+                            bottom: (pDuesH > 0 || aSpendH > 0)
                                 ? Radius.zero
                                 : const Radius.circular(4),
                           ),
                           border: Border.all(
                             color: projSpendColor.withValues(alpha: 0.72),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    if (pDuesH > 0)
+                      Container(
+                        width: barWidth,
+                        height: pDuesH,
+                        decoration: BoxDecoration(
+                          color: duesColor.withValues(
+                            alpha: isFocused ? 0.56 : 0.36,
+                          ),
+                          borderRadius: BorderRadius.vertical(
+                            top: pAvgH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                            bottom: aSpendH > 0
+                                ? Radius.zero
+                                : const Radius.circular(4),
+                          ),
+                          border: Border.all(
+                            color: duesColor.withValues(alpha: 0.88),
                             width: 1,
                           ),
                         ),
@@ -1273,17 +1573,17 @@ class _MonthForecastColumn extends StatelessWidget {
                         height: aSpendH,
                         decoration: BoxDecoration(
                           color: spendColor.withValues(
-                            alpha: isFocused ? 1.0 : 0.74,
+                            alpha: isFocused ? 1.0 : 0.76,
                           ),
                           borderRadius: BorderRadius.vertical(
-                            top: pSpendH > 0
+                            top: (pAvgH > 0 || pDuesH > 0)
                                 ? Radius.zero
                                 : const Radius.circular(4),
                             bottom: const Radius.circular(4),
                           ),
                         ),
                       ),
-                    if (aSpendH == 0 && pSpendH == 0)
+                    if (aSpendH == 0 && pDuesH == 0 && pAvgH == 0)
                       Container(
                         width: barWidth,
                         height: 3,
@@ -2003,17 +2303,115 @@ class _WeekdayPatternBarChartState extends State<WeekdayPatternBarChart> {
 // Shared Small Helpers
 // ===========================================================================
 
+/// Computes proportional pixel heights for vertically stacked bar segments while
+/// guaranteeing each non-zero segment stays visible (at least [minSegmentH]
+/// when space allows) and the total strictly never exceeds [maxHeight].
+List<double> _stackedSegmentHeights(
+  List<int> values,
+  int maxVal,
+  double maxHeight, {
+  double minSegmentH = 3.5,
+}) {
+  final n = values.length;
+  final result = List<double>.filled(n, 0.0);
+  if (maxVal <= 0 || maxHeight <= 0) return result;
+
+  var total = 0;
+  var nonZeroCount = 0;
+  for (final v in values) {
+    if (v > 0) {
+      total += v;
+      nonZeroCount++;
+    }
+  }
+  if (total <= 0) return result;
+
+  final totalH = math
+      .max(
+        minSegmentH * nonZeroCount,
+        (total / maxVal).clamp(0.0, 1.0) * maxHeight,
+      )
+      .clamp(0.0, maxHeight)
+      .toDouble();
+  final effectiveMin = math.min(minSegmentH, totalH / nonZeroCount);
+
+  for (var i = 0; i < n; i++) {
+    if (values[i] > 0) {
+      result[i] = math.max(effectiveMin, (values[i] / total) * totalH);
+    }
+  }
+
+  final sumH = result.fold<double>(0.0, (a, b) => a + b);
+  if (sumH > maxHeight && sumH > 0) {
+    final scale = maxHeight / sumH;
+    for (var i = 0; i < n; i++) {
+      result[i] = result[i] * scale;
+    }
+  }
+  return result;
+}
+
+class _ComponentInlinePill extends StatelessWidget {
+  final Color color;
+  final String label;
+  final String value;
+
+  const _ComponentInlinePill({
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          '$label ',
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10.5,
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10.5,
+            color: color,
+            fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ChartLegendChip extends StatelessWidget {
   final Color color;
   final String label;
   final bool outlined;
   final bool dashed;
+  final double fillAlpha;
 
   const _ChartLegendChip({
     required this.color,
     required this.label,
     this.outlined = false,
     this.dashed = false,
+    this.fillAlpha = 0.22,
   });
 
   @override
@@ -2035,7 +2433,7 @@ class _ChartLegendChip extends StatelessWidget {
             width: 9,
             height: 9,
             decoration: BoxDecoration(
-              color: outlined ? color.withValues(alpha: 0.22) : color,
+              color: outlined ? color.withValues(alpha: fillAlpha) : color,
               borderRadius: BorderRadius.circular(3),
               border: outlined ? Border.all(color: color, width: 1.2) : null,
             ),

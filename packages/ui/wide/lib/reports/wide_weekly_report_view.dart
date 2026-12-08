@@ -150,27 +150,43 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
       ));
     }
 
+    final todayIso = formatIsoDate(today);
     final scheduledOutflows = report.scheduledItems
-        .where((s) => s.isOutflow && !s.isSkipped)
+        .where(
+          (s) =>
+              s.isOutflow &&
+              !s.isSkipped &&
+              !(s.isPending && s.date.compareTo(todayIso) < 0) &&
+              !(s.isPaid && report.actualBillsMinor <= 0),
+        )
         .toList();
     final totalBillsInChart =
         report.actualBillsMinor + report.projectedBillsMinor;
     final billSum = scheduledOutflows.fold<int>(0, (s, e) => s + e.amountMinor);
     final billDenom =
-        billSum > 0 ? billSum : (totalBillsInChart > 0 ? totalBillsInChart : 1);
+        totalBillsInChart > billSum ? totalBillsInChart : (billSum > 0 ? billSum : 1);
+    final billItems = <BillBreakdownItem>[
+      for (final s in scheduledOutflows)
+        BillBreakdownItem(
+          title: s.isPaid ? '${s.title} (Paid)' : '${s.title} (Due)',
+          amountMinor: s.amountMinor,
+          isInstallment: s.kind == ScheduleKind.installment,
+          shareOfBills: (s.amountMinor / billDenom).clamp(0.0, 1.0),
+        ),
+      if (totalBillsInChart > billSum)
+        BillBreakdownItem(
+          title: 'Other fixed & tagged bills',
+          amountMinor: totalBillsInChart - billSum,
+          isInstallment: false,
+          shareOfBills:
+              ((totalBillsInChart - billSum) / billDenom).clamp(0.0, 1.0),
+        ),
+    ];
     final billsVsDaily = BillsVsDailyData(
       billsMinor: totalBillsInChart,
       dailyMinor:
           report.actualDiscretionaryMinor + report.projectedDiscretionaryMinor,
-      items: [
-        for (final s in scheduledOutflows.take(6))
-          BillBreakdownItem(
-            title: s.isPaid ? '${s.title} (Paid)' : s.title,
-            amountMinor: s.amountMinor,
-            isInstallment: s.kind == ScheduleKind.installment,
-            shareOfBills: (s.amountMinor / billDenom).clamp(0.0, 1.0),
-          ),
-      ],
+      items: billItems,
     );
 
     return ListView(
@@ -298,8 +314,8 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                 value: wideFormatMinor(report.forecastTotalSpendMinor, spec),
                 sub: report.periodState == ReportPeriodState.current
                     ? '${wideFormatMinor(report.actualHeadlineSpendMinor, spec)} actual + ${wideFormatMinor(report.projectedHeadlineSpendMinor, spec)} est.'
-                    : (report.wowDeltaPercent != null
-                        ? '${report.wowDeltaMinor > 0 ? '+' : ''}${report.wowDeltaPercent!.round()}% vs last week'
+                    : (report.displayWowDeltaPercent != null
+                        ? '${report.wowDeltaMinor > 0 ? '+' : ''}${report.displayWowDeltaPercent!.round()}% vs last week'
                         : 'Daily rate ${wideFormatMinor(report.projectionDailyRateMinor, spec)}'),
               ),
             ),
@@ -351,6 +367,10 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
                       averageMinor: report.actualDailyAverageMinor,
+                      projectionLabel:
+                          _projectionBasis == ReportProjectionBasis.dailyLimit
+                              ? 'Daily Limit'
+                              : 'Avg Spend',
                       height: 164,
                     ),
                   ),
@@ -370,6 +390,10 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                       spendMode: _spendMode,
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
+                      projectionLabel:
+                          _projectionBasis == ReportProjectionBasis.dailyLimit
+                              ? 'Daily Limit'
+                              : 'Avg Spend',
                       height: 164,
                     ),
                   ),
@@ -394,6 +418,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                     child: BillsVsDailyChart(
                       data: billsVsDaily,
                       currency: spec,
+                      periodLabel: 'week',
                     ),
                   ),
                   if (report.scheduledItems.isNotEmpty) ...[

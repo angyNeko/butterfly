@@ -1048,9 +1048,9 @@ class _LegendDot extends StatelessWidget {
   }
 }
 
-/// Stacked comparison bar showing **Bills & Fixed** vs **Daily Spend** for the
-/// current month, plus itemized breakdown bars.
-class BillsVsDailyChart extends StatelessWidget {
+/// Stacked comparison bar showing **Bills & Fixed** vs **Daily Spend** for a
+/// period, plus itemized breakdown bars (expandable when > 6 items).
+class BillsVsDailyChart extends StatefulWidget {
   final BillsVsDailyData data;
   final CurrencySpec currency;
   final String periodLabel;
@@ -1063,7 +1063,17 @@ class BillsVsDailyChart extends StatelessWidget {
   });
 
   @override
+  State<BillsVsDailyChart> createState() => _BillsVsDailyChartState();
+}
+
+class _BillsVsDailyChartState extends State<BillsVsDailyChart> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final data = widget.data;
+    final currency = widget.currency;
+    final periodLabel = widget.periodLabel;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final billsColor =
@@ -1076,6 +1086,8 @@ class BillsVsDailyChart extends StatelessWidget {
 
     final billsFlex = math.max(1, (data.billsShare * 1000).round());
     final dailyFlex = math.max(1, (data.dailyShare * 1000).round());
+    final visibleCount =
+        _expanded ? data.items.length : math.min(data.items.length, 6);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1133,7 +1145,7 @@ class BillsVsDailyChart extends StatelessWidget {
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
           ),
           const SizedBox(height: 12),
-          for (var i = 0; i < math.min(data.items.length, 6); i++) ...[
+          for (var i = 0; i < visibleCount; i++) ...[
             if (i > 0) const SizedBox(height: 10),
             _BillBreakdownRow(
               item: data.items[i],
@@ -1144,18 +1156,33 @@ class BillsVsDailyChart extends StatelessWidget {
             ),
           ],
           if (data.items.length > 6) ...[
-            const SizedBox(height: 8),
-            Text(
-              '+ ${data.items.length - 6} more fixed items this month',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: () => setState(() => _expanded = !_expanded),
+                icon: Icon(
+                  _expanded
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  _expanded
+                      ? 'Show fewer'
+                      : 'Show all ${data.items.length} bills & fixed items',
+                ),
               ),
             ),
           ],
         ] else ...[
           const SizedBox(height: 10),
           Text(
-            'No fixed bills or installments logged yet this month.',
+            'No fixed bills or installments recorded in $periodLabel.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

@@ -133,6 +133,8 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             .asData
             ?.value ??
         const [];
+    final people = ref.watch(peopleProvider).asData?.value ?? const [];
+    final selfPersonUuid = people.where((p) => p.isSelf).firstOrNull?.uuid;
     final peopleBalances =
         ref.watch(peopleBalancesProvider).asData?.value ?? const [];
     final selectedDayIso = formatIsoDate(_categoryDay);
@@ -213,34 +215,34 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             .entries) {
       if (e.value > 0) filteredDayByCatUuid[e.key] = e.value;
     }
-    final actualDayByCatUuid = <String, int>{};
-    for (final e in selectedDayFeedRaw) {
-      if (e.entry.status != EntryStatus.posted ||
-          e.entry.reversedEntryUuid != null) {
-        continue;
-      }
-      for (final p in e.postings) {
-        if (p.currencyCode != spec.code) continue;
-        final acc = accById[p.accountUuid];
-        if (acc == null) continue;
-        if (acc.nature == AccountNature.expense &&
-            acc.taxTag == TaxTag.none &&
-            acc.code != SystemAccountCodes.roundingVariance) {
-          final exp = p.debitMinor - p.creditMinor;
-          if (exp != 0) {
-            actualDayByCatUuid[acc.uuid] =
-                (actualDayByCatUuid[acc.uuid] ?? 0) + exp;
-          }
-        }
-      }
-    }
-    actualDayByCatUuid.removeWhere((_, v) => v <= 0);
+    final actualDaySpend = computeActualDayCategorySpend(
+      dayEntries: selectedDayFeedRaw,
+      accountsByUuid: accById,
+      currencyCode: spec.code,
+      selfPersonUuid: selfPersonUuid,
+    );
+    final actualDayByCatUuid = actualDaySpend.byCategoryUuidMinor;
+    final unpaidSplitSelectedDayMinor = actualDaySpend.unpaidSplitMinor;
 
     final dailyDayTotalMinor =
         filteredDayByCatUuid.values.fold<int>(0, (s, v) => s + v);
-    final actualDayTotalMinor =
-        actualDayByCatUuid.values.fold<int>(0, (s, v) => s + v);
+    final actualDayTotalMinor = actualDaySpend.totalMinor;
     final excludedSelectedDayMinor = actualDayTotalMinor - dailyDayTotalMinor;
+    final excludedNonSplitMinor =
+        excludedSelectedDayMinor - unpaidSplitSelectedDayMinor;
+    final actualHasExtras =
+        unpaidSplitSelectedDayMinor > 0 || excludedNonSplitMinor > 0;
+    final actualModeSubtitle = switch ((
+      unpaidSplitSelectedDayMinor > 0,
+      excludedNonSplitMinor > 0,
+    )) {
+      (true, true) =>
+        '+${formatMinor(excludedSelectedDayMinor, spec)} excl. & split',
+      (true, false) =>
+        '+${formatMinor(unpaidSplitSelectedDayMinor, spec)} split',
+      (false, true) => '+${formatMinor(excludedNonSplitMinor, spec)} excl.',
+      (false, false) => 'All unfiltered',
+    };
 
     final daySpendByCatUuid =
         _categoryActualSpend ? actualDayByCatUuid : filteredDayByCatUuid;
@@ -610,9 +612,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                     Expanded(
                                       child: Text(
                                         _categoryActualSpend
-                                            ? (excludedSelectedDayMinor > 0
-                                                ? '+${formatMinor(excludedSelectedDayMinor, spec)} excl.'
-                                                : 'All unfiltered')
+                                            ? actualModeSubtitle
                                             : 'Daily budget only',
                                         textAlign: TextAlign.right,
                                         maxLines: 1,
@@ -620,7 +620,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                         style:
                                             theme.textTheme.labelSmall?.copyWith(
                                           color: _categoryActualSpend &&
-                                                  excludedSelectedDayMinor > 0
+                                                  actualHasExtras
                                               ? const Color(0xFFFDE68A)
                                               : Colors.white
                                                   .withValues(alpha: 0.62),
@@ -665,8 +665,8 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                             const SizedBox(height: 2),
                                             Text(
                                               _categoryActualSpend
-                                                  ? 'All expenses logged on this day appear here.'
-                                                  : 'Switch to Actual to include excluded bills & tags.',
+                                                  ? 'All expenses & unpaid same-day splits appear here.'
+                                                  : 'Switch to Actual to include excluded bills & splits.',
                                               textAlign: TextAlign.center,
                                               style: theme.textTheme.labelSmall
                                                   ?.copyWith(

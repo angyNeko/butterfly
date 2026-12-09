@@ -20,6 +20,7 @@ export 'money/currency_converter.dart';
 export 'money/money.dart';
 export 'native/platform_bridges.dart';
 export 'payslips/payslip_calculator.dart';
+export 'reports/actual_day_category_spend.dart';
 export 'reports/report_calculator.dart';
 export 'repos/providers.dart';
 export 'repos/repositories.dart';

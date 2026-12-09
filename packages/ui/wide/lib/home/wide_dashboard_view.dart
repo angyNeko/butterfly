@@ -94,6 +94,8 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
     final selectedDayIso = formatIsoDate(_categoryDay);
     final isSelectedDayToday = _categoryDay == todayDate;
 
+    final people = ref.watch(peopleProvider).asData?.value ?? const [];
+    final selfPersonUuid = people.where((p) => p.isSelf).firstOrNull?.uuid;
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final accountBalances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
@@ -168,33 +170,35 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
             .entries) {
       if (e.value > 0) filteredDayByCat[e.key] = e.value;
     }
-    final actualDayByCat = <String, int>{};
-    for (final e in selectedDayFeedRaw) {
-      if (e.entry.status != EntryStatus.posted ||
-          e.entry.reversedEntryUuid != null) {
-        continue;
-      }
-      for (final p in e.postings) {
-        if (p.currencyCode != spec.code) continue;
-        final acc = accById[p.accountUuid];
-        if (acc == null) continue;
-        if (acc.nature == AccountNature.expense &&
-            acc.taxTag == TaxTag.none &&
-            acc.code != SystemAccountCodes.roundingVariance) {
-          final exp = p.debitMinor - p.creditMinor;
-          if (exp != 0) {
-            actualDayByCat[acc.uuid] = (actualDayByCat[acc.uuid] ?? 0) + exp;
-          }
-        }
-      }
-    }
-    actualDayByCat.removeWhere((_, v) => v <= 0);
+    final actualDaySpend = computeActualDayCategorySpend(
+      dayEntries: selectedDayFeedRaw,
+      accountsByUuid: accById,
+      currencyCode: spec.code,
+      selfPersonUuid: selfPersonUuid,
+    );
+    final actualDayByCat = actualDaySpend.byCategoryUuidMinor;
+    final unpaidSplitSelectedDayMinor = actualDaySpend.unpaidSplitMinor;
 
     final dailyDayTotalMinor =
         filteredDayByCat.values.fold<int>(0, (s, v) => s + v);
-    final actualDayTotalMinor =
-        actualDayByCat.values.fold<int>(0, (s, v) => s + v);
+    final actualDayTotalMinor = actualDaySpend.totalMinor;
     final excludedSelectedDayMinor = actualDayTotalMinor - dailyDayTotalMinor;
+    final excludedNonSplitMinor =
+        excludedSelectedDayMinor - unpaidSplitSelectedDayMinor;
+    final actualHasExtras =
+        unpaidSplitSelectedDayMinor > 0 || excludedNonSplitMinor > 0;
+    final actualModeSubtitle = switch ((
+      unpaidSplitSelectedDayMinor > 0,
+      excludedNonSplitMinor > 0,
+    )) {
+      (true, true) =>
+        '+${wideFormatMinor(excludedSelectedDayMinor, spec)} excl. & unpaid splits',
+      (true, false) =>
+        '+${wideFormatMinor(unpaidSplitSelectedDayMinor, spec)} unpaid splits',
+      (false, true) =>
+        '+${wideFormatMinor(excludedNonSplitMinor, spec)} excluded from daily budget',
+      (false, false) => 'All unfiltered spending',
+    };
 
     final daySpendByCat =
         _categoryActualSpend ? actualDayByCat : filteredDayByCat;
@@ -474,16 +478,13 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
                             Expanded(
                               child: Text(
                                 _categoryActualSpend
-                                    ? (excludedSelectedDayMinor > 0
-                                        ? '+${wideFormatMinor(excludedSelectedDayMinor, spec)} excluded from daily budget'
-                                        : 'All unfiltered spending')
+                                    ? actualModeSubtitle
                                     : 'Daily budget only',
                                 textAlign: TextAlign.right,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: _categoryActualSpend &&
-                                          excludedSelectedDayMinor > 0
+                                  color: _categoryActualSpend && actualHasExtras
                                       ? const Color(0xFFFDE68A)
                                       : Colors.white.withValues(alpha: 0.62),
                                   fontWeight: FontWeight.w600,

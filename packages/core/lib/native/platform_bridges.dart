@@ -86,6 +86,27 @@ class V3ImportReport {
   bool get isLedgerBalanced => unbalancedEntryCount == 0;
 }
 
+/// Metadata describing the single rolling pre-update automatic SQLite backup.
+class AutoBackupInfo {
+  final String fileName;
+  final String locationLabel;
+  final int sizeBytes;
+  final int updatedAtEpochMs;
+  final String? fromVersion;
+  final String? targetVersion;
+  final bool skippedAsUnchanged;
+
+  const AutoBackupInfo({
+    required this.fileName,
+    required this.locationLabel,
+    required this.sizeBytes,
+    required this.updatedAtEpochMs,
+    this.fromVersion,
+    this.targetVersion,
+    this.skippedAsUnchanged = false,
+  });
+}
+
 /// Pure-Dart bridge for native SAF SQLite backups, CSV export, and v3 JSON import.
 abstract class BackupBridge {
   /// Opens the platform document picker for a Butterfly v3 JSON backup, imports
@@ -108,6 +129,22 @@ abstract class BackupBridge {
   /// Exports all posted double-entry ledger lines to an RFC-4180 CSV file via
   /// Android SAF. Returns saved filename or `null` if cancelled.
   Future<String?> exportLedgerCsv();
+
+  /// Creates or updates the single rolling pre-update SQLite backup without
+  /// creating duplicate files. Skips rewriting if an identical snapshot already
+  /// exists on disk.
+  Future<AutoBackupInfo?> createPreUpdateAutoBackup({
+    String? currentVersion,
+    String? targetVersion,
+  });
+
+  /// Returns metadata about the latest pre-update auto-backup if one currently
+  /// exists on disk, or `null` otherwise.
+  Future<AutoBackupInfo?> getLatestAutoBackupInfo();
+
+  /// Atomically restores the latest pre-update auto-backup into the live
+  /// database without touching local secrets. Returns `true` if restored.
+  Future<bool> restoreLatestAutoBackup();
 }
 
 class UnsupportedBackupBridge implements BackupBridge {
@@ -134,6 +171,23 @@ class UnsupportedBackupBridge implements BackupBridge {
   @override
   Future<String?> exportLedgerCsv() => Future.error(
         UnsupportedError('CSV export is only available on Android.'),
+      );
+
+  @override
+  Future<AutoBackupInfo?> createPreUpdateAutoBackup({
+    String? currentVersion,
+    String? targetVersion,
+  }) async =>
+      null;
+
+  @override
+  Future<AutoBackupInfo?> getLatestAutoBackupInfo() async => null;
+
+  @override
+  Future<bool> restoreLatestAutoBackup() => Future.error(
+        UnsupportedError(
+          'Auto-backup restore is only available on Android.',
+        ),
       );
 }
 
@@ -739,6 +793,7 @@ abstract class OtaUpdateBridge {
   Future<bool> downloadAndInstall(
     OtaCheckSummary summary, {
     void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
   });
 }
 
@@ -755,6 +810,7 @@ class UnsupportedOtaUpdateBridge implements OtaUpdateBridge {
   Future<bool> downloadAndInstall(
     OtaCheckSummary summary, {
     void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
   }) async =>
       false;
 }

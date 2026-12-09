@@ -26,15 +26,25 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
   static const _channel = MethodChannel('com.angyorg.butterfly/updater');
 
   final bool preferAutoFlavor;
+  final BackupBridge? backupBridge;
   final String apiLatestUrl;
   final String webBaseUrl;
   final String? currentVersionOverride;
+  final bool? isAndroidOverride;
+  final Future<bool> Function()? canInstallPackagesOverride;
+  final Future<bool> Function(String apkPath)? installApkOverride;
+  final Future<Directory> Function()? tempDirOverride;
 
   const MobileOtaUpdateService({
     this.preferAutoFlavor = true,
+    this.backupBridge,
     @visibleForTesting this.apiLatestUrl = _defaultApiLatestUrl,
     @visibleForTesting this.webBaseUrl = _defaultWebBaseUrl,
     @visibleForTesting this.currentVersionOverride,
+    @visibleForTesting this.isAndroidOverride,
+    @visibleForTesting this.canInstallPackagesOverride,
+    @visibleForTesting this.installApkOverride,
+    @visibleForTesting this.tempDirOverride,
   });
 
   @override
@@ -273,19 +283,24 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
   Future<bool> downloadAndInstall(
     OtaCheckSummary summary, {
     void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
   }) async {
-    if (!Platform.isAndroid || summary.downloadUrl == null) return false;
+    final isAndroid = isAndroidOverride ?? Platform.isAndroid;
+    if (!isAndroid || summary.downloadUrl == null) return false;
 
-    final canInstall =
-        await _channel.invokeMethod<bool>('canInstallPackages') ?? false;
+    final canInstall = canInstallPackagesOverride != null
+        ? await canInstallPackagesOverride!()
+        : await _channel.invokeMethod<bool>('canInstallPackages') ?? false;
     if (!canInstall) {
+      if (canInstallPackagesOverride != null) return false;
       final granted =
           await _channel.invokeMethod<bool>('requestInstallPermission') ??
               false;
       if (!granted) return false;
     }
 
-    final tempDir = await getTemporaryDirectory();
+    final tempDir =
+        tempDirOverride != null ? await tempDirOverride!() : await getTemporaryDirectory();
     final updatesDir = Directory(p.join(tempDir.path, 'updates'));
     if (!await updatesDir.exists()) {
       await updatesDir.create(recursive: true);
@@ -294,10 +309,22 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
         .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final target = File(p.join(updatesDir.path, safeName));
 
+    // Remove older cached APKs so only the current update APK remains.
+    await for (final entity in updatesDir.list()) {
+      if (entity is File &&
+          entity.path != target.path &&
+          entity.path.toLowerCase().endsWith('.apk')) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     IOSink? sink;
     try {
+      onStatus?.call('Downloading update…');
       final req = await client.getUrl(Uri.parse(summary.downloadUrl!));
       req.headers.set(HttpHeaders.userAgentHeader, 'Butterfly-Android');
       final resp = await req.close();
@@ -319,6 +346,27 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       await sink.close();
       sink = null;
 
+      // Create or verify the single rolling pre-update backup right before
+      // handing the APK to the Android package installer.
+      if (backupBridge != null) {
+        onStatus?.call('Creating pre-update backup…');
+        final backupInfo = await backupBridge!.createPreUpdateAutoBackup(
+          currentVersion: summary.currentVersion,
+          targetVersion: summary.latestVersion,
+        );
+        if (backupInfo != null) {
+          onStatus?.call(
+            backupInfo.skippedAsUnchanged
+                ? 'Pre-update backup already up to date.'
+                : 'Auto-backup saved (${backupInfo.locationLabel}).',
+          );
+        }
+      }
+
+      onStatus?.call('Opening Android installer…');
+      if (installApkOverride != null) {
+        return await installApkOverride!(target.path);
+      }
       return await _channel.invokeMethod<bool>(
             'installApk',
             {'path': target.path},

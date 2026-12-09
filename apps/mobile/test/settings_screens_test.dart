@@ -65,9 +65,13 @@ class _FakeOtaUpdateBridge extends UnsupportedOtaUpdateBridge {
   Future<bool> downloadAndInstall(
     OtaCheckSummary summary, {
     void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
   }) async {
+    onStatus?.call('Downloading update…');
     onProgress?.call(0.5);
     onProgress?.call(1.0);
+    onStatus?.call('Creating pre-update backup…');
+    onStatus?.call('Opening Android installer…');
     return true;
   }
 }

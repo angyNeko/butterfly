@@ -74,6 +74,12 @@ List<Override> buildMobileRepositoryOverrides({
         preferencesRepo: prefsRepo,
       );
 
+  final backupService = SafBackupService(
+    db: db,
+    preferencesRepo: prefsRepo,
+    prefs: prefs,
+  );
+
   return [
     platformCapabilitiesProvider.overrideWithValue(capabilities),
     currencyRepositoryProvider.overrideWithValue(DriftCurrencyRepository(db)),
@@ -103,9 +109,7 @@ List<Override> buildMobileRepositoryOverrides({
       ),
     ),
     aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
-    backupBridgeProvider.overrideWithValue(
-      SafBackupService(db: db, preferencesRepo: prefsRepo),
-    ),
+    backupBridgeProvider.overrideWithValue(backupService),
     ocrBridgeProvider.overrideWithValue(
       MobileGeminiOcrService(aiConfigRepo: aiConfigRepo),
     ),
@@ -117,6 +121,7 @@ List<Override> buildMobileRepositoryOverrides({
     otaUpdateBridgeProvider.overrideWithValue(
       MobileOtaUpdateService(
         preferAutoFlavor: capabilities.supportsNotificationCapture,
+        backupBridge: backupService,
       ),
     ),
     fxRateBridgeProvider.overrideWithValue(

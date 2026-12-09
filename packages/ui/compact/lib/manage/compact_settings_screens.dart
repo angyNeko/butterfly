@@ -2602,6 +2602,22 @@ class CompactBackupsSettingsScreen extends ConsumerStatefulWidget {
 class _CompactBackupsSettingsScreenState
     extends ConsumerState<CompactBackupsSettingsScreen> {
   String? _busyAction;
+  AutoBackupInfo? _autoBackupInfo;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAutoBackupInfo();
+  }
+
+  Future<void> _loadAutoBackupInfo() async {
+    try {
+      final info =
+          await ref.read(backupBridgeProvider).getLatestAutoBackupInfo();
+      if (!mounted) return;
+      setState(() => _autoBackupInfo = info);
+    } catch (_) {}
+  }
 
   Future<void> _runExportV4() async {
     if (_busyAction != null) return;
@@ -2662,6 +2678,54 @@ class _CompactBackupsSettingsScreenState
     }
   }
 
+  Future<void> _runRestoreAutoBackup() async {
+    if (_busyAction != null || _autoBackupInfo == null) return;
+    final info = _autoBackupInfo!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore Auto-Backup?'),
+        content: Text(
+          'This replaces your current wallets, receipts, friends, and history with the pre-update auto-backup (${info.fileName}). Your Gemini API key will stay saved.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busyAction = 'restore_auto');
+    try {
+      final ok = await ref.read(backupBridgeProvider).restoreLatestAutoBackup();
+      if (!mounted) return;
+      if (!ok) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Auto-backup file was not found.')),
+        );
+        await _loadAutoBackupInfo();
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Auto-backup restored successfully!')),
+      );
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = null);
+    }
+  }
+
   Future<void> _runExportCsv() async {
     if (_busyAction != null) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -2709,6 +2773,8 @@ class _CompactBackupsSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final capabilities = ref.watch(platformCapabilitiesProvider);
+    final autoBackup = _autoBackupInfo;
 
     return Scaffold(
       body: HyperAmbientCanvas(
@@ -2746,6 +2812,69 @@ class _CompactBackupsSettingsScreenState
                     disabled: _busyAction != null,
                     onPressed: _runRestoreV4,
                   ),
+                  if (capabilities.supportsOtaUpdates) ...[
+                    const SizedBox(height: 22),
+                    const HyperSectionLabel('OTA AUTO-BACKUP'),
+                    if (autoBackup != null)
+                      _ActionDetailCard(
+                        icon: Icons.history_rounded,
+                        color: const Color(0xFF0EA5E9),
+                        title: 'Pre-Update Auto-Backup',
+                        subtitle: [
+                          autoBackup.locationLabel,
+                          '${_formatBackupBytes(autoBackup.sizeBytes)} · ${_formatBackupTimestamp(autoBackup.updatedAtEpochMs)}',
+                          if (autoBackup.fromVersion != null &&
+                              autoBackup.targetVersion != null)
+                            'Saved before v${autoBackup.fromVersion} → v${autoBackup.targetVersion} update',
+                          'Single rolling file (overwrites previous auto-backup to avoid duplicates).',
+                        ].join('\n'),
+                        buttonLabel: 'Restore Auto-Backup',
+                        primary: false,
+                        busy: _busyAction == 'restore_auto',
+                        disabled: _busyAction != null,
+                        onPressed: _runRestoreAutoBackup,
+                      )
+                    else
+                      HyperGlassCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const _SquircleIconBadge(
+                              icon: Icons.verified_user_outlined,
+                              color: Color(0xFF0EA5E9),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Automatic Pre-Update Backup',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Before every OTA update, a clean SQLite backup is saved automatically to Downloads/Butterfly/ using a single rolling file so backups never duplicate.',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 22),
                   const HyperSectionLabel('SPREADSHEET'),
                   _ActionDetailCard(
@@ -3017,15 +3146,27 @@ class CompactUpdatesSettingsScreen extends ConsumerStatefulWidget {
 class _CompactUpdatesSettingsScreenState
     extends ConsumerState<CompactUpdatesSettingsScreen> {
   OtaCheckSummary? _summary;
+  AutoBackupInfo? _autoBackupInfo;
   bool _checking = true;
   bool _downloading = false;
   double? _downloadProgress;
+  String? _statusMessage;
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _checkForUpdates();
+    _loadAutoBackupInfo();
+  }
+
+  Future<void> _loadAutoBackupInfo() async {
+    try {
+      final info =
+          await ref.read(backupBridgeProvider).getLatestAutoBackupInfo();
+      if (!mounted) return;
+      setState(() => _autoBackupInfo = info);
+    } catch (_) {}
   }
 
   Future<void> _checkForUpdates() async {
@@ -3057,6 +3198,7 @@ class _CompactUpdatesSettingsScreenState
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
+      _statusMessage = 'Downloading update…';
     });
     try {
       final started = await ref.read(otaUpdateBridgeProvider).downloadAndInstall(
@@ -3065,12 +3207,23 @@ class _CompactUpdatesSettingsScreenState
               if (!mounted) return;
               setState(() => _downloadProgress = p.clamp(0.0, 1.0));
             },
+            onStatus: (status) {
+              if (!mounted) return;
+              setState(() {
+                _statusMessage = status;
+                if (!status.startsWith('Downloading')) {
+                  _downloadProgress = null;
+                }
+              });
+            },
           );
       if (!mounted) return;
       setState(() {
         _downloading = false;
         _downloadProgress = null;
+        _statusMessage = null;
       });
+      await _loadAutoBackupInfo();
       if (!started) {
         messenger.showSnackBar(
           const SnackBar(content: Text('Could not start update installer.')),
@@ -3081,9 +3234,10 @@ class _CompactUpdatesSettingsScreenState
       setState(() {
         _downloading = false;
         _downloadProgress = null;
+        _statusMessage = null;
       });
       messenger.showSnackBar(
-        SnackBar(content: Text('Update download failed: $e')),
+        SnackBar(content: Text('Update failed: $e')),
       );
     }
   }
@@ -3097,6 +3251,7 @@ class _CompactUpdatesSettingsScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final summary = _summary;
+    final autoBackup = _autoBackupInfo;
     final hasUpdate = summary?.updateAvailable ?? false;
     final accentColor = hasUpdate
         ? const Color(0xFF0EA5E9)
@@ -3195,7 +3350,7 @@ class _CompactUpdatesSettingsScreenState
                           const SizedBox(height: 8),
                           Text(
                             _downloadProgress == null
-                                ? 'Downloading update…'
+                                ? (_statusMessage ?? 'Preparing update…')
                                 : 'Downloading update… ${(_downloadProgress! * 100).round()}%',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
@@ -3211,7 +3366,7 @@ class _CompactUpdatesSettingsScreenState
                             icon: const Icon(Icons.download_rounded, size: 18),
                             label: Text(
                               _downloading
-                                  ? 'Downloading…'
+                                  ? (_statusMessage ?? 'Updating…')
                                   : 'Download & Install v${summary!.latestVersion}',
                             ),
                           ),
@@ -3231,6 +3386,28 @@ class _CompactUpdatesSettingsScreenState
                                 )
                               : const Icon(Icons.refresh_rounded, size: 18),
                           label: const Text('Check for Updates'),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.verified_user_outlined,
+                              size: 16,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                autoBackup != null
+                                    ? 'Auto-backup runs before install (single rolling file · last saved ${_formatBackupTimestamp(autoBackup.updatedAtEpochMs)}).'
+                                    : 'A single rolling SQLite backup is saved automatically before install (never duplicates).',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -3260,6 +3437,36 @@ class _CompactUpdatesSettingsScreenState
       ),
     );
   }
+}
+
+String _formatBackupBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  final kb = bytes / 1024;
+  if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+  final mb = kb / 1024;
+  return '${mb.toStringAsFixed(1)} MB';
+}
+
+String _formatBackupTimestamp(int epochMs) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochMs).toLocal();
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final minute = dt.minute.toString().padLeft(2, '0');
+  final period = dt.hour >= 12 ? 'PM' : 'AM';
+  return '${months[dt.month - 1]} ${dt.day}, ${dt.year} $hour12:$minute $period';
 }
 
 // ---------------------------------------------------------------------------

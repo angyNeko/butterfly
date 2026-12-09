@@ -4,11 +4,14 @@
 import 'dart:io';
 
 import 'package:butterfly_core/core.dart';
+import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../db/app_db.dart';
 import 'v3_backup_importer.dart';
@@ -19,10 +22,15 @@ import 'v3_backup_importer.dart';
 /// - Clean v4 SQLite backup export (`VACUUM INTO` minus local-only `staged_events`)
 /// - Atomic v4 SQLite backup restore (preserving live Drift streams & local secrets)
 /// - RFC-4180 Double-Entry Ledger CSV export for external analysis
+/// - Single rolling pre-update OTA auto-backup with SHA-256 deduplication
 class SafBackupService implements BackupBridge {
   static const MethodChannel _storageChannel = MethodChannel(
     'com.angyorg.butterfly/storage',
   );
+
+  static const _kAutoBackupSha256Key = 'ota_auto_backup_sha256';
+  static const _kAutoBackupFromVersionKey = 'ota_auto_backup_from_version';
+  static const _kAutoBackupTargetVersionKey = 'ota_auto_backup_target_version';
 
   /// All synced tables exported & restored in dependency order (excludes
   /// local-only `staged_events` and hardware-backed `flutter_secure_storage`).
@@ -55,11 +63,33 @@ class SafBackupService implements BackupBridge {
 
   final AppDatabase db;
   final AppPreferencesRepository preferencesRepo;
+  final SharedPreferences? prefs;
+  final bool isDebugBuild;
 
-  const SafBackupService({
+  /// Optional local directory override for pure-Dart unit tests (bypasses
+  /// Android `MethodChannel` storage and `path_provider`).
+  final Directory? autoBackupDirectoryOverride;
+
+  Future<AutoBackupInfo?>? _inFlightAutoBackup;
+
+  SafBackupService({
     required this.db,
     required this.preferencesRepo,
+    this.prefs,
+    this.isDebugBuild = kDebugMode,
+    @visibleForTesting this.autoBackupDirectoryOverride,
   });
+
+  /// Canonical single-file name for pre-update auto-backups. Kept constant
+  /// (no timestamps) so updates overwrite in place and never accumulate copies.
+  String get autoBackupFileName => isDebugBuild
+      ? 'butterfly_dev_auto_backup.sqlite'
+      : 'butterfly_auto_backup.sqlite';
+
+  String get _prefsPrefix => isDebugBuild ? 'dev_' : '';
+  String get _sha256Key => '$_prefsPrefix$_kAutoBackupSha256Key';
+  String get _fromVersionKey => '$_prefsPrefix$_kAutoBackupFromVersionKey';
+  String get _targetVersionKey => '$_prefsPrefix$_kAutoBackupTargetVersionKey';
 
   Future<({String path, String name})?> _pickFileViaSaf(
     List<String> mimeTypes,
@@ -142,6 +172,248 @@ class SafBackupService implements BackupBridge {
         } catch (_) {}
       }
     }
+  }
+
+  @override
+  Future<AutoBackupInfo?> createPreUpdateAutoBackup({
+    String? currentVersion,
+    String? targetVersion,
+  }) {
+    final active = _inFlightAutoBackup;
+    if (active != null) return active;
+
+    final future = _createPreUpdateAutoBackupImpl(
+      currentVersion: currentVersion,
+      targetVersion: targetVersion,
+    );
+    _inFlightAutoBackup = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightAutoBackup, future)) {
+        _inFlightAutoBackup = null;
+      }
+    });
+  }
+
+  Future<AutoBackupInfo?> _createPreUpdateAutoBackupImpl({
+    String? currentVersion,
+    String? targetVersion,
+  }) async {
+    final workDir = autoBackupDirectoryOverride ?? await getTemporaryDirectory();
+    if (!await workDir.exists()) {
+      await workDir.create(recursive: true);
+    }
+    final tempFile = File(
+      p.join(
+        workDir.path,
+        '.butterfly_auto_backup_staging_${DateTime.now().microsecondsSinceEpoch}.sqlite',
+      ),
+    );
+
+    try {
+      await exportCleanSqliteSnapshotToFile(tempFile);
+      final snapshotSha256 = await computeSqliteContentHash(tempFile);
+
+      // Deduplication check: if the existing single rolling auto-backup is
+      // still present on disk AND its clean content hash matches, reuse it
+      // without rewriting or creating another copy.
+      final existing = await _getStoredAutoBackupMeta();
+      final lastSha256 = prefs?.getString(_sha256Key);
+      if (existing != null &&
+          lastSha256 != null &&
+          lastSha256 == snapshotSha256) {
+        if (currentVersion != null && currentVersion.isNotEmpty) {
+          await prefs?.setString(_fromVersionKey, currentVersion);
+        }
+        if (targetVersion != null && targetVersion.isNotEmpty) {
+          await prefs?.setString(_targetVersionKey, targetVersion);
+        }
+        return AutoBackupInfo(
+          fileName: existing.fileName,
+          locationLabel: existing.locationLabel,
+          sizeBytes: existing.sizeBytes,
+          updatedAtEpochMs: existing.updatedAtEpochMs,
+          fromVersion: currentVersion ?? prefs?.getString(_fromVersionKey),
+          targetVersion: targetVersion ?? prefs?.getString(_targetVersionKey),
+          skippedAsUnchanged: true,
+        );
+      }
+
+      // Overwrite the single rolling auto-backup file in-place.
+      final saved = await _saveAutoBackupToStorage(tempFile);
+      await prefs?.setString(_sha256Key, snapshotSha256);
+      if (currentVersion != null && currentVersion.isNotEmpty) {
+        await prefs?.setString(_fromVersionKey, currentVersion);
+      }
+      if (targetVersion != null && targetVersion.isNotEmpty) {
+        await prefs?.setString(_targetVersionKey, targetVersion);
+      }
+
+      return AutoBackupInfo(
+        fileName: saved.fileName,
+        locationLabel: saved.locationLabel,
+        sizeBytes: saved.sizeBytes,
+        updatedAtEpochMs: saved.updatedAtEpochMs,
+        fromVersion: currentVersion ?? prefs?.getString(_fromVersionKey),
+        targetVersion: targetVersion ?? prefs?.getString(_targetVersionKey),
+        skippedAsUnchanged: false,
+      );
+    } finally {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  @override
+  Future<AutoBackupInfo?> getLatestAutoBackupInfo() async {
+    final stored = await _getStoredAutoBackupMeta();
+    if (stored == null) return null;
+    return AutoBackupInfo(
+      fileName: stored.fileName,
+      locationLabel: stored.locationLabel,
+      sizeBytes: stored.sizeBytes,
+      updatedAtEpochMs: stored.updatedAtEpochMs,
+      fromVersion: prefs?.getString(_fromVersionKey),
+      targetVersion: prefs?.getString(_targetVersionKey),
+    );
+  }
+
+  @override
+  Future<bool> restoreLatestAutoBackup() async {
+    final overrideDir = autoBackupDirectoryOverride;
+    if (overrideDir != null) {
+      final target = File(p.join(overrideDir.path, autoBackupFileName));
+      if (!await target.exists() || await target.length() <= 0) return false;
+      await restoreFromSqliteFile(target);
+      return true;
+    }
+
+    final tempPath = await _storageChannel.invokeMethod<String>(
+      'copyAutoBackupToTemp',
+      {'fileName': autoBackupFileName},
+    );
+    if (tempPath == null || tempPath.isEmpty) return false;
+
+    final tempFile = File(tempPath);
+    try {
+      await restoreFromSqliteFile(tempFile);
+      return true;
+    } finally {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<({String fileName, String locationLabel, int sizeBytes, int updatedAtEpochMs})?>
+      _getStoredAutoBackupMeta() async {
+    final overrideDir = autoBackupDirectoryOverride;
+    if (overrideDir != null) {
+      final target = File(p.join(overrideDir.path, autoBackupFileName));
+      if (!await target.exists()) return null;
+      final stat = await target.stat();
+      if (stat.size <= 0) return null;
+      return (
+        fileName: autoBackupFileName,
+        locationLabel: target.path,
+        sizeBytes: stat.size,
+        updatedAtEpochMs: stat.modified.millisecondsSinceEpoch,
+      );
+    }
+
+    try {
+      final map = await _storageChannel.invokeMapMethod<String, dynamic>(
+        'getAutoBackupInfo',
+        {'fileName': autoBackupFileName},
+      );
+      if (map == null) return null;
+      final sizeBytes = (map['sizeBytes'] as num?)?.toInt() ?? 0;
+      if (sizeBytes <= 0) return null;
+      return (
+        fileName: map['fileName']?.toString() ?? autoBackupFileName,
+        locationLabel: map['locationLabel']?.toString() ??
+            'Downloads/Butterfly/$autoBackupFileName',
+        sizeBytes: sizeBytes,
+        updatedAtEpochMs: (map['updatedAtEpochMs'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch,
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<({String fileName, String locationLabel, int sizeBytes, int updatedAtEpochMs})>
+      _saveAutoBackupToStorage(File sourceFile) async {
+    final overrideDir = autoBackupDirectoryOverride;
+    if (overrideDir != null) {
+      if (!await overrideDir.exists()) {
+        await overrideDir.create(recursive: true);
+      }
+      final target = File(p.join(overrideDir.path, autoBackupFileName));
+      final staging = File(p.join(overrideDir.path, '$autoBackupFileName.tmp'));
+      try {
+        await sourceFile.copy(staging.path);
+        if (await target.exists()) {
+          await target.delete();
+        }
+        await staging.rename(target.path);
+      } finally {
+        if (await staging.exists()) {
+          try {
+            await staging.delete();
+          } catch (_) {}
+        }
+      }
+      final stat = await target.stat();
+      return (
+        fileName: autoBackupFileName,
+        locationLabel: target.path,
+        sizeBytes: stat.size,
+        updatedAtEpochMs: stat.modified.millisecondsSinceEpoch,
+      );
+    }
+
+    final map = await _storageChannel.invokeMapMethod<String, dynamic>(
+      'saveAutoBackupFromPath',
+      {
+        'sourcePath': sourceFile.path,
+        'fileName': autoBackupFileName,
+      },
+    );
+    if (map == null) {
+      throw StateError('Failed to save pre-update auto-backup.');
+    }
+    return (
+      fileName: map['fileName']?.toString() ?? autoBackupFileName,
+      locationLabel: map['locationLabel']?.toString() ??
+          'Downloads/Butterfly/$autoBackupFileName',
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? await sourceFile.length(),
+      updatedAtEpochMs: (map['updatedAtEpochMs'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// Computes a deterministic SHA-256 content hash for a clean SQLite backup
+  /// file, zeroing SQLite's volatile header change-counter bytes (24..27 and
+  /// 92..95) so identical ledger data yields the same hash across retries.
+  @visibleForTesting
+  static Future<String> computeSqliteContentHash(File sqliteFile) async {
+    final bytes = await sqliteFile.readAsBytes();
+    if (bytes.length >= 100) {
+      final normalized = Uint8List.fromList(bytes);
+      for (var i = 24; i < 28; i++) {
+        normalized[i] = 0;
+      }
+      for (var i = 92; i < 96; i++) {
+        normalized[i] = 0;
+      }
+      return sha256.convert(normalized).toString();
+    }
+    return sha256.convert(bytes).toString();
   }
 
   /// Creates a consistent SQLite snapshot at [targetFile] via `VACUUM INTO`

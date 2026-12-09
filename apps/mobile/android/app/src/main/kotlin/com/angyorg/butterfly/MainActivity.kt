@@ -10,6 +10,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -17,9 +19,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -163,6 +168,68 @@ class MainActivity : FlutterActivity() {
                                 result = result,
                             )
                         }
+                    }
+                    "saveAutoBackupFromPath" -> {
+                        val sourcePath = call.argument<String>("sourcePath").orEmpty()
+                        val fileName = sanitizeAutoBackupFileName(
+                            call.argument<String>("fileName").orEmpty()
+                        )
+                        if (sourcePath.isBlank() || !File(sourcePath).exists()) {
+                            result.error("SOURCE_MISSING", "Source backup file does not exist.", null)
+                        } else {
+                            Thread {
+                                try {
+                                    val info = saveAutoBackupFile(File(sourcePath), fileName)
+                                    runOnUiThread { result.success(info) }
+                                } catch (e: Exception) {
+                                    runOnUiThread {
+                                        result.error(
+                                            "AUTO_BACKUP_SAVE_ERROR",
+                                            e.message ?: "Failed to save auto-backup.",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }.start()
+                        }
+                    }
+                    "getAutoBackupInfo" -> {
+                        val fileName = sanitizeAutoBackupFileName(
+                            call.argument<String>("fileName").orEmpty()
+                        )
+                        Thread {
+                            try {
+                                val info = getAutoBackupInfo(fileName)
+                                runOnUiThread { result.success(info) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "AUTO_BACKUP_INFO_ERROR",
+                                        e.message ?: "Failed to inspect auto-backup.",
+                                        null,
+                                    )
+                                }
+                            }
+                        }.start()
+                    }
+                    "copyAutoBackupToTemp" -> {
+                        val fileName = sanitizeAutoBackupFileName(
+                            call.argument<String>("fileName").orEmpty()
+                        )
+                        Thread {
+                            try {
+                                val tempPath = copyAutoBackupToTemp(fileName)
+                                runOnUiThread { result.success(tempPath) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error(
+                                        "AUTO_BACKUP_READ_ERROR",
+                                        e.message ?: "Failed to read auto-backup.",
+                                        null,
+                                    )
+                                }
+                            }
+                        }.start()
                     }
                     else -> result.notImplemented()
                 }
@@ -433,6 +500,346 @@ class MainActivity : FlutterActivity() {
             output.flush()
         } ?: throw IllegalStateException("Could not open destination document for writing.")
         return resolveDisplayName(targetUri)
+    }
+
+    // -------------------------------------------------------------------------
+    // Pre-Update Auto-Backup Storage (Single Rolling File — Zero Duplicates)
+    // -------------------------------------------------------------------------
+
+    private fun sanitizeAutoBackupFileName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+        if (cleaned.isBlank()) return "butterfly_auto_backup.sqlite"
+        return if (cleaned.endsWith(".sqlite", ignoreCase = true)) cleaned else "$cleaned.sqlite"
+    }
+
+    private fun autoBackupPrefs() =
+        applicationContext.getSharedPreferences(AUTO_BACKUP_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun getAutoBackupFallbackFile(fileName: String): File {
+        val baseDir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: filesDir
+        return File(File(baseDir, "auto_backups"), fileName)
+    }
+
+    private fun saveAutoBackupFile(source: File, fileName: String): Map<String, Any> =
+        synchronized(autoBackupLock) {
+            if (!source.exists() || source.length() <= 0L) {
+                throw IllegalStateException("Auto-backup snapshot is missing or empty.")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val mediaStoreInfo = saveAutoBackupViaMediaStoreQ(source, fileName)
+                    // Ensure no secondary fallback copy remains once MediaStore succeeds.
+                    runCatching {
+                        val fallback = getAutoBackupFallbackFile(fileName)
+                        if (fallback.exists()) fallback.delete()
+                    }
+                    return mediaStoreInfo
+                } catch (_: Exception) {
+                    // Fall back to app-specific storage if MediaStore is unavailable.
+                }
+            }
+            return saveAutoBackupToFallbackFile(source, fileName)
+        }
+
+    private fun getAutoBackupInfo(fileName: String): Map<String, Any>? =
+        synchronized(autoBackupLock) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { findExistingMediaStoreAutoBackupQ(fileName) }
+                    .getOrNull()
+                    ?.let { entry ->
+                        if (entry.sizeBytes > 0L) {
+                            return mapOf(
+                                "fileName" to entry.displayName,
+                                "locationLabel" to "Downloads/Butterfly/${entry.displayName}",
+                                "sizeBytes" to entry.sizeBytes,
+                                "updatedAtEpochMs" to entry.updatedAtEpochMs,
+                            )
+                        }
+                    }
+            }
+            val fallback = getAutoBackupFallbackFile(fileName)
+            if (fallback.exists() && fallback.length() > 0L) {
+                return mapOf(
+                    "fileName" to fallback.name,
+                    "locationLabel" to "App Storage/auto_backups/${fallback.name}",
+                    "sizeBytes" to fallback.length(),
+                    "updatedAtEpochMs" to fallback.lastModified(),
+                )
+            }
+            return null
+        }
+
+    private fun copyAutoBackupToTemp(fileName: String): String? =
+        synchronized(autoBackupLock) {
+            val destFile = File(cacheDir, "auto_backup_restore_${UUID.randomUUID()}.sqlite")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val entry = runCatching { findExistingMediaStoreAutoBackupQ(fileName) }.getOrNull()
+                if (entry != null && entry.sizeBytes > 0L) {
+                    contentResolver.openInputStream(entry.uri)?.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: throw IllegalStateException("Could not open auto-backup document.")
+                    return destFile.absolutePath
+                }
+            }
+            val fallback = getAutoBackupFallbackFile(fileName)
+            if (fallback.exists() && fallback.length() > 0L) {
+                FileInputStream(fallback).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                return destFile.absolutePath
+            }
+            return null
+        }
+
+    private data class MediaStoreBackupEntry(
+        val uri: Uri,
+        val displayName: String,
+        val sizeBytes: Long,
+        val updatedAtEpochMs: Long,
+    )
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun queryMediaStoreAutoBackupsQ(fileName: String): List<MediaStoreBackupEntry> {
+        val baseName = fileName.removeSuffix(".sqlite")
+        val results = LinkedHashMap<String, MediaStoreBackupEntry>()
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.DATE_MODIFIED,
+        )
+        val selection =
+            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) " +
+                "AND (${MediaStore.Downloads.DISPLAY_NAME} = ? OR ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?)"
+        val selectionArgs = arrayOf(
+            AUTO_BACKUP_RELATIVE_PATH,
+            AUTO_BACKUP_RELATIVE_PATH.trimEnd('/'),
+            fileName,
+            "$baseName (%).sqlite",
+        )
+        contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            selectionArgs,
+            "${MediaStore.Downloads.DATE_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+            val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+            val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idIdx)
+                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                val name = cursor.getString(nameIdx) ?: fileName
+                val size = cursor.getLong(sizeIdx)
+                val modSec = cursor.getLong(modIdx)
+                results[uri.toString()] = MediaStoreBackupEntry(
+                    uri = uri,
+                    displayName = name,
+                    sizeBytes = size,
+                    updatedAtEpochMs = if (modSec > 0L) modSec * 1000L else System.currentTimeMillis(),
+                )
+            }
+        }
+
+        // Also check any previously saved MediaStore URI in case OEM formatting
+        // of RELATIVE_PATH differed slightly.
+        val savedUriStr = autoBackupPrefs().getString(KEY_AUTO_BACKUP_URI_PREFIX + fileName, null)
+        if (!savedUriStr.isNullOrBlank() && !results.containsKey(savedUriStr)) {
+            val savedUri = runCatching { Uri.parse(savedUriStr) }.getOrNull()
+            if (savedUri != null) {
+                readMediaStoreEntryQ(savedUri, fileName)?.let { entry ->
+                    results[savedUriStr] = entry
+                }
+            }
+        }
+        return results.values.toList()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun readMediaStoreEntryQ(uri: Uri, fallbackName: String): MediaStoreBackupEntry? {
+        val projection = arrayOf(
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.DATE_MODIFIED,
+        )
+        return runCatching {
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val name = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: fallbackName
+                val size = cursor.getLong(1)
+                val modSec = cursor.getLong(2)
+                MediaStoreBackupEntry(
+                    uri = uri,
+                    displayName = name,
+                    sizeBytes = size,
+                    updatedAtEpochMs = if (modSec > 0L) modSec * 1000L else System.currentTimeMillis(),
+                )
+            }
+        }.getOrNull()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun findExistingMediaStoreAutoBackupQ(fileName: String): MediaStoreBackupEntry? {
+        val entries = queryMediaStoreAutoBackupsQ(fileName)
+        if (entries.isEmpty()) return null
+        return entries.firstOrNull { it.displayName.equals(fileName, ignoreCase = true) }
+            ?: entries.first()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun saveAutoBackupViaMediaStoreQ(source: File, fileName: String): Map<String, Any> {
+        val existingEntries = queryMediaStoreAutoBackupsQ(fileName)
+        val canonical = existingEntries.firstOrNull {
+            it.displayName.equals(fileName, ignoreCase = true)
+        } ?: existingEntries.firstOrNull()
+
+        // Delete any duplicate app-owned entries so only a single rolling file exists.
+        if (canonical != null) {
+            for (entry in existingEntries) {
+                if (entry.uri != canonical.uri) {
+                    runCatching { contentResolver.delete(entry.uri, null, null) }
+                }
+            }
+        }
+
+        // Overwrite the existing canonical URI in-place so Android never creates "(1)" duplicates.
+        if (canonical != null) {
+            val overwritten = runCatching {
+                contentResolver.openOutputStream(canonical.uri, "wt")?.use { output ->
+                    FileInputStream(source).use { input ->
+                        input.copyTo(output)
+                    }
+                    output.flush()
+                } ?: throw IllegalStateException("Could not open existing auto-backup for overwrite.")
+                runCatching {
+                    val touch = ContentValues().apply {
+                        put(MediaStore.Downloads.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                    }
+                    contentResolver.update(canonical.uri, touch, null, null)
+                }
+                true
+            }.getOrDefault(false)
+
+            if (overwritten) {
+                autoBackupPrefs().edit()
+                    .putString(KEY_AUTO_BACKUP_URI_PREFIX + fileName, canonical.uri.toString())
+                    .apply()
+                val refreshed = readMediaStoreEntryQ(canonical.uri, fileName)
+                val finalName = refreshed?.displayName ?: canonical.displayName
+                val finalSize = refreshed?.sizeBytes?.takeIf { it > 0L } ?: source.length()
+                val finalUpdated = refreshed?.updatedAtEpochMs ?: System.currentTimeMillis()
+                return mapOf(
+                    "fileName" to finalName,
+                    "locationLabel" to "Downloads/Butterfly/$finalName",
+                    "sizeBytes" to finalSize,
+                    "updatedAtEpochMs" to finalUpdated,
+                )
+            } else {
+                runCatching { contentResolver.delete(canonical.uri, null, null) }
+                autoBackupPrefs().edit()
+                    .remove(KEY_AUTO_BACKUP_URI_PREFIX + fileName)
+                    .apply()
+            }
+        }
+
+        // Insert a brand-new canonical entry atomically using IS_PENDING.
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Downloads.RELATIVE_PATH, AUTO_BACKUP_RELATIVE_PATH)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val insertedUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("MediaStore failed to create auto-backup entry.")
+
+        try {
+            contentResolver.openOutputStream(insertedUri, "wt")?.use { output ->
+                FileInputStream(source).use { input ->
+                    input.copyTo(output)
+                }
+                output.flush()
+            } ?: throw IllegalStateException("Could not open new auto-backup stream.")
+
+            val publish = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            contentResolver.update(insertedUri, publish, null, null)
+        } catch (e: Exception) {
+            runCatching { contentResolver.delete(insertedUri, null, null) }
+            throw e
+        }
+
+        autoBackupPrefs().edit()
+            .putString(KEY_AUTO_BACKUP_URI_PREFIX + fileName, insertedUri.toString())
+            .apply()
+
+        val refreshed = readMediaStoreEntryQ(insertedUri, fileName)
+        val finalName = refreshed?.displayName ?: fileName
+        val finalSize = refreshed?.sizeBytes?.takeIf { it > 0L } ?: source.length()
+        val finalUpdated = refreshed?.updatedAtEpochMs ?: System.currentTimeMillis()
+        return mapOf(
+            "fileName" to finalName,
+            "locationLabel" to "Downloads/Butterfly/$finalName",
+            "sizeBytes" to finalSize,
+            "updatedAtEpochMs" to finalUpdated,
+        )
+    }
+
+    private fun saveAutoBackupToFallbackFile(source: File, fileName: String): Map<String, Any> {
+        val target = getAutoBackupFallbackFile(fileName)
+        val dir = target.parentFile ?: filesDir
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        // Clean up any leftover temp files in this folder.
+        dir.listFiles()?.forEach { child ->
+            if (child.isFile && child.name.endsWith(".tmp")) {
+                runCatching { child.delete() }
+            }
+        }
+        val tempFile = File(dir, "$fileName.tmp")
+        try {
+            FileInputStream(source).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            }
+            if (target.exists() && !target.delete()) {
+                // Overwrite directly if target could not be unlinked first.
+                FileInputStream(tempFile).use { input ->
+                    FileOutputStream(target).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                tempFile.delete()
+            } else if (!tempFile.renameTo(target)) {
+                FileInputStream(tempFile).use { input ->
+                    FileOutputStream(target).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                tempFile.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            throw e
+        }
+
+        return mapOf(
+            "fileName" to target.name,
+            "locationLabel" to "App Storage/auto_backups/${target.name}",
+            "sizeBytes" to target.length(),
+            "updatedAtEpochMs" to target.lastModified(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -782,5 +1189,9 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_POST_NOTIFICATIONS = 4104
         private const val REQUEST_SAF_PICK_FILE = 4105
         private const val REQUEST_SAF_SAVE_FILE = 4106
+        private const val AUTO_BACKUP_PREFS_NAME = "butterfly_auto_backup_prefs"
+        private const val KEY_AUTO_BACKUP_URI_PREFIX = "uri_"
+        private val AUTO_BACKUP_RELATIVE_PATH = "${Environment.DIRECTORY_DOWNLOADS}/Butterfly/"
+        private val autoBackupLock = Any()
     }
 }

@@ -867,4 +867,50 @@ void main() {
       expect(details.totalDebitMinor, 105000);
     },
   );
+
+  test(
+    'Google Wallet tap notification ("7-Eleven-ST0870" / "₱99.00 with Maya Landers") parses, matches Maya Landers card, and ingests cleanly',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final ccGroup = (await env.db.select(env.db.accountGroups).get())
+          .firstWhere((g) => g.nature == AccountNature.liability.dbValue);
+      final mayaLanders = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ccGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Landers',
+        nature: AccountNature.liability,
+      );
+      await DriftAccountRepository(env.db).upsert(mayaLanders);
+
+      final line =
+          '{"packageName":"com.google.android.apps.walletnfcrel",'
+          '"title":"7-Eleven-ST0870",'
+          '"text":"₱99.00 with Maya Landers",'
+          '"postTime":1796859407996,'
+          '"notificationKey":"0|com.google.android.apps.walletnfcrel|1001|1764850668|10486"}';
+
+      final inserted = await env.service.ingestJsonLines([line]);
+      expect(inserted, 1);
+
+      final pending = await env.staged
+          .watchAll(status: StagedEventStatus.pending)
+          .first;
+      expect(pending, hasLength(1));
+      expect(pending.first.androidPackage, 'com.google.android.apps.walletnfcrel');
+      expect(pending.first.parsedAmountMinor, 9900);
+      expect(pending.first.parsedCurrency, 'PHP');
+
+      final raw = RawAndroidNotification.tryParseJsonLine(line)!;
+      final parsed = NotificationParserV2.parse(raw)!;
+      final matched = NotificationParserV2.matchAccount(
+        parsed: parsed,
+        rawText: raw.combinedText,
+        accounts: await DriftAccountRepository(env.db).watchAll().first,
+      );
+      expect(matched?.uuid, mayaLanders.uuid);
+    },
+  );
 }

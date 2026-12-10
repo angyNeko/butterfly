@@ -275,6 +275,135 @@ void main() {
         isNull,
       );
     });
+
+    test(
+      'repairDefaultProviderPackages heals soft-deleted/orphaned core packages (Google Wallet, Maya, GCash) and reuses alias providers without duplicating',
+      () async {
+        final providerRepo = DriftProviderRepository(db);
+        final now = DateTime.now().millisecondsSinceEpoch;
+
+        // Soft-delete Google Wallet & Maya packages (simulating sync tombstone corruption).
+        for (final pkg in [
+          'com.google.android.apps.walletnfcrel',
+          'com.paymaya',
+        ]) {
+          await (db.update(db.providerPackages)
+                ..where((t) => t.androidPackage.equals(pkg)))
+              .write(
+            ProviderPackagesCompanion(
+              active: const Value(false),
+              deletedAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+
+        // Rename "GoTyme Bank" -> "GoTyme" and delete its package to verify
+        // alias matching attaches ph.com.gotyme without creating a duplicate.
+        await (db.update(db.providers)
+              ..where((t) => t.name.equals('GoTyme Bank')))
+            .write(const ProvidersCompanion(name: Value('GoTyme')));
+        await (db.delete(db.providerPackages)
+              ..where((t) => t.androidPackage.equals('ph.com.gotyme')))
+            .go();
+
+        // Hard-delete GCash package.
+        await (db.delete(db.providerPackages)
+              ..where((t) => t.androidPackage.equals('com.globe.gcash.android')))
+            .go();
+
+        await repairDefaultProviderPackages(db);
+
+        expect(
+          await providerRepo.resolveByAndroidPackage(
+            'com.google.android.apps.walletnfcrel',
+          ),
+          isNotNull,
+        );
+        expect(
+          await providerRepo.resolveByAndroidPackage('com.paymaya'),
+          isNotNull,
+        );
+        expect(
+          await providerRepo.resolveByAndroidPackage('com.globe.gcash.android'),
+          isNotNull,
+        );
+        final gotymePkg = await providerRepo.resolveByAndroidPackage(
+          'ph.com.gotyme',
+        );
+        expect(gotymePkg, isNotNull);
+
+        // Must NOT have duplicated GoTyme into a second provider.
+        final allProviders = await providerRepo.watchAll().first;
+        final gotymeMatches = allProviders
+            .where((p) => p.name.toLowerCase().contains('gotyme'))
+            .toList();
+        expect(gotymeMatches, hasLength(1));
+        expect(gotymePkg!.providerUuid, gotymeMatches.first.uuid);
+      },
+    );
+
+    test(
+      'repairDefaultCurrencies restores PHP & USD when all currencies were soft-deleted',
+      () async {
+        final currencyRepo = DriftCurrencyRepository(db);
+        final now = DateTime.now().millisecondsSinceEpoch;
+
+        // Soft-delete all currencies (simulating sync UNIQUE(code) wipe).
+        await db.update(db.currencies).write(
+              CurrenciesCompanion(
+                active: const Value(false),
+                deletedAt: Value(now),
+                updatedAt: Value(now),
+              ),
+            );
+        expect(await currencyRepo.watchAll().first, isEmpty);
+
+        await repairDefaultCurrencies(db);
+        // Idempotent second call.
+        await repairDefaultCurrencies(db);
+
+        final active = await currencyRepo.watchAll().first;
+        expect(active.map((c) => c.code), containsAll(['PHP', 'USD']));
+        final php = await currencyRepo.getByCode('PHP');
+        expect(php?.isDefault, isTrue);
+      },
+    );
+
+    test(
+      'DriftProviderRepository.upsertPackage cleanly replaces a previously soft-deleted package with a new UUID',
+      () async {
+        final providerRepo = DriftProviderRepository(db);
+        final existing = await providerRepo.resolveByAndroidPackage(
+          'com.google.android.apps.walletnfcrel',
+        );
+        expect(existing, isNotNull);
+
+        await providerRepo.softDeletePackage(existing!.uuid);
+        expect(
+          await providerRepo.resolveByAndroidPackage(
+            'com.google.android.apps.walletnfcrel',
+          ),
+          isNull,
+        );
+
+        final replacementUuid = newUuidV7();
+        await providerRepo.upsertPackage(
+          ProviderPackage(
+            uuid: replacementUuid,
+            providerUuid: existing.providerUuid,
+            androidPackage: 'com.google.android.apps.walletnfcrel',
+            priority: 10,
+            active: true,
+          ),
+        );
+
+        final restored = await providerRepo.resolveByAndroidPackage(
+          'com.google.android.apps.walletnfcrel',
+        );
+        expect(restored?.uuid, replacementUuid);
+      },
+    );
   });
 
   group('Base CRUD & Entity Repositories', () {

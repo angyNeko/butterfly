@@ -236,7 +236,7 @@ class MockButterflyBackend {
     final gcash = addProvider('GCash', '#007DFE', 'com.globe.gcash.android');
     final bpi = addProvider('BPI', '#B11116', 'com.bpi.ng.mobilebanking');
     final atome = addProvider('Atome', '#F3F847', 'ph.atome.paylater');
-    final billease = addProvider('BillEase', '#1D4ED8', 'com.billease.app');
+    final billease = addProvider('BillEase', '#1D4ED8', 'ph.billeasev2.mobile');
     addProvider('SeaBank / MariBank', '#FF6A00', 'ph.seabank.seabank');
     addProvider(
       'Google Wallet',

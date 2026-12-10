@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'db/app_db.dart';
+import 'db/seeder.dart';
 import 'native/fx/fx_rate_service.dart';
 import 'native/notifications/notification_capture_service.dart';
 import 'native/ocr/gemini_ocr_service.dart';
@@ -78,6 +79,9 @@ List<Override> buildMobileRepositoryOverrides({
     db: db,
     preferencesRepo: prefsRepo,
     prefs: prefs,
+    onDatabaseRestored: capabilities.supportsNotificationCapture
+        ? notifBridge.syncMonitoredPackagesFromDb
+        : null,
   );
 
   return [
@@ -146,6 +150,12 @@ Future<void> main() async {
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
 
+  // Ensure default currencies (e.g. PHP) remain active on startup even on
+  // standard builds without notification capture.
+  try {
+    await repairDefaultCurrencies(db);
+  } catch (_) {}
+
   MobileNotificationCaptureService? notifService;
   if (capabilities.supportsNotificationCapture) {
     notifService = MobileNotificationCaptureService(
@@ -162,6 +172,7 @@ Future<void> main() async {
   final lanSyncService = MobileLanSyncService(
     db: db,
     preferencesRepo: prefsRepo,
+    onRemotePackagesUpdated: notifService?.syncMonitoredPackagesFromDb,
   );
 
   runApp(

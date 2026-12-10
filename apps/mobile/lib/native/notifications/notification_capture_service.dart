@@ -44,7 +44,7 @@ class MobileNotificationCaptureService
   bool get _isAndroid => Platform.isAndroid;
 
   static const String _kProviderRepairKey =
-      'butterfly_provider_packages_repaired_v221';
+      'butterfly_provider_packages_repaired_v275';
 
   /// Starts listening for live captured notifications and drains any queued
   /// background captures from `notif_inbox.jsonl`.
@@ -62,6 +62,7 @@ class MobileNotificationCaptureService
       });
     }
     try {
+      await repairDefaultCurrencies(db);
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(_kProviderRepairKey) != true) {
         await repairDefaultProviderPackages(db);

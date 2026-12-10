@@ -460,107 +460,9 @@ Future<void> seedInitialMasterdata(AppDatabase db) async {
     });
 
     // 7. Starter PH Financial Providers & Android Notification Package Routing
-    final providerSpecs = <({
-      String name,
-      String colorHex,
-      List<({String androidPackage, int priority})> packages,
-    })>[
-      (
-        name: 'Maya',
-        colorHex: '#00B14F',
-        packages: [(androidPackage: 'com.paymaya', priority: 100)],
-      ),
-      (
-        name: 'GoTyme Bank',
-        colorHex: '#00D4C8',
-        packages: [(androidPackage: 'ph.com.gotyme', priority: 100)],
-      ),
-      (
-        name: 'GCash',
-        colorHex: '#007DFE',
-        packages: [(androidPackage: 'com.globe.gcash.android', priority: 100)],
-      ),
-      (
-        name: 'Atome',
-        colorHex: '#F3F847',
-        packages: [(androidPackage: 'ph.atome.paylater', priority: 100)],
-      ),
-      (
-        name: 'Luvit',
-        colorHex: '#FF4B8B',
-        packages: [(androidPackage: 'com.wefund.luvit.app', priority: 100)],
-      ),
-      (
-        name: 'SeaBank / MariBank',
-        colorHex: '#FF6A00',
-        packages: [(androidPackage: 'ph.seabank.seabank', priority: 100)],
-      ),
-      (
-        name: 'BPI',
-        colorHex: '#B11116',
-        packages: [(androidPackage: 'com.bpi.ng.mobilebanking', priority: 100)],
-      ),
-      (
-        name: 'BDO',
-        colorHex: '#0038A8',
-        packages: [
-          (androidPackage: 'ph.com.bdo.pay', priority: 100),
-          (androidPackage: 'com.bdo.retail', priority: 100),
-          (androidPackage: 'ph.bdo.retail', priority: 95),
-        ],
-      ),
-      (
-        name: 'Security Bank',
-        colorHex: '#0055A5',
-        packages: [(androidPackage: 'com.securitybank.bbx', priority: 100)],
-      ),
-      (
-        name: 'UnionBank',
-        colorHex: '#F97316',
-        packages: [(androidPackage: 'com.unionbankph.online', priority: 100)],
-      ),
-      (
-        name: 'BillEase',
-        colorHex: '#1D4ED8',
-        packages: [(androidPackage: 'ph.billeasev2.mobile', priority: 100)],
-      ),
-      (
-        name: 'Home Credit',
-        colorHex: '#E11931',
-        packages: [(androidPackage: 'ph.homecredit.capp', priority: 100)],
-      ),
-      (
-        name: 'Lazada / LazPayLater',
-        colorHex: '#0F146D',
-        packages: [(androidPackage: 'com.lazada.android', priority: 100)],
-      ),
-      (
-        name: 'Shopee / SPayLater',
-        colorHex: '#EE4D2D',
-        packages: [(androidPackage: 'com.shopee.ph', priority: 100)],
-      ),
-      (
-        name: 'Grab / GrabPay',
-        colorHex: '#00B14F',
-        packages: [(androidPackage: 'com.grabtaxi.passenger', priority: 100)],
-      ),
-      (
-        name: 'PayPal',
-        colorHex: '#003087',
-        packages: [(androidPackage: 'com.paypal.android.p2pmobile', priority: 100)],
-      ),
-      (
-        name: 'Google Wallet',
-        colorHex: '#4285F4',
-        packages: [
-          (androidPackage: 'com.google.android.apps.walletnfcrel', priority: 10),
-        ],
-      ),
-    ];
-
     final providerRows = <ProvidersCompanion>[];
     final packageRows = <ProviderPackagesCompanion>[];
-    for (final spec in providerSpecs) {
+    for (final spec in _starterProviderSpecs) {
       final providerId = newUuidV7();
       providerRows.add(
         ProvidersCompanion.insert(
@@ -593,11 +495,135 @@ Future<void> seedInitialMasterdata(AppDatabase db) async {
   await seedDefaultAiCatalog(db);
 }
 
+typedef _StarterProviderSpec = ({
+  String name,
+  List<String> aliases,
+  String colorHex,
+  List<({String androidPackage, int priority})> packages,
+});
+
+const List<_StarterProviderSpec> _starterProviderSpecs = [
+  (
+    name: 'Maya',
+    aliases: ['maya', 'paymaya'],
+    colorHex: '#00B14F',
+    packages: [(androidPackage: 'com.paymaya', priority: 100)],
+  ),
+  (
+    name: 'GoTyme Bank',
+    aliases: ['gotyme bank', 'gotyme'],
+    colorHex: '#00D4C8',
+    packages: [(androidPackage: 'ph.com.gotyme', priority: 100)],
+  ),
+  (
+    name: 'GCash',
+    aliases: ['gcash'],
+    colorHex: '#007DFE',
+    packages: [(androidPackage: 'com.globe.gcash.android', priority: 100)],
+  ),
+  (
+    name: 'Atome',
+    aliases: ['atome'],
+    colorHex: '#F3F847',
+    packages: [(androidPackage: 'ph.atome.paylater', priority: 100)],
+  ),
+  (
+    name: 'Luvit',
+    aliases: ['luvit'],
+    colorHex: '#FF4B8B',
+    packages: [(androidPackage: 'com.wefund.luvit.app', priority: 100)],
+  ),
+  (
+    name: 'SeaBank / MariBank',
+    aliases: ['seabank / maribank', 'seabank', 'maribank'],
+    colorHex: '#FF6A00',
+    packages: [(androidPackage: 'ph.seabank.seabank', priority: 100)],
+  ),
+  (
+    name: 'BPI',
+    aliases: ['bpi'],
+    colorHex: '#B11116',
+    packages: [(androidPackage: 'com.bpi.ng.mobilebanking', priority: 100)],
+  ),
+  (
+    name: 'BDO',
+    aliases: ['bdo', 'bdo pay', 'bdo unibank'],
+    colorHex: '#0038A8',
+    packages: [
+      (androidPackage: 'ph.com.bdo.pay', priority: 100),
+      (androidPackage: 'com.bdo.retail', priority: 100),
+      (androidPackage: 'ph.bdo.retail', priority: 95),
+    ],
+  ),
+  (
+    name: 'Security Bank',
+    aliases: ['security bank'],
+    colorHex: '#0055A5',
+    packages: [(androidPackage: 'com.securitybank.bbx', priority: 100)],
+  ),
+  (
+    name: 'UnionBank',
+    aliases: ['unionbank', 'union bank'],
+    colorHex: '#F97316',
+    packages: [(androidPackage: 'com.unionbankph.online', priority: 100)],
+  ),
+  (
+    name: 'BillEase',
+    aliases: ['billease'],
+    colorHex: '#1D4ED8',
+    packages: [(androidPackage: 'ph.billeasev2.mobile', priority: 100)],
+  ),
+  (
+    name: 'Home Credit',
+    aliases: ['home credit'],
+    colorHex: '#E11931',
+    packages: [(androidPackage: 'ph.homecredit.capp', priority: 100)],
+  ),
+  (
+    name: 'Lazada / LazPayLater',
+    aliases: ['lazada / lazpaylater', 'lazada', 'lazpaylater'],
+    colorHex: '#0F146D',
+    packages: [(androidPackage: 'com.lazada.android', priority: 100)],
+  ),
+  (
+    name: 'Shopee / SPayLater',
+    aliases: ['shopee / spaylater', 'shopee', 'spaylater'],
+    colorHex: '#EE4D2D',
+    packages: [(androidPackage: 'com.shopee.ph', priority: 100)],
+  ),
+  (
+    name: 'Grab / GrabPay',
+    aliases: ['grab / grabpay', 'grab', 'grabpay'],
+    colorHex: '#00B14F',
+    packages: [(androidPackage: 'com.grabtaxi.passenger', priority: 100)],
+  ),
+  (
+    name: 'PayPal',
+    aliases: ['paypal'],
+    colorHex: '#003087',
+    packages: [(androidPackage: 'com.paypal.android.p2pmobile', priority: 100)],
+  ),
+  (
+    name: 'Google Wallet',
+    aliases: ['google wallet', 'google pay', 'gpay'],
+    colorHex: '#4285F4',
+    packages: [
+      (androidPackage: 'com.google.android.apps.walletnfcrel', priority: 10),
+    ],
+  ),
+];
+
 /// Repairs legacy incorrect seeded Android package names on existing databases
 /// (e.g. `com.securitybank.sbol` -> `com.securitybank.bbx`, `com.billease.app`
 /// -> `ph.billeasev2.mobile`, `ph.homecredit.myhomecredit` -> `ph.homecredit.capp`)
-/// and idempotently adds missing starter PH financial providers/packages.
-Future<void> repairDefaultProviderPackages(AppDatabase db) async {
+/// and idempotently restores every missing, soft-deleted, or orphaned starter
+/// provider package (including `Google Wallet`, `Maya`, `GCash`, `GoTyme Bank`,
+/// `BPI`, `Atome`, `Luvit`, `Grab / GrabPay`, `SeaBank / MariBank`, etc.)
+/// without creating duplicate providers.
+Future<void> repairDefaultProviderPackages(
+  AppDatabase db, {
+  bool restoreInactiveOrOrphaned = true,
+}) async {
   final now = nowEpochMs();
   const packageRenames = <String, String>{
     'com.securitybank.sbol': 'com.securitybank.bbx',
@@ -605,79 +631,85 @@ Future<void> repairDefaultProviderPackages(AppDatabase db) async {
     'ph.homecredit.myhomecredit': 'ph.homecredit.capp',
   };
 
-  const extraProviderSpecs = <({
-    String name,
-    String colorHex,
-    List<({String androidPackage, int priority})> packages,
-  })>[
-    (
-      name: 'BDO',
-      colorHex: '#0038A8',
-      packages: [
-        (androidPackage: 'ph.com.bdo.pay', priority: 100),
-        (androidPackage: 'com.bdo.retail', priority: 100),
-      ],
-    ),
-    (
-      name: 'UnionBank',
-      colorHex: '#F97316',
-      packages: [(androidPackage: 'com.unionbankph.online', priority: 100)],
-    ),
-    (
-      name: 'Lazada / LazPayLater',
-      colorHex: '#0F146D',
-      packages: [(androidPackage: 'com.lazada.android', priority: 100)],
-    ),
-    (
-      name: 'Shopee / SPayLater',
-      colorHex: '#EE4D2D',
-      packages: [(androidPackage: 'com.shopee.ph', priority: 100)],
-    ),
-    (
-      name: 'Grab / GrabPay',
-      colorHex: '#00B14F',
-      packages: [(androidPackage: 'com.grabtaxi.passenger', priority: 100)],
-    ),
-    (
-      name: 'PayPal',
-      colorHex: '#003087',
-      packages: [(androidPackage: 'com.paypal.android.p2pmobile', priority: 100)],
-    ),
-  ];
-
   await db.transaction(() async {
     final allPackages = await db.select(db.providerPackages).get();
-    final existingPkgNames = {for (final p in allPackages) p.androidPackage};
+    final pkgByAndroidName = <String, ProviderPackageRow>{
+      for (final p in allPackages) p.androidPackage: p,
+    };
 
-    // 1. Fix wrong legacy seeded package IDs in place.
+    // 1. Fix wrong legacy seeded package IDs in place (or drop obsolete old
+    //    duplicates if the corrected package already exists).
     for (final entry in packageRenames.entries) {
       final oldPkg = entry.key;
       final newPkg = entry.value;
-      if (!existingPkgNames.contains(oldPkg)) continue;
-      if (existingPkgNames.contains(newPkg)) continue;
+      final oldRow = pkgByAndroidName[oldPkg];
+      if (oldRow == null) continue;
+      if (pkgByAndroidName.containsKey(newPkg)) {
+        await (db.delete(db.providerPackages)
+              ..where((t) => t.uuid.equals(oldRow.uuid)))
+            .go();
+        pkgByAndroidName.remove(oldPkg);
+        continue;
+      }
       await (db.update(db.providerPackages)
-            ..where((t) => t.androidPackage.equals(oldPkg)))
+            ..where((t) => t.uuid.equals(oldRow.uuid)))
           .write(
         ProviderPackagesCompanion(
           androidPackage: Value(newPkg),
           updatedAt: Value(now),
+          syncSeq: const Value(0),
         ),
       );
-      existingPkgNames.remove(oldPkg);
-      existingPkgNames.add(newPkg);
+      pkgByAndroidName.remove(oldPkg);
+      pkgByAndroidName[newPkg] = oldRow.copyWith(
+        androidPackage: newPkg,
+        updatedAt: now,
+        syncSeq: 0,
+      );
     }
 
-    // 2. Ensure missing starter providers & packages exist without resurrecting
-    // soft-deleted rows (checks all rows including deleted_at != null).
+    // 2. Ensure every starter provider & package exists and is attached to an
+    //    active provider. Matches canonical names first, then known aliases so
+    //    legacy/renamed providers (e.g. "GoTyme" / "Lazada") are reused rather
+    //    than duplicated.
     final allProviders = await db.select(db.providers).get();
-    final providerByLowerName = {
-      for (final p in allProviders) p.name.trim().toLowerCase(): p,
+    final activeProviderUuids = <String>{
+      for (final p in allProviders)
+        if (p.deletedAt == null && !p.archived) p.uuid,
     };
+    final activeByLowerName = <String, ProviderRow>{};
+    final inactiveByLowerName = <String, ProviderRow>{};
+    for (final p in allProviders) {
+      final key = p.name.trim().toLowerCase();
+      if (p.deletedAt == null && !p.archived) {
+        activeByLowerName.putIfAbsent(key, () => p);
+      } else {
+        inactiveByLowerName.putIfAbsent(key, () => p);
+      }
+    }
 
-    for (final spec in extraProviderSpecs) {
-      var provider = providerByLowerName[spec.name.trim().toLowerCase()];
+    ProviderRow? findMatchingProvider(
+      _StarterProviderSpec spec,
+      Map<String, ProviderRow> lookup,
+    ) {
+      final canonical = lookup[spec.name.trim().toLowerCase()];
+      if (canonical != null) return canonical;
+      for (final alias in spec.aliases) {
+        final match = lookup[alias.trim().toLowerCase()];
+        if (match != null) return match;
+      }
+      return null;
+    }
+
+    for (final spec in _starterProviderSpecs) {
+      final activeProvider = findMatchingProvider(spec, activeByLowerName);
       String providerUuid;
-      if (provider == null) {
+      if (activeProvider != null) {
+        providerUuid = activeProvider.uuid;
+      } else if (findMatchingProvider(spec, inactiveByLowerName) != null) {
+        // Provider was explicitly archived/deleted by the user; do not recreate.
+        continue;
+      } else {
         providerUuid = newUuidV7();
         await db.into(db.providers).insert(
               ProvidersCompanion.insert(
@@ -687,27 +719,141 @@ Future<void> repairDefaultProviderPackages(AppDatabase db) async {
                 updatedAt: now,
               ),
             );
-      } else {
-        if (provider.deletedAt != null || provider.archived) {
-          continue;
-        }
-        providerUuid = provider.uuid;
+        activeProviderUuids.add(providerUuid);
       }
 
       for (final pkg in spec.packages) {
-        if (existingPkgNames.contains(pkg.androidPackage)) continue;
-        await db.into(db.providerPackages).insert(
-              ProviderPackagesCompanion.insert(
+        final existing = pkgByAndroidName[pkg.androidPackage];
+        if (existing == null) {
+          final newUuid = newUuidV7();
+          await db.into(db.providerPackages).insert(
+                ProviderPackagesCompanion.insert(
+                  uuid: newUuid,
+                  providerUuid: providerUuid,
+                  androidPackage: pkg.androidPackage,
+                  priority: Value(pkg.priority),
+                  active: const Value(true),
+                  updatedAt: now,
+                ),
+              );
+          pkgByAndroidName[pkg.androidPackage] = ProviderPackageRow(
+            uuid: newUuid,
+            ownerId: 'local',
+            syncSeq: 0,
+            updatedAt: now,
+            deletedAt: null,
+            syncScope: 'cloud_private',
+            providerUuid: providerUuid,
+            androidPackage: pkg.androidPackage,
+            priority: pkg.priority,
+            active: true,
+          );
+          continue;
+        }
+
+        final isHealthy = existing.deletedAt == null &&
+            existing.active &&
+            activeProviderUuids.contains(existing.providerUuid);
+        if (isHealthy || !restoreInactiveOrOrphaned) {
+          continue;
+        }
+
+        // Heal soft-deleted, inactive, or orphaned package row in place so
+        // notification routing is restored cleanly and syncs back to peers.
+        await (db.update(db.providerPackages)
+              ..where((t) => t.uuid.equals(existing.uuid)))
+            .write(
+          ProviderPackagesCompanion(
+            providerUuid: Value(providerUuid),
+            priority: Value(pkg.priority),
+            active: const Value(true),
+            deletedAt: const Value(null),
+            updatedAt: Value(now),
+            syncSeq: const Value(0),
+          ),
+        );
+        pkgByAndroidName[pkg.androidPackage] = existing.copyWith(
+          providerUuid: providerUuid,
+          priority: pkg.priority,
+          active: true,
+          deletedAt: const Value(null),
+          updatedAt: now,
+          syncSeq: 0,
+        );
+      }
+    }
+  });
+}
+
+/// Ensures essential starter currencies (`PHP` default, plus `USD` when all
+/// currencies were wiped) are present and active. Idempotent no-op when `PHP`
+/// is already active.
+Future<void> repairDefaultCurrencies(AppDatabase db) async {
+  final now = nowEpochMs();
+  await db.transaction(() async {
+    final allRows = await db.select(db.currencies).get();
+    final activeRows =
+        allRows.where((c) => c.deletedAt == null && c.active).toList();
+    final hadNoActiveCurrencies = activeRows.isEmpty;
+    final hasActiveDefault = activeRows.any((c) => c.isDefault);
+    final hasActivePhp =
+        activeRows.any((c) => c.code.toUpperCase() == 'PHP');
+
+    if (hasActivePhp && hasActiveDefault) return;
+
+    Future<void> ensureCurrency({
+      required String code,
+      required String symbol,
+      required bool makeDefault,
+    }) async {
+      final existing = allRows
+          .where((c) => c.code.toUpperCase() == code)
+          .firstOrNull;
+      if (existing != null) {
+        if (existing.deletedAt == null &&
+            existing.active &&
+            (!makeDefault || existing.isDefault)) {
+          return;
+        }
+        await (db.update(db.currencies)
+              ..where((t) => t.uuid.equals(existing.uuid)))
+            .write(
+          CurrenciesCompanion(
+            symbol: Value(symbol),
+            minorUnitFactor: const Value(100),
+            isDefault: Value(makeDefault || existing.isDefault),
+            active: const Value(true),
+            deletedAt: const Value(null),
+            updatedAt: Value(now),
+            syncSeq: const Value(0),
+          ),
+        );
+      } else {
+        await db.into(db.currencies).insert(
+              CurrenciesCompanion.insert(
                 uuid: newUuidV7(),
-                providerUuid: providerUuid,
-                androidPackage: pkg.androidPackage,
-                priority: Value(pkg.priority),
+                code: code,
+                symbol: symbol,
+                minorUnitFactor: const Value(100),
+                isDefault: Value(makeDefault),
                 active: const Value(true),
                 updatedAt: now,
               ),
             );
-        existingPkgNames.add(pkg.androidPackage);
       }
+    }
+
+    await ensureCurrency(
+      code: 'PHP',
+      symbol: '₱',
+      makeDefault: !hasActiveDefault,
+    );
+    if (hadNoActiveCurrencies) {
+      await ensureCurrency(
+        code: 'USD',
+        symbol: r'$',
+        makeDefault: false,
+      );
     }
   });
 }

@@ -123,6 +123,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   final AppDatabase db;
   final AppPreferencesRepository preferencesRepo;
   final FlutterSecureStorage secureStorage;
+  final Future<void> Function()? onRemotePackagesUpdated;
   late final DriftSyncSerializer _serializer = DriftSyncSerializer(db);
 
   final _lanStateCtrl = StreamController<LanSyncUiState>.broadcast();
@@ -156,6 +157,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     required this.db,
     required this.preferencesRepo,
     FlutterSecureStorage? secureStorage,
+    this.onRemotePackagesUpdated,
   }) : secureStorage = secureStorage ?? const FlutterSecureStorage() {
     _bootstrapFuture = _bootstrap();
     unawaited(_bootstrapFuture);
@@ -785,6 +787,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         }
       } finally {
         _applyingRemote = false;
+      }
+
+      if (appliedRemote > 0 &&
+          deltaRes.rows.any((r) => r.table == 'provider_packages')) {
+        try {
+          await onRemotePackagesUpdated?.call();
+        } catch (_) {}
       }
 
       final completedMs = DateTime.now().millisecondsSinceEpoch;

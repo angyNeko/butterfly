@@ -109,6 +109,15 @@ class DriftSyncSerializer {
     return result;
   }
 
+  /// Secondary natural `UNIQUE` columns enforced by SQLite in addition to
+  /// primary key `uuid`. Checked explicitly before `INSERT OR REPLACE` so a
+  /// stale or soft-deleted row from another device/UUID can never silently
+  /// delete a live local row on a `UNIQUE` conflict.
+  static const Map<String, String> _secondaryUniqueColumn = {
+    'currencies': 'code',
+    'provider_packages': 'android_package',
+  };
+
   /// Atomically applies incoming remote rows into Drift via Last-Write-Wins
   /// (`updated_at`), stamps local pushed rows with [serverSeq], updates join
   /// tables (`posting_tags`, `receipt_item_assignees`), invalidates materialized
@@ -156,9 +165,10 @@ class DriftSyncSerializer {
           if (rows == null || rows.isEmpty) continue;
           final validColumns = await _columnsForTable(table);
           final validColSet = validColumns.toSet();
+          final uniqueCol = _secondaryUniqueColumn[table];
 
           for (final row in rows) {
-            // Check local row timestamp (Last-Write-Wins).
+            // Check local row timestamp by primary key (Last-Write-Wins).
             final existing = await db.customSelect(
               'SELECT updated_at, sync_seq FROM $table WHERE uuid = ?',
               variables: [Variable<String>(row.uuid)],
@@ -180,6 +190,77 @@ class DriftSyncSerializer {
               'deleted_at': row.deletedAt,
               'sync_seq': row.syncSeq > 0 ? row.syncSeq : serverSeq,
             };
+
+            // Guard dangling FK on live provider_packages (providers are synced
+            // earlier in kSyncedTablesInInsertOrder).
+            if (table == 'provider_packages' && !row.isDeleted) {
+              final remoteProviderUuid =
+                  mergedData['provider_uuid']?.toString() ?? '';
+              if (remoteProviderUuid.isEmpty) continue;
+              final providerExists = await db.customSelect(
+                'SELECT uuid FROM providers WHERE uuid = ? LIMIT 1',
+                variables: [Variable<String>(remoteProviderUuid)],
+              ).getSingleOrNull();
+              if (providerExists == null) continue;
+            }
+
+            // Guard secondary natural UNIQUE constraints (currencies.code,
+            // provider_packages.android_package) so a foreign UUID row never
+            // silently wipes out a live or newer local row via INSERT OR REPLACE.
+            if (uniqueCol != null) {
+              final uniqueVal = mergedData[uniqueCol]?.toString();
+              if (uniqueVal != null && uniqueVal.isNotEmpty) {
+                final conflict = await db.customSelect(
+                  'SELECT uuid, updated_at, deleted_at FROM $table '
+                  'WHERE "$uniqueCol" = ? AND uuid != ? LIMIT 1',
+                  variables: [
+                    Variable<String>(uniqueVal),
+                    Variable<String>(row.uuid),
+                  ],
+                ).getSingleOrNull();
+
+                if (conflict != null) {
+                  final conflictUuid = conflict.read<String>('uuid');
+                  final conflictUpdatedAt = conflict.read<int>('updated_at');
+                  final conflictDeletedAt =
+                      conflict.readNullable<int>('deleted_at');
+
+                  // Never let a soft-delete tombstone for a different UUID wipe
+                  // out a live local row with the same natural key.
+                  if (row.isDeleted && conflictDeletedAt == null) {
+                    continue;
+                  }
+
+                  // Enforce Last-Write-Wins across conflicting UUIDs.
+                  if (conflictUpdatedAt > row.updatedAt) {
+                    continue;
+                  }
+
+                  // For live provider_packages, do not let an incoming row
+                  // pointing to a soft-deleted provider replace a live local
+                  // package attached to an active provider.
+                  if (table == 'provider_packages' &&
+                      !row.isDeleted &&
+                      conflictDeletedAt == null) {
+                    final remoteProviderUuid =
+                        mergedData['provider_uuid']?.toString() ?? '';
+                    final activeProvider = await db.customSelect(
+                      'SELECT uuid FROM providers '
+                      'WHERE uuid = ? AND deleted_at IS NULL AND archived = 0 LIMIT 1',
+                      variables: [Variable<String>(remoteProviderUuid)],
+                    ).getSingleOrNull();
+                    if (activeProvider == null) {
+                      continue;
+                    }
+                  }
+
+                  await db.customStatement(
+                    'DELETE FROM $table WHERE uuid = ?',
+                    [conflictUuid],
+                  );
+                }
+              }
+            }
 
             final cols = mergedData.keys.toList(growable: false);
             final colSql = cols.map((c) => '"$c"').join(', ');

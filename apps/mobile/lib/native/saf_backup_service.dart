@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../db/app_db.dart';
+import '../db/seeder.dart';
 import 'v3_backup_importer.dart';
 
 /// Native Android Storage Access Framework (SAF) implementation of
@@ -70,6 +71,10 @@ class SafBackupService implements BackupBridge {
   /// Android `MethodChannel` storage and `path_provider`).
   final Directory? autoBackupDirectoryOverride;
 
+  /// Optional callback invoked after restoring a backup or importing v3 data
+  /// (used on Android to push restored `provider_packages` to the listener).
+  final Future<void> Function()? onDatabaseRestored;
+
   Future<AutoBackupInfo?>? _inFlightAutoBackup;
 
   SafBackupService({
@@ -78,6 +83,7 @@ class SafBackupService implements BackupBridge {
     this.prefs,
     this.isDebugBuild = kDebugMode,
     @visibleForTesting this.autoBackupDirectoryOverride,
+    this.onDatabaseRestored,
   });
 
   /// Canonical single-file name for pre-update auto-backups. Kept constant
@@ -135,10 +141,16 @@ class SafBackupService implements BackupBridge {
     final tempFile = File(picked.path);
     try {
       final importer = V3BackupImporter(db, preferencesRepo: preferencesRepo);
-      return await importer.importFile(
+      final report = await importer.importFile(
         tempFile,
         importHistoricalPreAnchor: importHistoricalPreAnchor,
       );
+      await repairDefaultCurrencies(db);
+      await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
+      try {
+        await onDatabaseRestored?.call();
+      } catch (_) {}
+      return report;
     } finally {
       if (await tempFile.exists()) {
         try {
@@ -544,8 +556,14 @@ class SafBackupService implements BackupBridge {
       await db.customStatement('PRAGMA foreign_keys = ON;');
     }
 
-    // Notify all active Drift table streams to refresh immediately.
+    // Heal essential masterdata if the restored snapshot predated the UNIQUE
+    // sync fix, then notify all active Drift table streams to refresh.
+    await repairDefaultCurrencies(db);
+    await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
     db.markTablesUpdated(db.allTables);
+    try {
+      await onDatabaseRestored?.call();
+    } catch (_) {}
   }
 
   @override

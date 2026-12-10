@@ -98,6 +98,28 @@ class DriftCurrencyRepository
   }
 
   @override
+  Future<void> upsert(CurrencyRecord item) async {
+    final now = nowEpochMs();
+    final upper = item.code.trim().toUpperCase();
+    await db.transaction(() async {
+      // Remove any soft-deleted or stale conflicting row occupying UNIQUE(code)
+      // under a different UUID so re-adding a previously deleted currency never
+      // throws a SQLite UNIQUE constraint error.
+      await (db.delete(db.currencies)
+            ..where(
+              (t) =>
+                  t.code.equals(upper) &
+                  t.uuid.isNotValue(item.uuid) &
+                  (t.deletedAt.isNotNull() | t.active.equals(false)),
+            ))
+          .go();
+      await db.into(db.currencies).insertOnConflictUpdate(
+            toCompanion(item.copyWith(code: upper), now),
+          );
+    });
+  }
+
+  @override
   Future<CurrencyRecord?> getByCode(String code) async {
     final row = await (db.select(db.currencies)
           ..where(
@@ -837,20 +859,33 @@ class DriftProviderRepository
   @override
   Future<void> upsertPackage(ProviderPackage package) async {
     final now = nowEpochMs();
-    await db.into(db.providerPackages).insertOnConflictUpdate(
-          ProviderPackagesCompanion(
-            uuid: Value(package.uuid),
-            providerUuid: Value(package.providerUuid),
-            androidPackage: Value(package.androidPackage),
-            priority: Value(package.priority),
-            active: Value(package.active),
-            ownerId: Value(package.sync.ownerId),
-            syncSeq: Value(package.sync.syncSeq),
-            updatedAt: Value(now),
-            deletedAt: Value(package.sync.deletedAt),
-            syncScope: Value(package.sync.syncScope.dbValue),
-          ),
-        );
+    final cleanPkg = package.androidPackage.trim();
+    await db.transaction(() async {
+      // Clear any existing row occupying UNIQUE(android_package) under a
+      // different UUID (e.g. previously soft-deleted or moved to another
+      // provider) so re-adding a package never crashes on UNIQUE violation.
+      await (db.delete(db.providerPackages)
+            ..where(
+              (t) =>
+                  t.androidPackage.equals(cleanPkg) &
+                  t.uuid.isNotValue(package.uuid),
+            ))
+          .go();
+      await db.into(db.providerPackages).insertOnConflictUpdate(
+            ProviderPackagesCompanion(
+              uuid: Value(package.uuid),
+              providerUuid: Value(package.providerUuid),
+              androidPackage: Value(cleanPkg),
+              priority: Value(package.priority),
+              active: Value(package.active),
+              ownerId: Value(package.sync.ownerId),
+              syncSeq: const Value(0),
+              updatedAt: Value(now),
+              deletedAt: Value(package.sync.deletedAt),
+              syncScope: Value(package.sync.syncScope.dbValue),
+            ),
+          );
+    });
   }
 
   @override

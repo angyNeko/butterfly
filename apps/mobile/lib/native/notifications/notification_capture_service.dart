@@ -31,6 +31,8 @@ class MobileNotificationCaptureService
   final AppPreferencesRepository preferencesRepo;
 
   bool _listenerAttached = false;
+  Future<int>? _inFlightScan;
+  Future<void> _ingestQueue = Future<void>.value();
 
   MobileNotificationCaptureService({
     required this.db,
@@ -72,10 +74,7 @@ class MobileNotificationCaptureService
       // Best-effort repair; never block live notification capture startup.
     }
     await syncMonitoredPackagesFromDb();
-    final queued = await _drainNativeInbox();
-    if (queued.isNotEmpty) {
-      await ingestJsonLines(queued);
-    }
+    await scanStatusBarNow();
   }
 
   @override
@@ -184,8 +183,21 @@ class MobileNotificationCaptureService
   }
 
   @override
-  Future<int> scanStatusBarNow() async {
-    if (!_isAndroid) return 0;
+  Future<int> scanStatusBarNow() {
+    if (!_isAndroid) return Future<int>.value(0);
+    final active = _inFlightScan;
+    if (active != null) return active;
+
+    final future = _scanStatusBarNowImpl();
+    _inFlightScan = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightScan, future)) {
+        _inFlightScan = null;
+      }
+    });
+  }
+
+  Future<int> _scanStatusBarNowImpl() async {
     await syncMonitoredPackagesFromDb();
     final drained = await _drainNativeInbox();
     List<String> active = const [];
@@ -220,7 +232,16 @@ class MobileNotificationCaptureService
   /// Parses raw JSON notification lines, enforces cross-package priority dedupe
   /// from Drift `provider_packages` (higher priority upgrades/replaces lower),
   /// resolves merchant aliases read-only, and inserts new rows into `staged_events`.
-  Future<int> ingestJsonLines(List<String> jsonLines) async {
+  ///
+  /// Serialized via [_ingestQueue] so concurrent live pushes and status-bar
+  /// catch-up scans never race on cross-package priority dedupe.
+  Future<int> ingestJsonLines(List<String> jsonLines) {
+    final run = _ingestQueue.then((_) => _ingestJsonLinesSerial(jsonLines));
+    _ingestQueue = run.then((_) {}, onError: (_, _) {});
+    return run;
+  }
+
+  Future<int> _ingestJsonLinesSerial(List<String> jsonLines) async {
     final prefs = await preferencesRepo.load();
     final pkgRows = await providerRepo.watchPackages().first;
     final pkgByAndroidName = {

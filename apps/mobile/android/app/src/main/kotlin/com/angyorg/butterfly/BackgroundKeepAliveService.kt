@@ -32,6 +32,7 @@ class BackgroundKeepAliveService : Service() {
     private val wakeDateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             WidgetDataStore.refreshIfStaleDate(context)
+            NotificationCaptureBridge.requestRebindIfNeeded(context)
         }
     }
     private var wakeDateReceiverRegistered = false

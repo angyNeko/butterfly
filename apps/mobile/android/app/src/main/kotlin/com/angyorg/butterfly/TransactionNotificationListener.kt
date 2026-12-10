@@ -38,6 +38,10 @@ object NotificationCaptureBridge {
 
     private val fileLock = Any()
     private val connectWaiters = CopyOnWriteArrayList<CountDownLatch>()
+    private val recentAppendedKeys = object : LinkedHashMap<String, Boolean>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+            size > 256
+    }
 
     @Volatile
     private var liveListener: ((String) -> Unit)? = null
@@ -241,7 +245,18 @@ object NotificationCaptureBridge {
     }
 
     fun appendEvent(context: Context, jsonLine: String) {
+        val notifKey = try {
+            JSONObject(jsonLine).optString("notificationKey", "")
+        } catch (_: Exception) {
+            ""
+        }
         synchronized(fileLock) {
+            if (notifKey.isNotEmpty() && recentAppendedKeys.containsKey(notifKey)) {
+                return
+            }
+            if (notifKey.isNotEmpty()) {
+                recentAppendedKeys[notifKey] = true
+            }
             try {
                 val file = File(context.filesDir, INBOX_FILE_NAME)
                 file.appendText("$jsonLine\n")
@@ -291,6 +306,26 @@ class TransactionNotificationListener : NotificationListenerService() {
         NotificationCaptureBridge.setActiveService(this)
         WidgetDataStore.refreshIfStaleDate(applicationContext)
         Log.i(TAG, "NotificationListener connected")
+        // Catch up on financial notifications already sitting in the status bar
+        // that arrived while the listener was unbound (e.g. HyperOS OneKeyClean,
+        // LockScreenClean, reboot, or OTA update).
+        val appContext = applicationContext
+        Thread({
+            try {
+                val payloads = collectActiveNotificationPayloads()
+                for (payload in payloads) {
+                    NotificationCaptureBridge.appendEvent(appContext, payload)
+                }
+                if (payloads.isNotEmpty()) {
+                    Log.i(TAG, "Caught up ${payloads.size} active notification(s) on listener connect")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to catch up active notifications on connect", e)
+            }
+        }, "butterfly-notif-catchup").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun onListenerDisconnected() {

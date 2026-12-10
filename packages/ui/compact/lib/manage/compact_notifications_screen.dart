@@ -174,6 +174,19 @@ class _CompactNotificationsScreenState
                             ),
                           ],
                           const Divider(height: 1),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.restart_alt_rounded,
+                              color: Color(0xFF38BDF8),
+                            ),
+                            title: const Text('Background Autostart'),
+                            subtitle: const Text(
+                              'Recommended on HyperOS / MIUI so capture restarts after cleanup',
+                            ),
+                            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                            onTap: () => bridge.openAutostartSettings(),
+                          ),
+                          const Divider(height: 1),
                           Padding(
                             padding: const EdgeInsets.all(12),
                             child: Row(

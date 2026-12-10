@@ -200,6 +200,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   Timer? _midnightTimer;
+  DateTime? _lastResumeNotificationScanAt;
 
   @override
   void initState() {
@@ -227,7 +228,26 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     if (state == AppLifecycleState.resumed) {
       ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
       _scheduleMidnightRollover();
+      _catchUpNotificationsOnResume();
     }
+  }
+
+  void _catchUpNotificationsOnResume() {
+    if (!ref.read(platformCapabilitiesProvider).supportsNotificationCapture) {
+      return;
+    }
+    final now = DateTime.now();
+    final last = _lastResumeNotificationScanAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastResumeNotificationScanAt = now;
+    unawaited(
+      ref
+          .read(notificationCaptureBridgeProvider)
+          .scanStatusBarNow()
+          .catchError((_) => 0),
+    );
   }
 
   void _scheduleMidnightRollover() {

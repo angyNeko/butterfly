@@ -913,4 +913,40 @@ void main() {
       expect(matched?.uuid, mayaLanders.uuid);
     },
   );
+
+  test(
+    'Concurrent live-push and resume-scan ingestJsonLines calls serialize cleanly without duplicating cross-package MRT3 alerts',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      const walletLine =
+          '{"packageName":"com.google.android.apps.walletnfcrel",'
+          '"title":"DOTr-MRT3",'
+          '"text":"₱10.00 with Maya Landers",'
+          '"postTime":1796944778567,'
+          '"notificationKey":"0|com.google.android.apps.walletnfcrel|1001|-504159950|10486@1796944778567"}';
+      const mayaSmsLine =
+          '{"packageName":"com.google.android.apps.messaging",'
+          '"title":"Maya",'
+          '"text":"You paid PHP10.00 at DOTr-MRT3 using card ending in 5018. Ref. No. c980b06564e2",'
+          '"postTime":1796944776991,'
+          '"notificationKey":"0|com.google.android.apps.messaging|2|msg#1"}';
+
+      // Fire both concurrently (simulating live onNotificationCaptured +
+      // AppLifecycleState.resumed scanStatusBarNow overlapping).
+      await Future.wait([
+        env.service.ingestJsonLines([walletLine]),
+        env.service.ingestJsonLines([walletLine, mayaSmsLine]),
+        env.service.ingestJsonLines([mayaSmsLine]),
+      ]);
+
+      final pending = await env.staged
+          .watchAll(status: StagedEventStatus.pending)
+          .first;
+      expect(pending, hasLength(1));
+      expect(pending.first.androidPackage, 'com.paymaya');
+      expect(pending.first.parsedAmountMinor, 1000);
+    },
+  );
 }

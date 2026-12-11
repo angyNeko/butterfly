@@ -9,7 +9,7 @@ Offline-first Android receipt splitter and personal finance tracker built with F
 - **Budgets & Recurring Rules**: Monthly overall and per-category budgets, semi-monthly/monthly recurring income, transfers, and fixed bills with automatic daily-gauge exclusion.
 - **Android Notification Auto-Logging**: Local-only `NotificationListenerService` for supported payment apps with merchant cleanup, duplicate guards, and optional real-time balance updates.
 - **Home Screen Widgets**: Stackable `2×2` Daily Spend Gauge, `2×2` Owed & Wallets, and adaptive `2×1`/`1×2` Daily Spend Mini widgets.
-- **Local Data Ownership**: All data stays on-device in Sembast (`Documents/Butterfly/`) with versioned migrations, pre-upgrade `.db` snapshots, JSON backup/restore (Schema v2), and CSV exports. Android Auto Backup is disabled by default.
+- **Local Data Ownership**: All data stays on-device in Drift/SQLite (app-private storage) with versioned schema migrations, pre-update SQLite backups (`.sqlite`), double-entry CSV exports, and optional encrypted LAN sync. Android Auto Backup is disabled by default.
 
 ## Development
 ```bash

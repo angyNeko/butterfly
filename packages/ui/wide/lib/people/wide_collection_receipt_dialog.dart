@@ -122,10 +122,14 @@ class _WideCollectionReceiptDialogState
       _error = null;
     });
     try {
-      final resolvedQr = qrImageBase64 ??
-          (wallet != null && wallet.hasQrImage
-              ? await ref.read(accountRepositoryProvider).getQrImage(wallet.uuid)
-              : null);
+      var resolvedQr = qrImageBase64;
+      if (resolvedQr == null && wallet != null && wallet.hasQrImage) {
+        resolvedQr = await ref.read(accountQrImageProvider(wallet.uuid).future);
+        if (resolvedQr != null && mounted) {
+          // Allow Riverpod's watched provider update to rebuild the card first.
+          await WidgetsBinding.instance.endOfFrame;
+        }
+      }
       final qrImage = decodedQrMemoryImage(resolvedQr);
       if (qrImage != null && mounted) {
         await precacheImage(qrImage, context);

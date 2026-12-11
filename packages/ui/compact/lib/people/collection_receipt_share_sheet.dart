@@ -143,12 +143,16 @@ class _CollectionReceiptShareSheetState
       _error = null;
     });
     try {
-      // Ensure any QR image is fully decoded & painted into the RepaintBoundary
-      // before snapshotting to PNG.
-      final resolvedQr = qrImageBase64 ??
-          (wallet != null && wallet.hasQrImage
-              ? await ref.read(accountRepositoryProvider).getQrImage(wallet.uuid)
-              : null);
+      // Ensure any lazy QR image has finished loading into the widget tree and
+      // is fully decoded & painted into the RepaintBoundary before snapshotting.
+      var resolvedQr = qrImageBase64;
+      if (resolvedQr == null && wallet != null && wallet.hasQrImage) {
+        resolvedQr = await ref.read(accountQrImageProvider(wallet.uuid).future);
+        if (resolvedQr != null && mounted) {
+          // Allow Riverpod's watched provider update to rebuild the card first.
+          await WidgetsBinding.instance.endOfFrame;
+        }
+      }
       final qrImage = decodedQrMemoryImage(resolvedQr);
       if (qrImage != null && mounted) {
         await precacheImage(qrImage, context);

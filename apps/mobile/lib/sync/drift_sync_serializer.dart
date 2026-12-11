@@ -34,7 +34,7 @@ class DriftSyncSerializer {
 
   /// Collects all local rows that have never been synced (`sync_seq = 0`) or
   /// were modified after [sinceUpdatedAtMs]. When [sinceUpdatedAtMs] is `0`,
-  /// exports every row across all 22 synced tables.
+  /// exports every row across all 23 synced tables.
   Future<List<LanSyncRow>> collectDirtyRows({
     required int sinceUpdatedAtMs,
   }) async {

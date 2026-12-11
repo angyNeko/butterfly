@@ -66,7 +66,7 @@ class PairedDeviceRecord {
 
 /// Persistent local store for the PC LAN Sync Host:
 /// - `host_identity.json`: host UUID, human-readable fingerprint, paired keys
-/// - `ledger_state.json`: canonical 22-table synced rows + monotonic `serverSeq`
+/// - `ledger_state.json`: canonical 23-table synced rows + monotonic `serverSeq`
 class SyncHostStore {
   static final Set<String> _allowedTables =
       Set<String>.unmodifiable(kSyncedTablesInInsertOrder);

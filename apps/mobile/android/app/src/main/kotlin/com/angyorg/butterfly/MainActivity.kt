@@ -9,6 +9,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.ContentValues
@@ -16,6 +17,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -29,16 +32,27 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.mlkit.vision.common.InputImage
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.EnumMap
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -259,6 +273,25 @@ class MainActivity : FlutterActivity() {
                         "consumePendingSharedImage" -> {
                             isShareListenerReady = true
                             result.success(SharedImageHandoff.consume())
+                        }
+                        "shareImage" -> {
+                            val path = call.argument<String>("path")
+                            val mimeType = call.argument<String>("mimeType") ?: "image/png"
+                            val text = call.argument<String>("text")
+                            val subject = call.argument<String>("subject")
+                            if (path.isNullOrBlank()) {
+                                result.error("INVALID_PATH", "Image path is empty", null)
+                            } else {
+                                shareImageFile(path, mimeType, text, subject, result)
+                            }
+                        }
+                        "decodeQrFromImage" -> {
+                            val bytes = call.argument<ByteArray>("bytes")
+                            if (bytes == null || bytes.isEmpty()) {
+                                result.success(null)
+                            } else {
+                                decodeQrFromImageBytes(bytes, result)
+                            }
                         }
                         else -> result.notImplemented()
                     }
@@ -1072,6 +1105,121 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             result.error("INSTALL_ERROR", e.message, null)
         }
+    }
+
+    private fun shareImageFile(
+        path: String,
+        mimeType: String,
+        text: String?,
+        subject: String?,
+        result: MethodChannel.Result,
+    ) {
+        val imageFile = File(path)
+        if (!imageFile.exists()) {
+            result.error("FILE_NOT_FOUND", "Image file not found at $path", null)
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", imageFile)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (!text.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                if (!subject.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                }
+                clipData = ClipData.newUri(contentResolver, subject ?: "Collection Receipt", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, subject ?: "Share Collection Receipt")
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(chooser)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("SHARE_ERROR", e.message, null)
+        }
+    }
+
+    private val qrDecodeExecutor = Executors.newSingleThreadExecutor()
+
+    private fun decodeQrFromImageBytes(
+        bytes: ByteArray,
+        result: MethodChannel.Result,
+    ) {
+        qrDecodeExecutor.execute {
+            val bitmap = try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) {
+                null
+            }
+            if (bitmap == null) {
+                runOnUiThread { result.success(null) }
+                return@execute
+            }
+
+            // 1. Instant offline ZXing decode (handles PNG/JPEG & colored QR modules).
+            val zxingValue = tryDecodeQrWithZxing(bitmap)
+            if (!zxingValue.isNullOrBlank()) {
+                bitmap.recycle()
+                runOnUiThread { result.success(zxingValue) }
+                return@execute
+            }
+
+            // 2. Fallback to Google Play Services ML Kit Barcode Scanning for
+            // angled photos, logos, or dense low-contrast QR exports.
+            try {
+                val options = BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .build()
+                val scanner = BarcodeScanning.getClient(options)
+                val inputImage = InputImage.fromBitmap(bitmap, 0)
+                scanner.process(inputImage)
+                    .addOnSuccessListener { barcodes ->
+                        val payload = barcodes
+                            .firstOrNull { !it.rawValue.isNullOrBlank() }
+                            ?.rawValue
+                        scanner.close()
+                        bitmap.recycle()
+                        result.success(payload)
+                    }
+                    .addOnFailureListener {
+                        scanner.close()
+                        bitmap.recycle()
+                        result.success(null)
+                    }
+            } catch (_: Exception) {
+                bitmap.recycle()
+                runOnUiThread { result.success(null) }
+            }
+        }
+    }
+
+    private fun tryDecodeQrWithZxing(bitmap: Bitmap): String? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val source = RGBLuminanceSource(w, h, pixels)
+        val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
+            put(DecodeHintType.TRY_HARDER, true)
+            put(DecodeHintType.CHARACTER_SET, "UTF-8")
+        }
+        val reader = QRCodeReader()
+        for (binarizer in listOf(HybridBinarizer(source), GlobalHistogramBinarizer(source))) {
+            try {
+                reader.reset()
+                val decoded = reader.decode(BinaryBitmap(binarizer), hints)
+                if (!decoded.text.isNullOrBlank()) {
+                    return decoded.text
+                }
+            } catch (_: Exception) {
+                // Try next binarizer or fall back to ML Kit.
+            }
+        }
+        return null
     }
 
     @Deprecated("Deprecated in Java")

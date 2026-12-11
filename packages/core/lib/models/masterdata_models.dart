@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import '../money/money.dart';
+import '../utils/emv_qr_codec.dart';
 import 'enums.dart';
 import 'sync_meta.dart';
 
@@ -145,6 +146,22 @@ class LedgerAccount {
   final String? colorHex;
   final String? lastFourDigits;
   final List<String> matchKeywords;
+
+  /// Optional base64-encoded receiving QR image uploaded by the user for
+  /// sharing payment requests / collection receipts.
+  final String? qrImageBase64;
+
+  /// Optional decoded raw EMVCo / QR Ph payload extracted from the uploaded
+  /// receiving QR image so collection receipts can dynamically pre-fill the
+  /// exact amount due (Tag 54 + recalculated CRC-16).
+  final String? qrPayload;
+
+  /// Optional receiving account holder name displayed under the wallet QR.
+  final String? qrAccountName;
+
+  /// Optional receiving account / mobile number displayed under the wallet QR.
+  final String? qrAccountNumber;
+
   final bool showOnHome;
   final int sortOrder;
   final bool isSystem;
@@ -169,6 +186,10 @@ class LedgerAccount {
     this.colorHex,
     this.lastFourDigits,
     this.matchKeywords = const [],
+    this.qrImageBase64,
+    this.qrPayload,
+    this.qrAccountName,
+    this.qrAccountNumber,
     this.showOnHome = true,
     this.sortOrder = 0,
     this.isSystem = false,
@@ -178,6 +199,13 @@ class LedgerAccount {
 
   bool get isCreditCard =>
       nature == AccountNature.liability && creditLimitMinor != null;
+
+  bool get hasQrImage =>
+      qrImageBase64 != null && qrImageBase64!.trim().isNotEmpty;
+
+  EmvQrPayload? get parsedEmvQr => EmvQrPayload.tryParse(qrPayload);
+
+  bool get hasEmvQrPayload => parsedEmvQr != null;
 
   double? get interestRatePercent =>
       interestRateBps == null ? null : interestRateBps! / 100.0;
@@ -210,6 +238,14 @@ class LedgerAccount {
     String? lastFourDigits,
     bool clearLastFourDigits = false,
     List<String>? matchKeywords,
+    String? qrImageBase64,
+    bool clearQrImageBase64 = false,
+    String? qrPayload,
+    bool clearQrPayload = false,
+    String? qrAccountName,
+    bool clearQrAccountName = false,
+    String? qrAccountNumber,
+    bool clearQrAccountNumber = false,
     bool? showOnHome,
     int? sortOrder,
     bool? isSystem,
@@ -241,6 +277,14 @@ class LedgerAccount {
       lastFourDigits:
           clearLastFourDigits ? null : (lastFourDigits ?? this.lastFourDigits),
       matchKeywords: matchKeywords ?? this.matchKeywords,
+      qrImageBase64:
+          clearQrImageBase64 ? null : (qrImageBase64 ?? this.qrImageBase64),
+      qrPayload: clearQrPayload ? null : (qrPayload ?? this.qrPayload),
+      qrAccountName:
+          clearQrAccountName ? null : (qrAccountName ?? this.qrAccountName),
+      qrAccountNumber: clearQrAccountNumber
+          ? null
+          : (qrAccountNumber ?? this.qrAccountNumber),
       showOnHome: showOnHome ?? this.showOnHome,
       sortOrder: sortOrder ?? this.sortOrder,
       isSystem: isSystem ?? this.isSystem,
@@ -270,6 +314,10 @@ class LedgerAccount {
           colorHex == other.colorHex &&
           lastFourDigits == other.lastFourDigits &&
           _stringListEquals(matchKeywords, other.matchKeywords) &&
+          qrImageBase64 == other.qrImageBase64 &&
+          qrPayload == other.qrPayload &&
+          qrAccountName == other.qrAccountName &&
+          qrAccountNumber == other.qrAccountNumber &&
           showOnHome == other.showOnHome &&
           sortOrder == other.sortOrder &&
           isSystem == other.isSystem &&
@@ -295,6 +343,10 @@ class LedgerAccount {
         colorHex,
         lastFourDigits,
         ...matchKeywords,
+        qrImageBase64,
+        qrPayload,
+        qrAccountName,
+        qrAccountNumber,
         showOnHome,
         sortOrder,
         isSystem,

@@ -153,6 +153,10 @@ class WebRowCodec {
         'last_four_digits': a.lastFourDigits,
         'match_keywords_json':
             a.matchKeywords.isEmpty ? null : jsonEncode(a.matchKeywords),
+        'qr_image_base64': a.qrImageBase64,
+        'qr_payload': a.qrPayload,
+        'qr_account_name': a.qrAccountName,
+        'qr_account_number': a.qrAccountNumber,
         'show_on_home': _b(a.showOnHome),
         'sort_order': a.sortOrder,
         'is_system': _b(a.isSystem),
@@ -183,6 +187,7 @@ class WebRowCodec {
         'name': p.name,
         'is_self': _b(p.isSelf),
         'avatar_color': p.avatarColor,
+        'default_collection_account_uuid': p.defaultCollectionAccountUuid,
         'archived': _b(p.archived),
       });
     }
@@ -449,6 +454,10 @@ class WebRowCodec {
               colorHex: _asStrOrNull(d['color_hex']),
               lastFourDigits: _asStrOrNull(d['last_four_digits']),
               matchKeywords: _asStringList(d['match_keywords_json']),
+              qrImageBase64: _asStrOrNull(d['qr_image_base64']),
+              qrPayload: _asStrOrNull(d['qr_payload']),
+              qrAccountName: _asStrOrNull(d['qr_account_name']),
+              qrAccountNumber: _asStrOrNull(d['qr_account_number']),
               showOnHome: _asBool(d['show_on_home'], fallback: true),
               sortOrder: _asInt(d['sort_order']),
               isSystem: _asBool(d['is_system']),
@@ -502,6 +511,8 @@ class WebRowCodec {
               name: d['name']?.toString() ?? '',
               isSelf: _asBool(d['is_self']),
               avatarColor: _asStrOrNull(d['avatar_color']),
+              defaultCollectionAccountUuid:
+                  _asStrOrNull(d['default_collection_account_uuid']),
               archived: _asBool(d['archived']),
               sync: meta,
             );

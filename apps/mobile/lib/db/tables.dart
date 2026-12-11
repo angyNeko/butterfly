@@ -65,6 +65,10 @@ class Accounts extends Table with SyncableTable {
   // Preserved v1.0.3 card matching & Home/Widget presentation metadata.
   TextColumn get lastFourDigits => text().nullable()();
   TextColumn get matchKeywordsJson => text().nullable()();
+  TextColumn get qrImageBase64 => text().nullable()();
+  TextColumn get qrPayload => text().nullable()();
+  TextColumn get qrAccountName => text().nullable()();
+  TextColumn get qrAccountNumber => text().nullable()();
   BoolColumn get showOnHome => boolean().withDefault(const Constant(true))();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
 
@@ -120,6 +124,9 @@ class People extends Table with SyncableTable {
   TextColumn get name => text()();
   BoolColumn get isSelf => boolean().withDefault(const Constant(false))();
   TextColumn get avatarColor => text().nullable()();
+  TextColumn get defaultCollectionAccountUuid => text()
+      .nullable()
+      .references(Accounts, #uuid, onDelete: KeyAction.setNull)();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
 }
 

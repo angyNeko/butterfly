@@ -29,5 +29,6 @@ export 'sync/lan_sync_bridge.dart';
 export 'sync/lan_sync_crypto.dart';
 export 'sync/lan_sync_protocol.dart';
 export 'sync/sync_driver.dart';
+export 'utils/emv_qr_codec.dart';
 export 'utils/schedule_template.dart';
 export 'utils/uuid_v7.dart';

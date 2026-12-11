@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../schedules/compact_schedules_view.dart';
 import 'compact_notifications_screen.dart';
+import 'compact_wallet_qr_screen.dart';
 import 'manage_sections.dart';
 
 /// Compact Masterdata Management Hub (Tab 4 in [CompactShell]).
@@ -17,8 +18,15 @@ class CompactManageHub extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    final accountsCount =
-        ref.watch(accountsProvider).asData?.value.length ?? 0;
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final accountsCount = accounts.length;
+    final receivingWallets = accounts
+        .where(
+          (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
+        )
+        .toList(growable: false);
+    final walletQrCount =
+        receivingWallets.where((w) => w.hasQrImage).length;
     final providersCount =
         ref.watch(providersListProvider).asData?.value.length ?? 0;
     final merchantsCount =
@@ -71,6 +79,16 @@ class CompactManageHub extends ConsumerWidget {
                         subtitle:
                             '$accountsCount items • Wallets, cards, income & categories',
                         onTap: () => push(const CompactAccountsManageScreen()),
+                      ),
+                      const Divider(height: 1),
+                      _HubTile(
+                        icon: Icons.qr_code_2_rounded,
+                        color: const Color(0xFF10B981),
+                        title: 'Wallet QR Codes',
+                        subtitle: walletQrCount > 0
+                            ? '$walletQrCount of ${receivingWallets.length} wallets ready • Collection receipt QRs'
+                            : 'Upload receiving QR codes for collection receipts',
+                        onTap: () => push(const CompactWalletQrScreen()),
                       ),
                       const Divider(height: 1),
                       _HubTile(

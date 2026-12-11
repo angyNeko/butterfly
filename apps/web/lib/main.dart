@@ -7,6 +7,7 @@ import 'package:butterfly_ui_wide/wide_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'native/web_media_share_service.dart';
 import 'repos/mock_repos.dart';
 import 'sync/web_lan_sync_controller.dart';
 
@@ -20,6 +21,9 @@ void main() {
         ...backend.toOverrides(),
         syncDriverProvider.overrideWithValue(lanSync),
         lanSyncBridgeProvider.overrideWithValue(lanSync),
+        mediaShareBridgeProvider.overrideWithValue(
+          const WebMediaShareService(),
+        ),
       ],
       child: const ButterflyWebApp(),
     ),

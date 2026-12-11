@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../manage/wide_editors.dart';
 import '../shared/wide_helpers.dart';
+import 'wide_collection_receipt_dialog.dart';
 
 /// Wide Master-Detail People AR/AP workspace with derived Owes Me / I Owe
 /// totals, open unreconciled receipt items, payment channels, and centered
@@ -30,11 +31,13 @@ class _WidePeopleViewState extends ConsumerState<WidePeopleView> {
         ref.watch(peopleWithDetailsProvider).asData?.value ?? const [];
     final providers =
         ref.watch(providersListProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
     final provById = {for (final p in providers) p.uuid: p};
+    final accountById = {for (final a in accounts) a.uuid: a};
 
     if (_selectedPersonUuid == null && balances.isNotEmpty) {
       _selectedPersonUuid = balances.first.person.uuid;
@@ -252,9 +255,50 @@ class _WidePeopleViewState extends ConsumerState<WidePeopleView> {
                                                 : const Color(0xFFEF4444),
                                           ),
                                         ),
+                                        if (activeBal.person
+                                                .defaultCollectionAccountUuid !=
+                                            null &&
+                                            accountById[activeBal.person
+                                                    .defaultCollectionAccountUuid!] !=
+                                                null)
+                                          Text(
+                                            'Usually sends to ${accountById[activeBal.person.defaultCollectionAccountUuid!]!.name}',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: theme.colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
+                                  IconButton(
+                                    tooltip: 'Edit Person & Default Wallet',
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => showWidePersonDialog(
+                                      context,
+                                      ref,
+                                      existing: activeBal.person,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  if (activeBal.netMinor > 0 ||
+                                      openItems.any((o) => o.isReceivable)) ...[
+                                    FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          showWideCollectionReceiptDialog(
+                                        context,
+                                        ref,
+                                        personBalance: activeBal,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.receipt_long_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Share Receipt'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
                                   FilledButton.icon(
                                     onPressed: () => showWideSettlementDialog(
                                       context,
@@ -301,17 +345,37 @@ class _WidePeopleViewState extends ConsumerState<WidePeopleView> {
                                       subtitle: Text(
                                         '${item.entryDate} · Total ${wideFormatMinor(item.originalMinor, spec)} · Paid ${wideFormatMinor(item.reconciledMinor, spec)}',
                                       ),
-                                      trailing: FilledButton.tonal(
-                                        onPressed: () =>
-                                            showWideSettlementDialog(
-                                          context,
-                                          ref,
-                                          personBalance: activeBal,
-                                          targetPosting: item,
-                                        ),
-                                        child: Text(
-                                          'Pay ${wideFormatMinor(item.remainingMinor, spec)}',
-                                        ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (item.isReceivable)
+                                            IconButton(
+                                              tooltip: 'Share this split',
+                                              icon: const Icon(
+                                                Icons.share_rounded,
+                                                size: 18,
+                                              ),
+                                              onPressed: () =>
+                                                  showWideCollectionReceiptDialog(
+                                                context,
+                                                ref,
+                                                personBalance: activeBal,
+                                                targetPosting: item,
+                                              ),
+                                            ),
+                                          FilledButton.tonal(
+                                            onPressed: () =>
+                                                showWideSettlementDialog(
+                                              context,
+                                              ref,
+                                              personBalance: activeBal,
+                                              targetPosting: item,
+                                            ),
+                                            child: Text(
+                                              'Pay ${wideFormatMinor(item.remainingMinor, spec)}',
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -495,6 +559,14 @@ class _WideSettlementBodyState extends ConsumerState<_WideSettlementBody> {
       final defaultMinor = _expectedOpenMinor;
       if (defaultMinor > 0 && _amountCtrl.text.isEmpty) {
         _amountCtrl.text = wideEditableMajor(defaultMinor, spec);
+      }
+      final preferredWalletUuid =
+          widget.personBalance.person.defaultCollectionAccountUuid;
+      if (_accountUuid == null &&
+          _receiving &&
+          preferredWalletUuid != null &&
+          liquid.any((a) => a.uuid == preferredWalletUuid)) {
+        _accountUuid = preferredWalletUuid;
       }
       _accountUuid ??= liquid.firstOrNull?.uuid;
       _memoCtrl.text = _receiving

@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'wide_editors.dart';
 import 'wide_lan_sync_panel.dart';
+import 'wide_wallet_qr_pane.dart';
 
 enum _ManageCategory {
   accounts,
+  walletQrs,
   providers,
   merchants,
   people,
@@ -32,8 +34,17 @@ class _WideManageHubState extends ConsumerState<WideManageHub> {
 
   @override
   Widget build(BuildContext context) {
-    final accountsCount =
-        ref.watch(accountsProvider).asData?.value.length ?? 0;
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final accountsCount = accounts.length;
+    final walletQrCount = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.asset &&
+              a.hasQrImage,
+        )
+        .length;
     final providersCount =
         ref.watch(providersListProvider).asData?.value.length ?? 0;
     final merchantsCount =
@@ -54,6 +65,12 @@ class _WideManageHubState extends ConsumerState<WideManageHub> {
         icon: Icons.account_tree_rounded,
         title: 'Wallets & Categories',
         badge: '$accountsCount',
+      ),
+      (
+        cat: _ManageCategory.walletQrs,
+        icon: Icons.qr_code_2_rounded,
+        title: 'Wallet QR Codes',
+        badge: '$walletQrCount',
       ),
       (
         cat: _ManageCategory.providers,
@@ -163,6 +180,7 @@ class _WideManageHubState extends ConsumerState<WideManageHub> {
           Expanded(
             child: switch (_selected) {
               _ManageCategory.accounts => const _WideAccountsPane(),
+              _ManageCategory.walletQrs => const WideWalletQrPane(),
               _ManageCategory.providers => const _WideProvidersPane(),
               _ManageCategory.merchants => const _WideMerchantsPane(),
               _ManageCategory.people => const _WidePeoplePane(),

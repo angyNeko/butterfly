@@ -18,6 +18,12 @@ class Person {
   final String name;
   final bool isSelf;
   final String? avatarColor;
+
+  /// Optional default receiving wallet (`accounts.uuid`) that this person
+  /// usually sends payments to (pre-selected when sharing collection receipts
+  /// or recording collections).
+  final String? defaultCollectionAccountUuid;
+
   final bool archived;
   final SyncMeta sync;
 
@@ -26,6 +32,7 @@ class Person {
     required this.name,
     this.isSelf = false,
     this.avatarColor,
+    this.defaultCollectionAccountUuid,
     this.archived = false,
     this.sync = const SyncMeta(),
   });
@@ -36,6 +43,8 @@ class Person {
     bool? isSelf,
     String? avatarColor,
     bool clearAvatarColor = false,
+    String? defaultCollectionAccountUuid,
+    bool clearDefaultCollectionAccountUuid = false,
     bool? archived,
     SyncMeta? sync,
   }) {
@@ -44,6 +53,9 @@ class Person {
       name: name ?? this.name,
       isSelf: isSelf ?? this.isSelf,
       avatarColor: clearAvatarColor ? null : (avatarColor ?? this.avatarColor),
+      defaultCollectionAccountUuid: clearDefaultCollectionAccountUuid
+          ? null
+          : (defaultCollectionAccountUuid ?? this.defaultCollectionAccountUuid),
       archived: archived ?? this.archived,
       sync: sync ?? this.sync,
     );
@@ -57,12 +69,20 @@ class Person {
           name == other.name &&
           isSelf == other.isSelf &&
           avatarColor == other.avatarColor &&
+          defaultCollectionAccountUuid == other.defaultCollectionAccountUuid &&
           archived == other.archived &&
           sync == other.sync;
 
   @override
-  int get hashCode =>
-      Object.hash(uuid, name, isSelf, avatarColor, archived, sync);
+  int get hashCode => Object.hash(
+        uuid,
+        name,
+        isSelf,
+        avatarColor,
+        defaultCollectionAccountUuid,
+        archived,
+        sync,
+      );
 }
 
 /// Table 8: `person_contacts`.

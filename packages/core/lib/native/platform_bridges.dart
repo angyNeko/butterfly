@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:typed_data';
+
 import 'package:riverpod/riverpod.dart';
 
 import '../models/derived_models.dart';
@@ -865,4 +867,78 @@ class UnsupportedFxRateBridge implements FxRateBridgeContract {
 
 final fxRateBridgeProvider = Provider<FxRateBridgeContract>(
   (ref) => const UnsupportedFxRateBridge(),
+);
+
+// ---------------------------------------------------------------------------
+// Wallet QR Picker & Collection Receipt PNG Share Bridge
+// ---------------------------------------------------------------------------
+
+/// Image picked by the user for a wallet's receiving QR code.
+class PickedQrImage {
+  final String base64Data;
+  final String mimeType;
+  final int byteLength;
+
+  /// Optional decoded raw QR string (e.g. EMVCo / QR Ph payload) extracted
+  /// on-device from the image, if present.
+  final String? decodedPayload;
+
+  const PickedQrImage({
+    required this.base64Data,
+    required this.mimeType,
+    required this.byteLength,
+    this.decodedPayload,
+  });
+}
+
+/// Pure-Dart bridge for picking wallet QR images and sharing rendered
+/// collection receipt PNGs across Android (native share sheet) and Web
+/// (HTML file input + browser download).
+abstract class MediaShareBridge {
+  /// Opens the platform image picker (gallery or camera on mobile, file picker
+  /// on web) and returns a compressed base64 image payload, or `null` if
+  /// cancelled.
+  Future<PickedQrImage?> pickQrImage({bool fromCamera = false});
+
+  /// Attempts to decode a QR code payload (such as an EMVCo / QR Ph string)
+  /// directly from raw PNG/JPEG image bytes on-device. Returns `null` if no
+  /// QR code is found or if decoding is unavailable on this platform.
+  Future<String?> decodeQrFromImageBytes(Uint8List imageBytes);
+
+  /// Shares or downloads a rendered PNG receipt image (e.g. via Android's
+  /// `ACTION_SEND` chooser or browser download on Web).
+  Future<void> sharePngImage({
+    required Uint8List pngBytes,
+    required String fileName,
+    String? text,
+    String? subject,
+  });
+}
+
+class UnsupportedMediaShareBridge implements MediaShareBridge {
+  const UnsupportedMediaShareBridge();
+
+  @override
+  Future<PickedQrImage?> pickQrImage({bool fromCamera = false}) =>
+      Future.error(
+        UnsupportedError('QR image upload is unavailable on this platform.'),
+      );
+
+  @override
+  Future<String?> decodeQrFromImageBytes(Uint8List imageBytes) async => null;
+
+  @override
+  Future<void> sharePngImage({
+    required Uint8List pngBytes,
+    required String fileName,
+    String? text,
+    String? subject,
+  }) =>
+      Future.error(
+        UnsupportedError('Receipt sharing is unavailable on this platform.'),
+      );
+}
+
+final mediaShareBridgeProvider = Provider<MediaShareBridge>(
+  (ref) => const UnsupportedMediaShareBridge(),
 );

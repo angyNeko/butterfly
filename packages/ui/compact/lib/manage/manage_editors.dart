@@ -239,6 +239,10 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
         lastFourDigits:
             _lastFourCtrl.text.trim().isEmpty ? null : _lastFourCtrl.text.trim(),
         matchKeywords: keywords,
+        qrImageBase64: existing?.qrImageBase64,
+        qrPayload: existing?.qrPayload,
+        qrAccountName: existing?.qrAccountName,
+        qrAccountNumber: existing?.qrAccountNumber,
         showOnHome: _showOnHome,
         sortOrder: existing?.sortOrder ?? 100,
         isSystem: existing?.isSystem ?? false,
@@ -1846,6 +1850,18 @@ Future<void> showPersonEditorSheet(
 }) async {
   final nameCtrl = TextEditingController(text: existing?.name ?? '');
   var colorHex = existing?.avatarColor ?? '#EC4899';
+  final accounts = ref.read(accountsProvider).asData?.value ?? const [];
+  final receivingWallets = accounts
+      .where(
+        (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
+      )
+      .toList(growable: false);
+  String? defaultWalletUuid = existing?.defaultCollectionAccountUuid;
+  if (defaultWalletUuid != null &&
+      !receivingWallets.any((w) => w.uuid == defaultWalletUuid)) {
+    defaultWalletUuid = null;
+  }
+  final isSelf = existing?.isSelf ?? false;
 
   await _showHyperSheet<void>(
     context,
@@ -1873,6 +1889,29 @@ Future<void> showPersonEditorSheet(
               ),
               textCapitalization: TextCapitalization.words,
             ),
+            if (!isSelf && receivingWallets.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String?>(
+                initialValue: defaultWalletUuid,
+                decoration: const InputDecoration(
+                  labelText: 'Default Receiving Wallet (Collections)',
+                  helperText:
+                      'Pre-selected when sharing Collection Receipts & recording payments',
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('None (choose when sharing)'),
+                  ),
+                  for (final w in receivingWallets)
+                    DropdownMenuItem<String?>(
+                      value: w.uuid,
+                      child: Text(w.hasQrImage ? '${w.name} (QR)' : w.name),
+                    ),
+                ],
+                onChanged: (v) => setState(() => defaultWalletUuid = v),
+              ),
+            ],
             const SizedBox(height: 14),
             _ColorSwatchRow(
               selectedHex: colorHex,
@@ -1887,8 +1926,10 @@ Future<void> showPersonEditorSheet(
                       Person(
                         uuid: existing?.uuid ?? newUuidV7(),
                         name: name,
-                        isSelf: existing?.isSelf ?? false,
+                        isSelf: isSelf,
                         avatarColor: colorHex,
+                        defaultCollectionAccountUuid:
+                            isSelf ? null : defaultWalletUuid,
                       ),
                     );
                 if (ctx.mounted) Navigator.pop(ctx);

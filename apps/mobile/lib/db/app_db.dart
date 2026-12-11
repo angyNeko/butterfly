@@ -55,7 +55,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -105,6 +105,56 @@ class AppDatabase extends _$AppDatabase {
           if (from < 7) {
             await m.createTable(payrollProfiles);
             await m.createTable(salaryHistory);
+          }
+          if (from < 8) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (existingTables.contains('accounts')) {
+              final accCols = (await customSelect(
+                'PRAGMA table_info(accounts)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!accCols.contains('qr_image_base64')) {
+                await m.addColumn(accounts, accounts.qrImageBase64);
+              }
+              if (!accCols.contains('qr_account_name')) {
+                await m.addColumn(accounts, accounts.qrAccountName);
+              }
+              if (!accCols.contains('qr_account_number')) {
+                await m.addColumn(accounts, accounts.qrAccountNumber);
+              }
+            }
+            if (existingTables.contains('people')) {
+              final pplCols = (await customSelect(
+                'PRAGMA table_info(people)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!pplCols.contains('default_collection_account_uuid')) {
+                await m.addColumn(people, people.defaultCollectionAccountUuid);
+              }
+            }
+          }
+          if (from < 9) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (existingTables.contains('accounts')) {
+              final accCols = (await customSelect(
+                'PRAGMA table_info(accounts)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!accCols.contains('qr_payload')) {
+                await m.addColumn(accounts, accounts.qrPayload);
+              }
+            }
           }
         },
       );

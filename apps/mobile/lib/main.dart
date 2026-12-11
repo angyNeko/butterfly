@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'db/app_db.dart';
 import 'db/seeder.dart';
 import 'native/fx/fx_rate_service.dart';
+import 'native/media_share_service.dart';
 import 'native/notifications/notification_capture_service.dart';
 import 'native/ocr/gemini_ocr_service.dart';
 import 'native/ota/ota_update_bridge_impl.dart';
@@ -130,6 +131,9 @@ List<Override> buildMobileRepositoryOverrides({
     ),
     fxRateBridgeProvider.overrideWithValue(
       MobileFxRateService(preferencesRepo: prefsRepo),
+    ),
+    mediaShareBridgeProvider.overrideWithValue(
+      MobileMediaShareService(),
     ),
     if (lanSyncService != null) ...[
       syncDriverProvider.overrideWithValue(lanSyncService),

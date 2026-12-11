@@ -484,7 +484,9 @@ class CompactPeopleManageScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final people = ref.watch(peopleWithDetailsProvider).asData?.value ?? const [];
     final providers = ref.watch(providersListProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final providerNameById = {for (final p in providers) p.uuid: p.name};
+    final accountById = {for (final a in accounts) a.uuid: a};
 
     return Scaffold(
       body: HyperAmbientCanvas(
@@ -511,6 +513,10 @@ class CompactPeopleManageScreen extends ConsumerWidget {
                 itemBuilder: (ctx, i) {
                   final detail = people[i];
                   final person = detail.person;
+                  final defaultWallet =
+                      person.defaultCollectionAccountUuid == null
+                          ? null
+                          : accountById[person.defaultCollectionAccountUuid!];
                   final color = colorFromHex(
                     person.avatarColor,
                     fallback: avatarColorForName(person.name),
@@ -535,25 +541,42 @@ class CompactPeopleManageScreen extends ConsumerWidget {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      person.name,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 16,
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          person.name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 16,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                      if (person.isSelf) ...[
+                                        const SizedBox(width: 8),
+                                        const Chip(
+                                          label: Text('Self'),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                      ],
+                                    ],
                                   ),
-                                  if (person.isSelf) ...[
-                                    const SizedBox(width: 8),
-                                    const Chip(
-                                      label: Text('Self'),
-                                      visualDensity: VisualDensity.compact,
+                                  if (defaultWallet != null)
+                                    Text(
+                                      'Usually sends to ${defaultWallet.name}${defaultWallet.hasQrImage ? ' (QR)' : ''}',
+                                      style: Theme.of(ctx)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: Theme.of(ctx)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
                                     ),
-                                  ],
                                 ],
                               ),
                             ),

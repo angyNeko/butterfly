@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../manage/manage_editors.dart';
 import '../shared/ui_helpers.dart';
+import 'collection_receipt_share_sheet.dart';
 
 /// Compact People AR/AP Tab (Tab 3):
 /// - Headline "Owes Me" (AR) / "I Owe" (AP) summary cards.
@@ -162,6 +163,13 @@ class CompactPeopleView extends ConsumerWidget {
                               ref,
                               personBalance: balances[i],
                             ),
+                            onShareReceipt: balances[i].netMinor > 0
+                                ? () => showCollectionReceiptShareSheet(
+                                      context,
+                                      ref,
+                                      personBalance: balances[i],
+                                    )
+                                : null,
                           ),
                         ],
                       ],
@@ -181,12 +189,14 @@ class _PersonBalanceRow extends StatelessWidget {
   final CurrencySpec spec;
   final VoidCallback onTap;
   final VoidCallback onSettle;
+  final VoidCallback? onShareReceipt;
 
   const _PersonBalanceRow({
     required this.bal,
     required this.spec,
     required this.onTap,
     required this.onSettle,
+    this.onShareReceipt,
   });
 
   @override
@@ -232,12 +242,24 @@ class _PersonBalanceRow extends StatelessWidget {
         ),
       ),
       trailing: net != 0
-          ? FilledButton.tonal(
-              onPressed: onSettle,
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('Settle'),
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onShareReceipt != null)
+                  IconButton(
+                    tooltip: 'Share Collection Receipt',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+                    onPressed: onShareReceipt,
+                  ),
+                FilledButton.tonal(
+                  onPressed: onSettle,
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: const Text('Settle'),
+                ),
+              ],
             )
           : const Icon(Icons.chevron_right_rounded),
     );
@@ -278,9 +300,11 @@ class _PersonArApDetailSheet extends ConsumerWidget {
         .where((d) => d.person.uuid == personUuid)
         .firstOrNull;
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final providers =
         ref.watch(providersListProvider).asData?.value ?? const [];
     final provById = {for (final p in providers) p.uuid: p};
+    final accountById = {for (final a in accounts) a.uuid: a};
 
     if (bal == null) {
       return const SizedBox(
@@ -289,6 +313,11 @@ class _PersonArApDetailSheet extends ConsumerWidget {
       );
     }
     final spec = resolveCurrencySpec(currencies, bal.currencyCode);
+    final defaultWallet = bal.person.defaultCollectionAccountUuid == null
+        ? null
+        : accountById[bal.person.defaultCollectionAccountUuid!];
+    final canShareReceipt =
+        bal.netMinor > 0 || openItems.any((o) => o.isReceivable);
 
     return DraggableScrollableSheet(
       expand: false,
@@ -324,17 +353,73 @@ class _PersonArApDetailSheet extends ConsumerWidget {
                             : const Color(0xFFEF4444),
                       ),
                     ),
+                    if (defaultWallet != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            defaultWallet.hasQrImage
+                                ? Icons.qr_code_2_rounded
+                                : Icons.account_balance_wallet_outlined,
+                            size: 14,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Usually sends to ${defaultWallet.name}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
-              FilledButton.icon(
-                onPressed: () => showSettlementSheet(
+              IconButton(
+                tooltip: 'Edit Person & Default Wallet',
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                onPressed: () => showPersonEditorSheet(
                   context,
                   ref,
-                  personBalance: bal,
+                  existing: bal.person,
                 ),
-                icon: const Icon(Icons.handshake_rounded, size: 18),
-                label: const Text('Pay / Collect'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (canShareReceipt) ...[
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => showCollectionReceiptShareSheet(
+                      context,
+                      ref,
+                      personBalance: bal,
+                    ),
+                    icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                    label: const Text('Share Receipt'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => showSettlementSheet(
+                    context,
+                    ref,
+                    personBalance: bal,
+                  ),
+                  icon: const Icon(Icons.handshake_rounded, size: 18),
+                  label: const Text('Pay / Collect'),
+                ),
               ),
             ],
           ),
@@ -364,19 +449,36 @@ class _PersonArApDetailSheet extends ConsumerWidget {
                       subtitle: Text(
                         '${openItems[i].entryDate} · Total ${formatMinor(openItems[i].originalMinor, spec)} · Paid ${formatMinor(openItems[i].reconciledMinor, spec)}',
                       ),
-                      trailing: FilledButton.tonal(
-                        onPressed: () => showSettlementSheet(
-                          context,
-                          ref,
-                          personBalance: bal,
-                          targetPosting: openItems[i],
-                        ),
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: Text(
-                          formatMinor(openItems[i].remainingMinor, spec),
-                        ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (openItems[i].isReceivable)
+                            IconButton(
+                              tooltip: 'Share this split',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.share_rounded, size: 18),
+                              onPressed: () => showCollectionReceiptShareSheet(
+                                context,
+                                ref,
+                                personBalance: bal,
+                                targetPosting: openItems[i],
+                              ),
+                            ),
+                          FilledButton.tonal(
+                            onPressed: () => showSettlementSheet(
+                              context,
+                              ref,
+                              personBalance: bal,
+                              targetPosting: openItems[i],
+                            ),
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: Text(
+                              formatMinor(openItems[i].remainingMinor, spec),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -550,6 +652,14 @@ class _SettlementSheetState extends ConsumerState<_SettlementSheet> {
       final defaultMinor = _expectedOpenMinor;
       if (defaultMinor > 0 && _amountCtrl.text.isEmpty) {
         _amountCtrl.text = editableMajor(defaultMinor, spec);
+      }
+      final preferredWalletUuid =
+          widget.personBalance.person.defaultCollectionAccountUuid;
+      if (_accountUuid == null &&
+          _receivingFromFriend &&
+          preferredWalletUuid != null &&
+          liquid.any((a) => a.uuid == preferredWalletUuid)) {
+        _accountUuid = preferredWalletUuid;
       }
       _accountUuid ??= liquid.firstOrNull?.uuid;
       _memoCtrl.text = _receivingFromFriend

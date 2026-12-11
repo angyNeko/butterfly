@@ -750,6 +750,18 @@ void main() {
                   deleted_at INTEGER,
                   sync_scope TEXT NOT NULL DEFAULT 'global'
                 );
+                CREATE TABLE people (
+                  uuid TEXT NOT NULL PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  is_self INTEGER NOT NULL DEFAULT 0,
+                  avatar_color TEXT,
+                  archived INTEGER NOT NULL DEFAULT 0,
+                  owner_id TEXT NOT NULL DEFAULT 'local',
+                  sync_seq INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL,
+                  deleted_at INTEGER,
+                  sync_scope TEXT NOT NULL DEFAULT 'global'
+                );
                 CREATE TABLE entries (
                   uuid TEXT NOT NULL PRIMARY KEY,
                   date TEXT NOT NULL,

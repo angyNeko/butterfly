@@ -52,6 +52,7 @@ apps/mobile/android/app/release
 apps/mobile/android/key.properties
 apps/mobile/android/local.properties
 apps/mobile/android/.gradle/
+apps/mobile/android/.kotlin/
 
 # Widget Preview related
 .widget_preview/

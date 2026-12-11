@@ -3,7 +3,9 @@
 
 export 'app_theme.dart';
 export 'avatar_colors.dart';
+export 'collection_receipt_card.dart';
 export 'hyper_glass.dart';
+export 'qr_auto_cropper.dart';
 export 'report_charts.dart';
 export 'spending_charts.dart';
 export 'theme_providers.dart';

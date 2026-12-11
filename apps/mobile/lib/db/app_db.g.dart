@@ -2102,6 +2102,50 @@ class $AccountsTable extends Accounts
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _qrImageBase64Meta = const VerificationMeta(
+    'qrImageBase64',
+  );
+  @override
+  late final GeneratedColumn<String> qrImageBase64 = GeneratedColumn<String>(
+    'qr_image_base64',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _qrPayloadMeta = const VerificationMeta(
+    'qrPayload',
+  );
+  @override
+  late final GeneratedColumn<String> qrPayload = GeneratedColumn<String>(
+    'qr_payload',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _qrAccountNameMeta = const VerificationMeta(
+    'qrAccountName',
+  );
+  @override
+  late final GeneratedColumn<String> qrAccountName = GeneratedColumn<String>(
+    'qr_account_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _qrAccountNumberMeta = const VerificationMeta(
+    'qrAccountNumber',
+  );
+  @override
+  late final GeneratedColumn<String> qrAccountNumber = GeneratedColumn<String>(
+    'qr_account_number',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _showOnHomeMeta = const VerificationMeta(
     'showOnHome',
   );
@@ -2183,6 +2227,10 @@ class $AccountsTable extends Accounts
     colorHex,
     lastFourDigits,
     matchKeywordsJson,
+    qrImageBase64,
+    qrPayload,
+    qrAccountName,
+    qrAccountNumber,
     showOnHome,
     sortOrder,
     isSystem,
@@ -2368,6 +2416,39 @@ class $AccountsTable extends Accounts
         ),
       );
     }
+    if (data.containsKey('qr_image_base64')) {
+      context.handle(
+        _qrImageBase64Meta,
+        qrImageBase64.isAcceptableOrUnknown(
+          data['qr_image_base64']!,
+          _qrImageBase64Meta,
+        ),
+      );
+    }
+    if (data.containsKey('qr_payload')) {
+      context.handle(
+        _qrPayloadMeta,
+        qrPayload.isAcceptableOrUnknown(data['qr_payload']!, _qrPayloadMeta),
+      );
+    }
+    if (data.containsKey('qr_account_name')) {
+      context.handle(
+        _qrAccountNameMeta,
+        qrAccountName.isAcceptableOrUnknown(
+          data['qr_account_name']!,
+          _qrAccountNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('qr_account_number')) {
+      context.handle(
+        _qrAccountNumberMeta,
+        qrAccountNumber.isAcceptableOrUnknown(
+          data['qr_account_number']!,
+          _qrAccountNumberMeta,
+        ),
+      );
+    }
     if (data.containsKey('show_on_home')) {
       context.handle(
         _showOnHomeMeta,
@@ -2492,6 +2573,22 @@ class $AccountsTable extends Accounts
         DriftSqlType.string,
         data['${effectivePrefix}match_keywords_json'],
       ),
+      qrImageBase64: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qr_image_base64'],
+      ),
+      qrPayload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qr_payload'],
+      ),
+      qrAccountName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qr_account_name'],
+      ),
+      qrAccountNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qr_account_number'],
+      ),
       showOnHome: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}show_on_home'],
@@ -2551,6 +2648,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   final String? colorHex;
   final String? lastFourDigits;
   final String? matchKeywordsJson;
+  final String? qrImageBase64;
+  final String? qrPayload;
+  final String? qrAccountName;
+  final String? qrAccountNumber;
   final bool showOnHome;
   final int sortOrder;
   final bool isSystem;
@@ -2578,6 +2679,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     this.colorHex,
     this.lastFourDigits,
     this.matchKeywordsJson,
+    this.qrImageBase64,
+    this.qrPayload,
+    this.qrAccountName,
+    this.qrAccountNumber,
     required this.showOnHome,
     required this.sortOrder,
     required this.isSystem,
@@ -2632,6 +2737,18 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     if (!nullToAbsent || matchKeywordsJson != null) {
       map['match_keywords_json'] = Variable<String>(matchKeywordsJson);
     }
+    if (!nullToAbsent || qrImageBase64 != null) {
+      map['qr_image_base64'] = Variable<String>(qrImageBase64);
+    }
+    if (!nullToAbsent || qrPayload != null) {
+      map['qr_payload'] = Variable<String>(qrPayload);
+    }
+    if (!nullToAbsent || qrAccountName != null) {
+      map['qr_account_name'] = Variable<String>(qrAccountName);
+    }
+    if (!nullToAbsent || qrAccountNumber != null) {
+      map['qr_account_number'] = Variable<String>(qrAccountNumber);
+    }
     map['show_on_home'] = Variable<bool>(showOnHome);
     map['sort_order'] = Variable<int>(sortOrder);
     map['is_system'] = Variable<bool>(isSystem);
@@ -2685,6 +2802,18 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: matchKeywordsJson == null && nullToAbsent
           ? const Value.absent()
           : Value(matchKeywordsJson),
+      qrImageBase64: qrImageBase64 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(qrImageBase64),
+      qrPayload: qrPayload == null && nullToAbsent
+          ? const Value.absent()
+          : Value(qrPayload),
+      qrAccountName: qrAccountName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(qrAccountName),
+      qrAccountNumber: qrAccountNumber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(qrAccountNumber),
       showOnHome: Value(showOnHome),
       sortOrder: Value(sortOrder),
       isSystem: Value(isSystem),
@@ -2722,6 +2851,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: serializer.fromJson<String?>(
         json['matchKeywordsJson'],
       ),
+      qrImageBase64: serializer.fromJson<String?>(json['qrImageBase64']),
+      qrPayload: serializer.fromJson<String?>(json['qrPayload']),
+      qrAccountName: serializer.fromJson<String?>(json['qrAccountName']),
+      qrAccountNumber: serializer.fromJson<String?>(json['qrAccountNumber']),
       showOnHome: serializer.fromJson<bool>(json['showOnHome']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       isSystem: serializer.fromJson<bool>(json['isSystem']),
@@ -2754,6 +2887,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       'colorHex': serializer.toJson<String?>(colorHex),
       'lastFourDigits': serializer.toJson<String?>(lastFourDigits),
       'matchKeywordsJson': serializer.toJson<String?>(matchKeywordsJson),
+      'qrImageBase64': serializer.toJson<String?>(qrImageBase64),
+      'qrPayload': serializer.toJson<String?>(qrPayload),
+      'qrAccountName': serializer.toJson<String?>(qrAccountName),
+      'qrAccountNumber': serializer.toJson<String?>(qrAccountNumber),
       'showOnHome': serializer.toJson<bool>(showOnHome),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'isSystem': serializer.toJson<bool>(isSystem),
@@ -2784,6 +2921,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     Value<String?> colorHex = const Value.absent(),
     Value<String?> lastFourDigits = const Value.absent(),
     Value<String?> matchKeywordsJson = const Value.absent(),
+    Value<String?> qrImageBase64 = const Value.absent(),
+    Value<String?> qrPayload = const Value.absent(),
+    Value<String?> qrAccountName = const Value.absent(),
+    Value<String?> qrAccountNumber = const Value.absent(),
     bool? showOnHome,
     int? sortOrder,
     bool? isSystem,
@@ -2819,6 +2960,16 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     matchKeywordsJson: matchKeywordsJson.present
         ? matchKeywordsJson.value
         : this.matchKeywordsJson,
+    qrImageBase64: qrImageBase64.present
+        ? qrImageBase64.value
+        : this.qrImageBase64,
+    qrPayload: qrPayload.present ? qrPayload.value : this.qrPayload,
+    qrAccountName: qrAccountName.present
+        ? qrAccountName.value
+        : this.qrAccountName,
+    qrAccountNumber: qrAccountNumber.present
+        ? qrAccountNumber.value
+        : this.qrAccountNumber,
     showOnHome: showOnHome ?? this.showOnHome,
     sortOrder: sortOrder ?? this.sortOrder,
     isSystem: isSystem ?? this.isSystem,
@@ -2866,6 +3017,16 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: data.matchKeywordsJson.present
           ? data.matchKeywordsJson.value
           : this.matchKeywordsJson,
+      qrImageBase64: data.qrImageBase64.present
+          ? data.qrImageBase64.value
+          : this.qrImageBase64,
+      qrPayload: data.qrPayload.present ? data.qrPayload.value : this.qrPayload,
+      qrAccountName: data.qrAccountName.present
+          ? data.qrAccountName.value
+          : this.qrAccountName,
+      qrAccountNumber: data.qrAccountNumber.present
+          ? data.qrAccountNumber.value
+          : this.qrAccountNumber,
       showOnHome: data.showOnHome.present
           ? data.showOnHome.value
           : this.showOnHome,
@@ -2900,6 +3061,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
           ..write('matchKeywordsJson: $matchKeywordsJson, ')
+          ..write('qrImageBase64: $qrImageBase64, ')
+          ..write('qrPayload: $qrPayload, ')
+          ..write('qrAccountName: $qrAccountName, ')
+          ..write('qrAccountNumber: $qrAccountNumber, ')
           ..write('showOnHome: $showOnHome, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('isSystem: $isSystem, ')
@@ -2932,6 +3097,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     colorHex,
     lastFourDigits,
     matchKeywordsJson,
+    qrImageBase64,
+    qrPayload,
+    qrAccountName,
+    qrAccountNumber,
     showOnHome,
     sortOrder,
     isSystem,
@@ -2963,6 +3132,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           other.colorHex == this.colorHex &&
           other.lastFourDigits == this.lastFourDigits &&
           other.matchKeywordsJson == this.matchKeywordsJson &&
+          other.qrImageBase64 == this.qrImageBase64 &&
+          other.qrPayload == this.qrPayload &&
+          other.qrAccountName == this.qrAccountName &&
+          other.qrAccountNumber == this.qrAccountNumber &&
           other.showOnHome == this.showOnHome &&
           other.sortOrder == this.sortOrder &&
           other.isSystem == this.isSystem &&
@@ -2992,6 +3165,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
   final Value<String?> colorHex;
   final Value<String?> lastFourDigits;
   final Value<String?> matchKeywordsJson;
+  final Value<String?> qrImageBase64;
+  final Value<String?> qrPayload;
+  final Value<String?> qrAccountName;
+  final Value<String?> qrAccountNumber;
   final Value<bool> showOnHome;
   final Value<int> sortOrder;
   final Value<bool> isSystem;
@@ -3020,6 +3197,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
     this.matchKeywordsJson = const Value.absent(),
+    this.qrImageBase64 = const Value.absent(),
+    this.qrPayload = const Value.absent(),
+    this.qrAccountName = const Value.absent(),
+    this.qrAccountNumber = const Value.absent(),
     this.showOnHome = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.isSystem = const Value.absent(),
@@ -3049,6 +3230,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
     this.matchKeywordsJson = const Value.absent(),
+    this.qrImageBase64 = const Value.absent(),
+    this.qrPayload = const Value.absent(),
+    this.qrAccountName = const Value.absent(),
+    this.qrAccountNumber = const Value.absent(),
     this.showOnHome = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.isSystem = const Value.absent(),
@@ -3083,6 +3268,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Expression<String>? colorHex,
     Expression<String>? lastFourDigits,
     Expression<String>? matchKeywordsJson,
+    Expression<String>? qrImageBase64,
+    Expression<String>? qrPayload,
+    Expression<String>? qrAccountName,
+    Expression<String>? qrAccountNumber,
     Expression<bool>? showOnHome,
     Expression<int>? sortOrder,
     Expression<bool>? isSystem,
@@ -3112,6 +3301,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       if (colorHex != null) 'color_hex': colorHex,
       if (lastFourDigits != null) 'last_four_digits': lastFourDigits,
       if (matchKeywordsJson != null) 'match_keywords_json': matchKeywordsJson,
+      if (qrImageBase64 != null) 'qr_image_base64': qrImageBase64,
+      if (qrPayload != null) 'qr_payload': qrPayload,
+      if (qrAccountName != null) 'qr_account_name': qrAccountName,
+      if (qrAccountNumber != null) 'qr_account_number': qrAccountNumber,
       if (showOnHome != null) 'show_on_home': showOnHome,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (isSystem != null) 'is_system': isSystem,
@@ -3143,6 +3336,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Value<String?>? colorHex,
     Value<String?>? lastFourDigits,
     Value<String?>? matchKeywordsJson,
+    Value<String?>? qrImageBase64,
+    Value<String?>? qrPayload,
+    Value<String?>? qrAccountName,
+    Value<String?>? qrAccountNumber,
     Value<bool>? showOnHome,
     Value<int>? sortOrder,
     Value<bool>? isSystem,
@@ -3172,6 +3369,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       colorHex: colorHex ?? this.colorHex,
       lastFourDigits: lastFourDigits ?? this.lastFourDigits,
       matchKeywordsJson: matchKeywordsJson ?? this.matchKeywordsJson,
+      qrImageBase64: qrImageBase64 ?? this.qrImageBase64,
+      qrPayload: qrPayload ?? this.qrPayload,
+      qrAccountName: qrAccountName ?? this.qrAccountName,
+      qrAccountNumber: qrAccountNumber ?? this.qrAccountNumber,
       showOnHome: showOnHome ?? this.showOnHome,
       sortOrder: sortOrder ?? this.sortOrder,
       isSystem: isSystem ?? this.isSystem,
@@ -3249,6 +3450,18 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     if (matchKeywordsJson.present) {
       map['match_keywords_json'] = Variable<String>(matchKeywordsJson.value);
     }
+    if (qrImageBase64.present) {
+      map['qr_image_base64'] = Variable<String>(qrImageBase64.value);
+    }
+    if (qrPayload.present) {
+      map['qr_payload'] = Variable<String>(qrPayload.value);
+    }
+    if (qrAccountName.present) {
+      map['qr_account_name'] = Variable<String>(qrAccountName.value);
+    }
+    if (qrAccountNumber.present) {
+      map['qr_account_number'] = Variable<String>(qrAccountNumber.value);
+    }
     if (showOnHome.present) {
       map['show_on_home'] = Variable<bool>(showOnHome.value);
     }
@@ -3292,6 +3505,10 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
           ..write('matchKeywordsJson: $matchKeywordsJson, ')
+          ..write('qrImageBase64: $qrImageBase64, ')
+          ..write('qrPayload: $qrPayload, ')
+          ..write('qrAccountName: $qrAccountName, ')
+          ..write('qrAccountNumber: $qrAccountNumber, ')
           ..write('showOnHome: $showOnHome, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('isSystem: $isSystem, ')
@@ -5613,6 +5830,20 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _defaultCollectionAccountUuidMeta =
+      const VerificationMeta('defaultCollectionAccountUuid');
+  @override
+  late final GeneratedColumn<String> defaultCollectionAccountUuid =
+      GeneratedColumn<String>(
+        'default_collection_account_uuid',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES accounts (uuid) ON DELETE SET NULL',
+        ),
+      );
   static const VerificationMeta _archivedMeta = const VerificationMeta(
     'archived',
   );
@@ -5639,6 +5870,7 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
     name,
     isSelf,
     avatarColor,
+    defaultCollectionAccountUuid,
     archived,
   ];
   @override
@@ -5716,6 +5948,15 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
         ),
       );
     }
+    if (data.containsKey('default_collection_account_uuid')) {
+      context.handle(
+        _defaultCollectionAccountUuidMeta,
+        defaultCollectionAccountUuid.isAcceptableOrUnknown(
+          data['default_collection_account_uuid']!,
+          _defaultCollectionAccountUuidMeta,
+        ),
+      );
+    }
     if (data.containsKey('archived')) {
       context.handle(
         _archivedMeta,
@@ -5767,6 +6008,10 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
         DriftSqlType.string,
         data['${effectivePrefix}avatar_color'],
       ),
+      defaultCollectionAccountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}default_collection_account_uuid'],
+      ),
       archived: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}archived'],
@@ -5801,6 +6046,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
   final String name;
   final bool isSelf;
   final String? avatarColor;
+  final String? defaultCollectionAccountUuid;
   final bool archived;
   const PersonRow({
     required this.uuid,
@@ -5812,6 +6058,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     required this.name,
     required this.isSelf,
     this.avatarColor,
+    this.defaultCollectionAccountUuid,
     required this.archived,
   });
   @override
@@ -5829,6 +6076,11 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     map['is_self'] = Variable<bool>(isSelf);
     if (!nullToAbsent || avatarColor != null) {
       map['avatar_color'] = Variable<String>(avatarColor);
+    }
+    if (!nullToAbsent || defaultCollectionAccountUuid != null) {
+      map['default_collection_account_uuid'] = Variable<String>(
+        defaultCollectionAccountUuid,
+      );
     }
     map['archived'] = Variable<bool>(archived);
     return map;
@@ -5849,6 +6101,10 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       avatarColor: avatarColor == null && nullToAbsent
           ? const Value.absent()
           : Value(avatarColor),
+      defaultCollectionAccountUuid:
+          defaultCollectionAccountUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(defaultCollectionAccountUuid),
       archived: Value(archived),
     );
   }
@@ -5868,6 +6124,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       name: serializer.fromJson<String>(json['name']),
       isSelf: serializer.fromJson<bool>(json['isSelf']),
       avatarColor: serializer.fromJson<String?>(json['avatarColor']),
+      defaultCollectionAccountUuid: serializer.fromJson<String?>(
+        json['defaultCollectionAccountUuid'],
+      ),
       archived: serializer.fromJson<bool>(json['archived']),
     );
   }
@@ -5884,6 +6143,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       'name': serializer.toJson<String>(name),
       'isSelf': serializer.toJson<bool>(isSelf),
       'avatarColor': serializer.toJson<String?>(avatarColor),
+      'defaultCollectionAccountUuid': serializer.toJson<String?>(
+        defaultCollectionAccountUuid,
+      ),
       'archived': serializer.toJson<bool>(archived),
     };
   }
@@ -5898,6 +6160,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     String? name,
     bool? isSelf,
     Value<String?> avatarColor = const Value.absent(),
+    Value<String?> defaultCollectionAccountUuid = const Value.absent(),
     bool? archived,
   }) => PersonRow(
     uuid: uuid ?? this.uuid,
@@ -5909,6 +6172,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     name: name ?? this.name,
     isSelf: isSelf ?? this.isSelf,
     avatarColor: avatarColor.present ? avatarColor.value : this.avatarColor,
+    defaultCollectionAccountUuid: defaultCollectionAccountUuid.present
+        ? defaultCollectionAccountUuid.value
+        : this.defaultCollectionAccountUuid,
     archived: archived ?? this.archived,
   );
   PersonRow copyWithCompanion(PeopleCompanion data) {
@@ -5924,6 +6190,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       avatarColor: data.avatarColor.present
           ? data.avatarColor.value
           : this.avatarColor,
+      defaultCollectionAccountUuid: data.defaultCollectionAccountUuid.present
+          ? data.defaultCollectionAccountUuid.value
+          : this.defaultCollectionAccountUuid,
       archived: data.archived.present ? data.archived.value : this.archived,
     );
   }
@@ -5940,6 +6209,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
           ..write('name: $name, ')
           ..write('isSelf: $isSelf, ')
           ..write('avatarColor: $avatarColor, ')
+          ..write(
+            'defaultCollectionAccountUuid: $defaultCollectionAccountUuid, ',
+          )
           ..write('archived: $archived')
           ..write(')'))
         .toString();
@@ -5956,6 +6228,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     name,
     isSelf,
     avatarColor,
+    defaultCollectionAccountUuid,
     archived,
   );
   @override
@@ -5971,6 +6244,8 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
           other.name == this.name &&
           other.isSelf == this.isSelf &&
           other.avatarColor == this.avatarColor &&
+          other.defaultCollectionAccountUuid ==
+              this.defaultCollectionAccountUuid &&
           other.archived == this.archived);
 }
 
@@ -5984,6 +6259,7 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
   final Value<String> name;
   final Value<bool> isSelf;
   final Value<String?> avatarColor;
+  final Value<String?> defaultCollectionAccountUuid;
   final Value<bool> archived;
   final Value<int> rowid;
   const PeopleCompanion({
@@ -5996,6 +6272,7 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     this.name = const Value.absent(),
     this.isSelf = const Value.absent(),
     this.avatarColor = const Value.absent(),
+    this.defaultCollectionAccountUuid = const Value.absent(),
     this.archived = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -6009,6 +6286,7 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     required String name,
     this.isSelf = const Value.absent(),
     this.avatarColor = const Value.absent(),
+    this.defaultCollectionAccountUuid = const Value.absent(),
     this.archived = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : uuid = Value(uuid),
@@ -6024,6 +6302,7 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     Expression<String>? name,
     Expression<bool>? isSelf,
     Expression<String>? avatarColor,
+    Expression<String>? defaultCollectionAccountUuid,
     Expression<bool>? archived,
     Expression<int>? rowid,
   }) {
@@ -6037,6 +6316,8 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
       if (name != null) 'name': name,
       if (isSelf != null) 'is_self': isSelf,
       if (avatarColor != null) 'avatar_color': avatarColor,
+      if (defaultCollectionAccountUuid != null)
+        'default_collection_account_uuid': defaultCollectionAccountUuid,
       if (archived != null) 'archived': archived,
       if (rowid != null) 'rowid': rowid,
     });
@@ -6052,6 +6333,7 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     Value<String>? name,
     Value<bool>? isSelf,
     Value<String?>? avatarColor,
+    Value<String?>? defaultCollectionAccountUuid,
     Value<bool>? archived,
     Value<int>? rowid,
   }) {
@@ -6065,6 +6347,8 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
       name: name ?? this.name,
       isSelf: isSelf ?? this.isSelf,
       avatarColor: avatarColor ?? this.avatarColor,
+      defaultCollectionAccountUuid:
+          defaultCollectionAccountUuid ?? this.defaultCollectionAccountUuid,
       archived: archived ?? this.archived,
       rowid: rowid ?? this.rowid,
     );
@@ -6100,6 +6384,11 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     if (avatarColor.present) {
       map['avatar_color'] = Variable<String>(avatarColor.value);
     }
+    if (defaultCollectionAccountUuid.present) {
+      map['default_collection_account_uuid'] = Variable<String>(
+        defaultCollectionAccountUuid.value,
+      );
+    }
     if (archived.present) {
       map['archived'] = Variable<bool>(archived.value);
     }
@@ -6121,6 +6410,9 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
           ..write('name: $name, ')
           ..write('isSelf: $isSelf, ')
           ..write('avatarColor: $avatarColor, ')
+          ..write(
+            'defaultCollectionAccountUuid: $defaultCollectionAccountUuid, ',
+          )
           ..write('archived: $archived, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -22174,6 +22466,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
+        'accounts',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('people', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
         'entries',
         limitUpdateKind: UpdateKind.delete,
       ),
@@ -24115,6 +24414,10 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
   Value<String?> matchKeywordsJson,
+  Value<String?> qrImageBase64,
+  Value<String?> qrPayload,
+  Value<String?> qrAccountName,
+  Value<String?> qrAccountNumber,
   Value<bool> showOnHome,
   Value<int> sortOrder,
   Value<bool> isSystem,
@@ -24144,6 +24447,10 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
   Value<String?> matchKeywordsJson,
+  Value<String?> qrImageBase64,
+  Value<String?> qrPayload,
+  Value<String?> qrAccountName,
+  Value<String?> qrAccountNumber,
   Value<bool> showOnHome,
   Value<int> sortOrder,
   Value<bool> isSystem,
@@ -24238,6 +24545,26 @@ final class $$AccountsTableReferences
     );
 
     final cache = $_typedResult.readTableOrNull(_merchantsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$PeopleTable, List<PersonRow>> _peopleRefsTable(
+    _$AppDatabase db,
+  ) => MultiTypedResultKey.fromTable(
+    db.people,
+    aliasName: 'accounts__uuid__people__default_collection_account_uuid',
+  );
+
+  $$PeopleTableProcessedTableManager get peopleRefs {
+    final manager = $$PeopleTableTableManager($_db, $_db.people).filter(
+      (f) => f.defaultCollectionAccountUuid.uuid.sqlEquals(
+        $_itemColumn<String>('uuid')!,
+      ),
+    );
+
+    final cache = $_typedResult.readTableOrNull(_peopleRefsTable($_db));
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -24458,6 +24785,26 @@ class $$AccountsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qrPayload => $composableBuilder(
+    column: $table.qrPayload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qrAccountName => $composableBuilder(
+    column: $table.qrAccountName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qrAccountNumber => $composableBuilder(
+    column: $table.qrAccountNumber,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<bool> get showOnHome => $composableBuilder(
     column: $table.showOnHome,
     builder: (column) => ColumnFilters(column),
@@ -24586,6 +24933,31 @@ class $$AccountsTableFilterComposer
           }) => $$MerchantsTableFilterComposer(
             $db: $db,
             $table: $db.merchants,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> peopleRefs(
+    Expression<bool> Function($$PeopleTableFilterComposer f) f,
+  ) {
+    final $$PeopleTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.people,
+      getReferencedColumn: (t) => t.defaultCollectionAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PeopleTableFilterComposer(
+            $db: $db,
+            $table: $db.people,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -24845,6 +25217,26 @@ class $$AccountsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qrPayload => $composableBuilder(
+    column: $table.qrPayload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qrAccountName => $composableBuilder(
+    column: $table.qrAccountName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qrAccountNumber => $composableBuilder(
+    column: $table.qrAccountNumber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get showOnHome => $composableBuilder(
     column: $table.showOnHome,
     builder: (column) => ColumnOrderings(column),
@@ -25031,6 +25423,24 @@ class $$AccountsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get qrPayload =>
+      $composableBuilder(column: $table.qrPayload, builder: (column) => column);
+
+  GeneratedColumn<String> get qrAccountName => $composableBuilder(
+    column: $table.qrAccountName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get qrAccountNumber => $composableBuilder(
+    column: $table.qrAccountNumber,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get showOnHome => $composableBuilder(
     column: $table.showOnHome,
     builder: (column) => column,
@@ -25153,6 +25563,31 @@ class $$AccountsTableAnnotationComposer
           }) => $$MerchantsTableAnnotationComposer(
             $db: $db,
             $table: $db.merchants,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> peopleRefs<T extends Object>(
+    Expression<T> Function($$PeopleTableAnnotationComposer a) f,
+  ) {
+    final $$PeopleTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.people,
+      getReferencedColumn: (t) => t.defaultCollectionAccountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PeopleTableAnnotationComposer(
+            $db: $db,
+            $table: $db.people,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -25332,6 +25767,7 @@ class $$AccountsTableTableManager
             bool accountGroupUuid,
             bool currencyCode,
             bool merchantsRefs,
+            bool peopleRefs,
             bool postingsRefs,
             bool merchantAliasesRefs,
             bool receiptItemsRefs,
@@ -25375,6 +25811,10 @@ class $$AccountsTableTableManager
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
                 Value<String?> matchKeywordsJson = const Value.absent(),
+                Value<String?> qrImageBase64 = const Value.absent(),
+                Value<String?> qrPayload = const Value.absent(),
+                Value<String?> qrAccountName = const Value.absent(),
+                Value<String?> qrAccountNumber = const Value.absent(),
                 Value<bool> showOnHome = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<bool> isSystem = const Value.absent(),
@@ -25403,6 +25843,10 @@ class $$AccountsTableTableManager
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
                 matchKeywordsJson: matchKeywordsJson,
+                qrImageBase64: qrImageBase64,
+                qrPayload: qrPayload,
+                qrAccountName: qrAccountName,
+                qrAccountNumber: qrAccountNumber,
                 showOnHome: showOnHome,
                 sortOrder: sortOrder,
                 isSystem: isSystem,
@@ -25433,6 +25877,10 @@ class $$AccountsTableTableManager
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
                 Value<String?> matchKeywordsJson = const Value.absent(),
+                Value<String?> qrImageBase64 = const Value.absent(),
+                Value<String?> qrPayload = const Value.absent(),
+                Value<String?> qrAccountName = const Value.absent(),
+                Value<String?> qrAccountNumber = const Value.absent(),
                 Value<bool> showOnHome = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<bool> isSystem = const Value.absent(),
@@ -25461,6 +25909,10 @@ class $$AccountsTableTableManager
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
                 matchKeywordsJson: matchKeywordsJson,
+                qrImageBase64: qrImageBase64,
+                qrPayload: qrPayload,
+                qrAccountName: qrAccountName,
+                qrAccountNumber: qrAccountNumber,
                 showOnHome: showOnHome,
                 sortOrder: sortOrder,
                 isSystem: isSystem,
@@ -25482,6 +25934,7 @@ class $$AccountsTableTableManager
                 accountGroupUuid = false,
                 currencyCode = false,
                 merchantsRefs = false,
+                peopleRefs = false,
                 postingsRefs = false,
                 merchantAliasesRefs = false,
                 receiptItemsRefs = false,
@@ -25493,6 +25946,7 @@ class $$AccountsTableTableManager
                   db: db,
                   explicitlyWatchedTables: [
                     if (merchantsRefs) db.merchants,
+                    if (peopleRefs) db.people,
                     if (postingsRefs) db.postings,
                     if (merchantAliasesRefs) db.merchantAliases,
                     if (receiptItemsRefs) db.receiptItems,
@@ -25583,6 +26037,26 @@ class $$AccountsTableTableManager
                               ).merchantsRefs,
                           currentColumn: 'uuid',
                           referencedColumn: 'default_expense_account_uuid',
+                          typedResults: items,
+                        ),
+                      if (peopleRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          PersonRow,
+                          $PeopleTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._peopleRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).peopleRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'default_collection_account_uuid',
                           typedResults: items,
                         ),
                       if (postingsRefs)
@@ -25731,6 +26205,7 @@ typedef $$AccountsTableProcessedTableManager =
         bool accountGroupUuid,
         bool currencyCode,
         bool merchantsRefs,
+        bool peopleRefs,
         bool postingsRefs,
         bool merchantAliasesRefs,
         bool receiptItemsRefs,
@@ -28201,6 +28676,7 @@ typedef $$PeopleTableCreateCompanionBuilder = PeopleCompanion Function({
   required String name,
   Value<bool> isSelf,
   Value<String?> avatarColor,
+  Value<String?> defaultCollectionAccountUuid,
   Value<bool> archived,
   Value<int> rowid,
 });
@@ -28214,6 +28690,7 @@ typedef $$PeopleTableUpdateCompanionBuilder = PeopleCompanion Function({
   Value<String> name,
   Value<bool> isSelf,
   Value<String?> avatarColor,
+  Value<String?> defaultCollectionAccountUuid,
   Value<bool> archived,
   Value<int> rowid,
 });
@@ -28221,6 +28698,27 @@ typedef $$PeopleTableUpdateCompanionBuilder = PeopleCompanion Function({
 final class $$PeopleTableReferences
     extends BaseReferences<_$AppDatabase, $PeopleTable, PersonRow> {
   $$PeopleTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $AccountsTable _defaultCollectionAccountUuidTable(_$AppDatabase db) =>
+      db.accounts.createAlias(
+        'people__default_collection_account_uuid__accounts__uuid',
+      );
+
+  $$AccountsTableProcessedTableManager? get defaultCollectionAccountUuid {
+    final $_column = $_itemColumn<String>('default_collection_account_uuid');
+    if ($_column == null) return null;
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(
+      _defaultCollectionAccountUuidTable($_db),
+    );
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
 
   static MultiTypedResultKey<$PostingsTable, List<PostingRow>>
   _postingsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
@@ -28360,6 +28858,29 @@ class $$PeopleTableFilterComposer
     column: $table.archived,
     builder: (column) => ColumnFilters(column),
   );
+
+  $$AccountsTableFilterComposer get defaultCollectionAccountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.defaultCollectionAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<bool> postingsRefs(
     Expression<bool> Function($$PostingsTableFilterComposer f) f,
@@ -28520,6 +29041,29 @@ class $$PeopleTableOrderingComposer
     column: $table.archived,
     builder: (column) => ColumnOrderings(column),
   );
+
+  $$AccountsTableOrderingComposer get defaultCollectionAccountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.defaultCollectionAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$PeopleTableAnnotationComposer
@@ -28562,6 +29106,29 @@ class $$PeopleTableAnnotationComposer
 
   GeneratedColumn<bool> get archived =>
       $composableBuilder(column: $table.archived, builder: (column) => column);
+
+  $$AccountsTableAnnotationComposer get defaultCollectionAccountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.defaultCollectionAccountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 
   Expression<T> postingsRefs<T extends Object>(
     Expression<T> Function($$PostingsTableAnnotationComposer a) f,
@@ -28679,6 +29246,7 @@ class $$PeopleTableTableManager
           (PersonRow, $$PeopleTableReferences),
           PersonRow,
           PrefetchHooks Function({
+            bool defaultCollectionAccountUuid,
             bool postingsRefs,
             bool personContactsRefs,
             bool personChannelsRefs,
@@ -28707,6 +29275,8 @@ class $$PeopleTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<bool> isSelf = const Value.absent(),
                 Value<String?> avatarColor = const Value.absent(),
+                Value<String?> defaultCollectionAccountUuid =
+                    const Value.absent(),
                 Value<bool> archived = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PeopleCompanion(
@@ -28719,6 +29289,7 @@ class $$PeopleTableTableManager
                 name: name,
                 isSelf: isSelf,
                 avatarColor: avatarColor,
+                defaultCollectionAccountUuid: defaultCollectionAccountUuid,
                 archived: archived,
                 rowid: rowid,
               ),
@@ -28733,6 +29304,8 @@ class $$PeopleTableTableManager
                 required String name,
                 Value<bool> isSelf = const Value.absent(),
                 Value<String?> avatarColor = const Value.absent(),
+                Value<String?> defaultCollectionAccountUuid =
+                    const Value.absent(),
                 Value<bool> archived = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PeopleCompanion.insert(
@@ -28745,6 +29318,7 @@ class $$PeopleTableTableManager
                 name: name,
                 isSelf: isSelf,
                 avatarColor: avatarColor,
+                defaultCollectionAccountUuid: defaultCollectionAccountUuid,
                 archived: archived,
                 rowid: rowid,
               ),
@@ -28758,6 +29332,7 @@ class $$PeopleTableTableManager
               .toList(),
           prefetchHooksCallback:
               ({
+                defaultCollectionAccountUuid = false,
                 postingsRefs = false,
                 personContactsRefs = false,
                 personChannelsRefs = false,
@@ -28771,7 +29346,36 @@ class $$PeopleTableTableManager
                     if (personChannelsRefs) db.personChannels,
                     if (receiptItemAssigneesRefs) db.receiptItemAssignees,
                   ],
-                  addJoins: null,
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (defaultCollectionAccountUuid) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.defaultCollectionAccountUuid,
+                            referencedTable: $$PeopleTableReferences
+                                ._defaultCollectionAccountUuidTable(db),
+                            referencedColumn: $$PeopleTableReferences
+                                ._defaultCollectionAccountUuidTable(db)
+                                .uuid,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (postingsRefs)
@@ -28875,6 +29479,7 @@ typedef $$PeopleTableProcessedTableManager =
       (PersonRow, $$PeopleTableReferences),
       PersonRow,
       PrefetchHooks Function({
+        bool defaultCollectionAccountUuid,
         bool postingsRefs,
         bool personContactsRefs,
         bool personChannelsRefs,

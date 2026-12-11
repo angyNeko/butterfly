@@ -115,6 +115,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     // Native Google Play Services QR code scanner (no camera permission needed).
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // On-device QR decoding from uploaded wallet QR images (ZXing instant local
+    // decoder + Google Play Services ML Kit fallback for tricky/angled photos).
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
 }
 
 subprojects {

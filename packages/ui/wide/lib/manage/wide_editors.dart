@@ -220,6 +220,10 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
           lastFourDigits:
               _last4Ctrl.text.trim().isEmpty ? null : _last4Ctrl.text.trim(),
           matchKeywords: keywords,
+          qrImageBase64: e?.qrImageBase64,
+          qrPayload: e?.qrPayload,
+          qrAccountName: e?.qrAccountName,
+          qrAccountNumber: e?.qrAccountNumber,
           showOnHome: _showOnHome,
           sortOrder: e?.sortOrder ?? 100,
           isSystem: e?.isSystem ?? false,
@@ -1526,6 +1530,18 @@ Future<void> showWidePersonDialog(
 }) async {
   final nameCtrl = TextEditingController(text: existing?.name ?? '');
   var colorHex = existing?.avatarColor ?? '#EC4899';
+  final accounts = ref.read(accountsProvider).asData?.value ?? const [];
+  final receivingWallets = accounts
+      .where(
+        (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
+      )
+      .toList(growable: false);
+  String? defaultWalletUuid = existing?.defaultCollectionAccountUuid;
+  if (defaultWalletUuid != null &&
+      !receivingWallets.any((w) => w.uuid == defaultWalletUuid)) {
+    defaultWalletUuid = null;
+  }
+  final isSelf = existing?.isSelf ?? false;
 
   await _showWideDialog<void>(
     context,
@@ -1548,6 +1564,27 @@ Future<void> showWidePersonDialog(
               controller: nameCtrl,
               decoration: const InputDecoration(labelText: 'Name'),
             ),
+            if (!isSelf && receivingWallets.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String?>(
+                initialValue: defaultWalletUuid,
+                decoration: const InputDecoration(
+                  labelText: 'Default Receiving Wallet (Collections)',
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('None (choose when sharing)'),
+                  ),
+                  for (final w in receivingWallets)
+                    DropdownMenuItem<String?>(
+                      value: w.uuid,
+                      child: Text(w.hasQrImage ? '${w.name} (QR)' : w.name),
+                    ),
+                ],
+                onChanged: (v) => setState(() => defaultWalletUuid = v),
+              ),
+            ],
             const SizedBox(height: 14),
             _WideColorSwatches(
               selectedHex: colorHex,
@@ -1570,8 +1607,10 @@ Future<void> showWidePersonDialog(
                           Person(
                             uuid: existing?.uuid ?? newUuidV7(),
                             name: name,
-                            isSelf: existing?.isSelf ?? false,
+                            isSelf: isSelf,
                             avatarColor: colorHex,
+                            defaultCollectionAccountUuid:
+                                isSelf ? null : defaultWalletUuid,
                           ),
                         );
                     if (ctx.mounted) Navigator.pop(ctx);

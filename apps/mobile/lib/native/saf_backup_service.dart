@@ -41,6 +41,7 @@ class SafBackupService implements BackupBridge {
     'providers',
     'provider_packages',
     'accounts',
+    'account_qr_images',
     'ledger_tags',
     'schedule_cadences',
     'people',
@@ -533,16 +534,73 @@ class SafBackupService implements BackupBridge {
             await db.customStatement('DELETE FROM main.$table;');
           }
           for (final table in _syncedTablesInInsertOrder) {
-            final colsResult = await db
+            final srcColsResult = await db
                 .customSelect('PRAGMA restore_src.table_info($table)')
                 .get();
-            if (colsResult.isEmpty) continue;
-            final cols = colsResult
-                .map((r) => '"${r.read<String>('name')}"')
-                .join(', ');
+            if (srcColsResult.isEmpty) continue;
+            final dstColsResult = await db
+                .customSelect('PRAGMA main.table_info($table)')
+                .get();
+            final dstColNames =
+                dstColsResult.map((r) => r.read<String>('name')).toSet();
+            final commonCols = srcColsResult
+                .map((r) => r.read<String>('name'))
+                .where(dstColNames.contains)
+                .toList(growable: false);
+            if (commonCols.isEmpty) continue;
+            final cols = commonCols.map((c) => '"$c"').join(', ');
             await db.customStatement(
               'INSERT INTO main.$table ($cols) SELECT $cols FROM restore_src.$table;',
             );
+          }
+
+          // Migrate legacy v8/v9 backup QR images stored inline in
+          // `restore_src.accounts.qr_image_base64` into `main.account_qr_images`.
+          final srcHasQrTable = (await db.customSelect(
+            "SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name = 'account_qr_images'",
+          ).get())
+              .isNotEmpty;
+          if (!srcHasQrTable) {
+            final srcAccCols = (await db
+                    .customSelect('PRAGMA restore_src.table_info(accounts)')
+                    .get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (srcAccCols.contains('qr_image_base64')) {
+              await db.customStatement('''
+                INSERT OR REPLACE INTO main.account_qr_images (
+                  uuid,
+                  account_uuid,
+                  qr_image_base64,
+                  owner_id,
+                  sync_seq,
+                  updated_at,
+                  deleted_at,
+                  sync_scope
+                )
+                SELECT
+                  uuid,
+                  uuid,
+                  qr_image_base64,
+                  owner_id,
+                  sync_seq,
+                  updated_at,
+                  deleted_at,
+                  sync_scope
+                FROM restore_src.accounts
+                WHERE qr_image_base64 IS NOT NULL
+                  AND TRIM(qr_image_base64) != ''
+              ''');
+              await db.customStatement('''
+                UPDATE main.accounts
+                SET has_qr_image = 1
+                WHERE uuid IN (
+                  SELECT account_uuid
+                  FROM main.account_qr_images
+                  WHERE deleted_at IS NULL
+                )
+              ''');
+            }
           }
           // Invalidate local materialized daily rollup cache so reports rebuild
           // cleanly from the restored ledger.

@@ -153,7 +153,7 @@ class WebRowCodec {
         'last_four_digits': a.lastFourDigits,
         'match_keywords_json':
             a.matchKeywords.isEmpty ? null : jsonEncode(a.matchKeywords),
-        'qr_image_base64': a.qrImageBase64,
+        'has_qr_image': _b(a.hasQrImage),
         'qr_payload': a.qrPayload,
         'qr_account_name': a.qrAccountName,
         'qr_account_number': a.qrAccountNumber,
@@ -161,6 +161,16 @@ class WebRowCodec {
         'sort_order': a.sortOrder,
         'is_system': _b(a.isSystem),
         'archived': _b(a.archived),
+      });
+    }
+    for (final entry in db.accountQrImages.entries) {
+      if (entry.value.sync.deletedAt != null ||
+          entry.value.qrImageBase64.isEmpty) {
+        continue;
+      }
+      put('account_qr_images', entry.key, entry.value.sync, {
+        'account_uuid': entry.key,
+        'qr_image_base64': entry.value.qrImageBase64,
       });
     }
     for (final t in db.ledgerTags.values) {
@@ -360,6 +370,31 @@ class WebRowCodec {
     return out;
   }
 
+  /// Exports explicit soft-delete tombstones for locally removed wallet QR
+  /// images so peers soft-delete their `account_qr_images` row cleanly without
+  /// leaving an orphaned live image behind.
+  static Map<String, LanSyncRow> exportQrImageTombstones(
+    MockButterflyBackend db,
+  ) {
+    final out = <String, LanSyncRow>{};
+    for (final entry in db.accountQrImages.entries) {
+      final meta = entry.value.sync;
+      if (meta.deletedAt == null) continue;
+      out['account_qr_images:${entry.key}'] = LanSyncRow(
+        table: 'account_qr_images',
+        uuid: entry.key,
+        updatedAt: meta.updatedAt,
+        deletedAt: meta.deletedAt,
+        syncSeq: meta.syncSeq,
+        data: _withSyncCols(entry.key, meta, {
+          'account_uuid': entry.key,
+          'qr_image_base64': '',
+        }),
+      );
+    }
+    return out;
+  }
+
   /// Applies incoming [rows] into [db]'s in-memory maps (removing soft-deleted
   /// rows from active maps while callers keep tombstones in sync state).
   static void applyRows(MockButterflyBackend db, List<LanSyncRow> rows) {
@@ -454,7 +489,10 @@ class WebRowCodec {
               colorHex: _asStrOrNull(d['color_hex']),
               lastFourDigits: _asStrOrNull(d['last_four_digits']),
               matchKeywords: _asStringList(d['match_keywords_json']),
-              qrImageBase64: _asStrOrNull(d['qr_image_base64']),
+              hasQrImage: _asBool(
+                d['has_qr_image'],
+                fallback: (_asStrOrNull(d['qr_image_base64']) ?? '').isNotEmpty,
+              ),
               qrPayload: _asStrOrNull(d['qr_payload']),
               qrAccountName: _asStrOrNull(d['qr_account_name']),
               qrAccountNumber: _asStrOrNull(d['qr_account_number']),
@@ -464,6 +502,42 @@ class WebRowCodec {
               archived: _asBool(d['archived']),
               sync: meta,
             );
+            final legacyQr = _asStrOrNull(d['qr_image_base64']);
+            if (legacyQr != null &&
+                legacyQr.trim().isNotEmpty &&
+                !db.accountQrImages.containsKey(uuid)) {
+              db.accountQrImages[uuid] = (
+                qrImageBase64: legacyQr,
+                sync: meta,
+              );
+            }
+          }
+          break;
+        case 'account_qr_images':
+          final accountUuid = _asStrOrNull(d['account_uuid']) ?? uuid;
+          if (deleted) {
+            db.accountQrImages[accountUuid] = (
+              qrImageBase64: '',
+              sync: meta,
+            );
+            final existingAcc = db.accounts[accountUuid];
+            if (existingAcc != null && existingAcc.hasQrImage) {
+              db.accounts[accountUuid] =
+                  existingAcc.copyWith(hasQrImage: false);
+            }
+          } else {
+            final b64 = _asStrOrNull(d['qr_image_base64']);
+            if (b64 != null && b64.trim().isNotEmpty) {
+              db.accountQrImages[accountUuid] = (
+                qrImageBase64: b64,
+                sync: meta,
+              );
+              final existingAcc = db.accounts[accountUuid];
+              if (existingAcc != null && !existingAcc.hasQrImage) {
+                db.accounts[accountUuid] =
+                    existingAcc.copyWith(hasQrImage: true);
+              }
+            }
           }
           break;
         case 'ledger_tags':

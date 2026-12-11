@@ -220,7 +220,7 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
           lastFourDigits:
               _last4Ctrl.text.trim().isEmpty ? null : _last4Ctrl.text.trim(),
           matchKeywords: keywords,
-          qrImageBase64: e?.qrImageBase64,
+          hasQrImage: e?.hasQrImage ?? false,
           qrPayload: e?.qrPayload,
           qrAccountName: e?.qrAccountName,
           qrAccountNumber: e?.qrAccountNumber,

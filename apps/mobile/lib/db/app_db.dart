@@ -18,6 +18,7 @@ part 'app_db.g.dart';
     Currencies,
     AccountGroups,
     Accounts,
+    AccountQrImages,
     LedgerTags,
     PostingTags,
     ScheduleCadences,
@@ -55,7 +56,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -118,9 +119,6 @@ class AppDatabase extends _$AppDatabase {
               ).get())
                   .map((r) => r.read<String>('name'))
                   .toSet();
-              if (!accCols.contains('qr_image_base64')) {
-                await m.addColumn(accounts, accounts.qrImageBase64);
-              }
               if (!accCols.contains('qr_account_name')) {
                 await m.addColumn(accounts, accounts.qrAccountName);
               }
@@ -153,6 +151,71 @@ class AppDatabase extends _$AppDatabase {
                   .toSet();
               if (!accCols.contains('qr_payload')) {
                 await m.addColumn(accounts, accounts.qrPayload);
+              }
+            }
+          }
+          if (from < 10) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (!existingTables.contains('account_qr_images')) {
+              await m.createTable(accountQrImages);
+            }
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_account_qr_images_account '
+              'ON account_qr_images (account_uuid);',
+            );
+            if (existingTables.contains('accounts')) {
+              final accCols = (await customSelect(
+                'PRAGMA table_info(accounts)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!accCols.contains('has_qr_image')) {
+                await m.addColumn(accounts, accounts.hasQrImage);
+              }
+              if (accCols.contains('qr_image_base64')) {
+                await customStatement('''
+                  INSERT OR REPLACE INTO account_qr_images (
+                    uuid,
+                    account_uuid,
+                    qr_image_base64,
+                    owner_id,
+                    sync_seq,
+                    updated_at,
+                    deleted_at,
+                    sync_scope
+                  )
+                  SELECT
+                    uuid,
+                    uuid,
+                    qr_image_base64,
+                    owner_id,
+                    0,
+                    updated_at,
+                    deleted_at,
+                    sync_scope
+                  FROM accounts
+                  WHERE qr_image_base64 IS NOT NULL
+                    AND TRIM(qr_image_base64) != ''
+                ''');
+                await customStatement('''
+                  UPDATE accounts
+                  SET has_qr_image = 1,
+                      qr_image_base64 = NULL
+                  WHERE qr_image_base64 IS NOT NULL
+                    AND TRIM(qr_image_base64) != ''
+                ''');
+                try {
+                  await customStatement(
+                    'ALTER TABLE accounts DROP COLUMN qr_image_base64;',
+                  );
+                } catch (_) {
+                  // Older SQLite builds without DROP COLUMN keep the column
+                  // cleared to NULL so no image bytes remain in accounts.
+                }
               }
             }
           }

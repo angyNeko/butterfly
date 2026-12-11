@@ -36,6 +36,27 @@ abstract class AccountRepository extends BaseCrudRepository<LedgerAccount> {
   });
   Stream<List<LedgerAccount>> watchHomeAccounts();
   Future<void> reorder(List<String> orderedUuids);
+
+  /// Lazily watches the base64-encoded receiving QR image stored for
+  /// [accountUuid] in `account_qr_images`.
+  Stream<String?> watchQrImage(String accountUuid);
+
+  /// Lazily fetches the base64-encoded receiving QR image stored for
+  /// [accountUuid] in `account_qr_images`.
+  Future<String?> getQrImage(String accountUuid);
+
+  /// Persists [qrImageBase64] in `account_qr_images` and atomically marks the
+  /// parent account's `hasQrImage` flag (and optionally updates `qrPayload`).
+  Future<void> setQrImage(
+    String accountUuid, {
+    required String qrImageBase64,
+    String? qrPayload,
+    bool clearQrPayload = false,
+  });
+
+  /// Soft-deletes the QR image in `account_qr_images` and atomically clears
+  /// `hasQrImage` and `qrPayload` on the parent account.
+  Future<void> removeQrImage(String accountUuid);
 }
 
 abstract class LedgerTagRepository extends BaseCrudRepository<LedgerTag> {}

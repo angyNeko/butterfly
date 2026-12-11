@@ -62,6 +62,33 @@ class MobileMediaShareService implements MediaShareBridge {
     }
   }
 
+  @override
+  Future<Uint8List?> compressQrImageBytes(
+    Uint8List imageBytes, {
+    int maxDimension = 440,
+    int quality = 85,
+  }) async {
+    if (imageBytes.isEmpty) return null;
+    try {
+      final compressed = await _shareChannel.invokeMethod<Uint8List>(
+        'compressQrImage',
+        {
+          'bytes': imageBytes,
+          'maxDimension': maxDimension,
+          'quality': quality,
+        },
+      );
+      if (compressed == null ||
+          compressed.isEmpty ||
+          compressed.length >= imageBytes.length) {
+        return null;
+      }
+      return compressed;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Sniffs real magic bytes rather than trusting the filename extension
   /// (some e-wallets like GCash export JPEG bytes saved as `myQR.png`).
   static String _detectImageMimeType(Uint8List bytes, String filePath) {

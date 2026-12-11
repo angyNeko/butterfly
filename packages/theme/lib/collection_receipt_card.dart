@@ -154,6 +154,10 @@ class CollectionReceiptCard extends StatelessWidget {
   final String dateLabel;
   final LedgerAccount? receivingWallet;
   final String? receivingProviderName;
+
+  /// Optional lazily loaded base64 QR image for [receivingWallet] from
+  /// `account_qr_images`, rendered when [dynamicQrPayload] is absent.
+  final String? qrImageBase64;
   final String? customNote;
   final String appName;
 
@@ -174,6 +178,7 @@ class CollectionReceiptCard extends StatelessWidget {
     required this.dateLabel,
     this.receivingWallet,
     this.receivingProviderName,
+    this.qrImageBase64,
     this.customNote,
     this.appName = 'Red Cracker',
     this.dynamicQrPayload,
@@ -189,7 +194,7 @@ class CollectionReceiptCard extends StatelessWidget {
       receivingWallet?.colorHex,
       fallback: const Color(0xFF10B981),
     );
-    final qrImage = decodedQrMemoryImage(receivingWallet?.qrImageBase64);
+    final qrImage = decodedQrMemoryImage(qrImageBase64);
     final dynamicPayload = dynamicQrPayload?.trim();
     final hasDynamicQr = dynamicPayload != null && dynamicPayload.isNotEmpty;
     final hasAnyQr = hasDynamicQr || qrImage != null;

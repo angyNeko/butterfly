@@ -151,6 +151,16 @@ final homeAccountsProvider = StreamProvider<List<LedgerAccount>>(
   (ref) => ref.watch(accountRepositoryProvider).watchHomeAccounts(),
 );
 
+/// Lazily loads a single wallet's base64 QR image from `account_qr_images` so
+/// [accountsProvider] and [homeAccountsProvider] never carry image blobs.
+/// Auto-disposes when the QR screen or receipt sheet closes so image strings
+/// aren't retained in memory.
+final accountQrImageProvider =
+    StreamProvider.autoDispose.family<String?, String>(
+  (ref, accountUuid) =>
+      ref.watch(accountRepositoryProvider).watchQrImage(accountUuid),
+);
+
 final accountBalancesProvider = StreamProvider<List<AccountBalance>>(
   (ref) => ref.watch(ledgerRepositoryProvider).watchAccountBalances(),
 );

@@ -103,15 +103,15 @@ class _CollectionReceiptShareSheetState
         rawPicked: picked,
         walletName: wallet.name,
         onDecodeQrBytes: bridge.decodeQrFromImageBytes,
+        onCompressQrBytes: bridge.compressQrImageBytes,
       );
       if (cropped == null || !mounted) return;
       final emv = EmvQrPayload.tryParse(cropped.decodedPayload);
-      await ref.read(accountRepositoryProvider).upsert(
-            wallet.copyWith(
-              qrImageBase64: cropped.base64Data,
-              qrPayload: emv?.raw,
-              clearQrPayload: emv == null,
-            ),
+      await ref.read(accountRepositoryProvider).setQrImage(
+            wallet.uuid,
+            qrImageBase64: cropped.base64Data,
+            qrPayload: emv?.raw,
+            clearQrPayload: emv == null,
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -136,6 +136,7 @@ class _CollectionReceiptShareSheetState
     required int totalMinor,
     required CurrencySpec spec,
     required LedgerAccount? wallet,
+    required String? qrImageBase64,
   }) async {
     setState(() {
       _sharing = true;
@@ -144,7 +145,11 @@ class _CollectionReceiptShareSheetState
     try {
       // Ensure any QR image is fully decoded & painted into the RepaintBoundary
       // before snapshotting to PNG.
-      final qrImage = decodedQrMemoryImage(wallet?.qrImageBase64);
+      final resolvedQr = qrImageBase64 ??
+          (wallet != null && wallet.hasQrImage
+              ? await ref.read(accountRepositoryProvider).getQrImage(wallet.uuid)
+              : null);
+      final qrImage = decodedQrMemoryImage(resolvedQr);
       if (qrImage != null && mounted) {
         await precacheImage(qrImage, context);
       }
@@ -247,6 +252,10 @@ class _CollectionReceiptShareSheetState
 
     final isOverriddenFromDefault = selectedWallet != null &&
         selectedWallet.uuid != person.defaultCollectionAccountUuid;
+    final selectedQrImageBase64 =
+        selectedWallet != null && selectedWallet.hasQrImage
+            ? ref.watch(accountQrImageProvider(selectedWallet.uuid)).asData?.value
+            : null;
 
     final emvQr = selectedWallet?.parsedEmvQr;
     final canPrefillAmount =
@@ -597,6 +606,7 @@ class _CollectionReceiptShareSheetState
                                 null
                             ? null
                             : providerById[selectedWallet!.providerUuid]?.name,
+                        qrImageBase64: selectedQrImageBase64,
                         customNote: _noteCtrl.text,
                         appName: prefs.appDisplayName,
                         dynamicQrPayload: dynamicQrPayload,
@@ -622,6 +632,7 @@ class _CollectionReceiptShareSheetState
                           totalMinor: totalDueMinor,
                           spec: spec,
                           wallet: selectedWallet,
+                          qrImageBase64: selectedQrImageBase64,
                         ),
                 icon: _sharing
                     ? const SizedBox(

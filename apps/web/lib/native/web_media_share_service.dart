@@ -74,6 +74,14 @@ class WebMediaShareService implements MediaShareBridge {
   Future<String?> decodeQrFromImageBytes(Uint8List imageBytes) async => null;
 
   @override
+  Future<Uint8List?> compressQrImageBytes(
+    Uint8List imageBytes, {
+    int maxDimension = 440,
+    int quality = 85,
+  }) async =>
+      null;
+
+  @override
   Future<void> sharePngImage({
     required Uint8List pngBytes,
     required String fileName,

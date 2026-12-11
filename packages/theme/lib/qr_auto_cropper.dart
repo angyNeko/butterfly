@@ -452,11 +452,11 @@ Future<({ui.Image image, DetectedQrBounds? detected})> decodeAndDetectQrImage(
 }
 
 /// Renders the [cropRect] region of [source] onto a crisp white square canvas
-/// and encodes it as a lossless PNG suitable for storing and receipt sharing.
+/// and encodes it as a PNG suitable for decoding or receipt sharing.
 Future<Uint8List> renderCroppedQrPng(
   ui.Image source,
   Rect cropRect, {
-  int outputSize = 720,
+  int outputSize = 440,
 }) async {
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
@@ -545,13 +545,15 @@ Rect cropRectFromViewerMatrix(Matrix4 matrix, double viewportSize) {
 ///
 /// Automatically snaps to the detected QR square inside full e-wallet cards
 /// (such as Maya, GCash, GoTyme, SeaBank, or bank QR exports), lets the user
-/// pinch/drag to fine-tune or switch to the full image, and exports a crisp
-/// lossless PNG [PickedQrImage]. Returns `null` if cancelled.
+/// pinch/drag to fine-tune or switch to the full image, downscales to a
+/// compact storage resolution, and optionally re-encodes to JPEG via
+/// [onCompressQrBytes] when smaller than PNG. Returns `null` if cancelled.
 Future<PickedQrImage?> showQrCropDialog(
   BuildContext context, {
   required PickedQrImage rawPicked,
   required String walletName,
   Future<String?> Function(Uint8List pngBytes)? onDecodeQrBytes,
+  Future<Uint8List?> Function(Uint8List pngBytes)? onCompressQrBytes,
 }) {
   return showDialog<PickedQrImage>(
     context: context,
@@ -560,6 +562,7 @@ Future<PickedQrImage?> showQrCropDialog(
       rawPicked: rawPicked,
       walletName: walletName,
       onDecodeQrBytes: onDecodeQrBytes,
+      onCompressQrBytes: onCompressQrBytes,
     ),
   );
 }
@@ -568,11 +571,13 @@ class _QrCropDialog extends StatefulWidget {
   final PickedQrImage rawPicked;
   final String walletName;
   final Future<String?> Function(Uint8List pngBytes)? onDecodeQrBytes;
+  final Future<Uint8List?> Function(Uint8List pngBytes)? onCompressQrBytes;
 
   const _QrCropDialog({
     required this.rawPicked,
     required this.walletName,
     this.onDecodeQrBytes,
+    this.onCompressQrBytes,
   });
 
   @override
@@ -652,26 +657,63 @@ class _QrCropDialogState extends State<_QrCropDialog> {
     setState(() => _saving = true);
     try {
       final cropRect = _currentCropRect();
-      final pngBytes = await renderCroppedQrPng(
-        img,
-        cropRect,
-        outputSize: 560,
-      );
+      final cropSide = math.max(cropRect.width, cropRect.height);
+      final storageSize = (cropSide.isFinite && cropSide > 0)
+          ? cropSide.round().clamp(240, 440)
+          : 440;
+
       String? decodedPayload = widget.rawPicked.decodedPayload;
-      if ((decodedPayload == null ||
+      final needsDecode = (decodedPayload == null ||
               EmvQrPayload.tryParse(decodedPayload) == null) &&
-          widget.onDecodeQrBytes != null) {
-        final fromCropped = await widget.onDecodeQrBytes!(pngBytes);
+          widget.onDecodeQrBytes != null;
+
+      Uint8List? storagePngBytes;
+      if (needsDecode) {
+        final decodeSize = (cropSide.isFinite && cropSide > 0)
+            ? cropSide.round().clamp(320, 560)
+            : 560;
+        final decodePngBytes = await renderCroppedQrPng(
+          img,
+          cropRect,
+          outputSize: decodeSize,
+        );
+        final fromCropped = await widget.onDecodeQrBytes!(decodePngBytes);
         if (fromCropped != null && fromCropped.trim().isNotEmpty) {
           decodedPayload = fromCropped.trim();
         }
+        if (decodeSize <= storageSize) {
+          storagePngBytes = decodePngBytes;
+        }
       }
+
+      storagePngBytes ??= await renderCroppedQrPng(
+        img,
+        cropRect,
+        outputSize: storageSize,
+      );
+
+      Uint8List finalBytes = storagePngBytes;
+      String finalMimeType = 'image/png';
+      if (widget.onCompressQrBytes != null) {
+        try {
+          final compressed = await widget.onCompressQrBytes!(storagePngBytes);
+          if (compressed != null &&
+              compressed.isNotEmpty &&
+              compressed.length < storagePngBytes.length) {
+            finalBytes = compressed;
+            finalMimeType = 'image/jpeg';
+          }
+        } catch (_) {
+          // Keep the downscaled PNG if native re-encoding is unavailable.
+        }
+      }
+
       if (!mounted) return;
       Navigator.of(context).pop(
         PickedQrImage(
-          base64Data: base64Encode(pngBytes),
-          mimeType: 'image/png',
-          byteLength: pngBytes.length,
+          base64Data: base64Encode(finalBytes),
+          mimeType: finalMimeType,
+          byteLength: finalBytes.length,
           decodedPayload: decodedPayload,
         ),
       );

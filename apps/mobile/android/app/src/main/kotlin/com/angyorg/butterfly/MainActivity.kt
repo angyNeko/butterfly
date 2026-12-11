@@ -32,6 +32,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -47,12 +48,14 @@ import com.google.zxing.qrcode.QRCodeReader
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.EnumMap
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -291,6 +294,16 @@ class MainActivity : FlutterActivity() {
                                 result.success(null)
                             } else {
                                 decodeQrFromImageBytes(bytes, result)
+                            }
+                        }
+                        "compressQrImage" -> {
+                            val bytes = call.argument<ByteArray>("bytes")
+                            val maxDimension = call.argument<Int>("maxDimension") ?: 440
+                            val quality = call.argument<Int>("quality") ?: 85
+                            if (bytes == null || bytes.isEmpty()) {
+                                result.success(null)
+                            } else {
+                                compressQrImageBytes(bytes, maxDimension, quality, result)
                             }
                         }
                         else -> result.notImplemented()
@@ -1148,51 +1161,149 @@ class MainActivity : FlutterActivity() {
         bytes: ByteArray,
         result: MethodChannel.Result,
     ) {
-        qrDecodeExecutor.execute {
-            val bitmap = try {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Exception) {
-                null
+        val replied = AtomicBoolean(false)
+        fun replyOnce(value: String?) {
+            if (replied.compareAndSet(false, true)) {
+                runOnUiThread { result.success(value) }
             }
-            if (bitmap == null) {
-                runOnUiThread { result.success(null) }
-                return@execute
-            }
+        }
 
-            // 1. Instant offline ZXing decode (handles PNG/JPEG & colored QR modules).
-            val zxingValue = tryDecodeQrWithZxing(bitmap)
-            if (!zxingValue.isNullOrBlank()) {
-                bitmap.recycle()
-                runOnUiThread { result.success(zxingValue) }
-                return@execute
-            }
+        try {
+            qrDecodeExecutor.execute {
+                var bitmap: Bitmap? = null
+                var scanner: BarcodeScanner? = null
+                var handedOffToMlKit = false
+                try {
+                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bitmap == null) {
+                        replyOnce(null)
+                        return@execute
+                    }
 
-            // 2. Fallback to Google Play Services ML Kit Barcode Scanning for
-            // angled photos, logos, or dense low-contrast QR exports.
-            try {
-                val options = BarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                    .build()
-                val scanner = BarcodeScanning.getClient(options)
-                val inputImage = InputImage.fromBitmap(bitmap, 0)
-                scanner.process(inputImage)
-                    .addOnSuccessListener { barcodes ->
-                        val payload = barcodes
-                            .firstOrNull { !it.rawValue.isNullOrBlank() }
-                            ?.rawValue
-                        scanner.close()
-                        bitmap.recycle()
-                        result.success(payload)
+                    // 1. Instant offline ZXing decode (handles PNG/JPEG & colored QR modules).
+                    val zxingValue = try {
+                        tryDecodeQrWithZxing(bitmap)
+                    } catch (_: Throwable) {
+                        null
                     }
-                    .addOnFailureListener {
-                        scanner.close()
-                        bitmap.recycle()
-                        result.success(null)
+                    if (!zxingValue.isNullOrBlank()) {
+                        replyOnce(zxingValue)
+                        return@execute
                     }
-            } catch (_: Exception) {
-                bitmap.recycle()
-                runOnUiThread { result.success(null) }
+
+                    // 2. Fallback to Google Play Services ML Kit Barcode Scanning for
+                    // angled photos, logos, or dense low-contrast QR exports.
+                    val options = BarcodeScannerOptions.Builder()
+                        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                        .build()
+                    val mlScanner = BarcodeScanning.getClient(options)
+                    scanner = mlScanner
+                    val inputImage = InputImage.fromBitmap(bitmap, 0)
+                    val bmpForMlKit = bitmap
+                    handedOffToMlKit = true
+                    mlScanner.process(inputImage)
+                        .addOnSuccessListener { barcodes ->
+                            val payload = barcodes
+                                .firstOrNull { !it.rawValue.isNullOrBlank() }
+                                ?.rawValue
+                            try {
+                                mlScanner.close()
+                            } catch (_: Throwable) {
+                            }
+                            if (!bmpForMlKit.isRecycled) bmpForMlKit.recycle()
+                            replyOnce(payload)
+                        }
+                        .addOnFailureListener {
+                            try {
+                                mlScanner.close()
+                            } catch (_: Throwable) {
+                            }
+                            if (!bmpForMlKit.isRecycled) bmpForMlKit.recycle()
+                            replyOnce(null)
+                        }
+                        .addOnCanceledListener {
+                            try {
+                                mlScanner.close()
+                            } catch (_: Throwable) {
+                            }
+                            if (!bmpForMlKit.isRecycled) bmpForMlKit.recycle()
+                            replyOnce(null)
+                        }
+                } catch (_: Throwable) {
+                    try {
+                        scanner?.close()
+                    } catch (_: Throwable) {
+                    }
+                    handedOffToMlKit = false
+                    replyOnce(null)
+                } finally {
+                    if (!handedOffToMlKit) {
+                        bitmap?.let { if (!it.isRecycled) it.recycle() }
+                    }
+                }
             }
+        } catch (_: Throwable) {
+            replyOnce(null)
+        }
+    }
+
+    private fun compressQrImageBytes(
+        bytes: ByteArray,
+        maxDimension: Int,
+        quality: Int,
+        result: MethodChannel.Result,
+    ) {
+        val replied = AtomicBoolean(false)
+        fun replyOnce(value: ByteArray?) {
+            if (replied.compareAndSet(false, true)) {
+                runOnUiThread { result.success(value) }
+            }
+        }
+
+        try {
+            qrDecodeExecutor.execute {
+                var decoded: Bitmap? = null
+                var scaled: Bitmap? = null
+                try {
+                    decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val src = decoded
+                    if (src == null || src.width <= 0 || src.height <= 0) {
+                        replyOnce(null)
+                        return@execute
+                    }
+                    val targetMax = maxDimension.coerceIn(128, 1024)
+                    val maxSide = maxOf(src.width, src.height)
+                    val work = if (maxSide > targetMax) {
+                        val scale = targetMax.toFloat() / maxSide.toFloat()
+                        val dstW = (src.width * scale).toInt().coerceAtLeast(1)
+                        val dstH = (src.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(src, dstW, dstH, true).also {
+                            if (it !== src) scaled = it
+                        }
+                    } else {
+                        src
+                    }
+                    val baos = ByteArrayOutputStream()
+                    val ok = work.compress(
+                        Bitmap.CompressFormat.JPEG,
+                        quality.coerceIn(60, 95),
+                        baos,
+                    )
+                    if (!ok) {
+                        replyOnce(null)
+                        return@execute
+                    }
+                    val jpegBytes = baos.toByteArray()
+                    replyOnce(if (jpegBytes.isNotEmpty() && jpegBytes.size < bytes.size) jpegBytes else null)
+                } catch (_: Throwable) {
+                    replyOnce(null)
+                } finally {
+                    scaled?.let { if (!it.isRecycled) it.recycle() }
+                    decoded?.let { if (!it.isRecycled) it.recycle() }
+                }
+            }
+        } catch (_: Throwable) {
+            replyOnce(null)
         }
     }
 

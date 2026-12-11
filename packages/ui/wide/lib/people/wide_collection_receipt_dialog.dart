@@ -93,15 +93,15 @@ class _WideCollectionReceiptDialogState
         rawPicked: picked,
         walletName: wallet.name,
         onDecodeQrBytes: bridge.decodeQrFromImageBytes,
+        onCompressQrBytes: bridge.compressQrImageBytes,
       );
       if (cropped == null || !mounted) return;
       final emv = EmvQrPayload.tryParse(cropped.decodedPayload);
-      await ref.read(accountRepositoryProvider).upsert(
-            wallet.copyWith(
-              qrImageBase64: cropped.base64Data,
-              qrPayload: emv?.raw,
-              clearQrPayload: emv == null,
-            ),
+      await ref.read(accountRepositoryProvider).setQrImage(
+            wallet.uuid,
+            qrImageBase64: cropped.base64Data,
+            qrPayload: emv?.raw,
+            clearQrPayload: emv == null,
           );
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not upload QR: $e');
@@ -115,13 +115,18 @@ class _WideCollectionReceiptDialogState
     required int totalMinor,
     required CurrencySpec spec,
     required LedgerAccount? wallet,
+    required String? qrImageBase64,
   }) async {
     setState(() {
       _sharing = true;
       _error = null;
     });
     try {
-      final qrImage = decodedQrMemoryImage(wallet?.qrImageBase64);
+      final resolvedQr = qrImageBase64 ??
+          (wallet != null && wallet.hasQrImage
+              ? await ref.read(accountRepositoryProvider).getQrImage(wallet.uuid)
+              : null);
+      final qrImage = decodedQrMemoryImage(resolvedQr);
       if (qrImage != null && mounted) {
         await precacheImage(qrImage, context);
       }
@@ -220,6 +225,10 @@ class _WideCollectionReceiptDialogState
         '${wideShortMonths[now.month - 1]} ${now.day}, ${now.year}';
     final isOverridden = selectedWallet != null &&
         selectedWallet.uuid != person.defaultCollectionAccountUuid;
+    final selectedQrImageBase64 =
+        selectedWallet != null && selectedWallet.hasQrImage
+            ? ref.watch(accountQrImageProvider(selectedWallet.uuid)).asData?.value
+            : null;
     final emvQr = selectedWallet?.parsedEmvQr;
     final canPrefillAmount =
         emvQr != null && totalDueMinor > 0 && emvQr.supportsCurrency(spec.code);
@@ -431,6 +440,7 @@ class _WideCollectionReceiptDialogState
                                     ? null
                                     : providerById[selectedWallet!.providerUuid]
                                         ?.name,
+                            qrImageBase64: selectedQrImageBase64,
                             customNote: _noteCtrl.text,
                             appName: prefs.appDisplayName,
                             dynamicQrPayload: dynamicQrPayload,
@@ -462,6 +472,7 @@ class _WideCollectionReceiptDialogState
                           totalMinor: totalDueMinor,
                           spec: spec,
                           wallet: selectedWallet,
+                          qrImageBase64: selectedQrImageBase64,
                         ),
                 icon: const Icon(Icons.share_rounded, size: 18),
                 label: Text(

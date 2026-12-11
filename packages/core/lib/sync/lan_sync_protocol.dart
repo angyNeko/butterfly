@@ -61,7 +61,7 @@ const int kLanSyncPairingTtlMs = 120000;
 /// Maximum failed pairing verification attempts before locking out a session.
 const int kLanSyncMaxPairingAttempts = 5;
 
-/// All 22 synced entity tables in strict foreign-key insertion order.
+/// All 23 synced entity tables in strict foreign-key insertion order.
 ///
 /// Join tables (`posting_tags`, `receipt_item_assignees`) are carried inline on
 /// `postings` (`_tag_uuids`) and `receipt_items` (`_assignee_person_uuids`) so
@@ -76,6 +76,7 @@ const List<String> kSyncedTablesInInsertOrder = [
   'providers',
   'provider_packages',
   'accounts',
+  'account_qr_images',
   'ledger_tags',
   'schedule_cadences',
   'people',

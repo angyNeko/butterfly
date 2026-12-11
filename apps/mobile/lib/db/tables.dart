@@ -65,7 +65,7 @@ class Accounts extends Table with SyncableTable {
   // Preserved v1.0.3 card matching & Home/Widget presentation metadata.
   TextColumn get lastFourDigits => text().nullable()();
   TextColumn get matchKeywordsJson => text().nullable()();
-  TextColumn get qrImageBase64 => text().nullable()();
+  BoolColumn get hasQrImage => boolean().withDefault(const Constant(false))();
   TextColumn get qrPayload => text().nullable()();
   TextColumn get qrAccountName => text().nullable()();
   TextColumn get qrAccountNumber => text().nullable()();
@@ -74,6 +74,20 @@ class Accounts extends Table with SyncableTable {
 
   BoolColumn get isSystem => boolean().withDefault(const Constant(false))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
+}
+
+/// Table 3b: `account_qr_images` [Synced]
+/// Stores base64-encoded wallet QR images separately from `accounts` so
+/// high-frequency account streams, widget snapshots, notification capture, and
+/// routine account metadata edits never load or re-sync image blobs.
+///
+/// Primary key `uuid` equals `accountUuid` (1:1 per account).
+@DataClassName('AccountQrImageRow')
+@TableIndex(name: 'idx_account_qr_images_account', columns: {#accountUuid})
+class AccountQrImages extends Table with SyncableTable {
+  TextColumn get accountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get qrImageBase64 => text()();
 }
 
 /// Table 4: `ledger_tags` [Synced]

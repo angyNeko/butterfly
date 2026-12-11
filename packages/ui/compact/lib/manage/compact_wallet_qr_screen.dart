@@ -34,16 +34,16 @@ class _CompactWalletQrScreenState extends ConsumerState<CompactWalletQrScreen> {
         rawPicked: picked,
         walletName: wallet.name,
         onDecodeQrBytes: bridge.decodeQrFromImageBytes,
+        onCompressQrBytes: bridge.compressQrImageBytes,
       );
       if (cropped == null || !mounted) return;
 
       final emv = EmvQrPayload.tryParse(cropped.decodedPayload);
-      await ref.read(accountRepositoryProvider).upsert(
-            wallet.copyWith(
-              qrImageBase64: cropped.base64Data,
-              qrPayload: emv?.raw,
-              clearQrPayload: emv == null,
-            ),
+      await ref.read(accountRepositoryProvider).setQrImage(
+            wallet.uuid,
+            qrImageBase64: cropped.base64Data,
+            qrPayload: emv?.raw,
+            clearQrPayload: emv == null,
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -221,9 +221,7 @@ class _CompactWalletQrScreenState extends ConsumerState<CompactWalletQrScreen> {
     );
     if (ok != true) return;
 
-    await ref.read(accountRepositoryProvider).upsert(
-          wallet.copyWith(clearQrImageBase64: true, clearQrPayload: true),
-        );
+    await ref.read(accountRepositoryProvider).removeQrImage(wallet.uuid);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Removed QR code for ${wallet.name}')),
@@ -423,7 +421,7 @@ class _CompactWalletQrScreenState extends ConsumerState<CompactWalletQrScreen> {
   }
 }
 
-class _WalletQrCard extends StatelessWidget {
+class _WalletQrCard extends ConsumerWidget {
   final LedgerAccount wallet;
   final String? providerName;
   final bool busy;
@@ -443,13 +441,16 @@ class _WalletQrCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final accent = colorFromHex(
       wallet.colorHex,
       fallback: const Color(0xFF2563EB),
     );
-    final qrImage = decodedQrMemoryImage(wallet.qrImageBase64);
+    final qrBase64 = wallet.hasQrImage
+        ? ref.watch(accountQrImageProvider(wallet.uuid)).asData?.value
+        : null;
+    final qrImage = decodedQrMemoryImage(qrBase64);
 
     return HyperGlassCard(
       padding: const EdgeInsets.all(14),

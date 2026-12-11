@@ -42,6 +42,8 @@ class MockButterflyBackend {
   final Map<String, CurrencyRecord> currencies = {};
   final Map<String, AccountGroup> accountGroups = {};
   final Map<String, LedgerAccount> accounts = {};
+  final Map<String, ({String qrImageBase64, SyncMeta sync})> accountQrImages =
+      {};
   final Map<String, LedgerTag> ledgerTags = {};
   final Map<String, ScheduleCadence> cadences = {};
   final Map<String, Person> people = {};
@@ -117,6 +119,7 @@ class MockButterflyBackend {
     currencies.clear();
     accountGroups.clear();
     accounts.clear();
+    accountQrImages.clear();
     ledgerTags.clear();
     cadences.clear();
     people.clear();
@@ -1021,7 +1024,14 @@ class _MockAccountRepo implements AccountRepository {
 
   @override
   Future<void> upsert(LedgerAccount item) async {
-    _db.accounts[item.uuid] = item;
+    final existing = _db.accounts[item.uuid];
+    _db.accounts[item.uuid] = existing == null
+        ? item
+        : item.copyWith(
+            hasQrImage: existing.hasQrImage,
+            qrPayload: existing.qrPayload,
+            clearQrPayload: existing.qrPayload == null,
+          );
     _db._signal.notify();
   }
 
@@ -1070,6 +1080,70 @@ class _MockAccountRepo implements AccountRepository {
       if (existing != null) {
         _db.accounts[orderedUuids[i]] = existing.copyWith(sortOrder: i * 10);
       }
+    }
+    _db._signal.notify();
+  }
+
+  @override
+  Stream<String?> watchQrImage(String accountUuid) => _db._signal.watch(() {
+        final entry = _db.accountQrImages[accountUuid];
+        if (entry == null ||
+            entry.sync.deletedAt != null ||
+            entry.qrImageBase64.isEmpty) {
+          return null;
+        }
+        return entry.qrImageBase64;
+      });
+
+  @override
+  Future<String?> getQrImage(String accountUuid) async {
+    final entry = _db.accountQrImages[accountUuid];
+    if (entry == null ||
+        entry.sync.deletedAt != null ||
+        entry.qrImageBase64.isEmpty) {
+      return null;
+    }
+    return entry.qrImageBase64;
+  }
+
+  @override
+  Future<void> setQrImage(
+    String accountUuid, {
+    required String qrImageBase64,
+    String? qrPayload,
+    bool clearQrPayload = false,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.accountQrImages[accountUuid] = (
+      qrImageBase64: qrImageBase64,
+      sync: SyncMeta(updatedAt: now),
+    );
+    final existing = _db.accounts[accountUuid];
+    if (existing != null) {
+      _db.accounts[accountUuid] = existing.copyWith(
+        hasQrImage: true,
+        qrPayload: qrPayload,
+        clearQrPayload: clearQrPayload,
+        sync: existing.sync.copyWith(updatedAt: now),
+      );
+    }
+    _db._signal.notify();
+  }
+
+  @override
+  Future<void> removeQrImage(String accountUuid) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.accountQrImages[accountUuid] = (
+      qrImageBase64: '',
+      sync: SyncMeta(updatedAt: now, deletedAt: now),
+    );
+    final existing = _db.accounts[accountUuid];
+    if (existing != null) {
+      _db.accounts[accountUuid] = existing.copyWith(
+        hasQrImage: false,
+        clearQrPayload: true,
+        sync: existing.sync.copyWith(updatedAt: now),
+      );
     }
     _db._signal.notify();
   }

@@ -262,7 +262,7 @@ class DriftAccountRepository
         colorHex: row.colorHex,
         lastFourDigits: row.lastFourDigits,
         matchKeywords: _decodeKeywords(row.matchKeywordsJson),
-        qrImageBase64: row.qrImageBase64,
+        hasQrImage: row.hasQrImage,
         qrPayload: row.qrPayload,
         qrAccountName: row.qrAccountName,
         qrAccountNumber: row.qrAccountNumber,
@@ -299,7 +299,7 @@ class DriftAccountRepository
         colorHex: Value(item.colorHex),
         lastFourDigits: Value(item.lastFourDigits),
         matchKeywordsJson: Value(_encodeKeywords(item.matchKeywords)),
-        qrImageBase64: Value(item.qrImageBase64),
+        hasQrImage: Value(item.hasQrImage),
         qrPayload: Value(item.qrPayload),
         qrAccountName: Value(item.qrAccountName),
         qrAccountNumber: Value(item.qrAccountNumber),
@@ -313,6 +313,55 @@ class DriftAccountRepository
         deletedAt: Value(item.sync.deletedAt),
         syncScope: Value(item.sync.syncScope.dbValue),
       );
+
+  /// Update-only companion used on conflict in [upsert] so routine account
+  /// metadata saves (e.g. account editors holding a pre-sync snapshot) never
+  /// clobber `has_qr_image` or `qr_payload`, which are managed exclusively by
+  /// [setQrImage], [removeQrImage], and sync.
+  AccountsCompanion _metadataUpdateCompanion(
+    LedgerAccount item,
+    int updatedAtMs,
+  ) =>
+      AccountsCompanion(
+        parentUuid: Value(item.parentUuid),
+        providerUuid: Value(item.providerUuid),
+        accountGroupUuid: Value(item.accountGroupUuid),
+        currencyCode: Value(item.currencyCode),
+        code: Value(item.code),
+        name: Value(item.name),
+        nature: Value(item.nature.dbValue),
+        taxTag: Value(item.taxTag.dbValue),
+        creditLimitMinor: Value(item.creditLimitMinor),
+        statementDay: Value(item.statementDay),
+        dueDay: Value(item.dueDay),
+        interestRateBps: Value(item.interestRateBps),
+        iconKey: Value(item.iconKey),
+        colorHex: Value(item.colorHex),
+        lastFourDigits: Value(item.lastFourDigits),
+        matchKeywordsJson: Value(_encodeKeywords(item.matchKeywords)),
+        qrAccountName: Value(item.qrAccountName),
+        qrAccountNumber: Value(item.qrAccountNumber),
+        showOnHome: Value(item.showOnHome),
+        sortOrder: Value(item.sortOrder),
+        isSystem: Value(item.isSystem),
+        archived: Value(item.archived),
+        ownerId: Value(item.sync.ownerId),
+        syncSeq: Value(item.sync.syncSeq),
+        updatedAt: Value(updatedAtMs),
+        deletedAt: Value(item.sync.deletedAt),
+        syncScope: Value(item.sync.syncScope.dbValue),
+      );
+
+  @override
+  Future<void> upsert(LedgerAccount item) async {
+    final now = nowEpochMs();
+    await db.into(db.accounts).insert(
+          toCompanion(item, now),
+          onConflict: DoUpdate(
+            (_) => _metadataUpdateCompanion(item, now),
+          ),
+        );
+  }
 
   @override
   Insertable<AccountRow> softDeleteCompanion(int nowMs) => AccountsCompanion(
@@ -387,6 +436,91 @@ class DriftAccountRepository
           updatedAt: Value(now),
         ));
       }
+    });
+  }
+
+  @override
+  Stream<String?> watchQrImage(String accountUuid) {
+    final query = db.selectOnly(db.accountQrImages)
+      ..addColumns([db.accountQrImages.qrImageBase64])
+      ..where(
+        db.accountQrImages.accountUuid.equals(accountUuid) &
+            db.accountQrImages.deletedAt.isNull(),
+      )
+      ..limit(1);
+    return query.watchSingleOrNull().map(
+          (row) => row?.read(db.accountQrImages.qrImageBase64),
+        );
+  }
+
+  @override
+  Future<String?> getQrImage(String accountUuid) async {
+    final query = db.selectOnly(db.accountQrImages)
+      ..addColumns([db.accountQrImages.qrImageBase64])
+      ..where(
+        db.accountQrImages.accountUuid.equals(accountUuid) &
+            db.accountQrImages.deletedAt.isNull(),
+      )
+      ..limit(1);
+    final row = await query.getSingleOrNull();
+    return row?.read(db.accountQrImages.qrImageBase64);
+  }
+
+  @override
+  Future<void> setQrImage(
+    String accountUuid, {
+    required String qrImageBase64,
+    String? qrPayload,
+    bool clearQrPayload = false,
+  }) async {
+    final now = nowEpochMs();
+    await db.transaction(() async {
+      await db.into(db.accountQrImages).insertOnConflictUpdate(
+            AccountQrImagesCompanion(
+              uuid: Value(accountUuid),
+              accountUuid: Value(accountUuid),
+              qrImageBase64: Value(qrImageBase64),
+              syncSeq: const Value(0),
+              updatedAt: Value(now),
+              deletedAt: const Value(null),
+            ),
+          );
+      await (db.update(db.accounts)..where((t) => t.uuid.equals(accountUuid)))
+          .write(
+        AccountsCompanion(
+          hasQrImage: const Value(true),
+          qrPayload: clearQrPayload
+              ? const Value(null)
+              : (qrPayload != null ? Value(qrPayload) : const Value.absent()),
+          syncSeq: const Value(0),
+          updatedAt: Value(now),
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<void> removeQrImage(String accountUuid) async {
+    final now = nowEpochMs();
+    await db.transaction(() async {
+      await (db.update(db.accountQrImages)
+            ..where((t) => t.accountUuid.equals(accountUuid)))
+          .write(
+        AccountQrImagesCompanion(
+          deletedAt: Value(now),
+          updatedAt: Value(now),
+          syncSeq: const Value(0),
+        ),
+      );
+      await (db.update(db.accounts)..where((t) => t.uuid.equals(accountUuid)))
+          .write(
+        AccountsCompanion(
+          hasQrImage: const Value(false),
+          qrPayload: const Value(null),
+          syncSeq: const Value(0),
+          updatedAt: Value(now),
+        ),
+      );
     });
   }
 }

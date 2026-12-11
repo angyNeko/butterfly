@@ -239,7 +239,7 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
         lastFourDigits:
             _lastFourCtrl.text.trim().isEmpty ? null : _lastFourCtrl.text.trim(),
         matchKeywords: keywords,
-        qrImageBase64: existing?.qrImageBase64,
+        hasQrImage: existing?.hasQrImage ?? false,
         qrPayload: existing?.qrPayload,
         qrAccountName: existing?.qrAccountName,
         qrAccountNumber: existing?.qrAccountNumber,

@@ -2102,16 +2102,20 @@ class $AccountsTable extends Accounts
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
-  static const VerificationMeta _qrImageBase64Meta = const VerificationMeta(
-    'qrImageBase64',
+  static const VerificationMeta _hasQrImageMeta = const VerificationMeta(
+    'hasQrImage',
   );
   @override
-  late final GeneratedColumn<String> qrImageBase64 = GeneratedColumn<String>(
-    'qr_image_base64',
+  late final GeneratedColumn<bool> hasQrImage = GeneratedColumn<bool>(
+    'has_qr_image',
     aliasedName,
-    true,
-    type: DriftSqlType.string,
+    false,
+    type: DriftSqlType.bool,
     requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("has_qr_image" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
   );
   static const VerificationMeta _qrPayloadMeta = const VerificationMeta(
     'qrPayload',
@@ -2227,7 +2231,7 @@ class $AccountsTable extends Accounts
     colorHex,
     lastFourDigits,
     matchKeywordsJson,
-    qrImageBase64,
+    hasQrImage,
     qrPayload,
     qrAccountName,
     qrAccountNumber,
@@ -2416,12 +2420,12 @@ class $AccountsTable extends Accounts
         ),
       );
     }
-    if (data.containsKey('qr_image_base64')) {
+    if (data.containsKey('has_qr_image')) {
       context.handle(
-        _qrImageBase64Meta,
-        qrImageBase64.isAcceptableOrUnknown(
-          data['qr_image_base64']!,
-          _qrImageBase64Meta,
+        _hasQrImageMeta,
+        hasQrImage.isAcceptableOrUnknown(
+          data['has_qr_image']!,
+          _hasQrImageMeta,
         ),
       );
     }
@@ -2573,10 +2577,10 @@ class $AccountsTable extends Accounts
         DriftSqlType.string,
         data['${effectivePrefix}match_keywords_json'],
       ),
-      qrImageBase64: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}qr_image_base64'],
-      ),
+      hasQrImage: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}has_qr_image'],
+      )!,
       qrPayload: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}qr_payload'],
@@ -2648,7 +2652,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   final String? colorHex;
   final String? lastFourDigits;
   final String? matchKeywordsJson;
-  final String? qrImageBase64;
+  final bool hasQrImage;
   final String? qrPayload;
   final String? qrAccountName;
   final String? qrAccountNumber;
@@ -2679,7 +2683,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     this.colorHex,
     this.lastFourDigits,
     this.matchKeywordsJson,
-    this.qrImageBase64,
+    required this.hasQrImage,
     this.qrPayload,
     this.qrAccountName,
     this.qrAccountNumber,
@@ -2737,9 +2741,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     if (!nullToAbsent || matchKeywordsJson != null) {
       map['match_keywords_json'] = Variable<String>(matchKeywordsJson);
     }
-    if (!nullToAbsent || qrImageBase64 != null) {
-      map['qr_image_base64'] = Variable<String>(qrImageBase64);
-    }
+    map['has_qr_image'] = Variable<bool>(hasQrImage);
     if (!nullToAbsent || qrPayload != null) {
       map['qr_payload'] = Variable<String>(qrPayload);
     }
@@ -2802,9 +2804,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: matchKeywordsJson == null && nullToAbsent
           ? const Value.absent()
           : Value(matchKeywordsJson),
-      qrImageBase64: qrImageBase64 == null && nullToAbsent
-          ? const Value.absent()
-          : Value(qrImageBase64),
+      hasQrImage: Value(hasQrImage),
       qrPayload: qrPayload == null && nullToAbsent
           ? const Value.absent()
           : Value(qrPayload),
@@ -2851,7 +2851,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: serializer.fromJson<String?>(
         json['matchKeywordsJson'],
       ),
-      qrImageBase64: serializer.fromJson<String?>(json['qrImageBase64']),
+      hasQrImage: serializer.fromJson<bool>(json['hasQrImage']),
       qrPayload: serializer.fromJson<String?>(json['qrPayload']),
       qrAccountName: serializer.fromJson<String?>(json['qrAccountName']),
       qrAccountNumber: serializer.fromJson<String?>(json['qrAccountNumber']),
@@ -2887,7 +2887,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       'colorHex': serializer.toJson<String?>(colorHex),
       'lastFourDigits': serializer.toJson<String?>(lastFourDigits),
       'matchKeywordsJson': serializer.toJson<String?>(matchKeywordsJson),
-      'qrImageBase64': serializer.toJson<String?>(qrImageBase64),
+      'hasQrImage': serializer.toJson<bool>(hasQrImage),
       'qrPayload': serializer.toJson<String?>(qrPayload),
       'qrAccountName': serializer.toJson<String?>(qrAccountName),
       'qrAccountNumber': serializer.toJson<String?>(qrAccountNumber),
@@ -2921,7 +2921,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     Value<String?> colorHex = const Value.absent(),
     Value<String?> lastFourDigits = const Value.absent(),
     Value<String?> matchKeywordsJson = const Value.absent(),
-    Value<String?> qrImageBase64 = const Value.absent(),
+    bool? hasQrImage,
     Value<String?> qrPayload = const Value.absent(),
     Value<String?> qrAccountName = const Value.absent(),
     Value<String?> qrAccountNumber = const Value.absent(),
@@ -2960,9 +2960,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     matchKeywordsJson: matchKeywordsJson.present
         ? matchKeywordsJson.value
         : this.matchKeywordsJson,
-    qrImageBase64: qrImageBase64.present
-        ? qrImageBase64.value
-        : this.qrImageBase64,
+    hasQrImage: hasQrImage ?? this.hasQrImage,
     qrPayload: qrPayload.present ? qrPayload.value : this.qrPayload,
     qrAccountName: qrAccountName.present
         ? qrAccountName.value
@@ -3017,9 +3015,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       matchKeywordsJson: data.matchKeywordsJson.present
           ? data.matchKeywordsJson.value
           : this.matchKeywordsJson,
-      qrImageBase64: data.qrImageBase64.present
-          ? data.qrImageBase64.value
-          : this.qrImageBase64,
+      hasQrImage: data.hasQrImage.present
+          ? data.hasQrImage.value
+          : this.hasQrImage,
       qrPayload: data.qrPayload.present ? data.qrPayload.value : this.qrPayload,
       qrAccountName: data.qrAccountName.present
           ? data.qrAccountName.value
@@ -3061,7 +3059,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
           ..write('matchKeywordsJson: $matchKeywordsJson, ')
-          ..write('qrImageBase64: $qrImageBase64, ')
+          ..write('hasQrImage: $hasQrImage, ')
           ..write('qrPayload: $qrPayload, ')
           ..write('qrAccountName: $qrAccountName, ')
           ..write('qrAccountNumber: $qrAccountNumber, ')
@@ -3097,7 +3095,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     colorHex,
     lastFourDigits,
     matchKeywordsJson,
-    qrImageBase64,
+    hasQrImage,
     qrPayload,
     qrAccountName,
     qrAccountNumber,
@@ -3132,7 +3130,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           other.colorHex == this.colorHex &&
           other.lastFourDigits == this.lastFourDigits &&
           other.matchKeywordsJson == this.matchKeywordsJson &&
-          other.qrImageBase64 == this.qrImageBase64 &&
+          other.hasQrImage == this.hasQrImage &&
           other.qrPayload == this.qrPayload &&
           other.qrAccountName == this.qrAccountName &&
           other.qrAccountNumber == this.qrAccountNumber &&
@@ -3165,7 +3163,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
   final Value<String?> colorHex;
   final Value<String?> lastFourDigits;
   final Value<String?> matchKeywordsJson;
-  final Value<String?> qrImageBase64;
+  final Value<bool> hasQrImage;
   final Value<String?> qrPayload;
   final Value<String?> qrAccountName;
   final Value<String?> qrAccountNumber;
@@ -3197,7 +3195,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
     this.matchKeywordsJson = const Value.absent(),
-    this.qrImageBase64 = const Value.absent(),
+    this.hasQrImage = const Value.absent(),
     this.qrPayload = const Value.absent(),
     this.qrAccountName = const Value.absent(),
     this.qrAccountNumber = const Value.absent(),
@@ -3230,7 +3228,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.colorHex = const Value.absent(),
     this.lastFourDigits = const Value.absent(),
     this.matchKeywordsJson = const Value.absent(),
-    this.qrImageBase64 = const Value.absent(),
+    this.hasQrImage = const Value.absent(),
     this.qrPayload = const Value.absent(),
     this.qrAccountName = const Value.absent(),
     this.qrAccountNumber = const Value.absent(),
@@ -3268,7 +3266,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Expression<String>? colorHex,
     Expression<String>? lastFourDigits,
     Expression<String>? matchKeywordsJson,
-    Expression<String>? qrImageBase64,
+    Expression<bool>? hasQrImage,
     Expression<String>? qrPayload,
     Expression<String>? qrAccountName,
     Expression<String>? qrAccountNumber,
@@ -3301,7 +3299,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       if (colorHex != null) 'color_hex': colorHex,
       if (lastFourDigits != null) 'last_four_digits': lastFourDigits,
       if (matchKeywordsJson != null) 'match_keywords_json': matchKeywordsJson,
-      if (qrImageBase64 != null) 'qr_image_base64': qrImageBase64,
+      if (hasQrImage != null) 'has_qr_image': hasQrImage,
       if (qrPayload != null) 'qr_payload': qrPayload,
       if (qrAccountName != null) 'qr_account_name': qrAccountName,
       if (qrAccountNumber != null) 'qr_account_number': qrAccountNumber,
@@ -3336,7 +3334,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Value<String?>? colorHex,
     Value<String?>? lastFourDigits,
     Value<String?>? matchKeywordsJson,
-    Value<String?>? qrImageBase64,
+    Value<bool>? hasQrImage,
     Value<String?>? qrPayload,
     Value<String?>? qrAccountName,
     Value<String?>? qrAccountNumber,
@@ -3369,7 +3367,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       colorHex: colorHex ?? this.colorHex,
       lastFourDigits: lastFourDigits ?? this.lastFourDigits,
       matchKeywordsJson: matchKeywordsJson ?? this.matchKeywordsJson,
-      qrImageBase64: qrImageBase64 ?? this.qrImageBase64,
+      hasQrImage: hasQrImage ?? this.hasQrImage,
       qrPayload: qrPayload ?? this.qrPayload,
       qrAccountName: qrAccountName ?? this.qrAccountName,
       qrAccountNumber: qrAccountNumber ?? this.qrAccountNumber,
@@ -3450,8 +3448,8 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     if (matchKeywordsJson.present) {
       map['match_keywords_json'] = Variable<String>(matchKeywordsJson.value);
     }
-    if (qrImageBase64.present) {
-      map['qr_image_base64'] = Variable<String>(qrImageBase64.value);
+    if (hasQrImage.present) {
+      map['has_qr_image'] = Variable<bool>(hasQrImage.value);
     }
     if (qrPayload.present) {
       map['qr_payload'] = Variable<String>(qrPayload.value);
@@ -3505,7 +3503,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('colorHex: $colorHex, ')
           ..write('lastFourDigits: $lastFourDigits, ')
           ..write('matchKeywordsJson: $matchKeywordsJson, ')
-          ..write('qrImageBase64: $qrImageBase64, ')
+          ..write('hasQrImage: $hasQrImage, ')
           ..write('qrPayload: $qrPayload, ')
           ..write('qrAccountName: $qrAccountName, ')
           ..write('qrAccountNumber: $qrAccountNumber, ')
@@ -3513,6 +3511,541 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('sortOrder: $sortOrder, ')
           ..write('isSystem: $isSystem, ')
           ..write('archived: $archived, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AccountQrImagesTable extends AccountQrImages
+    with TableInfo<$AccountQrImagesTable, AccountQrImageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AccountQrImagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _accountUuidMeta = const VerificationMeta(
+    'accountUuid',
+  );
+  @override
+  late final GeneratedColumn<String> accountUuid = GeneratedColumn<String>(
+    'account_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES accounts (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _qrImageBase64Meta = const VerificationMeta(
+    'qrImageBase64',
+  );
+  @override
+  late final GeneratedColumn<String> qrImageBase64 = GeneratedColumn<String>(
+    'qr_image_base64',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    qrImageBase64,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'account_qr_images';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AccountQrImageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('account_uuid')) {
+      context.handle(
+        _accountUuidMeta,
+        accountUuid.isAcceptableOrUnknown(
+          data['account_uuid']!,
+          _accountUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_accountUuidMeta);
+    }
+    if (data.containsKey('qr_image_base64')) {
+      context.handle(
+        _qrImageBase64Meta,
+        qrImageBase64.isAcceptableOrUnknown(
+          data['qr_image_base64']!,
+          _qrImageBase64Meta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_qrImageBase64Meta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  AccountQrImageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AccountQrImageRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      accountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_uuid'],
+      )!,
+      qrImageBase64: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qr_image_base64'],
+      )!,
+    );
+  }
+
+  @override
+  $AccountQrImagesTable createAlias(String alias) {
+    return $AccountQrImagesTable(attachedDatabase, alias);
+  }
+}
+
+class AccountQrImageRow extends DataClass
+    implements Insertable<AccountQrImageRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String accountUuid;
+  final String qrImageBase64;
+  const AccountQrImageRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.accountUuid,
+    required this.qrImageBase64,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['account_uuid'] = Variable<String>(accountUuid);
+    map['qr_image_base64'] = Variable<String>(qrImageBase64);
+    return map;
+  }
+
+  AccountQrImagesCompanion toCompanion(bool nullToAbsent) {
+    return AccountQrImagesCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      accountUuid: Value(accountUuid),
+      qrImageBase64: Value(qrImageBase64),
+    );
+  }
+
+  factory AccountQrImageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AccountQrImageRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      accountUuid: serializer.fromJson<String>(json['accountUuid']),
+      qrImageBase64: serializer.fromJson<String>(json['qrImageBase64']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'accountUuid': serializer.toJson<String>(accountUuid),
+      'qrImageBase64': serializer.toJson<String>(qrImageBase64),
+    };
+  }
+
+  AccountQrImageRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? accountUuid,
+    String? qrImageBase64,
+  }) => AccountQrImageRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    accountUuid: accountUuid ?? this.accountUuid,
+    qrImageBase64: qrImageBase64 ?? this.qrImageBase64,
+  );
+  AccountQrImageRow copyWithCompanion(AccountQrImagesCompanion data) {
+    return AccountQrImageRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      accountUuid: data.accountUuid.present
+          ? data.accountUuid.value
+          : this.accountUuid,
+      qrImageBase64: data.qrImageBase64.present
+          ? data.qrImageBase64.value
+          : this.qrImageBase64,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountQrImageRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('qrImageBase64: $qrImageBase64')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    qrImageBase64,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AccountQrImageRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.accountUuid == this.accountUuid &&
+          other.qrImageBase64 == this.qrImageBase64);
+}
+
+class AccountQrImagesCompanion extends UpdateCompanion<AccountQrImageRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> accountUuid;
+  final Value<String> qrImageBase64;
+  final Value<int> rowid;
+  const AccountQrImagesCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.accountUuid = const Value.absent(),
+    this.qrImageBase64 = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AccountQrImagesCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String accountUuid,
+    required String qrImageBase64,
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       accountUuid = Value(accountUuid),
+       qrImageBase64 = Value(qrImageBase64);
+  static Insertable<AccountQrImageRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? accountUuid,
+    Expression<String>? qrImageBase64,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (accountUuid != null) 'account_uuid': accountUuid,
+      if (qrImageBase64 != null) 'qr_image_base64': qrImageBase64,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AccountQrImagesCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? accountUuid,
+    Value<String>? qrImageBase64,
+    Value<int>? rowid,
+  }) {
+    return AccountQrImagesCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      accountUuid: accountUuid ?? this.accountUuid,
+      qrImageBase64: qrImageBase64 ?? this.qrImageBase64,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (accountUuid.present) {
+      map['account_uuid'] = Variable<String>(accountUuid.value);
+    }
+    if (qrImageBase64.present) {
+      map['qr_image_base64'] = Variable<String>(qrImageBase64.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountQrImagesCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('qrImageBase64: $qrImageBase64, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -22136,6 +22669,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AccountGroupsTable accountGroups = $AccountGroupsTable(this);
   late final $ProvidersTable providers = $ProvidersTable(this);
   late final $AccountsTable accounts = $AccountsTable(this);
+  late final $AccountQrImagesTable accountQrImages = $AccountQrImagesTable(
+    this,
+  );
   late final $LedgerTagsTable ledgerTags = $LedgerTagsTable(this);
   late final $MerchantsTable merchants = $MerchantsTable(this);
   late final $EntriesTable entries = $EntriesTable(this);
@@ -22198,6 +22734,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index idxAccountsCode = Index(
     'idx_accounts_code',
     'CREATE INDEX idx_accounts_code ON accounts (code)',
+  );
+  late final Index idxAccountQrImagesAccount = Index(
+    'idx_account_qr_images_account',
+    'CREATE INDEX idx_account_qr_images_account ON account_qr_images (account_uuid)',
   );
   late final Index idxLedgerTagsScopeActive = Index(
     'idx_ledger_tags_scope_active',
@@ -22352,6 +22892,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     accountGroups,
     providers,
     accounts,
+    accountQrImages,
     ledgerTags,
     merchants,
     entries,
@@ -22383,6 +22924,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxAccountsNatureArchivedSort,
     idxAccountsProvider,
     idxAccountsCode,
+    idxAccountQrImagesAccount,
     idxLedgerTagsScopeActive,
     idxScheduleCadencesActive,
     idxPeopleSelfArchived,
@@ -22428,6 +22970,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('accounts', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'accounts',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('account_qr_images', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -24414,7 +24963,7 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
   Value<String?> matchKeywordsJson,
-  Value<String?> qrImageBase64,
+  Value<bool> hasQrImage,
   Value<String?> qrPayload,
   Value<String?> qrAccountName,
   Value<String?> qrAccountNumber,
@@ -24447,7 +24996,7 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<String?> colorHex,
   Value<String?> lastFourDigits,
   Value<String?> matchKeywordsJson,
-  Value<String?> qrImageBase64,
+  Value<bool> hasQrImage,
   Value<String?> qrPayload,
   Value<String?> qrAccountName,
   Value<String?> qrAccountNumber,
@@ -24528,6 +25077,26 @@ final class $$AccountsTableReferences
     if (item == null) return manager;
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$AccountQrImagesTable, List<AccountQrImageRow>>
+  _accountQrImagesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.accountQrImages,
+    aliasName: 'accounts__uuid__account_qr_images__account_uuid',
+  );
+
+  $$AccountQrImagesTableProcessedTableManager get accountQrImagesRefs {
+    final manager =
+        $$AccountQrImagesTableTableManager($_db, $_db.accountQrImages).filter(
+          (f) => f.accountUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _accountQrImagesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
     );
   }
 
@@ -24785,8 +25354,8 @@ class $$AccountsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get qrImageBase64 => $composableBuilder(
-    column: $table.qrImageBase64,
+  ColumnFilters<bool> get hasQrImage => $composableBuilder(
+    column: $table.hasQrImage,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -24915,6 +25484,31 @@ class $$AccountsTableFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> accountQrImagesRefs(
+    Expression<bool> Function($$AccountQrImagesTableFilterComposer f) f,
+  ) {
+    final $$AccountQrImagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.accountQrImages,
+      getReferencedColumn: (t) => t.accountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountQrImagesTableFilterComposer(
+            $db: $db,
+            $table: $db.accountQrImages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 
   Expression<bool> merchantsRefs(
@@ -25217,8 +25811,8 @@ class $$AccountsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get qrImageBase64 => $composableBuilder(
-    column: $table.qrImageBase64,
+  ColumnOrderings<bool> get hasQrImage => $composableBuilder(
+    column: $table.hasQrImage,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -25423,8 +26017,8 @@ class $$AccountsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get qrImageBase64 => $composableBuilder(
-    column: $table.qrImageBase64,
+  GeneratedColumn<bool> get hasQrImage => $composableBuilder(
+    column: $table.hasQrImage,
     builder: (column) => column,
   );
 
@@ -25545,6 +26139,31 @@ class $$AccountsTableAnnotationComposer
           ),
     );
     return composer;
+  }
+
+  Expression<T> accountQrImagesRefs<T extends Object>(
+    Expression<T> Function($$AccountQrImagesTableAnnotationComposer a) f,
+  ) {
+    final $$AccountQrImagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.accountQrImages,
+      getReferencedColumn: (t) => t.accountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountQrImagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accountQrImages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
   }
 
   Expression<T> merchantsRefs<T extends Object>(
@@ -25766,6 +26385,7 @@ class $$AccountsTableTableManager
             bool providerUuid,
             bool accountGroupUuid,
             bool currencyCode,
+            bool accountQrImagesRefs,
             bool merchantsRefs,
             bool peopleRefs,
             bool postingsRefs,
@@ -25811,7 +26431,7 @@ class $$AccountsTableTableManager
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
                 Value<String?> matchKeywordsJson = const Value.absent(),
-                Value<String?> qrImageBase64 = const Value.absent(),
+                Value<bool> hasQrImage = const Value.absent(),
                 Value<String?> qrPayload = const Value.absent(),
                 Value<String?> qrAccountName = const Value.absent(),
                 Value<String?> qrAccountNumber = const Value.absent(),
@@ -25843,7 +26463,7 @@ class $$AccountsTableTableManager
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
                 matchKeywordsJson: matchKeywordsJson,
-                qrImageBase64: qrImageBase64,
+                hasQrImage: hasQrImage,
                 qrPayload: qrPayload,
                 qrAccountName: qrAccountName,
                 qrAccountNumber: qrAccountNumber,
@@ -25877,7 +26497,7 @@ class $$AccountsTableTableManager
                 Value<String?> colorHex = const Value.absent(),
                 Value<String?> lastFourDigits = const Value.absent(),
                 Value<String?> matchKeywordsJson = const Value.absent(),
-                Value<String?> qrImageBase64 = const Value.absent(),
+                Value<bool> hasQrImage = const Value.absent(),
                 Value<String?> qrPayload = const Value.absent(),
                 Value<String?> qrAccountName = const Value.absent(),
                 Value<String?> qrAccountNumber = const Value.absent(),
@@ -25909,7 +26529,7 @@ class $$AccountsTableTableManager
                 colorHex: colorHex,
                 lastFourDigits: lastFourDigits,
                 matchKeywordsJson: matchKeywordsJson,
-                qrImageBase64: qrImageBase64,
+                hasQrImage: hasQrImage,
                 qrPayload: qrPayload,
                 qrAccountName: qrAccountName,
                 qrAccountNumber: qrAccountNumber,
@@ -25933,6 +26553,7 @@ class $$AccountsTableTableManager
                 providerUuid = false,
                 accountGroupUuid = false,
                 currencyCode = false,
+                accountQrImagesRefs = false,
                 merchantsRefs = false,
                 peopleRefs = false,
                 postingsRefs = false,
@@ -25945,6 +26566,7 @@ class $$AccountsTableTableManager
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
+                    if (accountQrImagesRefs) db.accountQrImages,
                     if (merchantsRefs) db.merchants,
                     if (peopleRefs) db.people,
                     if (postingsRefs) db.postings,
@@ -26019,6 +26641,26 @@ class $$AccountsTableTableManager
                       },
                   getPrefetchedDataCallback: (items) async {
                     return [
+                      if (accountQrImagesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          AccountQrImageRow,
+                          $AccountQrImagesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._accountQrImagesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).accountQrImagesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'account_uuid',
+                          typedResults: items,
+                        ),
                       if (merchantsRefs)
                         await $_getPrefetchedDataByColumns<
                           AccountRow,
@@ -26204,6 +26846,7 @@ typedef $$AccountsTableProcessedTableManager =
         bool providerUuid,
         bool accountGroupUuid,
         bool currencyCode,
+        bool accountQrImagesRefs,
         bool merchantsRefs,
         bool peopleRefs,
         bool postingsRefs,
@@ -26213,6 +26856,391 @@ typedef $$AccountsTableProcessedTableManager =
         bool payslipsRefs,
         bool payrollProfilesRefs,
       })
+    >;
+typedef $$AccountQrImagesTableCreateCompanionBuilder =
+    AccountQrImagesCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String accountUuid,
+      required String qrImageBase64,
+      Value<int> rowid,
+    });
+typedef $$AccountQrImagesTableUpdateCompanionBuilder =
+    AccountQrImagesCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> accountUuid,
+      Value<String> qrImageBase64,
+      Value<int> rowid,
+    });
+
+final class $$AccountQrImagesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $AccountQrImagesTable,
+          AccountQrImageRow
+        > {
+  $$AccountQrImagesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AccountsTable _accountUuidTable(_$AppDatabase db) => db.accounts
+      .createAlias('account_qr_images__account_uuid__accounts__uuid');
+
+  $$AccountsTableProcessedTableManager get accountUuid {
+    final $_column = $_itemColumn<String>('account_uuid')!;
+
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_accountUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$AccountQrImagesTableFilterComposer
+    extends Composer<_$AppDatabase, $AccountQrImagesTable> {
+  $$AccountQrImagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AccountsTableFilterComposer get accountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AccountQrImagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $AccountQrImagesTable> {
+  $$AccountQrImagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AccountsTableOrderingComposer get accountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AccountQrImagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AccountQrImagesTable> {
+  $$AccountQrImagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get qrImageBase64 => $composableBuilder(
+    column: $table.qrImageBase64,
+    builder: (column) => column,
+  );
+
+  $$AccountsTableAnnotationComposer get accountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AccountQrImagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AccountQrImagesTable,
+          AccountQrImageRow,
+          $$AccountQrImagesTableFilterComposer,
+          $$AccountQrImagesTableOrderingComposer,
+          $$AccountQrImagesTableAnnotationComposer,
+          $$AccountQrImagesTableCreateCompanionBuilder,
+          $$AccountQrImagesTableUpdateCompanionBuilder,
+          (AccountQrImageRow, $$AccountQrImagesTableReferences),
+          AccountQrImageRow,
+          PrefetchHooks Function({bool accountUuid})
+        > {
+  $$AccountQrImagesTableTableManager(
+    _$AppDatabase db,
+    $AccountQrImagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AccountQrImagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AccountQrImagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AccountQrImagesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> accountUuid = const Value.absent(),
+                Value<String> qrImageBase64 = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountQrImagesCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                qrImageBase64: qrImageBase64,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String accountUuid,
+                required String qrImageBase64,
+                Value<int> rowid = const Value.absent(),
+              }) => AccountQrImagesCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                qrImageBase64: qrImageBase64,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AccountQrImagesTable, AccountQrImageRow>(table),
+                  $$AccountQrImagesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({accountUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (accountUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.accountUuid,
+                        referencedTable: $$AccountQrImagesTableReferences
+                            ._accountUuidTable(db),
+                        referencedColumn: $$AccountQrImagesTableReferences
+                            ._accountUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AccountQrImagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AccountQrImagesTable,
+      AccountQrImageRow,
+      $$AccountQrImagesTableFilterComposer,
+      $$AccountQrImagesTableOrderingComposer,
+      $$AccountQrImagesTableAnnotationComposer,
+      $$AccountQrImagesTableCreateCompanionBuilder,
+      $$AccountQrImagesTableUpdateCompanionBuilder,
+      (AccountQrImageRow, $$AccountQrImagesTableReferences),
+      AccountQrImageRow,
+      PrefetchHooks Function({bool accountUuid})
     >;
 typedef $$LedgerTagsTableCreateCompanionBuilder = LedgerTagsCompanion Function({
   required String uuid,
@@ -41321,6 +42349,8 @@ class $AppDatabaseManager {
       $$ProvidersTableTableManager(_db, _db.providers);
   $$AccountsTableTableManager get accounts =>
       $$AccountsTableTableManager(_db, _db.accounts);
+  $$AccountQrImagesTableTableManager get accountQrImages =>
+      $$AccountQrImagesTableTableManager(_db, _db.accountQrImages);
   $$LedgerTagsTableTableManager get ledgerTags =>
       $$LedgerTagsTableTableManager(_db, _db.ledgerTags);
   $$MerchantsTableTableManager get merchants =>

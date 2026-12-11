@@ -29,15 +29,15 @@ class _WideWalletQrPaneState extends ConsumerState<WideWalletQrPane> {
         rawPicked: picked,
         walletName: wallet.name,
         onDecodeQrBytes: bridge.decodeQrFromImageBytes,
+        onCompressQrBytes: bridge.compressQrImageBytes,
       );
       if (cropped == null || !mounted) return;
       final emv = EmvQrPayload.tryParse(cropped.decodedPayload);
-      await ref.read(accountRepositoryProvider).upsert(
-            wallet.copyWith(
-              qrImageBase64: cropped.base64Data,
-              qrPayload: emv?.raw,
-              clearQrPayload: emv == null,
-            ),
+      await ref.read(accountRepositoryProvider).setQrImage(
+            wallet.uuid,
+            qrImageBase64: cropped.base64Data,
+            qrPayload: emv?.raw,
+            clearQrPayload: emv == null,
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -137,9 +137,7 @@ class _WideWalletQrPaneState extends ConsumerState<WideWalletQrPane> {
       ),
     );
     if (ok != true) return;
-    await ref.read(accountRepositoryProvider).upsert(
-          wallet.copyWith(clearQrImageBase64: true, clearQrPayload: true),
-        );
+    await ref.read(accountRepositoryProvider).removeQrImage(wallet.uuid);
   }
 
   @override
@@ -207,172 +205,197 @@ class _WideWalletQrPaneState extends ConsumerState<WideWalletQrPane> {
                   itemCount: wallets.length,
                   itemBuilder: (ctx, i) {
                     final w = wallets[i];
-                    final accent = colorFromHex(
-                      w.colorHex,
-                      fallback: const Color(0xFF2563EB),
-                    );
-                    final qrImage = decodedQrMemoryImage(w.qrImageBase64);
-                    final busy = _busyWalletUuid == w.uuid;
-                    final providerName = w.providerUuid == null
-                        ? null
-                        : providerById[w.providerUuid]?.name;
-
-                    return HyperGlassCard(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 18,
-                                backgroundColor: accent.withValues(alpha: 0.18),
-                                foregroundColor: accent,
-                                child: const Icon(
-                                  Icons.qr_code_2_rounded,
-                                  size: 18,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      w.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 15,
-                                      ),
-                                    ),
-                                    Text(
-                                      [
-                                        ?providerName,
-                                        w.currencyCode,
-                                      ].join(' · '),
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                        color:
-                                            theme.colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 92,
-                                  height: 92,
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: qrImage != null
-                                        ? Colors.white
-                                        : theme.colorScheme.surfaceContainerHighest
-                                            .withValues(alpha: 0.45),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: qrImage != null
-                                      ? Image(
-                                          image: qrImage,
-                                          fit: BoxFit.contain,
-                                          gaplessPlayback: true,
-                                        )
-                                      : Icon(
-                                          Icons.qr_code_2_rounded,
-                                          size: 38,
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant
-                                              .withValues(alpha: 0.5),
-                                        ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      if ((w.qrAccountName ?? '').isNotEmpty)
-                                        Text(
-                                          w.qrAccountName!,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      if ((w.qrAccountNumber ?? '').isNotEmpty)
-                                        Text(
-                                          w.qrAccountNumber!,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodySmall,
-                                        ),
-                                      if ((w.qrAccountName ?? '').isEmpty &&
-                                          (w.qrAccountNumber ?? '').isEmpty)
-                                        Text(
-                                          qrImage != null
-                                              ? 'QR code uploaded'
-                                              : 'No QR uploaded yet',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                            color: theme
-                                                .colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              FilledButton.tonalIcon(
-                                onPressed: busy ? null : () => _uploadQr(w),
-                                icon: Icon(
-                                  qrImage != null
-                                      ? Icons.sync_rounded
-                                      : Icons.upload_rounded,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  qrImage != null ? 'Replace' : 'Upload QR',
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: busy ? null : () => _editDetails(w),
-                                child: const Text('Details'),
-                              ),
-                              const Spacer(),
-                              if (qrImage != null)
-                                IconButton(
-                                  tooltip: 'Remove QR',
-                                  onPressed: busy ? null : () => _removeQr(w),
-                                  icon: Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                    color: theme.colorScheme.error,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
+                    return _WideWalletQrCard(
+                      wallet: w,
+                      providerName: w.providerUuid == null
+                          ? null
+                          : providerById[w.providerUuid]?.name,
+                      busy: _busyWalletUuid == w.uuid,
+                      onUpload: () => _uploadQr(w),
+                      onEditDetails: () => _editDetails(w),
+                      onRemove: () => _removeQr(w),
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _WideWalletQrCard extends ConsumerWidget {
+  final LedgerAccount wallet;
+  final String? providerName;
+  final bool busy;
+  final VoidCallback onUpload;
+  final VoidCallback onEditDetails;
+  final VoidCallback onRemove;
+
+  const _WideWalletQrCard({
+    required this.wallet,
+    required this.providerName,
+    required this.busy,
+    required this.onUpload,
+    required this.onEditDetails,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final w = wallet;
+    final accent = colorFromHex(
+      w.colorHex,
+      fallback: const Color(0xFF2563EB),
+    );
+    final qrBase64 = w.hasQrImage
+        ? ref.watch(accountQrImageProvider(w.uuid)).asData?.value
+        : null;
+    final qrImage = decodedQrMemoryImage(qrBase64);
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: accent.withValues(alpha: 0.18),
+                foregroundColor: accent,
+                child: const Icon(
+                  Icons.qr_code_2_rounded,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      w.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      [
+                        ?providerName,
+                        w.currencyCode,
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: Row(
+              children: [
+                Container(
+                  width: 92,
+                  height: 92,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: qrImage != null
+                        ? Colors.white
+                        : theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: qrImage != null
+                      ? Image(
+                          image: qrImage,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                        )
+                      : Icon(
+                          Icons.qr_code_2_rounded,
+                          size: 38,
+                          color: theme.colorScheme.onSurfaceVariant
+                              .withValues(alpha: 0.5),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if ((w.qrAccountName ?? '').isNotEmpty)
+                        Text(
+                          w.qrAccountName!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      if ((w.qrAccountNumber ?? '').isNotEmpty)
+                        Text(
+                          w.qrAccountNumber!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      if ((w.qrAccountName ?? '').isEmpty &&
+                          (w.qrAccountNumber ?? '').isEmpty)
+                        Text(
+                          w.hasQrImage
+                              ? 'QR code uploaded'
+                              : 'No QR uploaded yet',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: busy ? null : onUpload,
+                icon: Icon(
+                  w.hasQrImage ? Icons.sync_rounded : Icons.upload_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  w.hasQrImage ? 'Replace' : 'Upload QR',
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: busy ? null : onEditDetails,
+                child: const Text('Details'),
+              ),
+              const Spacer(),
+              if (w.hasQrImage)
+                IconButton(
+                  tooltip: 'Remove QR',
+                  onPressed: busy ? null : onRemove,
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

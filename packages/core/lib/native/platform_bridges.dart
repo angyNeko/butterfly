@@ -905,6 +905,16 @@ abstract class MediaShareBridge {
   /// QR code is found or if decoding is unavailable on this platform.
   Future<String?> decodeQrFromImageBytes(Uint8List imageBytes);
 
+  /// Optional platform-native re-encoding/downscaling for cropped QR images
+  /// (e.g. converting a large cropped RGBA PNG to a compact JPEG). Returns the
+  /// smaller encoded bytes, or `null` to keep the original PNG bytes.
+  Future<Uint8List?> compressQrImageBytes(
+    Uint8List imageBytes, {
+    int maxDimension = 440,
+    int quality = 85,
+  }) async =>
+      null;
+
   /// Shares or downloads a rendered PNG receipt image (e.g. via Android's
   /// `ACTION_SEND` chooser or browser download on Web).
   Future<void> sharePngImage({
@@ -926,6 +936,14 @@ class UnsupportedMediaShareBridge implements MediaShareBridge {
 
   @override
   Future<String?> decodeQrFromImageBytes(Uint8List imageBytes) async => null;
+
+  @override
+  Future<Uint8List?> compressQrImageBytes(
+    Uint8List imageBytes, {
+    int maxDimension = 440,
+    int quality = 85,
+  }) async =>
+      null;
 
   @override
   Future<void> sharePngImage({

@@ -1,27 +1,52 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:convert';
+
 /// A single top-level EMVCo Merchant-Presented Mode (MPM) Tag-Length-Value
 /// entry, such as Tag `00` (Payload Format Indicator) or Tag `54` (Amount).
+///
+/// Per EMV QRCPS-MPM §3.1 / Annex B.7, TLV lengths count Unicode characters
+/// (code points / runes), whereas Tag `63` CRC-16 is computed over UTF-8
+/// bytes. When parsing a non-compliant issuer payload that counted UTF-8
+/// bytes instead of characters, [useByteLength] preserves its original wire
+/// length so untouched tags round-trip byte-for-byte.
 class EmvTlvEntry {
   final String tag;
   final String value;
+  final bool useByteLength;
 
-  const EmvTlvEntry(this.tag, this.value);
+  const EmvTlvEntry(
+    this.tag,
+    this.value, {
+    this.useByteLength = false,
+  });
 
   String encode() {
-    final len = value.length.toString().padLeft(2, '0');
+    final count =
+        useByteLength ? utf8.encode(value).length : value.runes.length;
+    if (count < 0 || count > 99) {
+      throw RangeError.range(
+        count,
+        0,
+        99,
+        'length',
+        'EMVCo TLV length for tag $tag must be between 00 and 99',
+      );
+    }
+    final len = count.toString().padLeft(2, '0');
     return '$tag$len$value';
   }
 }
 
-/// Computes the EMVCo QR Code CRC-16/CCITT-FALSE checksum (polynomial `0x1021`,
-/// initial value `0xFFFF`, no reflection, no final XOR) as a 4-character
-/// uppercase hexadecimal string.
+/// Computes the EMVCo QR Code CRC-16/CCITT-FALSE checksum (ISO/IEC 13239;
+/// polynomial `0x1021`, initial value `0xFFFF`, no reflection, no final XOR)
+/// over the UTF-8 encoded bytes of [payloadUpTo6304], formatted as a
+/// 4-character uppercase hexadecimal string.
 String computeEmvQrCrc16(String payloadUpTo6304) {
   var crc = 0xFFFF;
-  for (final codeUnit in payloadUpTo6304.codeUnits) {
-    crc ^= (codeUnit & 0xFF) << 8;
+  for (final byte in utf8.encode(payloadUpTo6304)) {
+    crc ^= (byte & 0xFF) << 8;
     for (var bit = 0; bit < 8; bit++) {
       if ((crc & 0x8000) != 0) {
         crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
@@ -41,10 +66,66 @@ String computeEmvQrCrc16(String payloadUpTo6304) {
 /// additional data (Tag `62`) byte-for-byte while supporting safe Tag `54`
 /// (Transaction Amount) injection and Tag `63` (CRC-16) recalculation.
 class EmvQrPayload {
+  static final RegExp _hexCrcRe = RegExp(r'^[0-9A-Fa-f]{4}$');
+
   final String raw;
   final List<EmvTlvEntry> entries;
 
   const EmvQrPayload._(this.raw, this.entries);
+
+  static bool _isAsciiDigit(int codeUnit) =>
+      codeUnit >= 0x30 && codeUnit <= 0x39;
+
+  static List<EmvTlvEntry>? _parseEntriesByRunes(String input) {
+    final runes = input.runes.toList(growable: false);
+    final entries = <EmvTlvEntry>[];
+    var i = 0;
+    while (i < runes.length) {
+      if (i + 4 > runes.length) return null;
+      if (!_isAsciiDigit(runes[i]) ||
+          !_isAsciiDigit(runes[i + 1]) ||
+          !_isAsciiDigit(runes[i + 2]) ||
+          !_isAsciiDigit(runes[i + 3])) {
+        return null;
+      }
+      final tag = String.fromCharCodes(runes.sublist(i, i + 2));
+      final len = (runes[i + 2] - 0x30) * 10 + (runes[i + 3] - 0x30);
+      if (i + 4 + len > runes.length) return null;
+      final val = String.fromCharCodes(runes.sublist(i + 4, i + 4 + len));
+      entries.add(EmvTlvEntry(tag, val));
+      i += 4 + len;
+    }
+    return entries;
+  }
+
+  static List<EmvTlvEntry>? _parseEntriesByUtf8Bytes(String input) {
+    final bytes = utf8.encode(input);
+    final entries = <EmvTlvEntry>[];
+    var i = 0;
+    while (i < bytes.length) {
+      if (i + 4 > bytes.length) return null;
+      if (!_isAsciiDigit(bytes[i]) ||
+          !_isAsciiDigit(bytes[i + 1]) ||
+          !_isAsciiDigit(bytes[i + 2]) ||
+          !_isAsciiDigit(bytes[i + 3])) {
+        return null;
+      }
+      final tag = String.fromCharCodes(bytes.sublist(i, i + 2));
+      final len = (bytes[i + 2] - 0x30) * 10 + (bytes[i + 3] - 0x30);
+      if (i + 4 + len > bytes.length) return null;
+      try {
+        final val = utf8.decode(
+          bytes.sublist(i + 4, i + 4 + len),
+          allowMalformed: false,
+        );
+        entries.add(EmvTlvEntry(tag, val, useByteLength: true));
+      } on FormatException {
+        return null;
+      }
+      i += 4 + len;
+    }
+    return entries;
+  }
 
   /// Parses [raw] if and only if it is a structurally valid EMVCo MPM QR code
   /// (`000201...`) with a matching Tag `63` CRC-16/CCITT-FALSE checksum.
@@ -53,22 +134,18 @@ class EmvQrPayload {
     final trimmed = raw.trim();
     if (trimmed.length < 16 || !trimmed.startsWith('000201')) return null;
 
-    final entries = <EmvTlvEntry>[];
-    var i = 0;
-    while (i < trimmed.length) {
-      if (i + 4 > trimmed.length) return null;
-      final tag = trimmed.substring(i, i + 2);
-      final lenStr = trimmed.substring(i + 2, i + 4);
-      final len = int.tryParse(lenStr);
-      if (len == null || len < 0 || i + 4 + len > trimmed.length) return null;
-      final val = trimmed.substring(i + 4, i + 4 + len);
-      entries.add(EmvTlvEntry(tag, val));
-      i += 4 + len;
+    // Prefer EMVCo-compliant character (Unicode code point) TLV lengths,
+    // falling back to UTF-8 byte lengths for non-compliant issuers.
+    List<EmvTlvEntry>? entries = _parseEntriesByRunes(trimmed);
+    if (entries == null || entries.isEmpty || entries.last.tag != '63') {
+      entries = _parseEntriesByUtf8Bytes(trimmed);
+    }
+    if (entries == null || entries.isEmpty || entries.last.tag != '63') {
+      return null;
     }
 
-    if (entries.isEmpty || entries.last.tag != '63') return null;
     final crcEntry = entries.last;
-    if (crcEntry.value.length != 4) return null;
+    if (!_hexCrcRe.hasMatch(crcEntry.value)) return null;
 
     final bodyUpTo6304 = trimmed.substring(0, trimmed.length - 4);
     final expectedCrc = computeEmvQrCrc16(bodyUpTo6304);

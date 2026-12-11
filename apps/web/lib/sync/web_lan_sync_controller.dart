@@ -350,8 +350,36 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
               deletedAt: nowMs,
               data: {
                 ...entry.value.data,
+                if (entry.value.table == 'account_qr_images')
+                  'qr_image_base64': '',
                 'updated_at': nowMs,
                 'deleted_at': nowMs,
+              },
+            );
+            outboundRows.add(tombstone);
+            _syncedBaseline[entry.key] = tombstone;
+          }
+        }
+
+        // 2b. Emit explicit tombstones for locally deleted QR images that may
+        // not have existed in `_syncedBaseline` (e.g. migrated from legacy
+        // inline `accounts.qr_image_base64` before removal).
+        final qrTombstones = WebRowCodec.exportQrImageTombstones(backend);
+        for (final entry in qrTombstones.entries) {
+          final prev = _syncedBaseline[entry.key];
+          if (prev == null ||
+              !prev.isDeleted ||
+              prev.updatedAt < entry.value.updatedAt) {
+            final deletedAtMs = entry.value.deletedAt ??
+                (entry.value.updatedAt > 0 ? entry.value.updatedAt : nowMs);
+            final tombstone = entry.value.copyWith(
+              updatedAt: deletedAtMs,
+              deletedAt: deletedAtMs,
+              data: {
+                ...entry.value.data,
+                'qr_image_base64': '',
+                'updated_at': deletedAtMs,
+                'deleted_at': deletedAtMs,
               },
             );
             outboundRows.add(tombstone);

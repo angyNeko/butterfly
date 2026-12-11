@@ -34,7 +34,7 @@ void main() {
       await db.close();
     });
 
-    test('persists wallet QR fields and person default wallet in Drift v8',
+    test('persists wallet QR lazily in account_qr_images and person default wallet',
         () async {
       final accounts = await accountRepo.watchAll().first;
       final wallet = accounts.firstWhere(
@@ -45,22 +45,27 @@ void main() {
           '00020101021127310012com.p2pqrpay0111PAPHPHM1XXX5204601653036085802PH5904TEST6006MANILA6304';
       final sampleEmv = '$emvBody${computeEmvQrCrc16(emvBody)}';
 
-      final updatedWallet = wallet.copyWith(
+      await accountRepo.upsert(
+        wallet.copyWith(
+          qrAccountName: 'Juan Dela Cruz',
+          qrAccountNumber: '0917 123 4567',
+        ),
+      );
+      await accountRepo.setQrImage(
+        wallet.uuid,
         qrImageBase64: _kTinyPngBase64,
         qrPayload: sampleEmv,
-        qrAccountName: 'Juan Dela Cruz',
-        qrAccountNumber: '0917 123 4567',
       );
-      await accountRepo.upsert(updatedWallet);
 
       final reloadedWallet = await accountRepo.getByUuid(wallet.uuid);
       expect(reloadedWallet, isNotNull);
       expect(reloadedWallet!.hasQrImage, isTrue);
       expect(reloadedWallet.hasEmvQrPayload, isTrue);
-      expect(reloadedWallet.qrImageBase64, _kTinyPngBase64);
       expect(reloadedWallet.qrPayload, sampleEmv);
       expect(reloadedWallet.qrAccountName, 'Juan Dela Cruz');
       expect(reloadedWallet.qrAccountNumber, '0917 123 4567');
+      expect(await accountRepo.getQrImage(wallet.uuid), _kTinyPngBase64);
+      expect(await accountRepo.watchQrImage(wallet.uuid).first, _kTinyPngBase64);
 
       final friend = Person(
         uuid: newUuidV7(),
@@ -73,9 +78,31 @@ void main() {
       final reloadedFriend = await personRepo.getByUuid(friend.uuid);
       expect(reloadedFriend, isNotNull);
       expect(reloadedFriend!.defaultCollectionAccountUuid, wallet.uuid);
+
+      // Saving an account editor with a stale pre-QR snapshot (hasQrImage=false,
+      // qrPayload=null) must NOT clobber hasQrImage or qrPayload.
+      await accountRepo.upsert(
+        wallet.copyWith(
+          name: 'Updated Name From Stale Editor',
+          hasQrImage: false,
+          clearQrPayload: true,
+        ),
+      );
+      final afterStaleUpsert = await accountRepo.getByUuid(wallet.uuid);
+      expect(afterStaleUpsert!.name, 'Updated Name From Stale Editor');
+      expect(afterStaleUpsert.hasQrImage, isTrue);
+      expect(afterStaleUpsert.qrPayload, sampleEmv);
+      expect(await accountRepo.getQrImage(wallet.uuid), _kTinyPngBase64);
+
+      // Removing the QR soft-deletes account_qr_images and clears flags.
+      await accountRepo.removeQrImage(wallet.uuid);
+      final afterRemove = await accountRepo.getByUuid(wallet.uuid);
+      expect(afterRemove!.hasQrImage, isFalse);
+      expect(afterRemove.qrPayload, isNull);
+      expect(await accountRepo.getQrImage(wallet.uuid), isNull);
     });
 
-    test('syncs wallet QR and default collection wallet through DriftSyncSerializer',
+    test('syncs account_qr_images separately without bloating accounts payloads',
         () async {
       final accounts = await accountRepo.watchAll().first;
       final wallet = accounts.firstWhere(
@@ -83,10 +110,13 @@ void main() {
       );
       await accountRepo.upsert(
         wallet.copyWith(
-          qrImageBase64: _kTinyPngBase64,
           qrAccountName: 'Red Cracker',
           qrAccountNumber: '0918 555 0000',
         ),
+      );
+      await accountRepo.setQrImage(
+        wallet.uuid,
+        qrImageBase64: _kTinyPngBase64,
       );
       final friendUuid = newUuidV7();
       await personRepo.upsert(
@@ -103,9 +133,16 @@ void main() {
       final syncedWallet = dirtyRows.firstWhere(
         (r) => r.table == 'accounts' && r.uuid == wallet.uuid,
       );
-      expect(syncedWallet.data['qr_image_base64'], _kTinyPngBase64);
+      expect(syncedWallet.data.containsKey('qr_image_base64'), isFalse);
+      expect(syncedWallet.data['has_qr_image'], 1);
       expect(syncedWallet.data['qr_account_name'], 'Red Cracker');
       expect(syncedWallet.data['qr_account_number'], '0918 555 0000');
+
+      final syncedQr = dirtyRows.firstWhere(
+        (r) => r.table == 'account_qr_images' && r.uuid == wallet.uuid,
+      );
+      expect(syncedQr.data['account_uuid'], wallet.uuid);
+      expect(syncedQr.data['qr_image_base64'], _kTinyPngBase64);
 
       final syncedPerson = dirtyRows.firstWhere(
         (r) => r.table == 'people' && r.uuid == friendUuid,
@@ -118,7 +155,8 @@ void main() {
       // Apply into a fresh database to confirm clean round-trip.
       final targetDb = AppDatabase.inMemory();
       addTearDown(targetDb.close);
-      await DriftAccountRepository(targetDb).watchAll().first;
+      final targetAccountRepo = DriftAccountRepository(targetDb);
+      await targetAccountRepo.watchAll().first;
       final targetSerializer = DriftSyncSerializer(targetDb);
       await targetSerializer.applyRemoteDelta(
         remoteRows: dirtyRows,
@@ -126,13 +164,82 @@ void main() {
         serverSeq: 1,
       );
 
-      final targetWallet =
-          await DriftAccountRepository(targetDb).getByUuid(wallet.uuid);
+      final targetWallet = await targetAccountRepo.getByUuid(wallet.uuid);
       final targetPerson =
           await DriftPersonRepository(targetDb).getByUuid(friendUuid);
-      expect(targetWallet?.qrImageBase64, _kTinyPngBase64);
+      expect(targetWallet?.hasQrImage, isTrue);
+      expect(await targetAccountRepo.getQrImage(wallet.uuid), _kTinyPngBase64);
       expect(targetWallet?.qrAccountName, 'Red Cracker');
       expect(targetPerson?.defaultCollectionAccountUuid, wallet.uuid);
+
+      // Mark pushed rows synced, then edit account metadata only:
+      // `account_qr_images` must NOT be re-queued as dirty.
+      final syncTimestamp = DateTime.now().millisecondsSinceEpoch;
+      await serializer.applyRemoteDelta(
+        remoteRows: const [],
+        pushedRows: dirtyRows,
+        serverSeq: 2,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final latestWallet = (await accountRepo.getByUuid(wallet.uuid))!;
+      await accountRepo.upsert(latestWallet.copyWith(name: 'Renamed Wallet'));
+
+      final followUpDirty = await serializer.collectDirtyRows(
+        sinceUpdatedAtMs: syncTimestamp,
+      );
+      expect(
+        followUpDirty.any((r) => r.table == 'accounts' && r.uuid == wallet.uuid),
+        isTrue,
+      );
+      expect(
+        followUpDirty.any((r) => r.table == 'account_qr_images'),
+        isFalse,
+      );
+    });
+
+    test('migrates legacy inline accounts.qr_image_base64 during LAN sync apply',
+        () async {
+      final accounts = await accountRepo.watchAll().first;
+      final wallet = accounts.firstWhere(
+        (a) => !a.isSystem && a.nature == AccountNature.asset,
+      );
+      final futureTs = DateTime.now().millisecondsSinceEpoch + 60000;
+      final legacyAccountRow = LanSyncRow(
+        table: 'accounts',
+        uuid: wallet.uuid,
+        updatedAt: futureTs,
+        deletedAt: null,
+        syncSeq: 5,
+        data: {
+          'uuid': wallet.uuid,
+          'account_group_uuid': wallet.accountGroupUuid,
+          'currency_code': wallet.currencyCode,
+          'name': wallet.name,
+          'nature': wallet.nature.dbValue,
+          'tax_tag': wallet.taxTag.dbValue,
+          'qr_image_base64': _kTinyPngBase64,
+          'show_on_home': 1,
+          'sort_order': wallet.sortOrder,
+          'is_system': 0,
+          'archived': 0,
+          'owner_id': 'local',
+          'sync_seq': 5,
+          'updated_at': futureTs,
+          'deleted_at': null,
+          'sync_scope': 'cloud_private',
+        },
+      );
+
+      final serializer = DriftSyncSerializer(db);
+      await serializer.applyRemoteDelta(
+        remoteRows: [legacyAccountRow],
+        pushedRows: const [],
+        serverSeq: 5,
+      );
+
+      final migrated = await accountRepo.getByUuid(wallet.uuid);
+      expect(migrated?.hasQrImage, isTrue);
+      expect(await accountRepo.getQrImage(wallet.uuid), _kTinyPngBase64);
     });
 
     test('resolveInitialCollectionWallet prefers person default, then QR wallet',
@@ -150,7 +257,7 @@ void main() {
         currencyCode: 'PHP',
         name: 'Maya',
         nature: AccountNature.asset,
-        qrImageBase64: _kTinyPngBase64,
+        hasQrImage: true,
       );
       const gcash = LedgerAccount(
         uuid: 'w-gcash',
@@ -158,7 +265,7 @@ void main() {
         currencyCode: 'PHP',
         name: 'GCash',
         nature: AccountNature.asset,
-        qrImageBase64: _kTinyPngBase64,
+        hasQrImage: true,
       );
       final wallets = [cash, maya, gcash];
 
@@ -197,7 +304,7 @@ void main() {
         name: 'Maya Wallet',
         nature: AccountNature.asset,
         colorHex: '#00B14F',
-        qrImageBase64: _kTinyPngBase64,
+        hasQrImage: true,
         qrAccountName: 'Juan Dela Cruz',
         qrAccountNumber: '0917 123 4567',
       );
@@ -229,6 +336,7 @@ void main() {
                 dateLabel: 'Dec 11, 2026',
                 receivingWallet: wallet,
                 receivingProviderName: 'Maya',
+                qrImageBase64: _kTinyPngBase64,
                 customNote: 'Pa-Maya na lang, thanks!',
               ),
             ),

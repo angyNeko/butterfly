@@ -204,6 +204,30 @@ class DriftSyncSerializer {
               if (providerExists == null) continue;
             }
 
+            // Guard dangling FK on live account_qr_images (accounts are synced
+            // earlier in kSyncedTablesInInsertOrder).
+            if (table == 'account_qr_images' && !row.isDeleted) {
+              final remoteAccountUuid =
+                  mergedData['account_uuid']?.toString() ?? '';
+              if (remoteAccountUuid.isEmpty) continue;
+              final accountExists = await db.customSelect(
+                'SELECT uuid FROM accounts WHERE uuid = ? LIMIT 1',
+                variables: [Variable<String>(remoteAccountUuid)],
+              ).getSingleOrNull();
+              if (accountExists == null) continue;
+            }
+
+            // Backward compatibility with v2.8.0 peers that still sent
+            // `qr_image_base64` inline on `accounts`.
+            final legacyAccountQr = table == 'accounts'
+                ? row.data['qr_image_base64']?.toString().trim()
+                : null;
+            if (legacyAccountQr != null &&
+                legacyAccountQr.isNotEmpty &&
+                mergedData['has_qr_image'] == null) {
+              mergedData['has_qr_image'] = 1;
+            }
+
             // Guard secondary natural UNIQUE constraints (currencies.code,
             // provider_packages.android_package) so a foreign UUID row never
             // silently wipes out a live or newer local row via INSERT OR REPLACE.
@@ -271,6 +295,42 @@ class DriftSyncSerializer {
               'INSERT OR REPLACE INTO $table ($colSql) VALUES ($placeholders)',
               values,
             );
+
+            // Migrate legacy inline `accounts.qr_image_base64` from older
+            // peers into `account_qr_images` via Last-Write-Wins.
+            if (legacyAccountQr != null &&
+                legacyAccountQr.isNotEmpty &&
+                !row.isDeleted) {
+              final existingQr = await db.customSelect(
+                'SELECT updated_at FROM account_qr_images WHERE uuid = ?',
+                variables: [Variable<String>(row.uuid)],
+              ).getSingleOrNull();
+              final existingQrUpdatedAt =
+                  existingQr?.read<int>('updated_at') ?? -1;
+              if (existingQrUpdatedAt <= row.updatedAt) {
+                await db.customStatement(
+                  'INSERT OR REPLACE INTO account_qr_images '
+                  '(uuid, account_uuid, qr_image_base64, owner_id, sync_seq, updated_at, deleted_at, sync_scope) '
+                  'VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+                  [
+                    row.uuid,
+                    row.uuid,
+                    legacyAccountQr,
+                    mergedData['owner_id'] ?? 'local',
+                    row.syncSeq > 0 ? row.syncSeq : serverSeq,
+                    row.updatedAt,
+                    mergedData['sync_scope'] ?? 'cloud_private',
+                  ],
+                );
+              }
+            } else if (table == 'account_qr_images') {
+              final targetAccountUuid =
+                  mergedData['account_uuid']?.toString() ?? row.uuid;
+              await db.customStatement(
+                'UPDATE accounts SET has_qr_image = ? WHERE uuid = ?',
+                [row.isDeleted ? 0 : 1, targetAccountUuid],
+              );
+            }
 
             // Sync inline join tables atomically with their parent row.
             if (table == 'postings' &&

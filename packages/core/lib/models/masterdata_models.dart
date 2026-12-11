@@ -147,9 +147,10 @@ class LedgerAccount {
   final String? lastFourDigits;
   final List<String> matchKeywords;
 
-  /// Optional base64-encoded receiving QR image uploaded by the user for
-  /// sharing payment requests / collection receipts.
-  final String? qrImageBase64;
+  /// Whether this wallet has an uploaded receiving QR image stored lazily in
+  /// `account_qr_images`. Kept as a lightweight flag so high-frequency account
+  /// streams and sync payloads never carry image blobs inline.
+  final bool hasQrImage;
 
   /// Optional decoded raw EMVCo / QR Ph payload extracted from the uploaded
   /// receiving QR image so collection receipts can dynamically pre-fill the
@@ -186,7 +187,7 @@ class LedgerAccount {
     this.colorHex,
     this.lastFourDigits,
     this.matchKeywords = const [],
-    this.qrImageBase64,
+    this.hasQrImage = false,
     this.qrPayload,
     this.qrAccountName,
     this.qrAccountNumber,
@@ -199,9 +200,6 @@ class LedgerAccount {
 
   bool get isCreditCard =>
       nature == AccountNature.liability && creditLimitMinor != null;
-
-  bool get hasQrImage =>
-      qrImageBase64 != null && qrImageBase64!.trim().isNotEmpty;
 
   EmvQrPayload? get parsedEmvQr => EmvQrPayload.tryParse(qrPayload);
 
@@ -238,8 +236,7 @@ class LedgerAccount {
     String? lastFourDigits,
     bool clearLastFourDigits = false,
     List<String>? matchKeywords,
-    String? qrImageBase64,
-    bool clearQrImageBase64 = false,
+    bool? hasQrImage,
     String? qrPayload,
     bool clearQrPayload = false,
     String? qrAccountName,
@@ -277,8 +274,7 @@ class LedgerAccount {
       lastFourDigits:
           clearLastFourDigits ? null : (lastFourDigits ?? this.lastFourDigits),
       matchKeywords: matchKeywords ?? this.matchKeywords,
-      qrImageBase64:
-          clearQrImageBase64 ? null : (qrImageBase64 ?? this.qrImageBase64),
+      hasQrImage: hasQrImage ?? this.hasQrImage,
       qrPayload: clearQrPayload ? null : (qrPayload ?? this.qrPayload),
       qrAccountName:
           clearQrAccountName ? null : (qrAccountName ?? this.qrAccountName),
@@ -314,7 +310,7 @@ class LedgerAccount {
           colorHex == other.colorHex &&
           lastFourDigits == other.lastFourDigits &&
           _stringListEquals(matchKeywords, other.matchKeywords) &&
-          qrImageBase64 == other.qrImageBase64 &&
+          hasQrImage == other.hasQrImage &&
           qrPayload == other.qrPayload &&
           qrAccountName == other.qrAccountName &&
           qrAccountNumber == other.qrAccountNumber &&
@@ -343,7 +339,7 @@ class LedgerAccount {
         colorHex,
         lastFourDigits,
         ...matchKeywords,
-        qrImageBase64,
+        hasQrImage,
         qrPayload,
         qrAccountName,
         qrAccountNumber,

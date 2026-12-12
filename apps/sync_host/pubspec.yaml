@@ -1,7 +1,7 @@
 name: butterfly_sync_host
 description: "Local Wi-Fi / LAN E2EE Sync Host for Butterfly Web & Mobile."
 publish_to: 'none'
-version: 2.8.1
+version: 2.8.2
 resolution: workspace
 
 environment:

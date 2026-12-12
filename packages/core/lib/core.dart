@@ -29,6 +29,8 @@ export 'sync/lan_sync_bridge.dart';
 export 'sync/lan_sync_crypto.dart';
 export 'sync/lan_sync_protocol.dart';
 export 'sync/sync_driver.dart';
+export 'usecases/account_actions.dart';
+export 'usecases/master_data_actions.dart';
 export 'utils/emv_qr_codec.dart';
 export 'utils/merchant_matcher.dart';
 export 'utils/schedule_template.dart';

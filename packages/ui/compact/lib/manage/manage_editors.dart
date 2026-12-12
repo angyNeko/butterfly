@@ -98,8 +98,8 @@ Future<void> showAccountEditorSheet(
       groups: groups,
       providers: providers,
       currencies: currencies,
-      onSave: (account) async {
-        await ref.read(accountRepositoryProvider).upsert(account);
+      onSave: (draft) async {
+        await ref.read(accountActionsProvider).saveAccount(draft, currencies);
       },
     ),
   );
@@ -110,7 +110,7 @@ class _AccountEditorSheet extends StatefulWidget {
   final List<AccountGroup> groups;
   final List<FinancialProvider> providers;
   final List<CurrencyRecord> currencies;
-  final Future<void> Function(LedgerAccount) onSave;
+  final Future<void> Function(AccountDraft) onSave;
 
   const _AccountEditorSheet({
     required this.existing,
@@ -200,55 +200,25 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
     if (!_formKey.currentState!.validate() || _saving) return;
     setState(() => _saving = true);
     try {
-      final currencySpec = widget.currencies
-              .where((c) => c.code == _currencyCode)
-              .firstOrNull
-              ?.toSpec() ??
-          CurrencySpec.php;
-
-      final limitText = _creditLimitCtrl.text.trim();
-      final creditLimitMinor = limitText.isEmpty
-          ? null
-          : Money.tryParse(limitText, currencySpec)?.minor;
-
-      final keywords = _keywordsCtrl.text
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList(growable: false);
-
-      final existing = widget.existing;
-      final account = LedgerAccount(
-        uuid: existing?.uuid ?? newUuidV7(),
-        parentUuid: existing?.parentUuid,
-        providerUuid: _providerUuid,
-        accountGroupUuid: _selectedGroup.uuid,
-        currencyCode: _currencyCode,
-        code: _codeCtrl.text.trim().isEmpty ? null : _codeCtrl.text.trim(),
-        name: _nameCtrl.text.trim(),
-        nature: _selectedGroup.nature,
-        taxTag: _taxTag,
-        creditLimitMinor: creditLimitMinor,
-        statementDay: int.tryParse(_statementDayCtrl.text.trim()),
-        dueDay: int.tryParse(_dueDayCtrl.text.trim()),
-        interestRateBps: CreditCardCycleCalculator.parseInterestRateBps(
-          _interestRateCtrl.text,
+      await widget.onSave(
+        AccountDraft(
+          existing: widget.existing,
+          group: _selectedGroup,
+          providerUuid: _providerUuid,
+          currencyCode: _currencyCode,
+          taxTag: _taxTag,
+          showOnHome: _showOnHome,
+          colorHex: _colorHex,
+          name: _nameCtrl.text,
+          code: _codeCtrl.text,
+          creditLimit: _creditLimitCtrl.text,
+          statementDay: _statementDayCtrl.text,
+          dueDay: _dueDayCtrl.text,
+          interestRate: _interestRateCtrl.text,
+          lastFour: _lastFourCtrl.text,
+          keywords: _keywordsCtrl.text,
         ),
-        iconKey: existing?.iconKey,
-        colorHex: _colorHex,
-        lastFourDigits:
-            _lastFourCtrl.text.trim().isEmpty ? null : _lastFourCtrl.text.trim(),
-        matchKeywords: keywords,
-        hasQrImage: existing?.hasQrImage ?? false,
-        qrPayload: existing?.qrPayload,
-        qrAccountName: existing?.qrAccountName,
-        qrAccountNumber: existing?.qrAccountNumber,
-        showOnHome: _showOnHome,
-        sortOrder: existing?.sortOrder ?? 100,
-        isSystem: existing?.isSystem ?? false,
-        archived: existing?.archived ?? false,
       );
-      await widget.onSave(account);
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -530,25 +500,24 @@ Future<void> showOpeningBalanceSheet(
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: () async {
-                  final parsed = Money.tryParse(amountCtrl.text, spec);
-                  if (parsed == null || parsed.minor == 0) {
-                    setState(() => error = 'Enter a non-zero amount');
+                  final result =
+                      await ref.read(accountActionsProvider).postOpeningBalance(
+                            account: account,
+                            spec: spec,
+                            amountText: amountCtrl.text,
+                            dateText: dateCtrl.text,
+                          );
+                  final posted = result.posted;
+                  if (posted == null) {
+                    setState(() => error = result.error);
                     return;
                   }
-                  await ref.read(ledgerRepositoryProvider).postOpeningBalance(
-                        accountUuid: account.uuid,
-                        amountMinor: parsed.minor,
-                        currencyCode: account.currencyCode,
-                        date: dateCtrl.text.trim().isEmpty
-                            ? _todayIso()
-                            : dateCtrl.text.trim(),
-                      );
                   if (ctx.mounted) {
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Posted opening balance ${parsed.format(spec)} for ${account.name}',
+                          'Posted opening balance ${posted.format(spec)} for ${account.name}',
                         ),
                       ),
                     );
@@ -644,12 +613,13 @@ class _ReconcileBalanceSheetState
     int absDeltaMinor,
     CurrencySpec spec,
   ) {
-    var otherSum = 0;
-    for (final id in _selectedLegIds) {
-      if (id == accountUuid) continue;
-      otherSum += Money.tryParse(_legCtrlFor(id).text, spec)?.minor ?? 0;
-    }
-    final remaining = absDeltaMinor - otherSum;
+    final remaining = AccountActions.remainingForLeg(
+      accountUuid: accountUuid,
+      selectedIds: _selectedLegIds,
+      amountTextFor: (id) => _legCtrlFor(id).text,
+      absDeltaMinor: absDeltaMinor,
+      spec: spec,
+    );
     setState(() {
       _error = null;
       _legCtrlFor(accountUuid).text = remaining > 0
@@ -663,18 +633,12 @@ class _ReconcileBalanceSheetState
     required BalanceReconciliationReason reason,
     required bool isInflow,
     required List<LedgerAccount> incomeAccounts,
-  }) {
-    if (reason != BalanceReconciliationReason.interest || !isInflow) return null;
-    final interestAcc = incomeAccounts
-        .where((a) => a.name.toLowerCase().contains('interest'))
-        .firstOrNull;
-    if (interestAcc != null) return interestAcc.uuid;
-    final otherIncome = incomeAccounts
-        .where((a) => a.name.toLowerCase().contains('other'))
-        .firstOrNull;
-    if (otherIncome != null) return otherIncome.uuid;
-    return incomeAccounts.firstOrNull?.uuid;
-  }
+  }) =>
+      AccountActions.defaultCounterFor(
+        reason: reason,
+        isInflow: isInflow,
+        incomeAccounts: incomeAccounts,
+      );
 
   Future<void> _pickDate() async {
     final parts = _dateIso.split('-');
@@ -699,31 +663,6 @@ class _ReconcileBalanceSheetState
     }
   }
 
-  List<ReconciliationTransferLeg> _buildTransferLegs(
-    int absDeltaMinor,
-    CurrencySpec spec,
-  ) {
-    if (_selectedLegIds.isEmpty) return const [];
-    if (_selectedLegIds.length == 1) {
-      final onlyId = _selectedLegIds.first;
-      final typed = Money.tryParse(_legCtrlFor(onlyId).text, spec)?.minor;
-      return [
-        ReconciliationTransferLeg(
-          accountUuid: onlyId,
-          amountMinor: (typed != null && typed > 0) ? typed : absDeltaMinor,
-        ),
-      ];
-    }
-    return [
-      for (final id in _selectedLegIds)
-        if ((Money.tryParse(_legCtrlFor(id).text, spec)?.minor ?? 0) > 0)
-          ReconciliationTransferLeg(
-            accountUuid: id,
-            amountMinor: Money.tryParse(_legCtrlFor(id).text, spec)!.minor,
-          ),
-    ];
-  }
-
   Future<void> _submit({
     required LedgerAccount account,
     required CurrencySpec spec,
@@ -732,77 +671,40 @@ class _ReconcileBalanceSheetState
     required String? resolvedCounterUuid,
   }) async {
     if (_saving) return;
-    if (targetBalanceMinor == null) {
-      setState(() => _error = 'Enter the actual amount from your bank or wallet');
-      return;
-    }
-    final deltaMinor = targetBalanceMinor - currentBalanceMinor;
-    if (deltaMinor == 0) {
-      setState(() => _error = 'Already matches — no adjustment needed');
-      return;
-    }
-
-    var transferLegs = const <ReconciliationTransferLeg>[];
-    if (_reason == BalanceReconciliationReason.transfer) {
-      if (_selectedLegIds.isEmpty) {
-        setState(() => _error = 'Select at least one wallet or bank');
-        return;
-      }
-      transferLegs = _buildTransferLegs(deltaMinor.abs(), spec);
-      final legSum = transferLegs.fold<int>(0, (s, l) => s + l.amountMinor);
-      if (legSum != deltaMinor.abs()) {
-        setState(
-          () => _error =
-              'Selected wallet amounts (${Money(legSum, spec.code).format(spec)}) must equal ${Money(deltaMinor.abs(), spec.code).format(spec)}',
-        );
-        return;
-      }
-    }
-
     setState(() {
       _saving = true;
       _error = null;
     });
-    try {
-      await ref.read(ledgerRepositoryProvider).reconcileAccountBalance(
-            accountUuid: account.uuid,
-            targetBalanceMinor: targetBalanceMinor,
-            currencyCode: account.currencyCode,
-            date: _dateIso,
-            reason: _reason,
-            counterAccountUuid:
-                (_reason == BalanceReconciliationReason.startingBalance ||
-                        _reason == BalanceReconciliationReason.transfer)
-                    ? null
-                    : resolvedCounterUuid,
-            transferLegs: transferLegs,
-            memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
-          );
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.pop(context);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Updated ${account.name} to ${Money(targetBalanceMinor, spec.code).format(spec)}',
-          ),
-        ),
-      );
-    } on LedgerException catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.message;
-          _saving = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _saving = false;
-        });
-      }
+    final outcome = await ref.read(accountActionsProvider).reconcile(
+          account: account,
+          spec: spec,
+          currentBalanceMinor: currentBalanceMinor,
+          targetBalanceMinor: targetBalanceMinor,
+          dateIso: _dateIso,
+          reason: _reason,
+          resolvedCounterUuid: resolvedCounterUuid,
+          selectedLegIds: _selectedLegIds,
+          legAmountTextFor: (id) => _legCtrlFor(id).text,
+          memo: _memoCtrl.text,
+        );
+    if (!mounted) return;
+    final error = outcome.error;
+    if (error != null) {
+      setState(() {
+        _error = error;
+        _saving = false;
+      });
+      return;
     }
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Updated ${account.name} to ${Money(targetBalanceMinor!, spec.code).format(spec)}',
+        ),
+      ),
+    );
   }
 
   @override
@@ -1597,17 +1499,13 @@ Future<void> showProviderEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                await ref.read(providerRepositoryProvider).upsert(
-                      FinancialProvider(
-                        uuid: existing?.uuid ?? newUuidV7(),
-                        name: name,
-                        iconKey: existing?.iconKey,
-                        colorHex: colorHex,
-                      ),
-                    );
-                if (ctx.mounted) Navigator.pop(ctx);
+                final saved =
+                    await ref.read(masterDataActionsProvider).saveProvider(
+                          existing: existing,
+                          name: nameCtrl.text,
+                          colorHex: colorHex,
+                        );
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(existing == null ? 'Add Provider' : 'Save'),
             ),
@@ -1665,20 +1563,14 @@ Future<void> showProviderPackageEditorSheet(
           const SizedBox(height: 20),
           FilledButton(
             onPressed: () async {
-              final pkg = pkgCtrl.text.trim();
-              if (pkg.isEmpty) return;
-              await ref.read(providerRepositoryProvider).upsertPackage(
-                    ProviderPackage(
-                      uuid: existing?.uuid ?? newUuidV7(),
-                      providerUuid: provider.uuid,
-                      androidPackage: pkg,
-                      priority: int.tryParse(prioCtrl.text.trim()) ?? 100,
-                    ),
-                  );
-              await ref
-                  .read(notificationCaptureBridgeProvider)
-                  .syncMonitoredPackagesFromDb();
-              if (context.mounted) Navigator.pop(context);
+              final saved =
+                  await ref.read(masterDataActionsProvider).saveProviderPackage(
+                        provider: provider,
+                        existing: existing,
+                        androidPackage: pkgCtrl.text,
+                        priorityText: prioCtrl.text,
+                      );
+              if (saved && context.mounted) Navigator.pop(context);
             },
             child: const Text('Save Package Route'),
           ),
@@ -1765,17 +1657,14 @@ Future<void> showMerchantEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                await ref.read(merchantRepositoryProvider).upsert(
-                      Merchant(
-                        uuid: existing?.uuid ?? newUuidV7(),
-                        name: name,
-                        defaultExpenseAccountUuid: defaultExpenseUuid,
-                        defaultTagUuid: defaultTagUuid,
-                      ),
-                    );
-                if (ctx.mounted) Navigator.pop(ctx);
+                final saved =
+                    await ref.read(masterDataActionsProvider).saveMerchant(
+                          existing: existing,
+                          name: nameCtrl.text,
+                          defaultExpenseAccountUuid: defaultExpenseUuid,
+                          defaultTagUuid: defaultTagUuid,
+                        );
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(existing == null ? 'Add Merchant' : 'Save'),
             ),
@@ -1819,17 +1708,13 @@ Future<void> showMerchantAliasEditorSheet(
           const SizedBox(height: 20),
           FilledButton(
             onPressed: () async {
-              final raw = patternCtrl.text.trim();
-              if (raw.isEmpty) return;
-              await ref.read(merchantRepositoryProvider).upsertAlias(
-                    MerchantAlias(
-                      uuid: newUuidV7(),
-                      merchantUuid: merchant.uuid,
-                      rawPattern: raw,
-                      defaultAccountUuid: merchant.defaultExpenseAccountUuid,
-                    ),
+              final saved = await ref
+                  .read(masterDataActionsProvider)
+                  .saveMerchantAlias(
+                    merchant: merchant,
+                    rawPattern: patternCtrl.text,
                   );
-              if (context.mounted) Navigator.pop(context);
+              if (saved && context.mounted) Navigator.pop(context);
             },
             child: const Text('Save Alias'),
           ),
@@ -1920,19 +1805,14 @@ Future<void> showPersonEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                await ref.read(personRepositoryProvider).upsert(
-                      Person(
-                        uuid: existing?.uuid ?? newUuidV7(),
-                        name: name,
-                        isSelf: isSelf,
-                        avatarColor: colorHex,
-                        defaultCollectionAccountUuid:
-                            isSelf ? null : defaultWalletUuid,
-                      ),
-                    );
-                if (ctx.mounted) Navigator.pop(ctx);
+                final saved =
+                    await ref.read(masterDataActionsProvider).savePerson(
+                          existing: existing,
+                          name: nameCtrl.text,
+                          avatarColor: colorHex,
+                          defaultCollectionAccountUuid: defaultWalletUuid,
+                        );
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(existing == null ? 'Add Person' : 'Save'),
             ),
@@ -1991,23 +1871,15 @@ Future<void> showPersonContactEditorSheet(
           const SizedBox(height: 20),
           FilledButton(
             onPressed: () async {
-              final label = labelCtrl.text.trim();
-              if (label.isEmpty) return;
-              await ref.read(personRepositoryProvider).upsertContact(
-                    PersonContact(
-                      uuid: newUuidV7(),
-                      personUuid: person.uuid,
-                      label: label,
-                      phone: phoneCtrl.text.trim().isEmpty
-                          ? null
-                          : phoneCtrl.text.trim(),
-                      email: emailCtrl.text.trim().isEmpty
-                          ? null
-                          : emailCtrl.text.trim(),
-                      isPrimary: true,
-                    ),
+              final saved = await ref
+                  .read(masterDataActionsProvider)
+                  .savePersonContact(
+                    person: person,
+                    label: labelCtrl.text,
+                    phone: phoneCtrl.text,
+                    email: emailCtrl.text,
                   );
-              if (context.mounted) Navigator.pop(context);
+              if (saved && context.mounted) Navigator.pop(context);
             },
             child: const Text('Save Contact'),
           ),
@@ -2083,23 +1955,16 @@ Future<void> showPersonChannelEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final num = accountNumCtrl.text.trim();
-                if (num.isEmpty) return;
-                await ref.read(personRepositoryProvider).upsertChannel(
-                      PersonChannel(
-                        uuid: newUuidV7(),
-                        personUuid: person.uuid,
-                        providerUuid: providerUuid,
-                        accountNumber: num,
-                        accountName: accountNameCtrl.text.trim().isEmpty
-                            ? null
-                            : accountNameCtrl.text.trim(),
-                        senderAlias: senderAliasCtrl.text.trim().isEmpty
-                            ? null
-                            : senderAliasCtrl.text.trim(),
-                      ),
+                final saved = await ref
+                    .read(masterDataActionsProvider)
+                    .savePersonChannel(
+                      person: person,
+                      providerUuid: providerUuid,
+                      accountNumber: accountNumCtrl.text,
+                      accountName: accountNameCtrl.text,
+                      senderAlias: senderAliasCtrl.text,
                     );
-                if (ctx.mounted) Navigator.pop(ctx);
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: const Text('Save Payment Channel'),
             ),
@@ -2168,18 +2033,15 @@ Future<void> showLedgerTagEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                await ref.read(ledgerTagRepositoryProvider).upsert(
-                      LedgerTag(
-                        uuid: existing?.uuid ?? newUuidV7(),
-                        name: name,
-                        colorHex: colorHex,
-                        excludeFromDailyGauge: excludeFromDaily,
-                        isTaxDeductible: taxDeductible,
-                      ),
-                    );
-                if (ctx.mounted) Navigator.pop(ctx);
+                final saved =
+                    await ref.read(masterDataActionsProvider).saveLedgerTag(
+                          existing: existing,
+                          name: nameCtrl.text,
+                          colorHex: colorHex,
+                          excludeFromDailyGauge: excludeFromDaily,
+                          isTaxDeductible: taxDeductible,
+                        );
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(existing == null ? 'Add Tag' : 'Save'),
             ),
@@ -2255,20 +2117,14 @@ Future<void> showCurrencyEditorSheet(
           const SizedBox(height: 20),
           FilledButton(
             onPressed: () async {
-              final code = codeCtrl.text.trim().toUpperCase();
-              final symbol = symbolCtrl.text.trim();
-              if (code.length < 3 || symbol.isEmpty) return;
-              await ref.read(currencyRepositoryProvider).upsert(
-                    CurrencyRecord(
-                      uuid: existing?.uuid ?? newUuidV7(),
-                      code: code,
-                      symbol: symbol,
-                      minorUnitFactor:
-                          int.tryParse(factorCtrl.text.trim()) ?? 100,
-                      isDefault: existing?.isDefault ?? false,
-                    ),
-                  );
-              if (context.mounted) Navigator.pop(context);
+              final saved =
+                  await ref.read(masterDataActionsProvider).saveCurrency(
+                        existing: existing,
+                        code: codeCtrl.text,
+                        symbol: symbolCtrl.text,
+                        minorUnitFactorText: factorCtrl.text,
+                      );
+              if (saved && context.mounted) Navigator.pop(context);
             },
             child: const Text('Save Currency'),
           ),
@@ -2352,21 +2208,16 @@ Future<void> showCadenceEditorSheet(
             const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                await ref.read(scheduleCadenceRepositoryProvider).upsert(
-                      ScheduleCadence(
-                        uuid: existing?.uuid ?? newUuidV7(),
-                        name: name,
-                        intervalUnit: unit,
-                        intervalCount:
-                            int.tryParse(countCtrl.text.trim()) ?? 1,
-                        dayOfMonthSpec: specCtrl.text.trim().isEmpty
-                            ? null
-                            : specCtrl.text.trim(),
-                      ),
+                final saved = await ref
+                    .read(masterDataActionsProvider)
+                    .saveScheduleCadence(
+                      existing: existing,
+                      name: nameCtrl.text,
+                      intervalUnit: unit,
+                      intervalCountText: countCtrl.text,
+                      dayOfMonthSpec: specCtrl.text,
                     );
-                if (ctx.mounted) Navigator.pop(ctx);
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: const Text('Save Cadence'),
             ),

@@ -40,6 +40,7 @@ jobs:
       - name: Analyze & test
         run: |
           dart analyze --fatal-infos --fatal-warnings
+          dart run tool/check_ui_repo_guard.dart
           dart test packages/core/test
           dart test apps/sync_host/test
           (cd apps/mobile && flutter test)

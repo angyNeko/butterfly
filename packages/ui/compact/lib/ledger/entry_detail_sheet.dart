@@ -107,8 +107,7 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
     required List<CurrencyRecord> currencies,
     required CurrencySpec spec,
   }) async {
-    final ledger = ref.read(ledgerRepositoryProvider);
-    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final actions = ref.read(entryActionsProvider);
     final expAmt = _entryOutflowMinor(details, accById);
 
     final picked = await showModalBottomSheet<EntryWithDetails>(
@@ -161,8 +160,10 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
     );
     if (confirmed != true || !mounted) return;
 
-    await stagedRepo.relinkEntry(details.entry.uuid, picked.entry.uuid);
-    await ledger.voidAndRepost(details.entry.uuid);
+    await actions.mergeDuplicateEntryInto(
+      duplicateEntryUuid: details.entry.uuid,
+      targetEntryUuid: picked.entry.uuid,
+    );
     if (!mounted) return;
 
     setState(() {
@@ -186,8 +187,7 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
     required List<CurrencyRecord> currencies,
     required CurrencySpec spec,
   }) async {
-    final ledger = ref.read(ledgerRepositoryProvider);
-    final stagedRepo = ref.read(stagedEventRepositoryProvider);
+    final actions = ref.read(entryActionsProvider);
     final entryAmt = _entryOutflowMinor(details, accById);
 
     final selection = await showModalBottomSheet<
@@ -208,8 +208,7 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
     final picked = selection.event;
     var otherEntry = selection.linkedEntry;
     if (otherEntry == null && picked.linkedEntryUuid != null) {
-      otherEntry =
-          await ledger.watchEntryDetails(picked.linkedEntryUuid!).first;
+      otherEntry = await actions.loadEntryDetails(picked.linkedEntryUuid!);
       if (!mounted) return;
     }
 
@@ -258,20 +257,20 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
       if (choice == null || !mounted) return;
 
       if (choice == _DuplicateLinkChoice.linkAndCancelDuplicate) {
-        await stagedRepo.relinkEntry(activeOther.entry.uuid, details.entry.uuid);
-        await ledger.voidAndRepost(activeOther.entry.uuid);
+        await actions.mergeDuplicateEntryInto(
+          duplicateEntryUuid: activeOther.entry.uuid,
+          targetEntryUuid: details.entry.uuid,
+        );
       } else {
-        await stagedRepo.updateStatus(
-          picked.uuid,
-          StagedEventStatus.confirmed,
-          linkedEntryUuid: details.entry.uuid,
+        await actions.linkStagedEventToEntry(
+          stagedEventUuid: picked.uuid,
+          targetEntryUuid: details.entry.uuid,
         );
       }
     } else {
-      await stagedRepo.updateStatus(
-        picked.uuid,
-        StagedEventStatus.confirmed,
-        linkedEntryUuid: details.entry.uuid,
+      await actions.linkStagedEventToEntry(
+        stagedEventUuid: picked.uuid,
+        targetEntryUuid: details.entry.uuid,
       );
     }
 
@@ -317,11 +316,7 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
       ),
     );
     if (ok != true || !mounted) return;
-    await ref.read(stagedEventRepositoryProvider).updateStatus(
-          event.uuid,
-          StagedEventStatus.pending,
-          linkedEntryUuid: null,
-        );
+    await ref.read(entryActionsProvider).unlinkStagedEvent(event.uuid);
     if (!mounted) return;
     setState(() => _pageIndex = 0);
     if (_pageCtrl.hasClients) {
@@ -832,8 +827,8 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                             .firstOrNull
                                             ?.employerName;
                                         await ref
-                                            .read(payslipRepositoryProvider)
-                                            .recordProvisionalSalary(
+                                            .read(entryActionsProvider)
+                                            .markIncomeAsPendingPayslip(
                                               paydayDate: entry.date,
                                               depositAccountUuid:
                                                   depPosting.accountUuid,
@@ -841,10 +836,6 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                                   depPosting.debitMinor,
                                               currencyCode:
                                                   depPosting.currencyCode,
-                                              periodLabel: PayslipCalculator
-                                                  .suggestPeriodLabel(
-                                                entry.date,
-                                              ),
                                               employerName: latestEmp,
                                               existingEntryUuid: entry.uuid,
                                             );
@@ -918,8 +909,8 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                   );
                                   if (ok == true) {
                                     await ref
-                                        .read(ledgerRepositoryProvider)
-                                        .voidAndRepost(entry.uuid);
+                                        .read(entryActionsProvider)
+                                        .voidEntry(entry.uuid);
                                     if (context.mounted) Navigator.pop(context);
                                   }
                                 },

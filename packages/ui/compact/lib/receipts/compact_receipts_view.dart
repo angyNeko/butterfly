@@ -989,110 +989,60 @@ class _CompactReceiptDetailScreenState
       _error = null;
       _saving = true;
     });
-    try {
-      if (_lines.isEmpty) {
-        throw StateError('Add at least one receipt item.');
-      }
-      if (_payerPersonUuid == null) {
-        throw StateError('Select who paid the receipt.');
-      }
-      final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
-      final isSelfPayer = _payerPersonUuid == self.uuid;
-      if (isSelfPayer && _paymentAccountUuid == null) {
-        throw StateError('Select the payment account you used.');
-      }
+    final drafts = _lines
+        .map(
+          (l) => ReceiptItemDraft(
+            name: l.name,
+            qty: l.qty,
+            unitPriceMinor: l.qty > 0
+                ? (l.lineTotalMinor / l.qty).round()
+                : l.lineTotalMinor,
+            lineTotalMinor: l.lineTotalMinor,
+            expenseAccountUuid: l.expenseAccountUuid,
+            assigneePersonUuids: l.assigneePersonUuids.toList(),
+            components: l.components,
+          ),
+        )
+        .toList();
 
-      final drafts = _lines
-          .map(
-            (l) => ReceiptItemDraft(
-              name: l.name,
-              qty: l.qty,
-              unitPriceMinor:
-                  l.qty > 0 ? (l.lineTotalMinor / l.qty).round() : l.lineTotalMinor,
-              lineTotalMinor: l.lineTotalMinor,
-              expenseAccountUuid: l.expenseAccountUuid,
-              assigneePersonUuids: l.assigneePersonUuids.toList(),
-              components: l.components,
-            ),
+    final ocr = _activeOcr;
+    final attachment = ocr != null &&
+            ocr.attachmentRelativePath != null &&
+            ocr.attachmentSha256 != null
+        ? ReceiptAttachmentDraft(
+            relativePath: ocr.attachmentRelativePath!,
+            sha256: ocr.attachmentSha256!,
+            mimeType: ocr.attachmentMimeType ?? 'image/jpeg',
           )
-          .toList();
+        : null;
 
-      final ledger = ref.read(ledgerRepositoryProvider);
-      final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
-      final resolvedMerchantUuid = await resolveOrCreateReceiptMerchant(
-        merchantRepo: ref.read(merchantRepositoryProvider),
-        selectedMerchantUuid: _merchantUuid,
-        newMerchantName: _merchantUuid == kAutoCreateMerchantSentinel
-            ? _newMerchantCtrl.text
-            : null,
-        rawSourceName: _activeOcr?.storeName,
-        defaultExpenseAccountUuid: dominantReceiptExpenseAccountUuid(drafts),
-        defaultPaymentAccountUuid: isSelfPayer ? _paymentAccountUuid : null,
-      );
-      final toVoidAndRelink = <String>{
-        ?widget.existingEntryUuid,
-        ?_linkedExpenseUuid,
-      };
-
-      for (final oldUuid in toVoidAndRelink) {
-        // Void old receipt and/or linked full-amount expense before posting the
-        // split replacement so wallet & Daily Spend are never double-counted.
-        await ledger.voidAndRepost(oldUuid);
-      }
-      final newEntryUuid = await ledger.postReceipt(
-        date: _date,
-        payerPersonUuid: _payerPersonUuid!,
-        paymentAccountUuid: isSelfPayer ? _paymentAccountUuid : null,
-        currencyCode: currencyCode,
-        items: drafts,
-        merchantUuid: resolvedMerchantUuid,
-        memo: memo,
-        externalRef: _linkedExpenseExternalRef ??
-            (_linkedStagedEventUuids.isNotEmpty
-                ? 'notif:${_linkedStagedEventUuids.first}'
-                : null),
-      );
-      final stagedRepo = ref.read(stagedEventRepositoryProvider);
-      for (final oldUuid in toVoidAndRelink) {
-        await stagedRepo.relinkEntry(oldUuid, newEntryUuid);
-      }
-      for (final evUuid in _linkedStagedEventUuids) {
-        await stagedRepo.updateStatus(
-          evUuid,
-          StagedEventStatus.confirmed,
-          linkedEntryUuid: newEntryUuid,
+    final result = await ref.read(receiptActionsProvider).saveReceipt(
+          ReceiptSaveDraft(
+            date: _date,
+            people: people,
+            payerPersonUuid: _payerPersonUuid,
+            paymentAccountUuid: _paymentAccountUuid,
+            currencyCode: currencyCode,
+            items: drafts,
+            selectedMerchantUuid: _merchantUuid,
+            newMerchantName: _newMerchantCtrl.text,
+            rawSourceName: _activeOcr?.storeName,
+            memo: _memoCtrl.text,
+            existingEntryUuid: widget.existingEntryUuid,
+            linkedExpenseUuid: _linkedExpenseUuid,
+            linkedExpenseExternalRef: _linkedExpenseExternalRef,
+            linkedStagedEventUuids: _linkedStagedEventUuids,
+            unlinkedStagedEventUuids: _unlinkedStagedEventUuids,
+            attachment: attachment,
+          ),
         );
-      }
-      for (final evUuid in _unlinkedStagedEventUuids) {
-        if (!_linkedStagedEventUuids.contains(evUuid)) {
-          await stagedRepo.updateStatus(
-            evUuid,
-            StagedEventStatus.pending,
-            linkedEntryUuid: null,
-          );
-        }
-      }
-      final ocr = _activeOcr;
-      if (ocr != null &&
-          ocr.attachmentRelativePath != null &&
-          ocr.attachmentSha256 != null) {
-        await ref.read(attachmentRepositoryProvider).upsert(
-              Attachment(
-                uuid: newUuidV7(),
-                entryUuid: newEntryUuid,
-                mimeType: ocr.attachmentMimeType ?? 'image/jpeg',
-                relativePath: ocr.attachmentRelativePath!,
-                sha256: ocr.attachmentSha256!,
-                sync: SyncMeta(
-                  updatedAt: DateTime.now().millisecondsSinceEpoch,
-                ),
-              ),
-            );
-      }
-      if (mounted) Navigator.pop(context, newEntryUuid);
-    } catch (e) {
+
+    if (!mounted) return;
+    if (result.isSuccess) {
+      Navigator.pop(context, result.entryUuid);
+    } else {
       setState(() {
-        _error = e.toString().replaceFirst('Bad state: ', '');
+        _error = result.error;
         _saving = false;
       });
     }

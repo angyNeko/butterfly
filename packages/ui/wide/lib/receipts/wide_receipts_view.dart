@@ -229,74 +229,54 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
       _saving = true;
       _error = null;
     });
-    try {
-      if (_lines.isEmpty) throw StateError('Add at least one receipt item.');
-      if (_payerPersonUuid == null) throw StateError('Select a payer.');
-      final self = people.where((p) => p.isSelf).firstOrNull ?? people.first;
-      final isSelf = _payerPersonUuid == self.uuid;
-      if (isSelf && _paymentAccountUuid == null) {
-        throw StateError('Select payment account.');
-      }
+    final drafts = _lines
+        .map(
+          (l) => ReceiptItemDraft(
+            name: l.name,
+            qty: l.qty,
+            unitPriceMinor: l.qty > 0
+                ? (l.lineTotalMinor / l.qty).round()
+                : l.lineTotalMinor,
+            lineTotalMinor: l.lineTotalMinor,
+            expenseAccountUuid: l.expenseAccountUuid,
+            assigneePersonUuids: l.assignees.toList(),
+            components: l.components,
+          ),
+        )
+        .toList();
 
-      final drafts = _lines
-          .map(
-            (l) => ReceiptItemDraft(
-              name: l.name,
-              qty: l.qty,
-              unitPriceMinor:
-                  l.qty > 0 ? (l.lineTotalMinor / l.qty).round() : l.lineTotalMinor,
-              lineTotalMinor: l.lineTotalMinor,
-              expenseAccountUuid: l.expenseAccountUuid,
-              assigneePersonUuids: l.assignees.toList(),
-              components: l.components,
-            ),
-          )
-          .toList();
+    final result = await ref.read(receiptActionsProvider).saveReceipt(
+          ReceiptSaveDraft(
+            date: _date,
+            people: people,
+            payerPersonUuid: _payerPersonUuid,
+            paymentAccountUuid: _paymentAccountUuid,
+            currencyCode: currencyCode,
+            items: drafts,
+            selectedMerchantUuid: _merchantUuid,
+            newMerchantName: _newMerchantCtrl.text,
+            memo: _memoCtrl.text,
+            existingEntryUuid: !_creatingNew ? _selectedEntryUuid : null,
+            linkedExpenseUuid: _linkedExpenseUuid,
+            linkedExpenseExternalRef: _linkedExpenseExternalRef,
+          ),
+        );
 
-      final ledger = ref.read(ledgerRepositoryProvider);
-      final resolvedMerchantUuid = await resolveOrCreateReceiptMerchant(
-        merchantRepo: ref.read(merchantRepositoryProvider),
-        selectedMerchantUuid: _merchantUuid,
-        newMerchantName: _merchantUuid == kAutoCreateMerchantSentinel
-            ? _newMerchantCtrl.text
-            : null,
-        defaultExpenseAccountUuid: dominantReceiptExpenseAccountUuid(drafts),
-        defaultPaymentAccountUuid: isSelf ? _paymentAccountUuid : null,
-      );
-      final toVoidAndRelink = <String>{
-        if (!_creatingNew && _selectedEntryUuid != null) _selectedEntryUuid!,
-        ?_linkedExpenseUuid,
-      };
-      for (final oldUuid in toVoidAndRelink) {
-        await ledger.voidAndRepost(oldUuid);
-      }
-      final newUuid = await ledger.postReceipt(
-        date: _date,
-        payerPersonUuid: _payerPersonUuid!,
-        paymentAccountUuid: isSelf ? _paymentAccountUuid : null,
-        currencyCode: currencyCode,
-        items: drafts,
-        merchantUuid: resolvedMerchantUuid,
-        memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
-        externalRef: _linkedExpenseExternalRef,
-      );
-      final stagedRepo = ref.read(stagedEventRepositoryProvider);
-      for (final oldUuid in toVoidAndRelink) {
-        await stagedRepo.relinkEntry(oldUuid, newUuid);
-      }
+    if (!mounted) return;
+    if (result.isSuccess) {
       setState(() {
         _creatingNew = false;
-        _selectedEntryUuid = newUuid;
-        _merchantUuid = resolvedMerchantUuid;
+        _selectedEntryUuid = result.entryUuid;
+        _merchantUuid = result.resolvedMerchantUuid;
         _newMerchantCtrl.clear();
         _linkedExpenseUuid = null;
         _linkedExpenseExternalRef = null;
         _loadedKey = null;
         _saving = false;
       });
-    } catch (e) {
+    } else {
       setState(() {
-        _error = e.toString().replaceFirst('Bad state: ', '');
+        _error = result.error;
         _saving = false;
       });
     }

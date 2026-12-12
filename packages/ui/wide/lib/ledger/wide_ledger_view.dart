@@ -1616,47 +1616,31 @@ class _WideDrawCreditLineDialogState
                 onPressed: _saving || wallets.isEmpty
                     ? null
                     : () async {
-                        final minor = wideParseMinor(_amountCtrl.text, spec);
-                        if (minor == null ||
-                            minor <= 0 ||
-                            _toWalletUuid == null) {
-                          setState(
-                            () => _error =
-                                'Enter a draw amount > 0 and pick a wallet.',
-                          );
-                          return;
-                        }
-                        setState(() => _saving = true);
-                        try {
-                          final memo = _memoCtrl.text.trim();
-                          final id = await ref
-                              .read(ledgerRepositoryProvider)
-                              .postTransfer(
-                                date: _date,
-                                fromAccountUuid: card.uuid,
-                                toAccountUuid: _toWalletUuid!,
-                                amountMinor: minor,
-                                currencyCode: spec.code,
-                                memo: memo.isEmpty
-                                    ? 'Draw from ${card.name}'
-                                    : memo,
-                              );
-                          if (rateChanged && _updateCardDefaultRate) {
-                            await ref.read(accountRepositoryProvider).upsert(
-                                  card.copyWith(
-                                    interestRateBps: normalizedBps,
-                                    clearInterestRateBps: normalizedBps == null,
-                                  ),
-                                );
-                          }
-                          if (context.mounted) Navigator.pop(context, id);
-                        } catch (e) {
-                          if (mounted) {
-                            setState(() {
-                              _error = e.toString();
-                              _saving = false;
-                            });
-                          }
+                        setState(() {
+                          _saving = true;
+                          _error = null;
+                        });
+                        final result = await ref
+                            .read(creditCardActionsProvider)
+                            .drawToWallet(
+                              card: card,
+                              spec: spec,
+                              date: _date,
+                              toWalletUuid: _toWalletUuid,
+                              amountText: _amountCtrl.text,
+                              memoText: _memoCtrl.text,
+                              updateCardDefaultRate:
+                                  rateChanged && _updateCardDefaultRate,
+                              newInterestRateBps: normalizedBps,
+                            );
+                        if (!context.mounted) return;
+                        if (result.isSuccess) {
+                          Navigator.pop(context, result.entryUuid);
+                        } else {
+                          setState(() {
+                            _error = result.error;
+                            _saving = false;
+                          });
                         }
                       },
                 icon: const Icon(Icons.call_received_rounded, size: 16),
@@ -2057,59 +2041,33 @@ class _WidePayCreditCardDialogState
                 onPressed: _saving || wallets.isEmpty
                     ? null
                     : () async {
-                        final principal =
-                            wideParseMinor(_principalCtrl.text, spec);
-                        final fee = wideParseMinor(_feeCtrl.text, spec) ?? 0;
-                        if (principal == null ||
-                            principal <= 0 ||
-                            _fromWalletUuid == null) {
-                          setState(
-                            () => _error =
-                                'Enter a principal amount > 0 and pick a wallet.',
-                          );
-                          return;
-                        }
-                        if (fee > 0 && _interestExpenseUuid == null) {
-                          setState(
-                            () => _error =
-                                'Select an expense category for the interest/fee.',
-                          );
-                          return;
-                        }
-                        setState(() => _saving = true);
-                        try {
-                          final memo = _memoCtrl.text.trim();
-                          final id = await ref
-                              .read(ledgerRepositoryProvider)
-                              .postCardPayment(
-                                date: _date,
-                                fromAccountUuid: _fromWalletUuid!,
-                                cardAccountUuid: card.uuid,
-                                principalMinor: principal,
-                                interestFeeMinor: fee,
-                                interestExpenseAccountUuid:
-                                    fee > 0 ? _interestExpenseUuid : null,
-                                currencyCode: spec.code,
-                                memo: memo.isEmpty
-                                    ? 'Payment to ${card.name}'
-                                    : memo,
-                              );
-                          if (rateChanged && _updateCardDefaultRate) {
-                            await ref.read(accountRepositoryProvider).upsert(
-                                  card.copyWith(
-                                    interestRateBps: normalizedBps,
-                                    clearInterestRateBps: normalizedBps == null,
-                                  ),
-                                );
-                          }
-                          if (context.mounted) Navigator.pop(context, id);
-                        } catch (e) {
-                          if (mounted) {
-                            setState(() {
-                              _error = e.toString();
-                              _saving = false;
-                            });
-                          }
+                        setState(() {
+                          _saving = true;
+                          _error = null;
+                        });
+                        final result = await ref
+                            .read(creditCardActionsProvider)
+                            .payCard(
+                              card: card,
+                              spec: spec,
+                              date: _date,
+                              fromWalletUuid: _fromWalletUuid,
+                              principalText: _principalCtrl.text,
+                              feeText: _feeCtrl.text,
+                              interestExpenseAccountUuid: _interestExpenseUuid,
+                              memoText: _memoCtrl.text,
+                              updateCardDefaultRate:
+                                  rateChanged && _updateCardDefaultRate,
+                              newInterestRateBps: normalizedBps,
+                            );
+                        if (!context.mounted) return;
+                        if (result.isSuccess) {
+                          Navigator.pop(context, result.entryUuid);
+                        } else {
+                          setState(() {
+                            _error = result.error;
+                            _saving = false;
+                          });
                         }
                       },
                 icon: const Icon(Icons.payments_rounded, size: 16),

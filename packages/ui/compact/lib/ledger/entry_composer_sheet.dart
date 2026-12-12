@@ -486,298 +486,65 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
       _submitting = true;
     });
 
-    try {
-      final ledger = ref.read(ledgerRepositoryProvider);
-      final rawMemo =
-          _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
-      final byId = {for (final a in accounts) a.uuid: a};
+    final kind = switch (_mode) {
+      ManualEntryMode.expense => ManualEntryKind.expense,
+      ManualEntryMode.payslip => ManualEntryKind.payslip,
+      ManualEntryMode.transfer => ManualEntryKind.transfer,
+      ManualEntryMode.refund => ManualEntryKind.refund,
+      ManualEntryMode.opening => ManualEntryKind.opening,
+    };
 
-      String? withForeignNoteIfActive(
-        String? baseMemo,
-        int targetMinor,
-        String targetCcy,
-        CurrencySpec targetSpec,
-      ) {
-        if (!_useForeignCurrency ||
-            _foreignCcyCode.toUpperCase() == targetCcy.toUpperCase()) {
-          return baseMemo;
-        }
-        final sourceSpec = resolveCurrencySpec(currencies, _foreignCcyCode);
-        final sourceMinor = parseMinorInput(_foreignAmountCtrl.text, sourceSpec);
-        if (sourceMinor == null || sourceMinor <= 0) return baseMemo;
-        final effRate = CurrencyConverter.impliedRate(
-              sourceMinor: sourceMinor,
-              sourceSpec: sourceSpec,
-              targetMinor: targetMinor,
-              targetSpec: targetSpec,
-            ) ??
-            CurrencyConverter.parseRate(_fxRateCtrl.text) ??
-            1.0;
-        return CurrencyConverter.appendForeignNote(
-          baseMemo,
-          sourceMinor: sourceMinor,
-          sourceSpec: sourceSpec,
-          rate: effRate,
-          targetSpec: targetSpec,
-        );
-      }
-
-      String resultUuid;
-
-      switch (_mode) {
-        case ManualEntryMode.expense:
-          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
-            throw StateError('Select both expense category and payment account.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = resolveCurrencySpec(currencies, ccy);
-          final minor = parseMinorInput(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter a valid amount greater than 0.');
-          }
-          final memo = withForeignNoteIfActive(rawMemo, minor, ccy, spec);
-          if (widget.replaceEntryUuid != null) {
-            resultUuid = await ledger.voidAndRepost(
-              widget.replaceEntryUuid!,
-              replacement: EntryDraft(
-                date: _date,
-                kind: EntryKind.expense,
-                merchantUuid: _merchantUuid,
-                memo: memo,
-                externalRef: _preservedExternalRef,
-                postings: [
-                  PostingDraft.debit(
-                    accountUuid: _expenseAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                    tagUuids: _selectedTagUuids.toList(),
-                  ),
-                  PostingDraft.credit(
-                    accountUuid: _paymentAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                  ),
-                ],
-              ),
-            );
-          } else {
-            resultUuid = await ledger.postExpense(
-              date: _date,
-              expenseAccountUuid: _expenseAccountUuid!,
-              paymentAccountUuid: _paymentAccountUuid!,
-              amountMinor: minor,
-              currencyCode: ccy,
-              merchantUuid: _merchantUuid,
-              memo: memo,
-              tagUuids: _selectedTagUuids.toList(),
-            );
-          }
-
-        case ManualEntryMode.payslip:
-          if (_paymentAccountUuid == null) {
-            throw StateError('Select a deposit account.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = resolveCurrencySpec(currencies, ccy);
-          final incomeMap = <String, int>{};
-          for (final row in _incomeLines) {
-            final v = parseMinorInput(row.amountCtrl.text, spec);
-            if (row.accountUuid != null && v != null && v > 0) {
-              incomeMap[row.accountUuid!] =
-                  (incomeMap[row.accountUuid!] ?? 0) + v;
-            }
-          }
-          final deductionMap = <String, int>{};
-          for (final row in _deductionLines) {
-            final v = parseMinorInput(row.amountCtrl.text, spec);
-            if (row.accountUuid != null && v != null && v > 0) {
-              deductionMap[row.accountUuid!] =
-                  (deductionMap[row.accountUuid!] ?? 0) + v;
-            }
-          }
-          final totalIn = incomeMap.values.fold<int>(0, (s, v) => s + v);
-          final totalDed = deductionMap.values.fold<int>(0, (s, v) => s + v);
-          final netDeposit = totalIn - totalDed;
-          if (totalIn <= 0 || netDeposit <= 0) {
-            throw StateError(
-              'Gross income must be greater than total deductions.',
-            );
-          }
-          final statutoryTag = tags
-              .where((t) => t.name.toLowerCase().contains('statutory'))
-              .firstOrNull;
-          final dedTags = <String>[
-            ..._selectedTagUuids,
-            if (statutoryTag != null &&
-                !_selectedTagUuids.contains(statutoryTag.uuid))
-              statutoryTag.uuid,
-          ];
-          if (widget.replaceEntryUuid != null) {
-            resultUuid = await ledger.voidAndRepost(
-              widget.replaceEntryUuid!,
-              replacement: EntryDraft(
-                date: _date,
-                kind: EntryKind.income,
-                merchantUuid: _merchantUuid,
-                memo: rawMemo ?? 'Payslip',
-                externalRef: _preservedExternalRef,
-                postings: [
-                  PostingDraft.debit(
-                    accountUuid: _paymentAccountUuid!,
-                    amountMinor: netDeposit,
-                    currencyCode: ccy,
-                  ),
-                  for (final d in deductionMap.entries)
-                    PostingDraft.debit(
-                      accountUuid: d.key,
-                      amountMinor: d.value,
-                      currencyCode: ccy,
-                      tagUuids: dedTags,
-                    ),
-                  for (final inc in incomeMap.entries)
-                    PostingDraft.credit(
-                      accountUuid: inc.key,
-                      amountMinor: inc.value,
-                      currencyCode: ccy,
-                    ),
-                ],
-              ),
-            );
-          } else {
-            resultUuid = await ledger.postPayslip(
-              date: _date,
-              depositAccountUuid: _paymentAccountUuid!,
-              netDepositMinor: netDeposit,
-              currencyCode: ccy,
-              incomeByAccountUuid: incomeMap,
-              deductionsByAccountUuid: deductionMap,
-              merchantUuid: _merchantUuid,
-              memo: rawMemo ?? 'Payslip',
-              deductionTagUuids: dedTags,
-            );
-          }
-
-        case ManualEntryMode.transfer:
-          if (_fromAccountUuid == null ||
-              _toAccountUuid == null ||
-              _fromAccountUuid == _toAccountUuid) {
-            throw StateError('Select two different accounts for transfer.');
-          }
-          final ccy = byId[_fromAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = resolveCurrencySpec(currencies, ccy);
-          final minor = parseMinorInput(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter a valid transfer amount.');
-          }
-          final memo = withForeignNoteIfActive(rawMemo, minor, ccy, spec);
-          if (widget.replaceEntryUuid != null) {
-            resultUuid = await ledger.voidAndRepost(
-              widget.replaceEntryUuid!,
-              replacement: EntryDraft(
-                date: _date,
-                kind: EntryKind.transfer,
-                memo: memo,
-                externalRef: _preservedExternalRef,
-                postings: [
-                  PostingDraft.debit(
-                    accountUuid: _toAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                  ),
-                  PostingDraft.credit(
-                    accountUuid: _fromAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                  ),
-                ],
-              ),
-            );
-          } else {
-            resultUuid = await ledger.postTransfer(
-              date: _date,
-              fromAccountUuid: _fromAccountUuid!,
-              toAccountUuid: _toAccountUuid!,
-              amountMinor: minor,
-              currencyCode: ccy,
-              memo: memo,
-            );
-          }
-
-        case ManualEntryMode.refund:
-          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
-            throw StateError('Select both refund destination and category.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = resolveCurrencySpec(currencies, ccy);
-          final minor = parseMinorInput(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter a valid refund amount.');
-          }
-          final memo = withForeignNoteIfActive(
-            rawMemo ?? 'Refund',
-            minor,
-            ccy,
-            spec,
-          );
-          final draft = EntryDraft(
+    final result = await ref.read(entryActionsProvider).submitManualEntry(
+          ManualEntrySubmission(
+            kind: kind,
             date: _date,
-            kind: EntryKind.refund,
+            replaceEntryUuid: widget.replaceEntryUuid,
+            preservedExternalRef: _preservedExternalRef,
+            memo: _memoCtrl.text,
             merchantUuid: _merchantUuid,
-            memo: memo,
-            externalRef: _preservedExternalRef,
-            postings: [
-              PostingDraft.debit(
-                accountUuid: _paymentAccountUuid!,
-                amountMinor: minor,
-                currencyCode: ccy,
-              ),
-              PostingDraft.credit(
-                accountUuid: _expenseAccountUuid!,
-                amountMinor: minor,
-                currencyCode: ccy,
-                tagUuids: _selectedTagUuids.toList(),
-              ),
-            ],
-          );
-          resultUuid = widget.replaceEntryUuid != null
-              ? await ledger.voidAndRepost(
-                  widget.replaceEntryUuid!,
-                  replacement: draft,
+            amountText: _amountCtrl.text,
+            paymentAccountUuid: _paymentAccountUuid,
+            expenseAccountUuid: _expenseAccountUuid,
+            fromAccountUuid: _fromAccountUuid,
+            toAccountUuid: _toAccountUuid,
+            openingAccountUuid: _openingAccountUuid,
+            tagUuids: _selectedTagUuids.toList(),
+            incomeLines: _incomeLines
+                .map(
+                  (r) => EntryAmountLine(
+                    accountUuid: r.accountUuid,
+                    amountText: r.amountCtrl.text,
+                  ),
                 )
-              : await ledger.postEntry(draft);
+                .toList(),
+            deductionLines: _deductionLines
+                .map(
+                  (r) => EntryAmountLine(
+                    accountUuid: r.accountUuid,
+                    amountText: r.amountCtrl.text,
+                  ),
+                )
+                .toList(),
+            foreignCurrency: _useForeignCurrency
+                ? ForeignCurrencyNoteInput(
+                    foreignCurrencyCode: _foreignCcyCode,
+                    foreignAmountText: _foreignAmountCtrl.text,
+                    fxRateText: _fxRateCtrl.text,
+                  )
+                : null,
+          ),
+          accounts: accounts,
+          currencies: currencies,
+          tags: tags,
+          defaultCurrency: defaultCurrency,
+        );
 
-        case ManualEntryMode.opening:
-          if (_openingAccountUuid == null) {
-            throw StateError('Select an account for opening balance.');
-          }
-          final ccy = byId[_openingAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = resolveCurrencySpec(currencies, ccy);
-          final minor = parseMinorInput(_amountCtrl.text, spec);
-          if (minor == null || minor == 0) {
-            throw StateError('Enter a non-zero opening balance.');
-          }
-          if (widget.replaceEntryUuid != null) {
-            await ledger.voidAndRepost(widget.replaceEntryUuid!);
-          }
-          resultUuid = await ledger.postOpeningBalance(
-            accountUuid: _openingAccountUuid!,
-            amountMinor: minor,
-            currencyCode: ccy,
-            date: _date,
-            memo: rawMemo,
-          );
-          if (widget.replaceEntryUuid != null) {
-            await ref.read(stagedEventRepositoryProvider).relinkEntry(
-                  widget.replaceEntryUuid!,
-                  resultUuid,
-                );
-          }
-      }
-
-      if (mounted) Navigator.of(context).pop(resultUuid);
-    } catch (e) {
+    if (!mounted) return;
+    if (result.isSuccess) {
+      Navigator.of(context).pop(result.entryUuid);
+    } else {
       setState(() {
-        _error = e.toString().replaceFirst('Bad state: ', '');
+        _error = result.error;
         _submitting = false;
       });
     }

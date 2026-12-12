@@ -572,73 +572,33 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
               onPressed: _saving || wallets.isEmpty
                   ? null
                   : () async {
-                      final principal =
-                          parseMinorInput(_principalCtrl.text, spec);
-                      final fee = parseMinorInput(_feeCtrl.text, spec) ?? 0;
-                      if (principal == null || principal <= 0) {
-                        setState(
-                          () => _error = 'Enter a principal amount > 0.',
-                        );
-                        return;
-                      }
-                      if (fee < 0) {
-                        setState(
-                          () => _error = 'Interest / fee cannot be negative.',
-                        );
-                        return;
-                      }
-                      if (fee > 0 && _interestExpenseUuid == null) {
-                        setState(
-                          () => _error =
-                              'Select an expense category for the interest/fee.',
-                        );
-                        return;
-                      }
-                      if (_fromWalletUuid == null) {
-                        setState(() => _error = 'Select a wallet to pay from.');
-                        return;
-                      }
                       setState(() {
                         _saving = true;
                         _error = null;
                       });
-                      try {
-                        final memo = _memoCtrl.text.trim();
-                        final entryUuid = await ref
-                            .read(ledgerRepositoryProvider)
-                            .postCardPayment(
-                              date: _date,
-                              fromAccountUuid: _fromWalletUuid!,
-                              cardAccountUuid: card.uuid,
-                              principalMinor: principal,
-                              interestFeeMinor: fee,
-                              interestExpenseAccountUuid:
-                                  fee > 0 ? _interestExpenseUuid : null,
-                              currencyCode: spec.code,
-                              memo: memo.isEmpty
-                                  ? 'Payment to ${card.name}'
-                                  : memo,
-                            );
-                        if (rateChangedFromCard && _updateCardDefaultRate) {
-                          await ref.read(accountRepositoryProvider).upsert(
-                                card.copyWith(
-                                  interestRateBps: normalizedNewBps,
-                                  clearInterestRateBps:
-                                      normalizedNewBps == null,
-                                ),
-                              );
-                        }
-                        if (context.mounted) {
-                          Navigator.of(context).pop(entryUuid);
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          setState(() {
-                            _error =
-                                e.toString().replaceFirst('Bad state: ', '');
-                            _saving = false;
-                          });
-                        }
+                      final result = await ref
+                          .read(creditCardActionsProvider)
+                          .payCard(
+                            card: card,
+                            spec: spec,
+                            date: _date,
+                            fromWalletUuid: _fromWalletUuid,
+                            principalText: _principalCtrl.text,
+                            feeText: _feeCtrl.text,
+                            interestExpenseAccountUuid: _interestExpenseUuid,
+                            memoText: _memoCtrl.text,
+                            updateCardDefaultRate:
+                                rateChangedFromCard && _updateCardDefaultRate,
+                            newInterestRateBps: normalizedNewBps,
+                          );
+                      if (!context.mounted) return;
+                      if (result.isSuccess) {
+                        Navigator.of(context).pop(result.entryUuid);
+                      } else {
+                        setState(() {
+                          _error = result.error;
+                          _saving = false;
+                        });
                       }
                     },
               icon: const Icon(Icons.payments_rounded, size: 18),
@@ -1027,55 +987,31 @@ class _DrawCreditLineSheetState extends ConsumerState<_DrawCreditLineSheet> {
               onPressed: _saving || wallets.isEmpty
                   ? null
                   : () async {
-                      final minor = parseMinorInput(_amountCtrl.text, spec);
-                      if (minor == null || minor <= 0) {
-                        setState(() => _error = 'Enter a draw amount > 0.');
-                        return;
-                      }
-                      if (_toWalletUuid == null) {
-                        setState(
-                          () => _error = 'Select a wallet to deposit into.',
-                        );
-                        return;
-                      }
                       setState(() {
                         _saving = true;
                         _error = null;
                       });
-                      try {
-                        final memo = _memoCtrl.text.trim();
-                        final entryUuid = await ref
-                            .read(ledgerRepositoryProvider)
-                            .postTransfer(
-                              date: _date,
-                              fromAccountUuid: card.uuid,
-                              toAccountUuid: _toWalletUuid!,
-                              amountMinor: minor,
-                              currencyCode: spec.code,
-                              memo: memo.isEmpty
-                                  ? 'Draw from ${card.name}'
-                                  : memo,
-                            );
-                        if (rateChangedFromCard && _updateCardDefaultRate) {
-                          await ref.read(accountRepositoryProvider).upsert(
-                                card.copyWith(
-                                  interestRateBps: normalizedNewBps,
-                                  clearInterestRateBps:
-                                      normalizedNewBps == null,
-                                ),
-                              );
-                        }
-                        if (context.mounted) {
-                          Navigator.of(context).pop(entryUuid);
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          setState(() {
-                            _error =
-                                e.toString().replaceFirst('Bad state: ', '');
-                            _saving = false;
-                          });
-                        }
+                      final result = await ref
+                          .read(creditCardActionsProvider)
+                          .drawToWallet(
+                            card: card,
+                            spec: spec,
+                            date: _date,
+                            toWalletUuid: _toWalletUuid,
+                            amountText: _amountCtrl.text,
+                            memoText: _memoCtrl.text,
+                            updateCardDefaultRate:
+                                rateChangedFromCard && _updateCardDefaultRate,
+                            newInterestRateBps: normalizedNewBps,
+                          );
+                      if (!context.mounted) return;
+                      if (result.isSuccess) {
+                        Navigator.of(context).pop(result.entryUuid);
+                      } else {
+                        setState(() {
+                          _error = result.error;
+                          _saving = false;
+                        });
                       }
                     },
               icon: const Icon(Icons.call_received_rounded, size: 18),

@@ -331,250 +331,59 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
       _error = null;
       _saving = true;
     });
-    try {
-      final ledger = ref.read(ledgerRepositoryProvider);
-      final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
-      final byId = {for (final a in accounts) a.uuid: a};
-      String result;
 
-      switch (_mode) {
-        case WideEntryMode.expense:
-          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
-            throw StateError('Select expense category and payment account.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = wideResolveCurrency(currencies, ccy);
-          final minor = wideParseMinor(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter an amount greater than 0.');
-          }
-          if (widget.replaceEntryUuid != null) {
-            result = await ledger.voidAndRepost(
-              widget.replaceEntryUuid!,
-              replacement: EntryDraft(
-                date: _date,
-                kind: EntryKind.expense,
-                merchantUuid: _merchantUuid,
-                memo: memo,
-                externalRef: _preservedExternalRef,
-                postings: [
-                  PostingDraft.debit(
-                    accountUuid: _expenseAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                    tagUuids: _tagUuids.toList(),
-                  ),
-                  PostingDraft.credit(
-                    accountUuid: _paymentAccountUuid!,
-                    amountMinor: minor,
-                    currencyCode: ccy,
-                  ),
-                ],
-              ),
-            );
-          } else {
-            result = await ledger.postExpense(
-              date: _date,
-              expenseAccountUuid: _expenseAccountUuid!,
-              paymentAccountUuid: _paymentAccountUuid!,
-              amountMinor: minor,
-              currencyCode: ccy,
-              merchantUuid: _merchantUuid,
-              memo: memo,
-              tagUuids: _tagUuids.toList(),
-            );
-          }
+    final kind = switch (_mode) {
+      WideEntryMode.expense => ManualEntryKind.expense,
+      WideEntryMode.payslip => ManualEntryKind.payslip,
+      WideEntryMode.transfer => ManualEntryKind.transfer,
+      WideEntryMode.refund => ManualEntryKind.refund,
+      WideEntryMode.opening => ManualEntryKind.opening,
+    };
 
-        case WideEntryMode.payslip:
-          if (_paymentAccountUuid == null) {
-            throw StateError('Select a deposit account.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = wideResolveCurrency(currencies, ccy);
-          final incMap = <String, int>{};
-          for (final r in _incomeRows) {
-            final v = wideParseMinor(r.amountCtrl.text, spec);
-            if (r.accountUuid != null && v != null && v > 0) {
-              incMap[r.accountUuid!] = (incMap[r.accountUuid!] ?? 0) + v;
-            }
-          }
-          final dedMap = <String, int>{};
-          for (final r in _deductionRows) {
-            final v = wideParseMinor(r.amountCtrl.text, spec);
-            if (r.accountUuid != null && v != null && v > 0) {
-              dedMap[r.accountUuid!] = (dedMap[r.accountUuid!] ?? 0) + v;
-            }
-          }
-          final gross = incMap.values.fold<int>(0, (s, v) => s + v);
-          final ded = dedMap.values.fold<int>(0, (s, v) => s + v);
-          final net = gross - ded;
-          if (gross <= 0 || net <= 0) {
-            throw StateError('Gross earnings must exceed total deductions.');
-          }
-          final statTag = tags
-              .where((t) => t.name.toLowerCase().contains('statutory'))
-              .firstOrNull;
-          final dedTags = <String>[
-            ..._tagUuids,
-            if (statTag != null && !_tagUuids.contains(statTag.uuid))
-              statTag.uuid,
-          ];
-          if (widget.replaceEntryUuid != null) {
-            result = await ledger.voidAndRepost(
-              widget.replaceEntryUuid!,
-              replacement: EntryDraft(
-                date: _date,
-                kind: EntryKind.income,
-                merchantUuid: _merchantUuid,
-                memo: memo ?? 'Payslip',
-                externalRef: _preservedExternalRef,
-                postings: [
-                  PostingDraft.debit(
-                    accountUuid: _paymentAccountUuid!,
-                    amountMinor: net,
-                    currencyCode: ccy,
-                  ),
-                  for (final d in dedMap.entries)
-                    PostingDraft.debit(
-                      accountUuid: d.key,
-                      amountMinor: d.value,
-                      currencyCode: ccy,
-                      tagUuids: dedTags,
-                    ),
-                  for (final i in incMap.entries)
-                    PostingDraft.credit(
-                      accountUuid: i.key,
-                      amountMinor: i.value,
-                      currencyCode: ccy,
-                    ),
-                ],
-              ),
-            );
-          } else {
-            result = await ledger.postPayslip(
-              date: _date,
-              depositAccountUuid: _paymentAccountUuid!,
-              netDepositMinor: net,
-              currencyCode: ccy,
-              incomeByAccountUuid: incMap,
-              deductionsByAccountUuid: dedMap,
-              merchantUuid: _merchantUuid,
-              memo: memo ?? 'Payslip',
-              deductionTagUuids: dedTags,
-            );
-          }
-
-        case WideEntryMode.transfer:
-          if (_fromAccountUuid == null ||
-              _toAccountUuid == null ||
-              _fromAccountUuid == _toAccountUuid) {
-            throw StateError('Choose two different accounts.');
-          }
-          final ccy = byId[_fromAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = wideResolveCurrency(currencies, ccy);
-          final minor = wideParseMinor(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter a valid transfer amount.');
-          }
-          result = widget.replaceEntryUuid != null
-              ? await ledger.voidAndRepost(
-                  widget.replaceEntryUuid!,
-                  replacement: EntryDraft(
-                    date: _date,
-                    kind: EntryKind.transfer,
-                    memo: memo,
-                    externalRef: _preservedExternalRef,
-                    postings: [
-                      PostingDraft.debit(
-                        accountUuid: _toAccountUuid!,
-                        amountMinor: minor,
-                        currencyCode: ccy,
-                      ),
-                      PostingDraft.credit(
-                        accountUuid: _fromAccountUuid!,
-                        amountMinor: minor,
-                        currencyCode: ccy,
-                      ),
-                    ],
-                  ),
-                )
-              : await ledger.postTransfer(
-                  date: _date,
-                  fromAccountUuid: _fromAccountUuid!,
-                  toAccountUuid: _toAccountUuid!,
-                  amountMinor: minor,
-                  currencyCode: ccy,
-                  memo: memo,
-                );
-
-        case WideEntryMode.refund:
-          if (_paymentAccountUuid == null || _expenseAccountUuid == null) {
-            throw StateError('Select destination account and category.');
-          }
-          final ccy = byId[_paymentAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = wideResolveCurrency(currencies, ccy);
-          final minor = wideParseMinor(_amountCtrl.text, spec);
-          if (minor == null || minor <= 0) {
-            throw StateError('Enter a valid refund amount.');
-          }
-          final draft = EntryDraft(
+    final result = await ref.read(entryActionsProvider).submitManualEntry(
+          ManualEntrySubmission(
+            kind: kind,
             date: _date,
-            kind: EntryKind.refund,
+            replaceEntryUuid: widget.replaceEntryUuid,
+            preservedExternalRef: _preservedExternalRef,
+            memo: _memoCtrl.text,
             merchantUuid: _merchantUuid,
-            memo: memo ?? 'Refund',
-            externalRef: _preservedExternalRef,
-            postings: [
-              PostingDraft.debit(
-                accountUuid: _paymentAccountUuid!,
-                amountMinor: minor,
-                currencyCode: ccy,
-              ),
-              PostingDraft.credit(
-                accountUuid: _expenseAccountUuid!,
-                amountMinor: minor,
-                currencyCode: ccy,
-                tagUuids: _tagUuids.toList(),
-              ),
-            ],
-          );
-          result = widget.replaceEntryUuid != null
-              ? await ledger.voidAndRepost(
-                  widget.replaceEntryUuid!,
-                  replacement: draft,
+            amountText: _amountCtrl.text,
+            paymentAccountUuid: _paymentAccountUuid,
+            expenseAccountUuid: _expenseAccountUuid,
+            fromAccountUuid: _fromAccountUuid,
+            toAccountUuid: _toAccountUuid,
+            openingAccountUuid: _openingAccountUuid,
+            tagUuids: _tagUuids.toList(),
+            incomeLines: _incomeRows
+                .map(
+                  (r) => EntryAmountLine(
+                    accountUuid: r.accountUuid,
+                    amountText: r.amountCtrl.text,
+                  ),
                 )
-              : await ledger.postEntry(draft);
+                .toList(),
+            deductionLines: _deductionRows
+                .map(
+                  (r) => EntryAmountLine(
+                    accountUuid: r.accountUuid,
+                    amountText: r.amountCtrl.text,
+                  ),
+                )
+                .toList(),
+          ),
+          accounts: accounts,
+          currencies: currencies,
+          tags: tags,
+          defaultCurrency: defaultCurrency,
+        );
 
-        case WideEntryMode.opening:
-          if (_openingAccountUuid == null) {
-            throw StateError('Select a target account.');
-          }
-          final ccy = byId[_openingAccountUuid]?.currencyCode ?? defaultCurrency;
-          final spec = wideResolveCurrency(currencies, ccy);
-          final minor = wideParseMinor(_amountCtrl.text, spec);
-          if (minor == null || minor == 0) {
-            throw StateError('Enter a non-zero opening balance.');
-          }
-          if (widget.replaceEntryUuid != null) {
-            await ledger.voidAndRepost(widget.replaceEntryUuid!);
-          }
-          result = await ledger.postOpeningBalance(
-            accountUuid: _openingAccountUuid!,
-            amountMinor: minor,
-            currencyCode: ccy,
-            date: _date,
-            memo: memo,
-          );
-          if (widget.replaceEntryUuid != null) {
-            await ref
-                .read(stagedEventRepositoryProvider)
-                .relinkEntry(widget.replaceEntryUuid!, result);
-          }
-      }
-
-      if (mounted) Navigator.of(context).pop(result);
-    } catch (e) {
+    if (!mounted) return;
+    if (result.isSuccess) {
+      Navigator.of(context).pop(result.entryUuid);
+    } else {
       setState(() {
-        _error = e.toString().replaceFirst('Bad state: ', '');
+        _error = result.error;
         _saving = false;
       });
     }
@@ -1131,18 +940,10 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
     required List<CurrencyRecord> currencies,
     required CurrencySpec spec,
   }) async {
-    final ledger = ref.read(ledgerRepositoryProvider);
-    final stagedRepo = ref.read(stagedEventRepositoryProvider);
-    final receipts = (await ledger
-            .watchActivityFeed(const ActivityFilter(kind: EntryKind.receipt))
-            .first)
-        .where(
-          (r) =>
-              r.entry.status == EntryStatus.posted &&
-              r.entry.reversedEntryUuid == null &&
-              r.entry.uuid != details.entry.uuid,
-        )
-        .toList();
+    final actions = ref.read(entryActionsProvider);
+    final receipts = await actions.loadActiveReceipts(
+      excludeEntryUuid: details.entry.uuid,
+    );
     if (!mounted) return;
     final picked = await showDialog<EntryWithDetails>(
       context: context,
@@ -1209,8 +1010,10 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
       ),
     );
     if (ok != true || !mounted) return;
-    await stagedRepo.relinkEntry(details.entry.uuid, picked.entry.uuid);
-    await ledger.voidAndRepost(details.entry.uuid);
+    await actions.mergeDuplicateEntryInto(
+      duplicateEntryUuid: details.entry.uuid,
+      targetEntryUuid: picked.entry.uuid,
+    );
     if (!mounted) return;
     setState(() {
       _currentEntryUuid = picked.entry.uuid;
@@ -1225,11 +1028,10 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
     required List<CurrencyRecord> currencies,
     required CurrencySpec spec,
   }) async {
-    final ledger = ref.read(ledgerRepositoryProvider);
-    final stagedRepo = ref.read(stagedEventRepositoryProvider);
-    final allEvents = (await stagedRepo.watchAll().first)
-        .where((e) => e.linkedEntryUuid != details.entry.uuid)
-        .toList();
+    final actions = ref.read(entryActionsProvider);
+    final allEvents = await actions.loadLinkableStagedEvents(
+      excludeEntryUuid: details.entry.uuid,
+    );
     if (!mounted) return;
     final picked = await showDialog<StagedEvent>(
       context: context,
@@ -1287,9 +1089,8 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
     if (picked == null || !mounted) return;
 
     final otherUuid = picked.linkedEntryUuid;
-    final other = otherUuid == null
-        ? null
-        : await ledger.watchEntryDetails(otherUuid).first;
+    final other =
+        otherUuid == null ? null : await actions.loadEntryDetails(otherUuid);
     final hasActiveOther = other != null &&
         other.entry.status == EntryStatus.posted &&
         other.entry.reversedEntryUuid == null &&
@@ -1316,15 +1117,16 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
       );
       if (cancelDup == null || !mounted) return;
       if (cancelDup) {
-        await stagedRepo.relinkEntry(other.entry.uuid, details.entry.uuid);
-        await ledger.voidAndRepost(other.entry.uuid);
+        await actions.mergeDuplicateEntryInto(
+          duplicateEntryUuid: other.entry.uuid,
+          targetEntryUuid: details.entry.uuid,
+        );
         return;
       }
     }
-    await stagedRepo.updateStatus(
-      picked.uuid,
-      StagedEventStatus.confirmed,
-      linkedEntryUuid: details.entry.uuid,
+    await actions.linkStagedEventToEntry(
+      stagedEventUuid: picked.uuid,
+      targetEntryUuid: details.entry.uuid,
     );
   }
 
@@ -1849,8 +1651,8 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                       ),
                       onPressed: () async {
                         await ref
-                            .read(ledgerRepositoryProvider)
-                            .voidAndRepost(entry.uuid);
+                            .read(entryActionsProvider)
+                            .voidEntry(entry.uuid);
                         if (context.mounted) Navigator.pop(context);
                       },
                       icon: const Icon(Icons.block_rounded, size: 18),

@@ -45,6 +45,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
 
   late String _date = todayIsoDate();
   final TextEditingController _memoCtrl = TextEditingController();
+  final TextEditingController _newMerchantCtrl = TextEditingController();
   String? _merchantUuid;
   String? _payerPersonUuid;
   String? _paymentAccountUuid;
@@ -103,6 +104,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
   @override
   void dispose() {
     _memoCtrl.dispose();
+    _newMerchantCtrl.dispose();
     super.dispose();
   }
 
@@ -122,6 +124,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
       _loadedKey = 'new';
       _date = todayIsoDate();
       _memoCtrl.clear();
+      _newMerchantCtrl.clear();
       _merchantUuid = null;
       _payerPersonUuid = self?.uuid;
       _paymentAccountUuid = liquid.firstOrNull?.uuid;
@@ -149,6 +152,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
     _loadedKey = details.entry.uuid;
     _date = details.entry.date;
     _memoCtrl.text = details.entry.memo ?? '';
+    _newMerchantCtrl.clear();
     _merchantUuid = details.entry.merchantUuid;
     _linkedExpenseUuid = null;
     _linkedExpenseExternalRef = details.entry.externalRef;
@@ -250,6 +254,15 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
           .toList();
 
       final ledger = ref.read(ledgerRepositoryProvider);
+      final resolvedMerchantUuid = await resolveOrCreateReceiptMerchant(
+        merchantRepo: ref.read(merchantRepositoryProvider),
+        selectedMerchantUuid: _merchantUuid,
+        newMerchantName: _merchantUuid == kAutoCreateMerchantSentinel
+            ? _newMerchantCtrl.text
+            : null,
+        defaultExpenseAccountUuid: dominantReceiptExpenseAccountUuid(drafts),
+        defaultPaymentAccountUuid: isSelf ? _paymentAccountUuid : null,
+      );
       final toVoidAndRelink = <String>{
         if (!_creatingNew && _selectedEntryUuid != null) _selectedEntryUuid!,
         ?_linkedExpenseUuid,
@@ -263,7 +276,7 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
         paymentAccountUuid: isSelf ? _paymentAccountUuid : null,
         currencyCode: currencyCode,
         items: drafts,
-        merchantUuid: _merchantUuid,
+        merchantUuid: resolvedMerchantUuid,
         memo: _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim(),
         externalRef: _linkedExpenseExternalRef,
       );
@@ -274,6 +287,8 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
       setState(() {
         _creatingNew = false;
         _selectedEntryUuid = newUuid;
+        _merchantUuid = resolvedMerchantUuid;
+        _newMerchantCtrl.clear();
         _linkedExpenseUuid = null;
         _linkedExpenseExternalRef = null;
         _loadedKey = null;
@@ -704,14 +719,32 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                         'wide_rec_merch_${_loadedKey}_$_linkedExpenseUuid',
                                       ),
                                       isExpanded: true,
-                                      initialValue: _merchantUuid,
+                                      initialValue: _merchantUuid ==
+                                              kAutoCreateMerchantSentinel
+                                          ? kAutoCreateMerchantSentinel
+                                          : (merchants.any(
+                                              (m) => m.uuid == _merchantUuid,
+                                            )
+                                              ? _merchantUuid
+                                              : null),
                                       decoration: const InputDecoration(
-                                        labelText: 'Merchant',
+                                        labelText: 'Store / Biller',
                                       ),
                                       items: [
                                         const DropdownMenuItem<String?>(
                                           value: null,
                                           child: Text('None'),
+                                        ),
+                                        DropdownMenuItem<String?>(
+                                          value: kAutoCreateMerchantSentinel,
+                                          child: Text(
+                                            _newMerchantCtrl.text
+                                                    .trim()
+                                                    .isNotEmpty
+                                                ? '+ New: ${_newMerchantCtrl.text.trim()}'
+                                                : '+ Create new store / biller...',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                         for (final m in merchants)
                                           DropdownMenuItem<String?>(
@@ -722,12 +755,35 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                                             ),
                                           ),
                                       ],
-                                      onChanged: (v) =>
-                                          setState(() => _merchantUuid = v),
+                                      onChanged: (v) => setState(() {
+                                        _merchantUuid = v;
+                                        if (v == kAutoCreateMerchantSentinel &&
+                                            _newMerchantCtrl.text
+                                                .trim()
+                                                .isEmpty &&
+                                            _memoCtrl.text.trim().isNotEmpty) {
+                                          _newMerchantCtrl.text =
+                                              _memoCtrl.text.trim();
+                                        }
+                                      }),
                                     ),
                                   ),
                                 ],
                               ),
+                              if (_merchantUuid ==
+                                  kAutoCreateMerchantSentinel) ...[
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: _newMerchantCtrl,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'New Store / Biller Name',
+                                    hintText: 'e.g. Cafe Luna',
+                                    helperText:
+                                        'Auto-created in Stores & Billers on save.',
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 12),
                               Row(
                                 children: [

@@ -330,7 +330,9 @@ class _CompactReceiptDetailScreenState
     extends ConsumerState<CompactReceiptDetailScreen> {
   late String _date = todayIsoDate();
   final TextEditingController _memoCtrl = TextEditingController();
+  final TextEditingController _newMerchantCtrl = TextEditingController();
   String? _merchantUuid;
+  int _merchantSyncGen = 0;
   String? _payerPersonUuid;
   String? _paymentAccountUuid;
   String? _linkedExpenseUuid;
@@ -347,6 +349,7 @@ class _CompactReceiptDetailScreenState
   @override
   void dispose() {
     _memoCtrl.dispose();
+    _newMerchantCtrl.dispose();
     super.dispose();
   }
 
@@ -402,25 +405,54 @@ class _CompactReceiptDetailScreenState
     OcrReceiptResult ocr, {
     required Person self,
     required List<LedgerAccount> accounts,
+    required List<Merchant> merchants,
+    required List<MerchantAlias> merchantAliases,
     required bool overwriteHeader,
   }) {
+    final storeName = ocr.storeName?.trim() ?? '';
     if (overwriteHeader) {
       if (ocr.dateIso != null && ocr.dateIso!.isNotEmpty) {
         _date = ocr.dateIso!;
       }
-      if (ocr.storeName != null && ocr.storeName!.isNotEmpty) {
-        _memoCtrl.text = ocr.storeName!;
+      if (storeName.isNotEmpty) {
+        _memoCtrl.text = storeName;
       }
-    } else if (_memoCtrl.text.trim().isEmpty &&
-        ocr.storeName != null &&
-        ocr.storeName!.isNotEmpty) {
-      _memoCtrl.text = ocr.storeName!;
+    } else if (_memoCtrl.text.trim().isEmpty && storeName.isNotEmpty) {
+      _memoCtrl.text = storeName;
     }
+
+    // Match scanned store name against existing Stores & Billers (and aliases),
+    // or stage auto-creation on Save so newly scanned stores are saved too.
+    Merchant? matchedMerchant;
+    if (storeName.isNotEmpty) {
+      matchedMerchant = findMatchingMerchant(
+        rawName: storeName,
+        merchants: merchants,
+        aliases: merchantAliases,
+      );
+      if (overwriteHeader || _merchantUuid == null) {
+        if (matchedMerchant != null) {
+          _merchantUuid = matchedMerchant.uuid;
+          _newMerchantCtrl.clear();
+        } else {
+          _merchantUuid = kAutoCreateMerchantSentinel;
+          _newMerchantCtrl.text = storeName;
+        }
+        _merchantSyncGen++;
+      }
+    }
+
     final expenses = accounts
         .where((a) => !a.isSystem && a.nature == AccountNature.expense)
         .toList();
+    final merchantDefaultExp = matchedMerchant?.defaultExpenseAccountUuid == null
+        ? null
+        : expenses
+            .where((a) => a.uuid == matchedMerchant!.defaultExpenseAccountUuid)
+            .firstOrNull;
     final hint = (ocr.categoryHint ?? '').toLowerCase();
-    final matchedExp = expenses
+    final matchedExp = merchantDefaultExp ??
+        expenses
             .where(
               (a) =>
                   hint.isNotEmpty &&
@@ -462,6 +494,7 @@ class _CompactReceiptDetailScreenState
     }
     if (_merchantUuid == null && expense.entry.merchantUuid != null) {
       _merchantUuid = expense.entry.merchantUuid;
+      _merchantSyncGen++;
     }
     if (_memoCtrl.text.trim().isEmpty &&
         (expense.entry.memo?.trim().isNotEmpty ?? false)) {
@@ -472,11 +505,15 @@ class _CompactReceiptDetailScreenState
   void _hydrate({
     required List<Person> people,
     required List<LedgerAccount> accounts,
+    required List<Merchant> merchants,
+    required List<MerchantAlias> merchantAliases,
+    required bool merchantsLoaded,
     EntryWithDetails? existing,
     EntryWithDetails? initialLinkedExpense,
     StagedEvent? initialLinkedStagedEvent,
   }) {
     if (_hydrated || people.isEmpty || accounts.isEmpty) return;
+    if (_activeOcr != null && !merchantsLoaded) return;
     if (widget.existingEntryUuid != null && existing == null) return;
     if (widget.linkExpenseEntryUuid != null && initialLinkedExpense == null) {
       return;
@@ -610,6 +647,8 @@ class _CompactReceiptDetailScreenState
           ocr,
           self: self,
           accounts: accounts,
+          merchants: merchants,
+          merchantAliases: merchantAliases,
           overwriteHeader:
               initialLinkedExpense == null && initialLinkedStagedEvent == null,
         );
@@ -631,12 +670,21 @@ class _CompactReceiptDetailScreenState
       final ocr = ref.read(ocrBridgeProvider);
       final parsed = await ocr.scanReceipt(fromCamera: fromCamera);
       if (parsed != null && mounted) {
+        final merchants =
+            ref.read(merchantsProvider).asData?.value ?? const <Merchant>[];
+        final aliases = ref
+                .read(merchantAliasesProvider(null))
+                .asData
+                ?.value ??
+            const <MerchantAlias>[];
         setState(() {
           _activeOcr = parsed;
           _applyOcrLines(
             parsed,
             self: self,
             accounts: accounts,
+            merchants: merchants,
+            merchantAliases: aliases,
             overwriteHeader: _linkedExpenseUuid == null,
           );
         });
@@ -874,6 +922,11 @@ class _CompactReceiptDetailScreenState
           _linkedStagedEventUuids.add(picked.event!.uuid);
           _unlinkedStagedEventUuids.remove(picked.event!.uuid);
           _linkedExpenseExternalRef ??= 'notif:${picked.event!.uuid}';
+          if (_merchantUuid == null &&
+              picked.event!.resolvedMerchantUuid != null) {
+            _merchantUuid = picked.event!.resolvedMerchantUuid;
+            _merchantSyncGen++;
+          }
         }
       });
     }
@@ -966,6 +1019,16 @@ class _CompactReceiptDetailScreenState
 
       final ledger = ref.read(ledgerRepositoryProvider);
       final memo = _memoCtrl.text.trim().isEmpty ? null : _memoCtrl.text.trim();
+      final resolvedMerchantUuid = await resolveOrCreateReceiptMerchant(
+        merchantRepo: ref.read(merchantRepositoryProvider),
+        selectedMerchantUuid: _merchantUuid,
+        newMerchantName: _merchantUuid == kAutoCreateMerchantSentinel
+            ? _newMerchantCtrl.text
+            : null,
+        rawSourceName: _activeOcr?.storeName,
+        defaultExpenseAccountUuid: dominantReceiptExpenseAccountUuid(drafts),
+        defaultPaymentAccountUuid: isSelfPayer ? _paymentAccountUuid : null,
+      );
       final toVoidAndRelink = <String>{
         ?widget.existingEntryUuid,
         ?_linkedExpenseUuid,
@@ -982,7 +1045,7 @@ class _CompactReceiptDetailScreenState
         paymentAccountUuid: isSelfPayer ? _paymentAccountUuid : null,
         currencyCode: currencyCode,
         items: drafts,
-        merchantUuid: _merchantUuid,
+        merchantUuid: resolvedMerchantUuid,
         memo: memo,
         externalRef: _linkedExpenseExternalRef ??
             (_linkedStagedEventUuids.isNotEmpty
@@ -1040,7 +1103,11 @@ class _CompactReceiptDetailScreenState
     final theme = Theme.of(context);
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
-    final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
+    final merchantsAsync = ref.watch(merchantsProvider);
+    final aliasesAsync = ref.watch(merchantAliasesProvider(null));
+    final merchants = merchantsAsync.asData?.value ?? const <Merchant>[];
+    final merchantAliases =
+        aliasesAsync.asData?.value ?? const <MerchantAlias>[];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final providers =
         ref.watch(providersListProvider).asData?.value ?? const [];
@@ -1070,6 +1137,9 @@ class _CompactReceiptDetailScreenState
     _hydrate(
       people: people,
       accounts: accounts,
+      merchants: merchants,
+      merchantAliases: merchantAliases,
+      merchantsLoaded: !merchantsAsync.isLoading && !aliasesAsync.isLoading,
       existing: existing,
       initialLinkedExpense: initialLinkedExpense,
       initialLinkedStagedEvent: initialLinkedStagedEvent,
@@ -1732,17 +1802,33 @@ class _CompactReceiptDetailScreenState
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String?>(
                           key: ValueKey(
-                            'receipt_merchant_${_hydrated}_$_linkedExpenseUuid',
+                            'receipt_merchant_${_hydrated}_${_linkedExpenseUuid}_$_merchantSyncGen',
                           ),
                           isExpanded: true,
-                          initialValue: _merchantUuid,
+                          initialValue:
+                              _merchantUuid == kAutoCreateMerchantSentinel
+                                  ? kAutoCreateMerchantSentinel
+                                  : (merchants.any(
+                                      (m) => m.uuid == _merchantUuid,
+                                    )
+                                      ? _merchantUuid
+                                      : null),
                           decoration: const InputDecoration(
-                            labelText: 'Merchant (optional)',
+                            labelText: 'Store / Biller (optional)',
                           ),
                           items: [
                             const DropdownMenuItem<String?>(
                               value: null,
                               child: Text('None'),
+                            ),
+                            DropdownMenuItem<String?>(
+                              value: kAutoCreateMerchantSentinel,
+                              child: Text(
+                                _newMerchantCtrl.text.trim().isNotEmpty
+                                    ? '+ New: ${_newMerchantCtrl.text.trim()}'
+                                    : '+ Create new store / biller...',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                             for (final m in merchants)
                               DropdownMenuItem<String?>(
@@ -1753,8 +1839,32 @@ class _CompactReceiptDetailScreenState
                                 ),
                               ),
                           ],
-                          onChanged: (v) => setState(() => _merchantUuid = v),
+                          onChanged: (v) => setState(() {
+                            _merchantUuid = v;
+                            if (v == kAutoCreateMerchantSentinel &&
+                                _newMerchantCtrl.text.trim().isEmpty) {
+                              final fallback =
+                                  (_activeOcr?.storeName ?? _memoCtrl.text)
+                                      .trim();
+                              if (fallback.isNotEmpty) {
+                                _newMerchantCtrl.text = fallback;
+                              }
+                            }
+                          }),
                         ),
+                        if (_merchantUuid == kAutoCreateMerchantSentinel) ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _newMerchantCtrl,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'New Store / Biller Name',
+                              hintText: 'e.g. Cafe Luna',
+                              helperText:
+                                  'Auto-created in Stores & Billers on save.',
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String>(
                           key: ValueKey(

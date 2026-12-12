@@ -11,6 +11,20 @@ Offline-first Android receipt splitter and personal finance tracker built with F
 - **Home Screen Widgets**: Stackable `2×2` Daily Spend Gauge, `2×2` Owed & Wallets, and adaptive `2×1`/`1×2` Daily Spend Mini widgets.
 - **Local Data Ownership**: All data stays on-device in Drift/SQLite (app-private storage) with versioned schema migrations, pre-update SQLite backups (`.sqlite`), double-entry CSV exports, and optional encrypted LAN sync. Android Auto Backup is disabled by default.
 
+## Architecture
+Dart pub workspace (see root `pubspec.yaml`):
+
+| Module | Role |
+|---|---|
+| `packages/core` | Pure Dart: domain models, `Money`, calculators, repository/bridge contracts, Riverpod providers, LAN-sync protocol. No Flutter / `dart:io`. |
+| `packages/theme` | Design tokens, `AppTheme`, glass widgets, charts. |
+| `packages/ui/compact` | Phone shell + feature screens (<840dp). |
+| `packages/ui/wide` | Tablet/Web shell + feature screens (>=840dp). |
+| `apps/mobile` | Android app: Drift DB, repository implementations, native bridges, Riverpod overrides (composition root in `lib/main.dart`). |
+| `apps/web` | Web app: in-memory repositories + LAN sync client (no Drift). |
+| `apps/sync_host` | Dart CLI host for encrypted LAN sync. |
+
+Dependency rules: `apps/* -> ui/* -> theme -> core`; `core` depends on nothing in the workspace; `ui/compact` and `ui/wide` must not import each other; UI packages should reach data through `core` providers.
 ## Development
 ```bash
 flutter pub get
@@ -20,7 +34,7 @@ flutter build apk --release
 ```
 
 ## Release Signing
-Release builds read signing credentials from `android/key.properties` (ignored by git) or CI secrets. Without `key.properties`, local release dry-runs fall back to the debug signing config.
+Release builds read signing credentials from `apps/mobile/android/key.properties` (ignored by git; never commit `*.jks`/`key.properties`) or CI secrets. Without `key.properties`, local release dry-runs fall back to the debug signing config.
 
 ## License
 Copyright (C) 2026 angyNeko

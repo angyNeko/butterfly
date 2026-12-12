@@ -54,5 +54,15 @@ apps/mobile/android/local.properties
 apps/mobile/android/.gradle/
 apps/mobile/android/.kotlin/
 
+# Signing material & local config (never commit)
+*.jks
+*.keystore
+key.properties
+local.properties
+**/.gradle/
+
+# Legacy pre-monorepo Android project at repo root (real one: apps/mobile/android)
+/android/
+
 # Widget Preview related
 .widget_preview/

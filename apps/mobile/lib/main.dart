@@ -158,7 +158,9 @@ Future<void> main() async {
   // standard builds without notification capture.
   try {
     await repairDefaultCurrencies(db);
-  } catch (_) {}
+  } catch (e, st) {
+    debugPrint('repairDefaultCurrencies failed: $e\n$st');
+  }
 
   MobileNotificationCaptureService? notifService;
   if (capabilities.supportsNotificationCapture) {

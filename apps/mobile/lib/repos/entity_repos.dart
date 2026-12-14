@@ -1783,6 +1783,10 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   static const _kFxRatesJson = 'butterfly.pref.fx_rates_json';
   static const _kFxRatesUpdatedMs = 'butterfly.pref.fx_rates_updated_ms';
   static const _kWeekStartDay = 'butterfly.pref.week_start_day';
+  static const _kLastUsedPaymentAccountUuid =
+      'butterfly.pref.last_used_payment_account_uuid';
+  static const _kQuickExpenseTemplatesJson =
+      'butterfly.pref.quick_expense_templates_json';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
@@ -1824,6 +1828,11 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       fxRatesUpdatedEpochMs: _prefs.getInt(_kFxRatesUpdatedMs),
       weekStartDay: (_prefs.getInt(_kWeekStartDay) ?? DateTime.monday)
           .clamp(DateTime.monday, DateTime.sunday),
+      lastUsedPaymentAccountUuid:
+          _prefs.getString(_kLastUsedPaymentAccountUuid),
+      quickExpenseTemplates: QuickExpenseTemplate.decodeList(
+        _prefs.getString(_kQuickExpenseTemplatesJson),
+      ),
     );
   }
 
@@ -1865,6 +1874,23 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       _kWeekStartDay,
       next.weekStartDay.clamp(DateTime.monday, DateTime.sunday),
     );
+    if (next.lastUsedPaymentAccountUuid == null ||
+        next.lastUsedPaymentAccountUuid!.isEmpty) {
+      await _prefs.remove(_kLastUsedPaymentAccountUuid);
+    } else {
+      await _prefs.setString(
+        _kLastUsedPaymentAccountUuid,
+        next.lastUsedPaymentAccountUuid!,
+      );
+    }
+    if (next.quickExpenseTemplates.isEmpty) {
+      await _prefs.remove(_kQuickExpenseTemplatesJson);
+    } else {
+      await _prefs.setString(
+        _kQuickExpenseTemplatesJson,
+        QuickExpenseTemplate.encodeList(next.quickExpenseTemplates),
+      );
+    }
     if (!_controller.isClosed) {
       _controller.add(next);
     }

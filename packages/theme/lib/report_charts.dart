@@ -3409,9 +3409,11 @@ class MonthlyDuesBarChart extends StatelessWidget {
 
     const billsColor = Color(0xFFF59E0B);
     const installmentsColor = Color(0xFF8B5CF6);
+    const cardColor = Color(0xFF0EA5E9);
 
     var maxVal = 0;
     var windowTotal = 0;
+    var hasCardDues = false;
     var focusedIdx = months.length - 1;
     for (var i = 0; i < months.length; i++) {
       final m = months[i];
@@ -3419,6 +3421,7 @@ class MonthlyDuesBarChart extends StatelessWidget {
         focusedIdx = i;
       }
       if (m.totalDuesMinor > maxVal) maxVal = m.totalDuesMinor;
+      if (m.cardPaymentsMinor > 0) hasCardDues = true;
       windowTotal += m.totalDuesMinor;
     }
     final avgPerMonth = (windowTotal / months.length).round();
@@ -3436,16 +3439,21 @@ class MonthlyDuesBarChart extends StatelessWidget {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Wrap(
+            Wrap(
               spacing: 10,
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _ChartLegendChip(color: billsColor, label: 'Fixed Bills'),
-                _ChartLegendChip(
+                const _ChartLegendChip(color: billsColor, label: 'Fixed Bills'),
+                const _ChartLegendChip(
                   color: installmentsColor,
                   label: 'Installments',
                 ),
+                if (hasCardDues)
+                  const _ChartLegendChip(
+                    color: cardColor,
+                    label: 'Card Dues',
+                  ),
               ],
             ),
             Container(
@@ -3505,6 +3513,9 @@ class MonthlyDuesBarChart extends StatelessWidget {
                             final instH = total > 0
                                 ? totalH * (m.installmentsMinor / total)
                                 : 0.0;
+                            final cardH = total > 0
+                                ? totalH * (m.cardPaymentsMinor / total)
+                                : 0.0;
                             final showLabel = !skipOdd ||
                                 isFocus ||
                                 i == 0 ||
@@ -3563,6 +3574,11 @@ class MonthlyDuesBarChart extends StatelessWidget {
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
+                                              if (cardH > 0)
+                                                Container(
+                                                  height: cardH,
+                                                  color: cardColor,
+                                                ),
                                               if (instH > 0)
                                                 Container(
                                                   height: instH,

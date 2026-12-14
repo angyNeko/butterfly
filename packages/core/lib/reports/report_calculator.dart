@@ -101,6 +101,7 @@ abstract final class ReportCalculator {
     required List<ScheduleOccurrence> occurrences,
     required List<ScheduleCadence> cadences,
     required String currencyCode,
+    bool includeCardPayments = false,
   }) {
     final upperCcy = currencyCode.toUpperCase();
     final startDate = parseIsoDate(range.startDate);
@@ -125,7 +126,9 @@ abstract final class ReportCalculator {
       if (sched == null) continue;
       // Credit card payment schedules transfer from wallet -> liability and
       // must NOT be projected as new expenses (swipes are already expenses).
-      if (sched.kind == ScheduleKind.cardPayment) continue;
+      if (!includeCardPayments && sched.kind == ScheduleKind.cardPayment) {
+        continue;
+      }
       if (!sched.active && occ.status != ScheduleOccurrenceStatus.paid) {
         continue;
       }

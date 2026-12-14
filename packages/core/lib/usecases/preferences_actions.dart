@@ -27,6 +27,35 @@ class PreferencesActions {
       (p) => p.copyWith(dailySpendLimitMinor: safeMinor),
     );
   }
+
+  /// Persists the most recently used payment wallet/card UUID for quick logging.
+  Future<AppPreferences> setLastUsedPaymentAccountUuid(String accountUuid) {
+    return preferences.update(
+      (p) => p.copyWith(lastUsedPaymentAccountUuid: accountUuid),
+    );
+  }
+
+  /// Appends a saved 1-tap quick expense preset.
+  Future<AppPreferences> addQuickExpenseTemplate(
+    QuickExpenseTemplate template,
+  ) {
+    return preferences.update(
+      (p) => p.copyWith(
+        quickExpenseTemplates: [...p.quickExpenseTemplates, template],
+      ),
+    );
+  }
+
+  /// Removes a saved 1-tap quick expense preset by [templateId].
+  Future<AppPreferences> removeQuickExpenseTemplate(String templateId) {
+    return preferences.update(
+      (p) => p.copyWith(
+        quickExpenseTemplates: p.quickExpenseTemplates
+            .where((x) => x.id != templateId)
+            .toList(),
+      ),
+    );
+  }
 }
 
 final preferencesActionsProvider = Provider<PreferencesActions>(

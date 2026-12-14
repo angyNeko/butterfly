@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/compact_ledger_view.dart';
+import '../schedules/compact_schedules_view.dart';
 import '../shared/ui_helpers.dart';
 import 'compact_weekly_report_screen.dart';
 import 'report_glance_widgets.dart';
@@ -32,11 +33,13 @@ const List<Color> _monthlyPalette = [
 class CompactMonthlyReportScreen extends ConsumerStatefulWidget {
   final DateTime? initialAnchorMonth;
   final int initialWindowMonths;
+  final bool initialShowNext12MDues;
 
   const CompactMonthlyReportScreen({
     super.key,
     this.initialAnchorMonth,
     this.initialWindowMonths = 6,
+    this.initialShowNext12MDues = false,
   });
 
   @override
@@ -48,21 +51,31 @@ enum _MonthlyChartMode { line, dues, bars }
 
 class _CompactMonthlyReportScreenState
     extends ConsumerState<CompactMonthlyReportScreen> {
-  late int _windowMonths = ReportCalculator.supportedMonthlyWindows.contains(
-    widget.initialWindowMonths,
-  )
-      ? widget.initialWindowMonths
-      : 6;
-  late DateTime _windowEndMonth = DateTime(
-    (widget.initialAnchorMonth ?? DateTime.now()).year,
-    (widget.initialAnchorMonth ?? DateTime.now()).month,
-    1,
-  );
-  DateTime? _focusedMonth;
+  late int _windowMonths = widget.initialShowNext12MDues
+      ? 12
+      : (ReportCalculator.supportedMonthlyWindows.contains(
+          widget.initialWindowMonths,
+        )
+          ? widget.initialWindowMonths
+          : 6);
+  late DateTime _windowEndMonth = widget.initialShowNext12MDues
+      ? DateTime(DateTime.now().year, DateTime.now().month + 11, 1)
+      : DateTime(
+          (widget.initialAnchorMonth ?? DateTime.now()).year,
+          (widget.initialAnchorMonth ?? DateTime.now()).month,
+          1,
+        );
+  late DateTime? _focusedMonth = widget.initialShowNext12MDues
+      ? DateTime(DateTime.now().year, DateTime.now().month, 1)
+      : null;
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
-  _MonthlyChartMode _chartMode = _MonthlyChartMode.line;
+  late _MonthlyChartMode _chartMode = widget.initialShowNext12MDues
+      ? _MonthlyChartMode.dues
+      : _MonthlyChartMode.line;
+  bool _includeCardDues = false;
+  bool _includeOwesMeInPlanner = false;
 
   void _shiftWindow(int deltaMonths) {
     setState(() {
@@ -115,14 +128,8 @@ class _CompactMonthlyReportScreenState
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
     final balances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
-    final liquidCashMinor = balances
-        .where(
-          (b) =>
-              !b.account.isSystem &&
-              b.account.nature == AccountNature.asset &&
-              b.account.currencyCode.toUpperCase() == spec.code.toUpperCase(),
-        )
-        .fold<int>(0, (s, b) => s + b.balanceMinor);
+    final peopleBalances =
+        ref.watch(peopleBalancesProvider).asData?.value ?? const [];
     final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
     final schedules = ref.watch(allSchedulesProvider).asData?.value ?? const [];
     final occurrences =
@@ -222,7 +229,23 @@ class _CompactMonthlyReportScreenState
       report,
       weekStartDay: prefs.weekStartDay,
     );
-    final duesSeries = ReportGlance.buildMonthlyDuesSeries(report);
+    final duesOverride = _includeCardDues
+        ? ReportCalculator.projectScheduledItemsInRange(
+            range: DateRange(
+              startDate: formatIsoDate(windowStart),
+              endDate: formatIsoDate(windowEndDay),
+            ),
+            schedules: schedules,
+            occurrences: occurrences,
+            cadences: cadences,
+            currencyCode: spec.code,
+            includeCardPayments: true,
+          )
+        : null;
+    final duesSeries = ReportGlance.buildMonthlyDuesSeries(
+      report,
+      overrideScheduledItems: duesOverride,
+    );
     final focusedDuesPoint = duesSeries.firstWhere(
       (d) =>
           d.year == report.focusedMonth.year &&
@@ -230,47 +253,17 @@ class _CompactMonthlyReportScreenState
       orElse: () => duesSeries.last,
     );
 
-    final DailyLimitPlan dailyLimitPlan;
-    if (report.focusedMonthPoint.isFutureMonth) {
-      dailyLimitPlan = ReportGlance.buildDailyLimitPlan(
-        periodLabel: shortFocusedLabel,
-        remainingDays: report.focusedMonthDays.length,
-        liquidCashMinor: liquidCashMinor,
-        upcomingIncomeMinor: report.focusedMonthPoint.projectedIncomeMinor,
-        upcomingDuesMinor: report.focusedMonthPoint.projectedBillsMinor,
-        currentDailyLimitMinor: prefs.dailySpendLimitMinor,
-        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
-        spec: spec,
-      );
-    } else {
-      final endOfCurrMonth = ReportCalculator.endOfMonth(today.year, today.month);
-      final endOfCurrMonthIso = formatIsoDate(endOfCurrMonth);
-      final remainingDays = (endOfCurrMonth.day - today.day + 1).clamp(1, 31);
-      var upcomingInc = 0;
-      var upcomingDues = 0;
-      for (final item in report.windowScheduledItems) {
-        if (!item.isPending) continue;
-        if (item.date.compareTo(todayIso) < 0 ||
-            item.date.compareTo(endOfCurrMonthIso) > 0) {
-          continue;
-        }
-        if (item.isInflow) {
-          upcomingInc += item.amountMinor;
-        } else if (item.isOutflow) {
-          upcomingDues += item.amountMinor;
-        }
-      }
-      dailyLimitPlan = ReportGlance.buildDailyLimitPlan(
-        periodLabel: 'Rest of ${shortMonthNames[today.month - 1]}',
-        remainingDays: remainingDays,
-        liquidCashMinor: liquidCashMinor,
-        upcomingIncomeMinor: upcomingInc,
-        upcomingDuesMinor: upcomingDues,
-        currentDailyLimitMinor: prefs.dailySpendLimitMinor,
-        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
-        spec: spec,
-      );
-    }
+    final plannerResult = ReportGlance.buildMonthlyLimitPlan(
+      report: report,
+      today: today,
+      balances: balances,
+      peopleBalances: peopleBalances,
+      includeOwesMe: _includeOwesMeInPlanner,
+      currentDailyLimitMinor: prefs.dailySpendLimitMinor,
+      spec: spec,
+    );
+    final dailyLimitPlan = plannerResult.plan;
+    final owesMeMinor = plannerResult.owesMeMinor;
 
     return Scaffold(
       body: HyperAmbientCanvas(
@@ -436,22 +429,47 @@ class _CompactMonthlyReportScreenState
                               padding: EdgeInsets.symmetric(vertical: 12),
                               child: Divider(height: 1),
                             ),
-                            Text(
-                              'Dues in $shortFocusedLabel (${focusedDuesPoint.items.length})',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  'Dues in $shortFocusedLabel (${focusedDuesPoint.items.length})',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                FilterChip(
+                                  label: const Text('Include card payments'),
+                                  selected: _includeCardDues,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (v) =>
+                                      setState(() => _includeCardDues = v),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 8),
-                            if (focusedDuesPoint.items.isEmpty)
+                            if (focusedDuesPoint.items.isEmpty) ...[
                               Text(
                                 'No scheduled dues in $shortFocusedLabel.',
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
-                              )
-                            else ...[
+                              ),
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FilledButton.tonalIcon(
+                                  onPressed: () =>
+                                      showScheduleEditorSheet(context, ref),
+                                  icon: const Icon(Icons.add_rounded, size: 18),
+                                  label: const Text('Add Bill / Installment'),
+                                ),
+                              ),
+                            ] else ...[
                               for (var i = 0;
                                   i <
                                       focusedDuesPoint.items.length.clamp(0, 5);
@@ -506,6 +524,10 @@ class _CompactMonthlyReportScreenState
                   _DailyLimitPlannerCard(
                     plan: dailyLimitPlan,
                     spec: spec,
+                    owesMeMinor: owesMeMinor,
+                    includeOwesMe: _includeOwesMeInPlanner,
+                    onToggleIncludeOwesMe: (v) =>
+                        setState(() => _includeOwesMeInPlanner = v),
                     onApplyLimit: (minor) async {
                       await ref
                           .read(preferencesActionsProvider)
@@ -2337,8 +2359,11 @@ class _MonthlyDuePreviewRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isInst = item.kind == ScheduleKind.installment;
-    final badgeColor =
-        isInst ? const Color(0xFF8B5CF6) : const Color(0xFFF59E0B);
+    final isCard = item.kind == ScheduleKind.cardPayment;
+    final badgeColor = isCard
+        ? const Color(0xFF0EA5E9)
+        : (isInst ? const Color(0xFF8B5CF6) : const Color(0xFFF59E0B));
+    final badgeLabel = isCard ? 'Card' : (isInst ? 'Inst.' : 'Bill');
     final dayLabel = item.date.length >= 10 ? item.date.substring(8, 10) : '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -2379,7 +2404,7 @@ class _MonthlyDuePreviewRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(99),
             ),
             child: Text(
-              isInst ? 'Inst.' : 'Bill',
+              badgeLabel,
               style: theme.textTheme.labelSmall?.copyWith(
                 fontSize: 9.5,
                 color: badgeColor,
@@ -2404,11 +2429,17 @@ class _MonthlyDuePreviewRow extends StatelessWidget {
 class _DailyLimitPlannerCard extends StatelessWidget {
   final DailyLimitPlan plan;
   final CurrencySpec spec;
+  final int owesMeMinor;
+  final bool includeOwesMe;
+  final ValueChanged<bool> onToggleIncludeOwesMe;
   final Future<void> Function(int newLimitMinor) onApplyLimit;
 
   const _DailyLimitPlannerCard({
     required this.plan,
     required this.spec,
+    required this.owesMeMinor,
+    required this.includeOwesMe,
+    required this.onToggleIncludeOwesMe,
     required this.onApplyLimit,
   });
 
@@ -2471,8 +2502,19 @@ class _DailyLimitPlannerCard extends StatelessWidget {
               children: [
                 _PlannerMathRow(
                   label: 'Cash & Banks',
-                  value: formatMinor(plan.liquidCashMinor, spec),
+                  value: formatMinor(
+                    plan.liquidCashMinor - (includeOwesMe ? owesMeMinor : 0),
+                    spec,
+                  ),
                 ),
+                if (includeOwesMe && owesMeMinor > 0) ...[
+                  const SizedBox(height: 4),
+                  _PlannerMathRow(
+                    label: '+ Owes Me',
+                    value: '+${formatMinor(owesMeMinor, spec)}',
+                    valueColor: const Color(0xFF10B981),
+                  ),
+                ],
                 if (plan.upcomingIncomeMinor > 0) ...[
                   const SizedBox(height: 4),
                   _PlannerMathRow(
@@ -2564,6 +2606,15 @@ class _DailyLimitPlannerCard extends StatelessWidget {
                 icon: const Icon(Icons.edit_rounded, size: 15),
                 label: const Text('Adjust'),
               ),
+              if (owesMeMinor > 0)
+                FilterChip(
+                  label: Text(
+                    'Include Owes Me (+${formatMinor(owesMeMinor, spec)})',
+                  ),
+                  selected: includeOwesMe,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: onToggleIncludeOwesMe,
+                ),
             ],
           ),
         ],

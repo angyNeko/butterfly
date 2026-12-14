@@ -270,9 +270,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Composer is pre-filled with existing amount, memo, category, account, merchant!
+    // Composer is pre-filled with existing amount, category, account, merchant!
     expect(find.text('245.50'), findsOneWidget);
-    expect(find.text('Morning Commute Coffee'), findsOneWidget);
     expect(find.text('Food & Dining'), findsOneWidget);
     expect(find.text('Coffee Project'), findsOneWidget);
 
@@ -282,13 +281,16 @@ void main() {
     await tester.tap(find.text('Bills & Utilities').last);
     await tester.pumpAndSettle();
 
-    // Save replacement without re-typing anything else
+    // Scroll to the bottom of the sheet and verify memo is pre-filled before saving
     final saveBtn = find.text('Save Replacement');
     await tester.scrollUntilVisible(
       saveBtn,
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(saveBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Morning Commute Coffee'), findsOneWidget);
     await tester.tap(saveBtn);
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 120)),

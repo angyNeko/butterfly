@@ -873,6 +873,31 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                           ),
                           const SizedBox(height: 8),
                         ],
+                        if (entry.kind == EntryKind.expense ||
+                            entry.kind == EntryKind.transfer ||
+                            entry.kind == EntryKind.refund) ...[
+                          FilledButton.tonalIcon(
+                            icon: const Icon(Icons.replay_rounded, size: 18),
+                            label: const Text('Log Again (Today)'),
+                            onPressed: () {
+                              final mode = switch (entry.kind) {
+                                EntryKind.transfer => ManualEntryMode.transfer,
+                                EntryKind.refund => ManualEntryMode.refund,
+                                _ => ManualEntryMode.expense,
+                              };
+                              Navigator.of(context).pop();
+                              showEntryComposerSheet(
+                                context,
+                                ref,
+                                initialMode: mode,
+                                initialDetails: details,
+                                initialMemo: entry.memo,
+                                initialDate: todayIsoDate(),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                        ],
                         Row(
                           children: [
                             Expanded(

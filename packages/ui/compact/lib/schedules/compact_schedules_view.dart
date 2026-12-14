@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/entry_detail_sheet.dart';
+import '../reports/compact_monthly_report_screen.dart';
 import '../shared/ui_helpers.dart';
 
 enum _SchedulesTab { dues, active }
@@ -185,6 +186,20 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
           HyperSliverAppBar(
             title: 'Bills & Dues',
             actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: HyperGlassIconButton(
+                  icon: const Icon(Icons.bar_chart_rounded, size: 20),
+                  tooltip: '12M Dues Graph',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactMonthlyReportScreen(
+                        initialShowNext12MDues: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: HyperGlassIconButton(

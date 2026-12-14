@@ -218,8 +218,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
     if (!_initializedDefaults) {
       _initializedDefaults = true;
-      _paymentAccountUuid =
-          widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      final savedLastWallet = prefs.lastUsedPaymentAccountUuid;
+      final rememberedWallet = savedLastWallet != null &&
+              liquid.any((a) => a.uuid == savedLastWallet)
+          ? savedLastWallet
+          : null;
+      _paymentAccountUuid = widget.preselectedAccountUuid ??
+          rememberedWallet ??
+          liquid.firstOrNull?.uuid;
       _expenseAccountUuid = expenses.firstOrNull?.uuid;
       _fromAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
@@ -252,7 +258,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     if (existing != null && _hydratedEntryUuid != existing.entry.uuid) {
       _hydratedEntryUuid = existing.entry.uuid;
       _preservedExternalRef = existing.entry.externalRef;
-      _date = existing.entry.date;
+      _date = widget.initialDate ?? existing.entry.date;
       _memoCtrl.text = existing.entry.memo ?? '';
       _merchantUuid = existing.entry.merchantUuid;
       _selectedTagUuids.clear();
@@ -541,6 +547,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
     if (!mounted) return;
     if (result.isSuccess) {
+      if ((_mode == ManualEntryMode.expense ||
+              _mode == ManualEntryMode.refund) &&
+          _paymentAccountUuid != null) {
+        await ref
+            .read(preferencesActionsProvider)
+            .setLastUsedPaymentAccountUuid(_paymentAccountUuid!);
+      }
+      if (!mounted) return;
       Navigator.of(context).pop(result.entryUuid);
     } else {
       setState(() {
@@ -559,6 +573,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final recentEntries = ref
+            .watch(activityFeedProvider(const ActivityFilter(limit: 100)))
+            .asData
+            ?.value ??
+        const [];
     final existing = widget.initialDetails ??
         (widget.replaceEntryUuid == null
             ? null
@@ -645,6 +664,35 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            () {
+              final todayIso = todayIsoDate();
+              final yesterdayIso = formatIsoDate(
+                DateTime.now().subtract(const Duration(days: 1)),
+              );
+              return Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Today'),
+                    selected: _date == todayIso,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (sel) {
+                      if (sel) setState(() => _date = todayIso);
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('Yesterday'),
+                    selected: _date == yesterdayIso,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (sel) {
+                      if (sel) setState(() => _date = yesterdayIso);
+                    },
+                  ),
+                ],
+              );
+            }(),
             const SizedBox(height: 10),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -956,10 +1004,125 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               }(),
               const SizedBox(height: 14),
             ],
+            if (_mode == ManualEntryMode.expense &&
+                widget.replaceEntryUuid == null) ...[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final tpl in prefs.quickExpenseTemplates) ...[
+                      InputChip(
+                        label: Text(
+                          tpl.amountMinor > 0
+                              ? '${tpl.label} · ${formatMinor(tpl.amountMinor, spec)}'
+                              : tpl.label,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          setState(() {
+                            if (tpl.paymentAccountUuid != null &&
+                                liquidAccounts.any(
+                                  (a) => a.uuid == tpl.paymentAccountUuid,
+                                )) {
+                              _paymentAccountUuid = tpl.paymentAccountUuid;
+                            }
+                            if (tpl.expenseAccountUuid != null &&
+                                expenseAccounts.any(
+                                  (a) => a.uuid == tpl.expenseAccountUuid,
+                                )) {
+                              _expenseAccountUuid = tpl.expenseAccountUuid;
+                            }
+                            if (tpl.amountMinor > 0) {
+                              _amountCtrl.text =
+                                  editableMajor(tpl.amountMinor, spec);
+                            }
+                            if (tpl.memo != null && tpl.memo!.isNotEmpty) {
+                              _memoCtrl.text = tpl.memo!;
+                            }
+                          });
+                        },
+                        onDeleted: () async {
+                          await ref
+                              .read(preferencesActionsProvider)
+                              .removeQuickExpenseTemplate(tpl.id);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    ActionChip(
+                      avatar: const Icon(Icons.bookmark_add_outlined, size: 16),
+                      label: const Text('Save Quick Log'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _saveQuickTemplate(
+                        context,
+                        expenseAccounts: expenseAccounts,
+                        spec: spec,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_mode == ManualEntryMode.expense ||
                 _mode == ManualEntryMode.refund) ...[
+              if (_mode == ManualEntryMode.expense &&
+                  widget.replaceEntryUuid == null) ...[
+                () {
+                  final counts = <String, int>{};
+                  final expIds = {for (final a in expenseAccounts) a.uuid};
+                  for (final e in recentEntries) {
+                    if (e.entry.status != EntryStatus.posted ||
+                        e.entry.reversedEntryUuid != null) {
+                      continue;
+                    }
+                    for (final p in e.postings) {
+                      if (expIds.contains(p.accountUuid) && p.debitMinor > 0) {
+                        counts[p.accountUuid] =
+                            (counts[p.accountUuid] ?? 0) + 1;
+                      }
+                    }
+                  }
+                  final topIds = counts.entries.toList()
+                    ..sort((a, b) => b.value.compareTo(a.value));
+                  final topCats = [
+                    for (final entry in topIds.take(5))
+                      expenseAccounts
+                          .where((a) => a.uuid == entry.key)
+                          .firstOrNull,
+                  ].whereType<LedgerAccount>().toList();
+                  if (topCats.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final cat in topCats) ...[
+                            ChoiceChip(
+                              label: Text(cat.name),
+                              selected: _expenseAccountUuid == cat.uuid,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (sel) {
+                                if (sel) {
+                                  setState(
+                                    () => _expenseAccountUuid = cat.uuid,
+                                  );
+                                }
+                              },
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }(),
+              ],
               DropdownButtonFormField<String>(
-                key: ValueKey('exp_${_hydratedEntryUuid}_$_merchantUuid'),
+                key: ValueKey(
+                  'exp_${_hydratedEntryUuid}_${_merchantUuid}_$_expenseAccountUuid',
+                ),
                 isExpanded: true,
                 initialValue:
                     expenseAccounts.any((a) => a.uuid == _expenseAccountUuid)
@@ -981,7 +1144,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                key: ValueKey('pay_$_hydratedEntryUuid'),
+                key: ValueKey('pay_${_hydratedEntryUuid}_$_paymentAccountUuid'),
                 isExpanded: true,
                 initialValue:
                     liquidAccounts.any((a) => a.uuid == _paymentAccountUuid)
@@ -1386,6 +1549,61 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
         ),
       ),
     );
+  }
+
+  Future<void> _saveQuickTemplate(
+    BuildContext context, {
+    required List<LedgerAccount> expenseAccounts,
+    required CurrencySpec spec,
+  }) async {
+    final selectedCat = expenseAccounts
+        .where((a) => a.uuid == _expenseAccountUuid)
+        .firstOrNull;
+    final defaultLabel = _memoCtrl.text.trim().isNotEmpty
+        ? _memoCtrl.text.trim()
+        : (selectedCat?.name ?? 'Quick Expense');
+    final nameCtrl = TextEditingController(text: defaultLabel);
+    final label = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Save Quick Log Preset'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Preset Name',
+            hintText: 'e.g. PUV Fare',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final clean = nameCtrl.text.trim();
+              if (clean.isEmpty) return;
+              Navigator.pop(ctx, clean);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (label == null || !mounted) return;
+    final amt = parseMinorInput(_amountCtrl.text, spec) ?? 0;
+    final tpl = QuickExpenseTemplate(
+      id: newUuidV7(),
+      label: label,
+      amountMinor: amt > 0 ? amt : 0,
+      currencyCode: spec.code,
+      paymentAccountUuid: _paymentAccountUuid,
+      expenseAccountUuid: _expenseAccountUuid,
+      memo: _memoCtrl.text.trim().isEmpty ? label : _memoCtrl.text.trim(),
+    );
+    await ref.read(preferencesActionsProvider).addQuickExpenseTemplate(tpl);
   }
 
   String _modeLabel(ManualEntryMode m) => switch (m) {

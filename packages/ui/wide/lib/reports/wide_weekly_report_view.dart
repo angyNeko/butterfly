@@ -45,7 +45,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
   late DateTime _anchorDate = ReportCalculator.dateOnly(
     widget.initialWeekDate ?? DateTime.now(),
   );
-  ReportSpendMode _spendMode = ReportSpendMode.actual;
+  ReportSpendMode _spendMode = ReportSpendMode.discretionary;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
 

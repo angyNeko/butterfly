@@ -51,7 +51,7 @@ class _CompactWeeklyReportScreenState
   late DateTime _anchorDate = ReportCalculator.dateOnly(
     widget.initialWeekDate ?? DateTime.now(),
   );
-  ReportSpendMode _spendMode = ReportSpendMode.actual;
+  ReportSpendMode _spendMode = ReportSpendMode.discretionary;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
 
@@ -381,16 +381,18 @@ class _CompactWeeklyReportScreenState
                   ),
                   const SizedBox(height: 18),
 
-                  // 6. Spending Projection & Scheduled Items Breakdown
-                  if (report.hasProjection ||
-                      report.scheduledItems.isNotEmpty) ...[
-                    const HyperSectionLabel('END-OF-WEEK ESTIMATE'),
-                    HyperGlassCard(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (report.periodState != ReportPeriodState.past) ...[
+                  // 6. Spending Projection (collapsible; Dues shown only if opted in)
+                  if (report.hasProjection &&
+                      report.periodState != ReportPeriodState.past) ...[
+                    CollapsibleReportSection(
+                      title: 'END-OF-WEEK ESTIMATE',
+                      summary:
+                          'Projected ${formatMinor(report.forecastTotalSpendMinor, spec)} this week',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                             _ProjectionBreakdownRow(
                               icon: Icons.receipt_long_rounded,
                               color: theme.colorScheme.primary,
@@ -409,25 +411,16 @@ class _CompactWeeklyReportScreenState
                               value:
                                   '+${formatMinor(report.projectedDiscretionaryMinor, spec)}',
                             ),
-                            const SizedBox(height: 8),
-                            Opacity(
-                              opacity:
-                                  _spendMode == ReportSpendMode.discretionary
-                                      ? 0.55
-                                      : 1.0,
-                              child: _ProjectionBreakdownRow(
+                            if (_spendMode == ReportSpendMode.actual) ...[
+                              const SizedBox(height: 8),
+                              _ProjectionBreakdownRow(
                                 icon: Icons.event_repeat_rounded,
                                 color: const Color(0xFFF59E0B),
-                                label: _spendMode ==
-                                        ReportSpendMode.discretionary
-                                    ? '+ Upcoming bills (excluded in Daily Budget)'
-                                    : '+ Upcoming scheduled bills & loans',
-                                value: _spendMode ==
-                                        ReportSpendMode.discretionary
-                                    ? 'Excluded'
-                                    : '+${formatMinor(report.projectedBillsMinor, spec)}',
+                                label: '+ Upcoming scheduled bills & loans',
+                                value:
+                                    '+${formatMinor(report.projectedBillsMinor, spec)}',
                               ),
-                            ),
+                            ],
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 10),
                               child: Divider(height: 1),
@@ -470,48 +463,55 @@ class _CompactWeeklyReportScreenState
                                 valueColor: const Color(0xFF10B981),
                               ),
                             ],
-                          ],
-                          if (report.scheduledItems.isNotEmpty) ...[
-                            if (report.periodState != ReportPeriodState.past)
+                            if (_spendMode == ReportSpendMode.actual &&
+                                report.scheduledItems.isNotEmpty) ...[
                               const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 12),
                                 child: Divider(height: 1),
                               ),
-                            Text(
-                              'Scheduled in this week (${report.scheduledItems.length})',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: theme.colorScheme.onSurfaceVariant,
+                              Text(
+                                'Scheduled in this week (${report.scheduledItems.length})',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            for (var i = 0;
-                                i < report.scheduledItems.length;
-                                i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              _ScheduledEventTile(
-                                item: report.scheduledItems[i],
-                                spec: spec,
-                              ),
+                              const SizedBox(height: 8),
+                              for (var i = 0;
+                                  i < report.scheduledItems.length;
+                                  i++) ...[
+                                if (i > 0) const Divider(height: 1),
+                                _ScheduledEventTile(
+                                  item: report.scheduledItems[i],
+                                  spec: spec,
+                                ),
+                              ],
                             ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                   ],
 
-                  // 7. Bills & Fixed vs. Daily Spend Split
-                  const HyperSectionLabel('FIXED BILLS VS. EVERYDAY SPENDING'),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: BillsVsDailyChart(
-                      data: billsVsDaily,
-                      currency: spec,
-                      periodLabel: 'week',
+                  // 7. Bills & Fixed vs. Daily Spend Split (only when opted in)
+                  if (_spendMode == ReportSpendMode.actual &&
+                      billsVsDaily.billsMinor > 0) ...[
+                    CollapsibleReportSection(
+                      title: 'FIXED BILLS VS. EVERYDAY SPENDING',
+                      summary:
+                          'Bills ${formatMinor(billsVsDaily.billsMinor, spec)} vs. Everyday ${formatMinor(billsVsDaily.dailyMinor, spec)}',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.all(16),
+                        child: BillsVsDailyChart(
+                          data: billsVsDaily,
+                          currency: spec,
+                          periodLabel: 'week',
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
+                    const SizedBox(height: 14),
+                  ],
 
                   // 8. Category Breakdown (with WoW deltas)
                   if (report.periodState != ReportPeriodState.future) ...[

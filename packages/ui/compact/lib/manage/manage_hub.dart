@@ -225,6 +225,15 @@ class CompactManageHub extends ConsumerWidget {
                         const Divider(height: 1),
                       ],
                       _HubTile(
+                        icon: Icons.backup_rounded,
+                        color: const Color(0xFF10B981),
+                        title: 'Backup & Restore',
+                        subtitle: 'Export or restore your local database',
+                        onTap: () =>
+                            push(const CompactBackupsSettingsScreen()),
+                      ),
+                      const Divider(height: 1),
+                      _HubTile(
                         icon: Icons.tune_rounded,
                         color: const Color(0xFF8B5CF6),
                         title: 'Settings',

@@ -878,5 +878,71 @@ void main() {
       expect(over.status, ReportHealthStatus.overBudget);
       expect(over.safeDailyLimitMinor, 0);
     });
+
+    test('buildMonthlyLimitPlan computes rest-of-month with optional owesMe and future month', () {
+      // Today = Dec 14, 2026 -> 18 days remaining in Dec (Dec 14..31).
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2027, 1, 1),
+        windowMonths: 3,
+        focusedMonth: DateTime(2026, 12, 1),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [internetBill], // 169,900 on 10th -> Jan 10 in future
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      final balances = [
+        AccountBalance(
+          account: gcashAcc,
+          balanceMinor: 900000, // ₱9,000
+        ),
+      ];
+      final people = [
+        const PersonBalance(
+          person: Person(
+            uuid: 'p-1',
+            name: 'Lance',
+            isSelf: false,
+            sync: SyncMeta(updatedAt: 1),
+          ),
+          currencyCode: 'PHP',
+          receivableMinor: 180000, // ₱1,800 owed to me
+          payableMinor: 0,
+        ),
+      ];
+
+      final withoutOwesMe = ReportGlance.buildMonthlyLimitPlan(
+        report: report,
+        today: DateTime(2026, 12, 14),
+        balances: balances,
+        peopleBalances: people,
+        includeOwesMe: false,
+        currentDailyLimitMinor: 50000,
+        spec: CurrencySpec.php,
+      );
+      expect(withoutOwesMe.liquidCashMinor, 900000);
+      expect(withoutOwesMe.owesMeMinor, 180000);
+      expect(withoutOwesMe.plan.remainingDays, 18);
+      expect(withoutOwesMe.plan.availableForEverydayMinor, 900000);
+      expect(withoutOwesMe.plan.safeDailyLimitMinor, 50000);
+
+      final withOwesMe = ReportGlance.buildMonthlyLimitPlan(
+        report: report,
+        today: DateTime(2026, 12, 14),
+        balances: balances,
+        peopleBalances: people,
+        includeOwesMe: true,
+        currentDailyLimitMinor: 50000,
+        spec: CurrencySpec.php,
+      );
+      expect(withOwesMe.plan.availableForEverydayMinor, 1080000);
+      expect(withOwesMe.plan.safeDailyLimitMinor, 60000);
+    });
   });
 }

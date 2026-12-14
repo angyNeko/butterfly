@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:convert';
+
 import 'entity_models.dart';
 import 'enums.dart';
 import 'ledger_models.dart';
@@ -376,6 +378,101 @@ bool _fxMapEquals(Map<String, double> a, Map<String, double> b) {
 }
 
 /// Non-ledger local app preferences stored outside the 20 Drift tables.
+/// Saved 1-tap quick-log expense preset (e.g., "PUV Fare · ₱15 · Cash").
+class QuickExpenseTemplate {
+  final String id;
+  final String label;
+  final int amountMinor;
+  final String currencyCode;
+  final String? paymentAccountUuid;
+  final String? expenseAccountUuid;
+  final String? memo;
+
+  const QuickExpenseTemplate({
+    required this.id,
+    required this.label,
+    this.amountMinor = 0,
+    this.currencyCode = 'PHP',
+    this.paymentAccountUuid,
+    this.expenseAccountUuid,
+    this.memo,
+  });
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'label': label,
+        'amountMinor': amountMinor,
+        'currencyCode': currencyCode,
+        if (paymentAccountUuid != null) 'paymentAccountUuid': paymentAccountUuid,
+        if (expenseAccountUuid != null) 'expenseAccountUuid': expenseAccountUuid,
+        if (memo != null && memo!.isNotEmpty) 'memo': memo,
+      };
+
+  factory QuickExpenseTemplate.fromJson(Map<String, dynamic> json) =>
+      QuickExpenseTemplate(
+        id: (json['id'] as String?) ?? '',
+        label: (json['label'] as String?) ?? '',
+        amountMinor: (json['amountMinor'] as num?)?.toInt() ?? 0,
+        currencyCode: (json['currencyCode'] as String?) ?? 'PHP',
+        paymentAccountUuid: json['paymentAccountUuid'] as String?,
+        expenseAccountUuid: json['expenseAccountUuid'] as String?,
+        memo: json['memo'] as String?,
+      );
+
+  static String encodeList(List<QuickExpenseTemplate> items) =>
+      jsonEncode([for (final item in items) item.toJson()]);
+
+  static List<QuickExpenseTemplate> decodeList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final entry in decoded)
+          if (entry is Map)
+            QuickExpenseTemplate.fromJson(Map<String, dynamic>.from(entry)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QuickExpenseTemplate &&
+          id == other.id &&
+          label == other.label &&
+          amountMinor == other.amountMinor &&
+          currencyCode == other.currencyCode &&
+          paymentAccountUuid == other.paymentAccountUuid &&
+          expenseAccountUuid == other.expenseAccountUuid &&
+          memo == other.memo;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        label,
+        amountMinor,
+        currencyCode,
+        paymentAccountUuid,
+        expenseAccountUuid,
+        memo,
+      );
+}
+
+bool _quickTemplateListEquals(
+  List<QuickExpenseTemplate> a,
+  List<QuickExpenseTemplate> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 class AppPreferences {
   final AppThemePreference themeMode;
 
@@ -396,6 +493,12 @@ class AppPreferences {
   /// the user's week (default Monday).
   final int weekStartDay;
 
+  /// Last payment wallet used when logging an expense or refund.
+  final String? lastUsedPaymentAccountUuid;
+
+  /// Saved 1-tap quick-log expense presets (e.g., cash-only PUV fares).
+  final List<QuickExpenseTemplate> quickExpenseTemplates;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -406,6 +509,8 @@ class AppPreferences {
     this.fxRates = const {},
     this.fxRatesUpdatedEpochMs,
     this.weekStartDay = DateTime.monday,
+    this.lastUsedPaymentAccountUuid,
+    this.quickExpenseTemplates = const [],
   });
 
   AppPreferences copyWith({
@@ -420,6 +525,9 @@ class AppPreferences {
     int? fxRatesUpdatedEpochMs,
     bool clearFxRatesUpdatedEpochMs = false,
     int? weekStartDay,
+    String? lastUsedPaymentAccountUuid,
+    bool clearLastUsedPaymentAccountUuid = false,
+    List<QuickExpenseTemplate>? quickExpenseTemplates,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -436,6 +544,11 @@ class AppPreferences {
           ? null
           : (fxRatesUpdatedEpochMs ?? this.fxRatesUpdatedEpochMs),
       weekStartDay: weekStartDay ?? this.weekStartDay,
+      lastUsedPaymentAccountUuid: clearLastUsedPaymentAccountUuid
+          ? null
+          : (lastUsedPaymentAccountUuid ?? this.lastUsedPaymentAccountUuid),
+      quickExpenseTemplates:
+          quickExpenseTemplates ?? this.quickExpenseTemplates,
     );
   }
 
@@ -451,7 +564,12 @@ class AppPreferences {
           lastStatusBarScanEpochMs == other.lastStatusBarScanEpochMs &&
           _fxMapEquals(fxRates, other.fxRates) &&
           fxRatesUpdatedEpochMs == other.fxRatesUpdatedEpochMs &&
-          weekStartDay == other.weekStartDay;
+          weekStartDay == other.weekStartDay &&
+          lastUsedPaymentAccountUuid == other.lastUsedPaymentAccountUuid &&
+          _quickTemplateListEquals(
+            quickExpenseTemplates,
+            other.quickExpenseTemplates,
+          );
 
   @override
   int get hashCode => Object.hash(
@@ -466,5 +584,7 @@ class AppPreferences {
         ),
         fxRatesUpdatedEpochMs,
         weekStartDay,
+        lastUsedPaymentAccountUuid,
+        Object.hashAll(quickExpenseTemplates),
       );
 }

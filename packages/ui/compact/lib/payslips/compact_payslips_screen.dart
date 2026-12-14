@@ -122,70 +122,43 @@ class _CompactPayslipsScreenState extends ConsumerState<CompactPayslipsScreen> {
                     ],
                   ),
                   if (capabilities.supportsGeminiOcr) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     HyperGlassCard(
                       tintColor: const Color(0xFF8B5CF6),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
+                        horizontal: 12,
+                        vertical: 8,
                       ),
                       onTap: () => scanAndOpenPayslipEditor(context, ref),
                       child: Row(
                         children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF8B5CF6)
-                                  .withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(
-                              Icons.document_scanner_rounded,
-                              size: 19,
-                              color: Color(0xFF8B5CF6),
-                            ),
+                          const Icon(
+                            Icons.document_scanner_rounded,
+                            size: 18,
+                            color: Color(0xFF8B5CF6),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'AI Scan Payslip',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                Text(
-                                  'Photo or screenshot → auto-fill lines, PH statutory & YTD',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              'AI Scan Payslip',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                          const Icon(Icons.chevron_right_rounded, size: 20),
+                          Text(
+                            'Auto-fill from photo',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.chevron_right_rounded, size: 18),
                         ],
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-
-                  // 1b. Saved Payroll Profile Banner
-                  _PayrollProfileCard(
-                    profile: profile,
-                    spec: spec,
-                    historyCount: salaryHistory.length,
-                    onConfigure: () => showPayrollProfileSheet(
-                      context,
-                      ref,
-                      existing: profile,
-                    ),
-                    onHistory: () => showSalaryHistorySheet(context, ref),
-                  ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
                   // 2. Pending Payslips Queue (cross-year so late slips stay front & center)
                   if (pendingPayslips.isNotEmpty) ...[
@@ -427,6 +400,20 @@ class _CompactPayslipsScreenState extends ConsumerState<CompactPayslipsScreen> {
                       spec: spec,
                     ),
                   ],
+
+                  // 4c. Saved Payroll Profile Banner (placed below summary so data comes first)
+                  const SizedBox(height: 12),
+                  _PayrollProfileCard(
+                    profile: profile,
+                    spec: spec,
+                    historyCount: salaryHistory.length,
+                    onConfigure: () => showPayrollProfileSheet(
+                      context,
+                      ref,
+                      existing: profile,
+                    ),
+                    onHistory: () => showSalaryHistorySheet(context, ref),
+                  ),
 
                   // 5. Itemized YTD Breakdown (shows true split Transpo vs Meal & Statutory)
                   if (summary.itemizedEarnings.isNotEmpty ||

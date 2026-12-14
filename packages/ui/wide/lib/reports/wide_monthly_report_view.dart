@@ -98,6 +98,10 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final peopleBalances =
+        ref.watch(peopleBalancesProvider).asData?.value ?? const [];
     final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
     final schedules = ref.watch(allSchedulesProvider).asData?.value ?? const [];
     final occurrences =
@@ -204,6 +208,16 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
       weekStartDay: prefs.weekStartDay,
     );
     final duesSeries = ReportGlance.buildMonthlyDuesSeries(report);
+    final plannerResult = ReportGlance.buildMonthlyLimitPlan(
+      report: report,
+      today: today,
+      balances: balances,
+      peopleBalances: peopleBalances,
+      includeOwesMe: false,
+      currentDailyLimitMinor: prefs.dailySpendLimitMinor,
+      spec: spec,
+    );
+    final dailyLimitPlan = plannerResult.plan;
 
     return ListView(
       children: [
@@ -475,6 +489,18 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                 }),
                 height: 192,
               ),
+          },
+        ),
+        const SizedBox(height: 16),
+
+        // Plain-English Daily Limit Planner
+        _WideDailyLimitPlannerCard(
+          plan: dailyLimitPlan,
+          spec: spec,
+          onApplyLimit: (minor) async {
+            await ref
+                .read(preferencesActionsProvider)
+                .setDailySpendLimit(minor);
           },
         ),
         const SizedBox(height: 16),
@@ -1314,6 +1340,274 @@ class _WideMonthlyProjectionCardState
                   ? theme.textTheme.titleSmall
                   : theme.textTheme.bodySmall)
               ?.copyWith(
+            color: valueColor,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WideDailyLimitPlannerCard extends StatelessWidget {
+  final DailyLimitPlan plan;
+  final CurrencySpec spec;
+  final Future<void> Function(int minor) onApplyLimit;
+
+  const _WideDailyLimitPlannerCard({
+    required this.plan,
+    required this.spec,
+    required this.onApplyLimit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final statusColor = switch (plan.status) {
+      ReportHealthStatus.onTrack => const Color(0xFF10B981),
+      ReportHealthStatus.watchOut => const Color(0xFFF59E0B),
+      ReportHealthStatus.overBudget => theme.colorScheme.error,
+    };
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(18),
+      tintColor: statusColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 18, color: statusColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'DAILY LIMIT PLANNER · ${plan.periodLabel.toUpperCase()} (${plan.remainingDays}d)',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              if (plan.safeDailyLimitMinor > 0 &&
+                  plan.safeDailyLimitMinor != plan.currentDailyLimitMinor) ...[
+                FilledButton.tonalIcon(
+                  onPressed: () => onApplyLimit(plan.safeDailyLimitMinor),
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: Text(
+                    'Set to ${wideFormatMinor(plan.safeDailyLimitMinor, spec)}/day',
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              OutlinedButton.icon(
+                onPressed: () => _showWideAdjustDailyLimitDialog(
+                  context,
+                  currentLimitMinor: plan.currentDailyLimitMinor,
+                  safeLimitMinor: plan.safeDailyLimitMinor,
+                  spec: spec,
+                  onSave: onApplyLimit,
+                ),
+                icon: const Icon(Icons.edit_rounded, size: 15),
+                label: const Text('Adjust'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            plan.headline,
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: statusColor,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurface
+                        .withValues(alpha: isDark ? 0.06 : 0.04),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      _WidePlannerRow(
+                        icon: Icons.account_balance_wallet_rounded,
+                        color: theme.colorScheme.primary,
+                        label: 'Cash & Banks',
+                        value: wideFormatMinor(plan.liquidCashMinor, spec),
+                      ),
+                      if (plan.upcomingIncomeMinor > 0) ...[
+                        const SizedBox(height: 6),
+                        _WidePlannerRow(
+                          icon: Icons.payments_rounded,
+                          color: const Color(0xFF10B981),
+                          label: '+ Expected Income',
+                          value:
+                              '+${wideFormatMinor(plan.upcomingIncomeMinor, spec)}',
+                          valueColor: const Color(0xFF10B981),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      _WidePlannerRow(
+                        icon: Icons.event_repeat_rounded,
+                        color: const Color(0xFFF59E0B),
+                        label: '− Upcoming Dues',
+                        value:
+                            '-${wideFormatMinor(plan.upcomingDuesMinor, spec)}',
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Divider(height: 1),
+                      ),
+                      _WidePlannerRow(
+                        icon: Icons.calculate_rounded,
+                        color: statusColor,
+                        label: '= Left for Everyday (${plan.remainingDays}d)',
+                        value:
+                            wideFormatMinor(plan.availableForEverydayMinor, spec),
+                        valueColor: plan.availableForEverydayMinor <= 0
+                            ? theme.colorScheme.error
+                            : null,
+                        bold: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _WideMonthlyKpi(
+                      label: 'Current Limit',
+                      value: wideFormatMinor(plan.currentDailyLimitMinor, spec),
+                      sub: 'Your daily target',
+                    ),
+                    const SizedBox(height: 10),
+                    _WideMonthlyKpi(
+                      label: '30d Daily Avg',
+                      value: wideFormatMinor(plan.dailyAvgSpendMinor, spec),
+                      sub: 'Actual pace',
+                    ),
+                    const SizedBox(height: 10),
+                    _WideMonthlyKpi(
+                      label: 'Safe Limit',
+                      value: wideFormatMinor(plan.safeDailyLimitMinor, spec),
+                      valueColor: statusColor,
+                      sub: 'To stay covered',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showWideAdjustDailyLimitDialog(
+  BuildContext context, {
+  required int currentLimitMinor,
+  required int safeLimitMinor,
+  required CurrencySpec spec,
+  required Future<void> Function(int minor) onSave,
+}) {
+  final ctrl = TextEditingController(
+    text: (currentLimitMinor / spec.minorUnitFactor)
+        .toStringAsFixed(spec.decimalDigits),
+  );
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Adjust Daily Spending Limit'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (safeLimitMinor > 0) ...[
+            Text(
+              'Suggested safe limit: ${wideFormatMinor(safeLimitMinor, spec)}/day',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+          ],
+          TextField(
+            controller: ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Daily Limit',
+              prefixText: '${spec.symbol} ',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final parsed = Money.tryParse(ctrl.text, spec);
+            if (parsed == null || parsed.minor <= 0) return;
+            await onSave(parsed.minor);
+            if (ctx.mounted) Navigator.pop(ctx);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _WidePlannerRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final bool bold;
+
+  const _WidePlannerRow({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.bold = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              color: bold ? null : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.bodySmall?.copyWith(
             color: valueColor,
             fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
             fontFeatures: const [FontFeature.tabularFigures()],

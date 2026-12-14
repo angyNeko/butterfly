@@ -114,14 +114,19 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
         : const <MonthlyDueItem>[];
     final seenDueIds = <String>{};
     final upcomingUnpaidDues = <MonthlyDueItem>[];
+    var overdueCount = 0;
     for (final d in [...thisMonthDues, ...nextMonthDues]) {
       if (d.isPaid || d.isSkipped) continue;
-      if (d.dueDate.compareTo(todayIso) < 0 ||
-          d.dueDate.compareTo(fiveDaysOutIso) > 0) {
-        continue;
-      }
+      final isOverdue =
+          d.dueDate.compareTo(todayIso) < 0 &&
+          thisMonthDues.any((m) => m.id == d.id);
+      final isUpcoming =
+          d.dueDate.compareTo(todayIso) >= 0 &&
+          d.dueDate.compareTo(fiveDaysOutIso) <= 0;
+      if (!isOverdue && !isUpcoming) continue;
       if (seenDueIds.add(d.id)) {
         upcomingUnpaidDues.add(d);
+        if (isOverdue) overdueCount++;
       }
     }
     upcomingUnpaidDues.sort((a, b) {
@@ -767,7 +772,9 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                 _FinanceBillsNavCard(
                   subtitle: upcomingUnpaidDues.isNotEmpty
                       ? [
-                          '${upcomingUnpaidDues.length} due in next 5 days',
+                          if (overdueCount > 0) '$overdueCount overdue',
+                          if (upcomingUnpaidDues.length - overdueCount > 0)
+                            '${upcomingUnpaidDues.length - overdueCount} due in next 5 days',
                           if (upcomingSameCurrency)
                             formatMinor(upcomingTotalMinor, spec),
                         ].join(' · ')
@@ -986,7 +993,8 @@ class _UpcomingDueTile extends StatelessWidget {
         ? const Color(0xFFEF4444)
         : (daysUntil <= 2 ? const Color(0xFFF59E0B) : const Color(0xFF6366F1));
     final timingLabel = switch (daysUntil) {
-      <= 0 => 'Due today',
+      < 0 => 'Overdue',
+      0 => 'Due today',
       1 => 'Due tomorrow',
       _ => 'Due in $daysUntil days',
     };

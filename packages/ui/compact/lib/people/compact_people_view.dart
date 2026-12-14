@@ -10,15 +10,24 @@ import '../manage/manage_editors.dart';
 import '../shared/ui_helpers.dart';
 import 'collection_receipt_share_sheet.dart';
 
+enum _PeopleFilter { all, open, owesMe, iOwe, settled }
+
 /// Compact People AR/AP Tab (Tab 3):
-/// - Headline "Owes Me" (AR) / "I Owe" (AP) summary cards.
+/// - Tappable "Owes Me" (AR) / "I Owe" (AP) summary cards + quick filter chips.
 /// - Per-person derived balances, Person Detail sheet with open unreconciled
 ///   postings (`openReceivablesProvider`), and Record Settlement sheet.
-class CompactPeopleView extends ConsumerWidget {
+class CompactPeopleView extends ConsumerStatefulWidget {
   const CompactPeopleView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CompactPeopleView> createState() => _CompactPeopleViewState();
+}
+
+class _CompactPeopleViewState extends ConsumerState<CompactPeopleView> {
+  _PeopleFilter _filter = _PeopleFilter.all;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final balances = ref.watch(peopleBalancesProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
@@ -62,16 +71,34 @@ class CompactPeopleView extends ConsumerWidget {
                     Expanded(
                       child: HyperGlassCard(
                         tintColor: const Color(0xFF10B981),
+                        elevated: _filter == _PeopleFilter.owesMe,
                         padding: const EdgeInsets.all(14),
+                        onTap: () => setState(() {
+                          _filter = _filter == _PeopleFilter.owesMe
+                              ? _PeopleFilter.all
+                              : _PeopleFilter.owesMe;
+                        }),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Owes Me',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Owes Me',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (_filter == _PeopleFilter.owesMe)
+                                  const Icon(
+                                    Icons.filter_alt_rounded,
+                                    size: 14,
+                                    color: Color(0xFF10B981),
+                                  ),
+                              ],
                             ),
                             const SizedBox(height: 4),
                             FittedBox(
@@ -96,16 +123,34 @@ class CompactPeopleView extends ConsumerWidget {
                     Expanded(
                       child: HyperGlassCard(
                         tintColor: const Color(0xFFEF4444),
+                        elevated: _filter == _PeopleFilter.iOwe,
                         padding: const EdgeInsets.all(14),
+                        onTap: () => setState(() {
+                          _filter = _filter == _PeopleFilter.iOwe
+                              ? _PeopleFilter.all
+                              : _PeopleFilter.iOwe;
+                        }),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'I Owe',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'I Owe',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (_filter == _PeopleFilter.iOwe)
+                                  const Icon(
+                                    Icons.filter_alt_rounded,
+                                    size: 14,
+                                    color: Color(0xFFEF4444),
+                                  ),
+                              ],
                             ),
                             const SizedBox(height: 4),
                             FittedBox(
@@ -140,41 +185,96 @@ class CompactPeopleView extends ConsumerWidget {
                       ),
                     ),
                   )
-                else
-                  HyperGlassCard(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < balances.length; i++) ...[
-                          if (i > 0) const Divider(height: 1),
-                          _PersonBalanceRow(
-                            bal: balances[i],
-                            spec: resolveCurrencySpec(
-                              currencies,
-                              balances[i].currencyCode,
-                            ),
-                            onTap: () => showPersonArApDetailSheet(
-                              context,
-                              ref,
-                              balances[i],
-                            ),
-                            onSettle: () => showSettlementSheet(
-                              context,
-                              ref,
-                              personBalance: balances[i],
-                            ),
-                            onShareReceipt: balances[i].netMinor > 0
-                                ? () => showCollectionReceiptShareSheet(
-                                      context,
-                                      ref,
-                                      personBalance: balances[i],
-                                    )
-                                : null,
-                          ),
-                        ],
-                      ],
-                    ),
+                else ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final entry in const [
+                        (_PeopleFilter.all, 'All'),
+                        (_PeopleFilter.open, 'Open'),
+                        (_PeopleFilter.owesMe, 'Owes Me'),
+                        (_PeopleFilter.iOwe, 'I Owe'),
+                        (_PeopleFilter.settled, 'Settled'),
+                      ])
+                        ChoiceChip(
+                          label: Text(entry.$2),
+                          selected: _filter == entry.$1,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (sel) {
+                            if (sel) setState(() => _filter = entry.$1);
+                          },
+                        ),
+                    ],
                   ),
+                  const SizedBox(height: 10),
+                  () {
+                    final visible = balances
+                        .where((b) => switch (_filter) {
+                              _PeopleFilter.all => true,
+                              _PeopleFilter.open => b.netMinor != 0,
+                              _PeopleFilter.owesMe => b.receivableMinor > 0,
+                              _PeopleFilter.iOwe => b.payableMinor > 0,
+                              _PeopleFilter.settled => b.netMinor == 0,
+                            })
+                        .toList();
+                    if (visible.isEmpty) {
+                      return HyperGlassCard(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          children: [
+                            Text(
+                              'No people match this filter.',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton.tonal(
+                              onPressed: () =>
+                                  setState(() => _filter = _PeopleFilter.all),
+                              child: const Text('Show all'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    return HyperGlassCard(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < visible.length; i++) ...[
+                            if (i > 0) const Divider(height: 1),
+                            _PersonBalanceRow(
+                              bal: visible[i],
+                              spec: resolveCurrencySpec(
+                                currencies,
+                                visible[i].currencyCode,
+                              ),
+                              onTap: () => showPersonArApDetailSheet(
+                                context,
+                                ref,
+                                visible[i],
+                              ),
+                              onSettle: () => showSettlementSheet(
+                                context,
+                                ref,
+                                personBalance: visible[i],
+                              ),
+                              onShareReceipt: visible[i].netMinor > 0
+                                  ? () => showCollectionReceiptShareSheet(
+                                        context,
+                                        ref,
+                                        personBalance: visible[i],
+                                      )
+                                  : null,
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }(),
+                ],
               ],
             ),
           ),

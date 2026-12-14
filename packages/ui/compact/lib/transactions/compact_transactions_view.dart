@@ -14,6 +14,8 @@ import '../shared/ui_helpers.dart';
 
 enum _IntakeSection { receipts, recent, alerts }
 
+enum _RecentFilter { all, expenses, income, transfers }
+
 /// Opens the camera/gallery picker and launches receipt OCR scanning, then
 /// navigates to [CompactReceiptDetailScreen] prefilled with the parsed items.
 Future<void> showReceiptScanSourceSheet(
@@ -108,7 +110,22 @@ class CompactTransactionsView extends ConsumerStatefulWidget {
 class _CompactTransactionsViewState
     extends ConsumerState<CompactTransactionsView> {
   _IntakeSection _section = _IntakeSection.receipts;
+  bool _splitOnly = false;
+  _RecentFilter _recentFilter = _RecentFilter.all;
   bool _scanningAlerts = false;
+
+  bool _isSplitReceipt(EntryWithDetails r, Map<String, Person> personById) {
+    for (final item in r.receiptItems) {
+      for (final id in item.assigneePersonUuids) {
+        if (personById[id]?.isSelf == false) return true;
+      }
+    }
+    for (final p in r.postings) {
+      final id = p.personUuid;
+      if (id != null && personById[id]?.isSelf == false) return true;
+    }
+    return false;
+  }
 
   Future<void> _scanStatusBar() async {
     if (_scanningAlerts) return;
@@ -204,7 +221,7 @@ class _CompactTransactionsViewState
                   segments: [
                     const HyperSegment(
                       value: _IntakeSection.receipts,
-                      label: 'Split Receipts',
+                      label: 'Receipts',
                     ),
                     const HyperSegment(
                       value: _IntakeSection.recent,
@@ -268,14 +285,14 @@ class _CompactTransactionsViewState
             ),
             const SizedBox(height: 10),
             Text(
-              'No Split Receipts Yet',
+              'No Receipts Yet',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              'Split group meals or groceries item by item, tag who ordered what, and track who still owes you.',
+              'Scan or itemize receipts, or split group meals item by item to track who owes what.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -289,20 +306,69 @@ class _CompactTransactionsViewState
                 ),
               ),
               icon: const Icon(Icons.add_rounded),
-              label: const Text('New Split Receipt'),
+              label: const Text('New Receipt'),
             ),
           ],
         ),
       );
     }
 
+    final splitReceipts = receipts
+        .where((r) => _isSplitReceipt(r, personById))
+        .toList(growable: false);
+    final visibleReceipts = _splitOnly ? splitReceipts : receipts;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var idx = 0; idx < receipts.length; idx++) ...[
-          if (idx > 0) const SizedBox(height: 10),
-          Builder(
-            builder: (context) {
-              final r = receipts[idx];
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: Text('All (${receipts.length})'),
+              selected: !_splitOnly,
+              visualDensity: VisualDensity.compact,
+              onSelected: (sel) {
+                if (sel) setState(() => _splitOnly = false);
+              },
+            ),
+            ChoiceChip(
+              label: Text('Split only (${splitReceipts.length})'),
+              selected: _splitOnly,
+              visualDensity: VisualDensity.compact,
+              onSelected: (sel) {
+                if (sel) setState(() => _splitOnly = true);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (visibleReceipts.isEmpty)
+          HyperGlassCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                Text(
+                  'No split receipts found.',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonal(
+                  onPressed: () => setState(() => _splitOnly = false),
+                  child: const Text('Show all receipts'),
+                ),
+              ],
+            ),
+          )
+        else
+          for (var idx = 0; idx < visibleReceipts.length; idx++) ...[
+            if (idx > 0) const SizedBox(height: 10),
+            Builder(
+              builder: (context) {
+                final r = visibleReceipts[idx];
               final ccy = r.postings.firstOrNull?.currencyCode ?? 'PHP';
               final spec = resolveCurrencySpec(currencies, ccy);
               final assigneeIds = <String>{};
@@ -353,6 +419,7 @@ class _CompactTransactionsViewState
                             ],
                           ),
                         ),
+                        const SizedBox(width: 10),
                         Text(
                           formatMinor(r.totalDebitMinor, spec),
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -406,16 +473,15 @@ class _CompactTransactionsViewState
     List<EntryWithDetails> recentFeed,
     List<CurrencyRecord> currencies,
   ) {
-    final posted = recentFeed
+    final allPosted = recentFeed
         .where(
           (e) =>
               e.entry.status == EntryStatus.posted &&
               e.entry.reversedEntryUuid == null,
         )
-        .take(15)
         .toList();
 
-    if (posted.isEmpty) {
+    if (allPosted.isEmpty) {
       return HyperGlassCard(
         padding: const EdgeInsets.all(20),
         child: Text(
@@ -427,50 +493,109 @@ class _CompactTransactionsViewState
       );
     }
 
-    return HyperGlassCard(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        children: [
-          for (var i = 0; i < posted.length; i++) ...[
-            if (i > 0) const Divider(height: 1),
-            CompactActivityTile(
-              details: posted[i],
-              currencies: currencies,
-              onTap: () => showEntryDetailSheet(
-                context,
-                ref,
-                posted[i].entry.uuid,
-                onEditReceipt: posted[i].entry.kind == EntryKind.receipt
-                    ? () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => CompactReceiptDetailScreen(
-                              existingEntryUuid: posted[i].entry.uuid,
-                            ),
-                          ),
-                        )
-                    : null,
+    final posted = allPosted
+        .where((e) => switch (_recentFilter) {
+              _RecentFilter.all => true,
+              _RecentFilter.expenses =>
+                e.entry.kind == EntryKind.expense ||
+                    e.entry.kind == EntryKind.receipt,
+              _RecentFilter.income => e.entry.kind == EntryKind.income,
+              _RecentFilter.transfers => e.entry.kind == EntryKind.transfer,
+            })
+        .take(15)
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final entry in const [
+              (_RecentFilter.all, 'All'),
+              (_RecentFilter.expenses, 'Expenses'),
+              (_RecentFilter.income, 'Income'),
+              (_RecentFilter.transfers, 'Transfers'),
+            ])
+              ChoiceChip(
+                label: Text(entry.$2),
+                selected: _recentFilter == entry.$1,
+                visualDensity: VisualDensity.compact,
+                onSelected: (sel) {
+                  if (sel) setState(() => _recentFilter = entry.$1);
+                },
               ),
-            ),
           ],
-          const Divider(height: 1),
-          ListTile(
-            dense: true,
-            title: Text(
-              'Open Full Activities & Search',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
+        ),
+        const SizedBox(height: 12),
+        if (posted.isEmpty)
+          HyperGlassCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                Text(
+                  'No matching transactions.',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonal(
+                  onPressed: () =>
+                      setState(() => _recentFilter = _RecentFilter.all),
+                  child: const Text('Show all'),
+                ),
+              ],
             ),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const CompactActivitiesScreen(),
-              ),
+          )
+        else
+          HyperGlassCard(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < posted.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  CompactActivityTile(
+                    details: posted[i],
+                    currencies: currencies,
+                    onTap: () => showEntryDetailSheet(
+                      context,
+                      ref,
+                      posted[i].entry.uuid,
+                      onEditReceipt: posted[i].entry.kind == EntryKind.receipt
+                          ? () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => CompactReceiptDetailScreen(
+                                    existingEntryUuid: posted[i].entry.uuid,
+                                  ),
+                                ),
+                              )
+                          : null,
+                    ),
+                  ),
+                ],
+                const Divider(height: 1),
+                ListTile(
+                  dense: true,
+                  title: Text(
+                    'Open Full Activities & Search',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactActivitiesScreen(),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 

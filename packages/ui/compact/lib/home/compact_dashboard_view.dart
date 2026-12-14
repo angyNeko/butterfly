@@ -14,6 +14,8 @@ import '../manage/manage_sections.dart';
 import '../navigation.dart';
 import '../people/compact_people_view.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../reports/compact_daily_report_screen.dart';
+import '../reports/compact_weekly_report_screen.dart';
 import '../shared/ui_helpers.dart';
 
 /// Compact Home Dashboard (Tab 0):
@@ -375,20 +377,71 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: Text(
-                                        'DAILY SPENDING',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style:
-                                            theme.textTheme.labelSmall?.copyWith(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.70),
-                                          letterSpacing: 0.9,
-                                          fontWeight: FontWeight.w700,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) =>
+                                                const CompactDailyReportScreen(),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'DAILY SPENDING',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.70),
+                                            letterSpacing: 0.9,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 6),
+                                    GestureDetector(
+                                      onTap: () => Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              const CompactDailyReportScreen(),
+                                        ),
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isOled
+                                              ? const Color(0xFF2C2C30)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '30d',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            SizedBox(width: 2),
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 14,
+                                              color: Colors.white,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
                                     GestureDetector(
                                       onTap: () =>
                                           showEntryComposerSheet(context, ref),
@@ -477,9 +530,18 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                         ),
                                       ),
                                       Expanded(
-                                        child: _HeroStat(
-                                          label: 'Daily Limit',
-                                          value: formatMinor(limitMinor, spec),
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => _editDailyLimit(
+                                            context,
+                                            ref,
+                                            prefs,
+                                            spec,
+                                          ),
+                                          child: _HeroStat(
+                                            label: 'Daily Limit',
+                                            value: formatMinor(limitMinor, spec),
+                                          ),
                                         ),
                                       ),
                                       Container(
@@ -490,9 +552,18 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                         ),
                                       ),
                                       Expanded(
-                                        child: _HeroStat(
-                                          label: '7-Day Avg',
-                                          value: formatMinor(weekAvg, spec),
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  const CompactWeeklyReportScreen(),
+                                            ),
+                                          ),
+                                          child: _HeroStat(
+                                            label: '7-Day Avg',
+                                            value: formatMinor(weekAvg, spec),
+                                          ),
                                         ),
                                       ),
                                     ],

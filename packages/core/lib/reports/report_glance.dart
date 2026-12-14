@@ -1,9 +1,12 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import '../models/derived_models.dart';
 import '../models/enums.dart';
 import '../models/report_models.dart';
 import '../money/money.dart';
+import '../utils/schedule_template.dart';
+import 'report_calculator.dart';
 
 /// Traffic-light health status for at-a-glance report verdicts.
 enum ReportHealthStatus {
@@ -351,14 +354,19 @@ abstract final class ReportGlance {
     return List.unmodifiable(buckets);
   }
 
-  /// Builds a month-by-month dues series (Fixed Bills vs. Installments) from
-  /// [report.months] and [report.windowScheduledItems].
+  /// Builds a month-by-month dues series (Fixed Bills vs. Installments, and
+  /// optionally Credit Card payments when [overrideScheduledItems] includes
+  /// them) from [report.months].
   static List<MonthlyDuesPoint> buildMonthlyDuesSeries(
-    MonthlyReportData report,
-  ) {
+    MonthlyReportData report, {
+    List<ProjectedScheduleItem>? overrideScheduledItems,
+  }) {
+    final sourceItems = overrideScheduledItems ?? report.windowScheduledItems;
     final byYm = <String, List<ProjectedScheduleItem>>{};
-    for (final item in report.windowScheduledItems) {
-      if (item.isSkipped || !item.isOutflow) continue;
+    for (final item in sourceItems) {
+      if (item.isSkipped) continue;
+      final isDueItem = item.isOutflow || item.kind == ScheduleKind.cardPayment;
+      if (!isDueItem) continue;
       if (item.date.length < 7) continue;
       final ym = item.date.substring(0, 7);
       (byYm[ym] ??= <ProjectedScheduleItem>[]).add(item);
@@ -372,9 +380,12 @@ abstract final class ReportGlance {
       );
       var bills = 0;
       var installments = 0;
+      var cardPayments = 0;
       for (final item in items) {
         if (item.kind == ScheduleKind.installment) {
           installments += item.amountMinor;
+        } else if (item.kind == ScheduleKind.cardPayment) {
+          cardPayments += item.amountMinor;
         } else {
           bills += item.amountMinor;
         }
@@ -385,6 +396,7 @@ abstract final class ReportGlance {
           month: m.month,
           billsMinor: bills,
           installmentsMinor: installments,
+          cardPaymentsMinor: cardPayments,
           items: items,
           isCurrentMonth: m.isCurrentMonth,
           isFutureMonth: m.isFutureMonth,
@@ -446,6 +458,107 @@ abstract final class ReportGlance {
       headline: headline,
     );
   }
+
+  static const List<String> _shortMonthLabels = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// Shared Monthly Trends Daily Limit Planner builder used by both Compact and
+  /// Wide views, handling both future focused months and the rest of the
+  /// current month.
+  static ({DailyLimitPlan plan, int owesMeMinor, int liquidCashMinor})
+      buildMonthlyLimitPlan({
+    required MonthlyReportData report,
+    required DateTime today,
+    required List<AccountBalance> balances,
+    required List<PersonBalance> peopleBalances,
+    required bool includeOwesMe,
+    required int currentDailyLimitMinor,
+    required CurrencySpec spec,
+  }) {
+    final upperCcy = spec.code.toUpperCase();
+    final liquidCashMinor = balances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              b.account.nature == AccountNature.asset &&
+              b.account.currencyCode.toUpperCase() == upperCcy,
+        )
+        .fold<int>(0, (s, b) => s + b.balanceMinor);
+
+    final owesMeMinor = peopleBalances
+        .where(
+          (b) =>
+              b.receivableMinor > 0 &&
+              b.currencyCode.toUpperCase() == upperCcy,
+        )
+        .fold<int>(0, (s, b) => s + b.receivableMinor);
+
+    final effectiveCashMinor =
+        liquidCashMinor + (includeOwesMe ? owesMeMinor : 0);
+
+    final DailyLimitPlan plan;
+    if (report.focusedMonthPoint.isFutureMonth) {
+      final focusLabel =
+          '${_shortMonthLabels[report.focusedMonth.month - 1]} ${report.focusedMonth.year}';
+      plan = buildDailyLimitPlan(
+        periodLabel: focusLabel,
+        remainingDays: report.focusedMonthDays.length,
+        liquidCashMinor: effectiveCashMinor,
+        upcomingIncomeMinor: report.focusedMonthPoint.projectedIncomeMinor,
+        upcomingDuesMinor: report.focusedMonthPoint.projectedBillsMinor,
+        currentDailyLimitMinor: currentDailyLimitMinor,
+        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
+        spec: spec,
+      );
+    } else {
+      final todayIso = formatIsoDate(today);
+      final endOfCurrMonth = ReportCalculator.endOfMonth(today.year, today.month);
+      final endOfCurrMonthIso = formatIsoDate(endOfCurrMonth);
+      final remainingDays = (endOfCurrMonth.day - today.day + 1).clamp(1, 31);
+      var upcomingInc = 0;
+      var upcomingDues = 0;
+      for (final item in report.windowScheduledItems) {
+        if (!item.isPending) continue;
+        if (item.date.compareTo(todayIso) < 0 ||
+            item.date.compareTo(endOfCurrMonthIso) > 0) {
+          continue;
+        }
+        if (item.isInflow) {
+          upcomingInc += item.amountMinor;
+        } else if (item.isOutflow) {
+          upcomingDues += item.amountMinor;
+        }
+      }
+      plan = buildDailyLimitPlan(
+        periodLabel: 'Rest of ${_shortMonthLabels[today.month - 1]}',
+        remainingDays: remainingDays,
+        liquidCashMinor: effectiveCashMinor,
+        upcomingIncomeMinor: upcomingInc,
+        upcomingDuesMinor: upcomingDues,
+        currentDailyLimitMinor: currentDailyLimitMinor,
+        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
+        spec: spec,
+      );
+    }
+
+    return (
+      plan: plan,
+      owesMeMinor: owesMeMinor,
+      liquidCashMinor: liquidCashMinor,
+    );
+  }
 }
 
 /// Monthly dues summary separating Fixed Bills from Installments.
@@ -454,6 +567,7 @@ class MonthlyDuesPoint {
   final int month;
   final int billsMinor;
   final int installmentsMinor;
+  final int cardPaymentsMinor;
   final List<ProjectedScheduleItem> items;
   final bool isCurrentMonth;
   final bool isFutureMonth;
@@ -463,12 +577,14 @@ class MonthlyDuesPoint {
     required this.month,
     required this.billsMinor,
     required this.installmentsMinor,
+    this.cardPaymentsMinor = 0,
     required this.items,
     this.isCurrentMonth = false,
     this.isFutureMonth = false,
   });
 
-  int get totalDuesMinor => billsMinor + installmentsMinor;
+  int get totalDuesMinor =>
+      billsMinor + installmentsMinor + cardPaymentsMinor;
 }
 
 /// Plain-English Daily Limit Planner summary connecting balances, dues, and

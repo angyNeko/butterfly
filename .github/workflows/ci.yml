@@ -10,7 +10,31 @@ permissions:
   contents: read
 
 jobs:
-  build-android-and-web:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze & test
+        run: |
+          dart analyze --fatal-infos --fatal-warnings
+          dart run tool/check_ui_repo_guard.dart
+          dart test packages/core/test
+          dart test apps/sync_host/test
+          (cd apps/mobile && flutter test)
+
+  build-android-dev:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,24 +56,14 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Enable web & install dependencies
-        run: |
-          flutter config --enable-web
-          flutter pub get
+      - name: Install dependencies
+        run: flutter pub get
 
-      - name: Analyze & test
-        run: |
-          dart analyze --fatal-infos --fatal-warnings
-          dart run tool/check_ui_repo_guard.dart
-          dart test packages/core/test
-          dart test apps/sync_host/test
-          (cd apps/mobile && flutter test)
-
-      - name: Build Android dev APK (auto flavor)
+      - name: Build Android dev APK (auto flavor, arm64)
         working-directory: apps/mobile
         run: |
           for attempt in 1 2 3; do
-            if flutter build apk --debug --flavor auto; then
+            if flutter build apk --debug --flavor auto --target-platform android-arm64; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -60,6 +74,31 @@ jobs:
           done
           exit 1
 
+      - name: Upload Android Dev APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: red-cracker-android-auto-debug-apk
+          path: apps/mobile/build/app/outputs/flutter-apk/app-auto-debug.apk
+          retention-days: 14
+
+  build-web-and-linux-host:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Enable web & install dependencies
+        run: |
+          flutter config --enable-web
+          flutter pub get
+
       - name: Build Flutter Web release
         working-directory: apps/web
         run: flutter build web --release
@@ -68,13 +107,6 @@ jobs:
         run: |
           mkdir -p apps/sync_host/build
           dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web
-
-      - name: Upload Android Dev APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: red-cracker-android-auto-debug-apk
-          path: apps/mobile/build/app/outputs/flutter-apk/app-auto-debug.apk
-          retention-days: 14
 
       - name: Upload Flutter Web static build
         uses: actions/upload-artifact@v4
@@ -120,7 +152,7 @@ jobs:
           retention-days: 1
 
   package-portable-web:
-    needs: [build-android-and-web, build-sync-host-windows]
+    needs: [build-web-and-linux-host, build-sync-host-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download Flutter Web static build

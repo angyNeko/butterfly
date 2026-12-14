@@ -45,7 +45,7 @@ android {
 
     defaultConfig {
         applicationId = "com.angyorg.butterfly"
-        minSdk = 26
+        minSdk = 34
         targetSdk = flutter.targetSdkVersion
         versionCode = computeVersionCode(flutter.versionName, flutter.versionCode)
         versionName = flutter.versionName
@@ -83,6 +83,9 @@ android {
             resValue("string", "app_name", "Red Cracker")
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

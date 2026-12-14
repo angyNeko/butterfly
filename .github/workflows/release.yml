@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.7.1)'
+        description: 'Release tag (e.g. v2.9.1)'
         required: true
         type: string
 
@@ -15,8 +15,36 @@ permissions:
   contents: write
 
 jobs:
-  build-android-and-web:
+  analyze-and-test:
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze & test
+        run: |
+          dart analyze --fatal-infos --fatal-warnings
+          dart run tool/check_ui_repo_guard.dart
+          dart test packages/core/test
+          dart test apps/sync_host/test
+          (cd apps/mobile && flutter test)
+
+  build-android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [auto, standard]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -37,18 +65,8 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Enable web & install dependencies
-        run: |
-          flutter config --enable-web
-          flutter pub get
-
-      - name: Analyze & test
-        run: |
-          dart analyze --fatal-infos --fatal-warnings
-          dart run tool/check_ui_repo_guard.dart
-          dart test packages/core/test
-          dart test apps/sync_host/test
-          (cd apps/mobile && flutter test)
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Configure Android release signing
         env:
@@ -71,11 +89,11 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; falling back to debug signing."
           fi
 
-      - name: Build Android release APKs (auto & standard flavors)
+      - name: Build Android release APK (${{ matrix.flavor }}, arm64)
         working-directory: apps/mobile
         run: |
           for attempt in 1 2 3; do
-            if flutter build apk --release --flavor auto && flutter build apk --release --flavor standard; then
+            if flutter build apk --release --flavor ${{ matrix.flavor }} --target-platform android-arm64; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -86,6 +104,31 @@ jobs:
           done
           exit 1
 
+      - name: Upload Android APK (${{ matrix.flavor }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-apk-${{ matrix.flavor }}
+          path: apps/mobile/build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-release.apk
+          retention-days: 1
+
+  build-web-and-linux-host:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Enable web & install dependencies
+        run: |
+          flutter config --enable-web
+          flutter pub get
+
       - name: Build Flutter Web release
         working-directory: apps/web
         run: flutter build web --release
@@ -94,15 +137,6 @@ jobs:
         run: |
           mkdir -p apps/sync_host/build
           dart compile exe apps/sync_host/bin/sync_host.dart -o apps/sync_host/build/red-cracker-web
-
-      - name: Upload Android APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-android-apks
-          path: |
-            apps/mobile/build/app/outputs/flutter-apk/app-auto-release.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-standard-release.apk
-          retention-days: 1
 
       - name: Upload Flutter Web build
         uses: actions/upload-artifact@v4
@@ -148,16 +182,22 @@ jobs:
           retention-days: 1
 
   publish-release:
-    needs: [build-android-and-web, build-sync-host-windows]
+    needs: [analyze-and-test, build-android, build-web-and-linux-host, build-sync-host-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Download Android APKs
+      - name: Download Android auto APK
         uses: actions/download-artifact@v4
         with:
-          name: release-android-apks
+          name: release-android-apk-auto
+          path: dist/apks
+
+      - name: Download Android standard APK
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-apk-standard
           path: dist/apks
 
       - name: Download Flutter Web build

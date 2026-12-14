@@ -649,6 +649,7 @@ class _WideQuickSalaryDialogState
   final TextEditingController _amountCtrl = TextEditingController();
   final TextEditingController _periodCtrl = TextEditingController();
   final TextEditingController _employerCtrl = TextEditingController();
+  bool _affectWalletBalance = true;
   bool _saving = false;
   String? _error;
 
@@ -740,6 +741,23 @@ class _WideQuickSalaryDialogState
               ],
               onChanged: (v) => setState(() => _depositAccountUuid = v),
             ),
+            const SizedBox(height: 6),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Already in my wallet',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                !_affectWalletBalance
+                    ? 'Logs income on this date without changing your wallet balance.'
+                    : 'Adds net pay to the selected bank/wallet balance.',
+              ),
+              value: !_affectWalletBalance,
+              onChanged: (alreadyInWallet) =>
+                  setState(() => _affectWalletBalance = !alreadyInWallet),
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _periodCtrl,
@@ -790,6 +808,7 @@ class _WideQuickSalaryDialogState
                           currencyCode: spec.code,
                           periodLabel: _periodCtrl.text,
                           employerName: _employerCtrl.text,
+                          affectWalletBalance: _affectWalletBalance,
                         );
                     if (context.mounted) Navigator.of(context).pop(id);
                   } catch (e) {
@@ -891,6 +910,7 @@ class _WidePayslipEditorDialogState
   final TextEditingController _empTaxCtrl = TextEditingController();
   final List<_WideLineRow> _lines = [];
   bool _hydrated = false;
+  bool _affectWalletBalance = true;
   bool _saving = false;
   String? _error;
 
@@ -1147,6 +1167,23 @@ class _WidePayslipEditorDialogState
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text(
+                  'Already in my wallet',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  !_affectWalletBalance
+                      ? 'Records income, taxes & payslip history without changing your wallet balance.'
+                      : 'Adds net pay to the selected bank/wallet balance.',
+                ),
+                value: !_affectWalletBalance,
+                onChanged: (alreadyInWallet) =>
+                    setState(() => _affectWalletBalance = !alreadyInWallet),
               ),
               const SizedBox(height: 10),
               Row(
@@ -1452,6 +1489,7 @@ class _WidePayslipEditorDialogState
                               _empTaxCtrl.text.trim().isEmpty
                                   ? null
                                   : wideParseMinor(_empTaxCtrl.text, spec),
+                          affectWalletBalance: _affectWalletBalance,
                         );
                     if (context.mounted) Navigator.of(context).pop(id);
                   } catch (e) {

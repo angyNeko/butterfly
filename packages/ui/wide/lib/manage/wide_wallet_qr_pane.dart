@@ -191,7 +191,7 @@ class _WideWalletQrPaneState extends ConsumerState<WideWalletQrPane> {
                   padding: EdgeInsets.all(24),
                   child: Center(
                     child: Text(
-                      'No wallets found. Add a wallet in Wallets & Categories first.',
+                      'No wallets found. Add a wallet in Wallets & Cards first.',
                     ),
                   ),
                 )

@@ -11,7 +11,8 @@ import 'wide_lan_sync_panel.dart';
 import 'wide_wallet_qr_pane.dart';
 
 enum _ManageCategory {
-  accounts,
+  wallets,
+  categories,
   walletQrs,
   providers,
   merchants,
@@ -30,12 +31,29 @@ class WideManageHub extends ConsumerStatefulWidget {
 }
 
 class _WideManageHubState extends ConsumerState<WideManageHub> {
-  _ManageCategory _selected = _ManageCategory.accounts;
+  _ManageCategory _selected = _ManageCategory.wallets;
 
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
-    final accountsCount = accounts.length;
+    final walletsCount = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              (a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability),
+        )
+        .length;
+    final categoriesCount = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              (a.nature == AccountNature.expense ||
+                  a.nature == AccountNature.income),
+        )
+        .length;
     final walletQrCount = accounts
         .where(
           (a) =>
@@ -61,10 +79,16 @@ class _WideManageHubState extends ConsumerState<WideManageHub> {
       String? badge,
     })>[
       (
-        cat: _ManageCategory.accounts,
-        icon: Icons.account_tree_rounded,
-        title: 'Wallets & Categories',
-        badge: '$accountsCount',
+        cat: _ManageCategory.wallets,
+        icon: Icons.account_balance_wallet_rounded,
+        title: 'Wallets & Cards',
+        badge: '$walletsCount',
+      ),
+      (
+        cat: _ManageCategory.categories,
+        icon: Icons.category_rounded,
+        title: 'Categories',
+        badge: '$categoriesCount',
       ),
       (
         cat: _ManageCategory.walletQrs,
@@ -179,7 +203,10 @@ class _WideManageHubState extends ConsumerState<WideManageHub> {
           // Right Detail Workspace
           Expanded(
             child: switch (_selected) {
-              _ManageCategory.accounts => const _WideAccountsPane(),
+              _ManageCategory.wallets =>
+                const _WideAccountsPane(isCategories: false),
+              _ManageCategory.categories =>
+                const _WideAccountsPane(isCategories: true),
               _ManageCategory.walletQrs => const WideWalletQrPane(),
               _ManageCategory.providers => const _WideProvidersPane(),
               _ManageCategory.merchants => const _WideMerchantsPane(),
@@ -242,7 +269,9 @@ class _PaneHeader extends StatelessWidget {
 }
 
 class _WideAccountsPane extends ConsumerWidget {
-  const _WideAccountsPane();
+  final bool isCategories;
+
+  const _WideAccountsPane({required this.isCategories});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -253,27 +282,39 @@ class _WideAccountsPane extends ConsumerWidget {
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final providerById = {for (final p in providers) p.uuid: p};
     final specByCode = {for (final c in currencies) c.code: c.toSpec()};
+    final allowedNatures = isCategories
+        ? const {AccountNature.expense, AccountNature.income}
+        : const {AccountNature.asset, AccountNature.liability};
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _PaneHeader(
-          title: 'Chart of Accounts',
-          subtitle:
-              'Wallets, credit cards, income streams, expenses, and PH statutory accounts',
+          title: isCategories ? 'Categories' : 'Wallets & Cards',
+          subtitle: isCategories
+              ? 'Spending and income categories used to tag your transactions'
+              : 'Cash, banks, e-wallets, and credit cards',
           action: FilledButton.icon(
-            onPressed: () => showWideAccountDialog(context, ref),
+            onPressed: () => showWideAccountDialog(
+              context,
+              ref,
+              allowedNatures: allowedNatures,
+            ),
             icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('New Account'),
+            label: Text(isCategories ? 'New Category' : 'New Wallet / Card'),
           ),
         ),
         Expanded(
           child: ListView(
             children: [
-              for (final g in groups)
+              for (final g in groups.where((x) => allowedNatures.contains(x.nature)))
                 () {
                   final items = balances
-                      .where((b) => b.account.accountGroupUuid == g.uuid)
+                      .where(
+                        (b) =>
+                            !b.account.isSystem &&
+                            b.account.accountGroupUuid == g.uuid,
+                      )
                       .toList();
                   if (items.isEmpty) return const SizedBox.shrink();
                   return Padding(
@@ -281,9 +322,7 @@ class _WideAccountsPane extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        HyperSectionLabel(
-                          '${g.name.toUpperCase()} • ${g.nature.dbValue.toUpperCase()}',
-                        ),
+                        HyperSectionLabel(g.name.toUpperCase()),
                         HyperGlassCard(
                           child: Column(
                             children: [
@@ -331,14 +370,16 @@ class _WideAccountsPane extends ConsumerWidget {
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Text(
-                                          Money(b.balanceMinor, spec.code)
-                                              .format(spec),
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
+                                        if (!isCategories) ...[
+                                          Text(
+                                            Money(b.balanceMinor, spec.code)
+                                                .format(spec),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 8),
+                                          const SizedBox(width: 8),
+                                        ],
                                         if (!acc.isSystem &&
                                             (acc.nature ==
                                                     AccountNature.asset ||
@@ -1226,6 +1267,41 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                               ),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 22),
+                        const Divider(height: 1),
+                        const SizedBox(height: 18),
+                        Text(
+                          'Start of Week',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final entry in const [
+                              (DateTime.sunday, 'Sun'),
+                              (DateTime.monday, 'Mon'),
+                              (DateTime.tuesday, 'Tue'),
+                              (DateTime.wednesday, 'Wed'),
+                              (DateTime.thursday, 'Thu'),
+                              (DateTime.friday, 'Fri'),
+                              (DateTime.saturday, 'Sat'),
+                            ])
+                              ChoiceChip(
+                                label: Text(entry.$2),
+                                selected: prefs.weekStartDay == entry.$1,
+                                onSelected: (selected) async {
+                                  if (!selected) return;
+                                  await ref
+                                      .read(preferencesActionsProvider)
+                                      .setWeekStartDay(entry.$1);
+                                },
+                              ),
+                          ],
                         ),
                         if (currencies.isNotEmpty) ...[
                           const SizedBox(height: 22),

@@ -199,15 +199,15 @@ void main() {
     expect(find.text('Daily Avg'), findsOneWidget);
     expect(find.text('Activities'), findsNothing);
     expect(find.text('BILLS & DUES'), findsOneWidget);
-    expect(find.text('REPORTS & ANALYSIS'), findsOneWidget);
-    expect(find.text('Daily Report'), findsOneWidget);
-    expect(find.text('Weekly Report'), findsOneWidget);
-    expect(find.text('Monthly Report'), findsOneWidget);
+    expect(find.text('ACTIVITY & TRENDS'), findsOneWidget);
+    expect(find.text('Daily'), findsOneWidget);
+    expect(find.text('Weekly'), findsOneWidget);
+    expect(find.text('Monthly'), findsOneWidget);
     expect(find.text('Converge Fiber 1500'), findsOneWidget);
     expect(find.text('Maya Wallet'), findsWidgets);
 
-    // Open Daily Report & step into tomorrow (future forecast)
-    await tester.tap(find.text('Daily Report'));
+    // Open Daily Activity & step into tomorrow (future forecast)
+    await tester.tap(find.text('Daily'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
@@ -219,8 +219,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Open Weekly Report & step into next (future) week
-    await tester.tap(find.text('Weekly Report'));
+    // Open Weekly Activity & step into next (future) week
+    await tester.tap(find.text('Weekly'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
@@ -232,8 +232,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Open Monthly Report & switch between 3M / 6M / 9M / 12M
-    await tester.tap(find.text('Monthly Report'));
+    // Open Monthly Trends & switch between 3M / 6M / 9M / 12M
+    await tester.tap(find.text('Monthly'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );

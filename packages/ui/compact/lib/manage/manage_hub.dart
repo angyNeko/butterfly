@@ -19,7 +19,24 @@ class CompactManageHub extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
-    final accountsCount = accounts.length;
+    final walletsCount = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              (a.nature == AccountNature.asset ||
+                  a.nature == AccountNature.liability),
+        )
+        .length;
+    final categoriesCount = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              (a.nature == AccountNature.expense ||
+                  a.nature == AccountNature.income),
+        )
+        .length;
     final receivingWallets = accounts
         .where(
           (a) => !a.isSystem && !a.archived && a.nature == AccountNature.asset,
@@ -73,12 +90,29 @@ class CompactManageHub extends ConsumerWidget {
                   child: Column(
                     children: [
                       _HubTile(
-                        icon: Icons.account_tree_rounded,
+                        icon: Icons.account_balance_wallet_rounded,
                         color: const Color(0xFF2563EB),
-                        title: 'Wallets & Categories',
+                        title: 'Wallets & Cards',
                         subtitle:
-                            '$accountsCount items • Wallets, cards, income & categories',
-                        onTap: () => push(const CompactAccountsManageScreen()),
+                            '$walletsCount active • Cash, banks, e-wallets & credit cards',
+                        onTap: () => push(
+                          const CompactAccountsManageScreen(
+                            scope: AccountsManageScope.wallets,
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      _HubTile(
+                        icon: Icons.category_rounded,
+                        color: const Color(0xFFF97316),
+                        title: 'Categories',
+                        subtitle:
+                            '$categoriesCount active • Spending & income categories',
+                        onTap: () => push(
+                          const CompactAccountsManageScreen(
+                            scope: AccountsManageScope.categories,
+                          ),
+                        ),
                       ),
                       const Divider(height: 1),
                       _HubTile(

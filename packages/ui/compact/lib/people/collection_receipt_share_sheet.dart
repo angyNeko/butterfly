@@ -384,7 +384,7 @@ class _CollectionReceiptShareSheetState
                   HyperGlassCard(
                     padding: const EdgeInsets.all(12),
                     child: Text(
-                      'No receiving wallets found. Add one in Manage -> Wallets & Categories.',
+                      'No receiving wallets found. Add one in Manage -> Wallets & Cards.',
                       style: theme.textTheme.bodySmall,
                     ),
                   )

@@ -516,7 +516,14 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                       icon: const Icon(Icons.add_rounded, size: 20),
                       size: 36,
                       tooltip: 'Add Wallet or Card',
-                      onPressed: () => showAccountEditorSheet(context, ref),
+                      onPressed: () => showAccountEditorSheet(
+                        context,
+                        ref,
+                        allowedNatures: const {
+                          AccountNature.asset,
+                          AccountNature.liability,
+                        },
+                      ),
                     ),
                   ],
                 ),
@@ -580,16 +587,16 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   ),
                 const SizedBox(height: 22),
 
-                // 4. Reports & Analysis (Daily, Weekly & Monthly dedicated pages)
-                const HyperSectionLabel('REPORTS & ANALYSIS'),
+                // 4. Activity & Trends (Daily, Weekly & Monthly dedicated pages)
+                const HyperSectionLabel('ACTIVITY & TRENDS'),
                 Row(
                   children: [
                     Expanded(
                       child: _FinanceReportShortcutCard(
                         icon: Icons.today_rounded,
                         color: const Color(0xFF10B981),
-                        title: 'Daily Report',
-                        subtitle: 'Day pace & bills',
+                        title: 'Daily',
+                        subtitle: '30-day & today',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const CompactDailyReportScreen(),
@@ -602,8 +609,8 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                       child: _FinanceReportShortcutCard(
                         icon: Icons.calendar_view_week_rounded,
                         color: const Color(0xFF0EA5E9),
-                        title: 'Weekly Report',
-                        subtitle: '7-day forecast',
+                        title: 'Weekly',
+                        subtitle: '7-day pace',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const CompactWeeklyReportScreen(),
@@ -616,8 +623,8 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                       child: _FinanceReportShortcutCard(
                         icon: Icons.bar_chart_rounded,
                         color: const Color(0xFF8B5CF6),
-                        title: 'Monthly Report',
-                        subtitle: '3M–12M trends',
+                        title: 'Monthly',
+                        subtitle: 'By week & 3M–12M',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => CompactMonthlyReportScreen(

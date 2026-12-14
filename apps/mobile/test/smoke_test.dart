@@ -44,7 +44,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(CompactManageHub), findsOneWidget);
-    expect(find.text('Wallets & Categories'), findsOneWidget);
+    expect(find.text('Wallets & Cards'), findsOneWidget);
+    expect(find.text('Categories'), findsOneWidget);
     expect(find.text('Banks & E-Wallets'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -79,7 +80,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(WideManageHub), findsOneWidget);
-    expect(find.text('Wallets & Categories'), findsWidgets);
+    expect(find.text('Wallets & Cards'), findsWidgets);
+    expect(find.text('Categories'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

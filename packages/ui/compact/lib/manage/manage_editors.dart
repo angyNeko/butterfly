@@ -81,20 +81,49 @@ class _ColorSwatchRow extends StatelessWidget {
 // Account Editor & Opening Balance
 // ---------------------------------------------------------------------------
 
+const Set<String> _systemOnlyGroupNames = {
+  'Receivable',
+  'Payable',
+  'Equity',
+  'Adjustments',
+};
+
 Future<void> showAccountEditorSheet(
   BuildContext context,
   WidgetRef ref, {
   LedgerAccount? existing,
+  Set<AccountNature>? allowedNatures,
 }) async {
-  final groups = ref.read(accountGroupsProvider).asData?.value ?? const [];
+  final allGroups = ref.read(accountGroupsProvider).asData?.value ?? const [];
   final providers = ref.read(providersListProvider).asData?.value ?? const [];
   final currencies = ref.read(currenciesProvider).asData?.value ?? const [];
-  if (groups.isEmpty) return;
+  if (allGroups.isEmpty) return;
+
+  final effectiveNatures = allowedNatures ??
+      (existing != null
+          ? ((existing.nature == AccountNature.asset ||
+                  existing.nature == AccountNature.liability)
+              ? const {AccountNature.asset, AccountNature.liability}
+              : const {AccountNature.expense, AccountNature.income})
+          : null);
+
+  final filteredGroups = effectiveNatures == null
+      ? allGroups
+      : allGroups
+          .where(
+            (g) =>
+                effectiveNatures.contains(g.nature) &&
+                (!_systemOnlyGroupNames.contains(g.name) ||
+                    g.uuid == existing?.accountGroupUuid),
+          )
+          .toList(growable: false);
+  final groups = filteredGroups.isNotEmpty ? filteredGroups : allGroups;
 
   await _showHyperSheet<void>(
     context,
     _AccountEditorSheet(
       existing: existing,
+      allowedNatures: effectiveNatures,
       groups: groups,
       providers: providers,
       currencies: currencies,
@@ -107,6 +136,7 @@ Future<void> showAccountEditorSheet(
 
 class _AccountEditorSheet extends StatefulWidget {
   final LedgerAccount? existing;
+  final Set<AccountNature>? allowedNatures;
   final List<AccountGroup> groups;
   final List<FinancialProvider> providers;
   final List<CurrencyRecord> currencies;
@@ -114,6 +144,7 @@ class _AccountEditorSheet extends StatefulWidget {
 
   const _AccountEditorSheet({
     required this.existing,
+    this.allowedNatures,
     required this.groups,
     required this.providers,
     required this.currencies,
@@ -241,7 +272,27 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
           children: [
             const HyperSheetHandle(),
             Text(
-              widget.existing == null ? 'New Account' : 'Edit Account',
+              () {
+                final natures = widget.allowedNatures;
+                final isNew = widget.existing == null;
+                if (natures != null &&
+                    natures.every(
+                      (n) =>
+                          n == AccountNature.asset ||
+                          n == AccountNature.liability,
+                    )) {
+                  return isNew ? 'New Wallet / Card' : 'Edit Wallet / Card';
+                }
+                if (natures != null &&
+                    natures.every(
+                      (n) =>
+                          n == AccountNature.expense ||
+                          n == AccountNature.income,
+                    )) {
+                  return isNew ? 'New Category' : 'Edit Category';
+                }
+                return isNew ? 'New Account' : 'Edit Account';
+              }(),
               style: Theme.of(context)
                   .textTheme
                   .titleLarge

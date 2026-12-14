@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/compact_ledger_view.dart';
 import '../shared/ui_helpers.dart';
+import 'compact_weekly_report_screen.dart';
+import 'report_glance_widgets.dart';
 
 const List<Color> _monthlyPalette = [
   Color(0xFF3B82F6),
@@ -58,6 +60,7 @@ class _CompactMonthlyReportScreenState
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
+  bool _showLineChart = true;
 
   void _shiftWindow(int deltaMonths) {
     setState(() {
@@ -191,24 +194,42 @@ class _CompactMonthlyReportScreenState
       scheduledItems: report.focusedMonthScheduledItems,
       todayIso: todayIso,
     );
-    final windowBillsVsDaily = _buildBillsVsDailyData(
-      actualBillsMinor: report.windowActualBillsMinor,
-      billsMinor: report.windowTotalBillsMinor,
-      dailyMinor: report.windowTotalDiscretionaryMinor,
-      scheduledItems: report.windowScheduledItems,
-      todayIso: todayIso,
-    );
-
     final hasTaxData = report.taxWithholdingMinor > 0 ||
         report.statutoryDeductionsMinor > 0;
+    final weekBuckets = ReportGlance.groupFocusedMonthByWeek(
+      report,
+      weekStartDay: prefs.weekStartDay,
+    );
 
     return Scaffold(
       body: HyperAmbientCanvas(
         child: CustomScrollView(
           slivers: [
             HyperSliverAppBar(
-              title: 'Monthly Report',
+              title: 'Monthly Trends',
               actions: [
+                Padding(
+                  padding: EdgeInsets.only(right: isEndingAtCurrent ? 12 : 4),
+                  child: ReportOptionsChip(
+                    spendMode: _spendMode,
+                    projectionBasis: _projectionBasis,
+                    showProjectionBasis: report.hasProjection,
+                    onTap: () => showReportOptionsSheet(
+                      context,
+                      spendMode: _spendMode,
+                      projectionBasis: _projectionBasis,
+                      showProjectionBasis: report.hasProjection,
+                      onSpendModeChanged: (v) =>
+                          setState(() => _spendMode = v),
+                      onProjectionBasisChanged: (v) =>
+                          setState(() => _projectionBasis = v),
+                      weekStartDay: prefs.weekStartDay,
+                      onWeekStartDayChanged: (day) {
+                        ref.read(preferencesActionsProvider).setWeekStartDay(day);
+                      },
+                    ),
+                  ),
+                ),
                 if (!isEndingAtCurrent)
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
@@ -271,66 +292,15 @@ class _CompactMonthlyReportScreenState
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
-
-                  // 3. Mode + Projection Basis
-                  HyperSegmentedControl<ReportSpendMode>(
-                    selected: _spendMode,
-                    onChanged: (v) => setState(() => _spendMode = v),
-                    segments: const [
-                      HyperSegment(
-                        value: ReportSpendMode.actual,
-                        label: 'All Spend',
-                      ),
-                      HyperSegment(
-                        value: ReportSpendMode.discretionary,
-                        label: 'Daily Budget',
-                      ),
-                    ],
-                  ),
-                  if (report.hasProjection) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Text(
-                          'Forecast rate:',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: HyperSegmentedControl<ReportProjectionBasis>(
-                            selected: _projectionBasis,
-                            onChanged: (v) =>
-                                setState(() => _projectionBasis = v),
-                            segments: const [
-                              HyperSegment(
-                                value: ReportProjectionBasis.historicalDailyAvg,
-                                label: '30d Avg',
-                              ),
-                              HyperSegment(
-                                value: ReportProjectionBasis.dailyLimit,
-                                label: 'Daily Limit',
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                   const SizedBox(height: 14),
 
-                  // 4. Hero Multi-Month Summary Card
-                  _MonthlyHeroCard(
-                    report: report,
-                    spec: spec,
-                    isOled: visual.isOled,
+                  // 3. Plain-English At-a-Glance Verdict
+                  ReportVerdictBanner(
+                    verdict: ReportGlance.forMonthly(report, spec),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
 
-                  // 5. Multi-Month Cashflow Chart (3M/6M/9M/12M)
+                  // 4. Multi-Month Cashflow Chart (3M/6M/9M/12M) — line graph first
                   Row(
                     children: [
                       Expanded(
@@ -338,433 +308,456 @@ class _CompactMonthlyReportScreenState
                           '$_windowMonths-MONTH CASHFLOW & FORECAST',
                         ),
                       ),
-                      Text(
-                        'Tap month to inspect',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                      const SizedBox(width: 8),
+                      _ChartModeTogglePills(
+                        showLine: _showLineChart,
+                        onChanged: (v) => setState(() => _showLineChart = v),
                       ),
                     ],
                   ),
                   HyperGlassCard(
                     padding: const EdgeInsets.all(16),
-                    child: MultiMonthCashflowChart(
-                      months: report.months,
-                      spendMode: _spendMode,
-                      currency: spec,
-                      focusedYear: report.focusedMonth.year,
-                      focusedMonth: report.focusedMonth.month,
-                      projectionLabel:
-                          _projectionBasis == ReportProjectionBasis.dailyLimit
-                              ? 'Daily Limit'
-                              : 'Avg Spend',
-                      onSelectMonth: (y, m) => setState(() {
-                        _focusedMonth = DateTime(y, m, 1);
-                      }),
-                    ),
+                    child: _showLineChart
+                        ? MultiMonthSpendLineChart(
+                            months: report.months,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            focusedYear: report.focusedMonth.year,
+                            focusedMonth: report.focusedMonth.month,
+                            monthlyAverageMinor:
+                                report.activeMonthlyAverageSpendMinor,
+                            onSelectMonth: (y, m) => setState(() {
+                              _focusedMonth = DateTime(y, m, 1);
+                            }),
+                          )
+                        : MultiMonthCashflowChart(
+                            months: report.months,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            focusedYear: report.focusedMonth.year,
+                            focusedMonth: report.focusedMonth.month,
+                            projectionLabel:
+                                _projectionBasis ==
+                                        ReportProjectionBasis.dailyLimit
+                                    ? 'My Budget'
+                                    : 'Daily Avg',
+                            onSelectMonth: (y, m) => setState(() {
+                              _focusedMonth = DateTime(y, m, 1);
+                            }),
+                          ),
                   ),
                   const SizedBox(height: 18),
 
-                  // 6. Crystal-Clear Spending & Cashflow Projection Breakdown
-                  if (report.hasProjection) ...[
-                    _SectionScopeHeader(
-                      title: 'HOW THE PROJECTION ADDS UP',
-                      scopeLabel: report.projectedMonths.length == 1
-                          ? '${shortMonthNames[report.projectedMonths.first.month - 1].toUpperCase()} ${report.projectedMonths.first.year}'
-                          : '${_windowMonths}M FORECAST',
-                      scopeColor: const Color(0xFF6366F1),
-                    ),
-                    _MonthlyProjectionCard(
-                      report: report,
-                      spec: spec,
-                      today: today,
-                    ),
-                    const SizedBox(height: 18),
-                  ],
+                  // 5. Hero Multi-Month Summary Card
+                  _MonthlyHeroCard(
+                    report: report,
+                    spec: spec,
+                    isOled: visual.isOled,
+                  ),
+                  const SizedBox(height: 18),
 
-                  // 7. Focused Month Deep Dive: Bills Split + Pace + Calendar
+                  // 6. Focused Month: By Week (expanded) + collapsible details
                   _SectionScopeHeader(
                     title: 'FOCUSED MONTH · ${focusedLabel.toUpperCase()}',
                     scopeLabel: shortFocusedLabel.toUpperCase(),
                     scopeColor: theme.colorScheme.primary,
                   ),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Bills vs. Daily Spend ($shortFocusedLabel)',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            if (report.focusedMonthPoint.hasProjection)
-                              Text(
-                                'Paid + Projected',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        BillsVsDailyChart(
-                          data: focusedBillsVsDaily,
-                          currency: spec,
-                          periodLabel: shortFocusedLabel,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Cumulative Pace & Month-End Projection',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              formatMinor(
-                                report.focusedMonthPoint
-                                    .combinedSpendFor(_spendMode),
-                                spec,
-                              ),
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        CumulativePaceLineChart(
-                          days: report.focusedMonthDays,
-                          spendMode: _spendMode,
-                          currency: spec,
-                          dailyLimitMinor: prefs.dailySpendLimitMinor,
-                          projectionLabel:
-                              _projectionBasis == ReportProjectionBasis.dailyLimit
-                                  ? 'Daily Limit'
-                                  : 'Avg Spend',
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 14),
-                          child: Divider(height: 1),
-                        ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Daily Spending Calendar',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '${report.focusedMonthNoSpendDays} no-spend · ${report.focusedMonthDaysOverLimit} over',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        MonthlySpendingHeatmap(
-                          days: report.focusedMonthDays,
-                          spendMode: _spendMode,
-                          currency: spec,
-                          dailyLimitMinor: prefs.dailySpendLimitMinor,
-                          scheduledItems: report.focusedMonthScheduledItems,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 8. Window-Wide Bills & Fixed vs. Daily Spend Split
-                  _SectionScopeHeader(
-                    title: 'BILLS VS. DAILY SPEND',
-                    scopeLabel: '${_windowMonths}M WINDOW',
-                  ),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: BillsVsDailyChart(
-                      data: windowBillsVsDaily,
-                      currency: spec,
-                      periodLabel: '${_windowMonths}M',
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 9. Day-of-Week Spending Rhythm
-                  _SectionScopeHeader(
-                    title: 'DAY-OF-WEEK SPENDING RHYTHM',
-                    scopeLabel: '${_windowMonths}M WINDOW',
-                  ),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: WeekdayPatternBarChart(
-                      points: report.weekdayPattern,
-                      currency: spec,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 10. Category Breakdown across Window
-                  _SectionScopeHeader(
-                    title: 'CATEGORIES',
-                    scopeLabel: '${_windowMonths}M ACTUALS',
-                  ),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(16),
-                    child: donutItems.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Text(
-                              'No category spending recorded in this window.',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          )
-                        : Column(
-                            children: [
-                              Center(
-                                child: CategoryDonutChart(
-                                  categories: [
-                                    for (final d in donutItems) d.item,
-                                  ],
-                                  centerAmountLabel: formatMinor(
-                                    report.windowActualHeadlineSpendMinor,
-                                    spec,
-                                  ),
-                                  centerSubtitle: '${_windowMonths}M Actual',
-                                  size: 160,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              for (var i = 0;
-                                  i < report.categories.length;
-                                  i++) ...[
-                                if (i > 0) const Divider(height: 1),
-                                _MonthlyCategoryRow(
-                                  slice: report.categories[i],
-                                  color: donutItems[i].item.color,
-                                  spec: spec,
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => CompactActivitiesScreen(
-                                        initialAccountUuid:
-                                            report.categories[i].accountUuid,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
+                  if (weekBuckets.isNotEmpty) ...[
+                    _FocusedMonthWeeksCard(
+                      shortFocusedLabel: shortFocusedLabel,
+                      buckets: weekBuckets,
+                      spec: spec,
+                      onTapWeek: (weekStart) => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CompactWeeklyReportScreen(
+                            initialWeekDate: weekStart,
                           ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 11. Payment Sources (Wallets vs. Credit Cards)
-                  if (report.paymentSources.isNotEmpty) ...[
-                    const HyperSectionLabel('PAYMENT SOURCES'),
-                    HyperGlassCard(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          for (var i = 0;
-                              i < report.paymentSources.length;
-                              i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            _MonthlyPaymentSourceRow(
-                              source: report.paymentSources[i],
-                              spec: spec,
-                              fallbackColor:
-                                  _monthlyPalette[i % _monthlyPalette.length],
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => CompactActivitiesScreen(
-                                    initialAccountUuid:
-                                        report.paymentSources[i].accountUuid,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                   ],
 
-                  // 12. Top Merchants
-                  if (report.topMerchants.isNotEmpty) ...[
-                    const HyperSectionLabel('TOP STORES & MERCHANTS'),
-                    HyperGlassCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
+                  // 7. Collapsible Deep-Dive Sections (calm by default)
+                  if (report.hasProjection) ...[
+                    CollapsibleReportSection(
+                      title: 'END-OF-MONTH ESTIMATE',
+                      summary:
+                          'Projected ${formatMinor(report.windowForecastSpendMinor, spec)} total',
+                      child: _MonthlyProjectionCard(
+                        report: report,
+                        spec: spec,
+                        today: today,
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  CollapsibleReportSection(
+                    title: 'DAILY CALENDAR & PACE ($shortFocusedLabel)',
+                    summary:
+                        '${report.focusedMonthNoSpendDays} no-spend · ${report.focusedMonthDaysOverLimit} over limit',
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (var i = 0;
-                              i < report.topMerchants.length;
-                              i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: CircleAvatar(
-                                radius: 16,
-                                backgroundColor: theme.colorScheme.primary
-                                    .withValues(alpha: isDark ? 0.22 : 0.12),
-                                foregroundColor: theme.colorScheme.primary,
+                          Row(
+                            children: [
+                              Expanded(
                                 child: Text(
-                                  '${i + 1}',
-                                  style: const TextStyle(
+                                  'Cumulative Pace & Month-End Projection',
+                                  style: theme.textTheme.labelMedium?.copyWith(
                                     fontWeight: FontWeight.w800,
-                                    fontSize: 12,
                                   ),
                                 ),
                               ),
-                              title: Text(
-                                report.topMerchants[i].name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${report.topMerchants[i].entryCount} txn${report.topMerchants[i].entryCount == 1 ? '' : 's'}',
-                              ),
-                              trailing: Text(
+                              Text(
                                 formatMinor(
-                                  report.topMerchants[i].amountMinor,
+                                  report.focusedMonthPoint
+                                      .combinedSpendFor(_spendMode),
                                   spec,
                                 ),
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w900,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),
                                   ],
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          CumulativePaceLineChart(
+                            days: report.focusedMonthDays,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            dailyLimitMinor: prefs.dailySpendLimitMinor,
+                            projectionLabel:
+                                _projectionBasis ==
+                                        ReportProjectionBasis.dailyLimit
+                                    ? 'Daily Limit'
+                                    : 'Avg Spend',
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 14),
+                            child: Divider(height: 1),
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Daily Spending Calendar',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${report.focusedMonthNoSpendDays} no-spend · ${report.focusedMonthDaysOverLimit} over',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          MonthlySpendingHeatmap(
+                            days: report.focusedMonthDays,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            dailyLimitMinor: prefs.dailySpendLimitMinor,
+                            scheduledItems: report.focusedMonthScheduledItems,
+                            weekStartDay: prefs.weekStartDay,
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 18),
+                  ),
+                  const SizedBox(height: 12),
+                  CollapsibleReportSection(
+                    title: 'FIXED BILLS VS. EVERYDAY ($shortFocusedLabel)',
+                    summary:
+                        'Bills ${formatMinor(focusedBillsVsDaily.billsMinor, spec)} · Everyday ${formatMinor(focusedBillsVsDaily.dailyMinor, spec)}',
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: BillsVsDailyChart(
+                        data: focusedBillsVsDaily,
+                        currency: spec,
+                        periodLabel: shortFocusedLabel,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 8. Day-of-Week Spending Rhythm
+                  CollapsibleReportSection(
+                    title: 'WEEKDAY PATTERN (${_windowMonths}M)',
+                    summary: 'Tap to see which days of the week you spend most',
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: WeekdayPatternBarChart(
+                        points: report.weekdayPattern,
+                        currency: spec,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 9. Category Breakdown across Window
+                  CollapsibleReportSection(
+                    title: 'CATEGORIES (${_windowMonths}M)',
+                    summary: report.categories.isEmpty
+                        ? 'No category spending yet'
+                        : 'Top: ${report.categories.first.name} (${formatMinor(report.categories.first.amountMinor, spec)}) · ${report.categories.length} total',
+                    child: HyperGlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: donutItems.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'No category spending recorded in this window.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : Column(
+                              children: [
+                                Center(
+                                  child: CategoryDonutChart(
+                                    categories: [
+                                      for (final d in donutItems) d.item,
+                                    ],
+                                    centerAmountLabel: formatMinor(
+                                      report.windowActualHeadlineSpendMinor,
+                                      spec,
+                                    ),
+                                    centerSubtitle: '${_windowMonths}M Actual',
+                                    size: 160,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                for (var i = 0;
+                                    i < report.categories.length;
+                                    i++) ...[
+                                  if (i > 0) const Divider(height: 1),
+                                  _MonthlyCategoryRow(
+                                    slice: report.categories[i],
+                                    color: donutItems[i].item.color,
+                                    spec: spec,
+                                    onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => CompactActivitiesScreen(
+                                          initialAccountUuid:
+                                              report.categories[i].accountUuid,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 11. Payment Sources (Wallets vs. Credit Cards)
+                  if (report.paymentSources.isNotEmpty) ...[
+                    CollapsibleReportSection(
+                      title: 'PAYMENT SOURCES',
+                      summary:
+                          'Top: ${report.paymentSources.first.name} (${formatMinor(report.paymentSources.first.amountMinor, spec)}) · ${report.paymentSources.length} source${report.paymentSources.length == 1 ? '' : 's'}',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: [
+                            for (var i = 0;
+                                i < report.paymentSources.length;
+                                i++) ...[
+                              if (i > 0) const Divider(height: 1),
+                              _MonthlyPaymentSourceRow(
+                                source: report.paymentSources[i],
+                                spec: spec,
+                                fallbackColor:
+                                    _monthlyPalette[i % _monthlyPalette.length],
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => CompactActivitiesScreen(
+                                      initialAccountUuid:
+                                          report.paymentSources[i].accountUuid,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // 12. Top Merchants
+                  if (report.topMerchants.isNotEmpty) ...[
+                    CollapsibleReportSection(
+                      title: 'TOP STORES & MERCHANTS',
+                      summary:
+                          'Top: ${report.topMerchants.first.name} (${formatMinor(report.topMerchants.first.amountMinor, spec)})',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Column(
+                          children: [
+                            for (var i = 0;
+                                i < report.topMerchants.length;
+                                i++) ...[
+                              if (i > 0) const Divider(height: 1),
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: theme.colorScheme.primary
+                                      .withValues(alpha: isDark ? 0.22 : 0.12),
+                                  foregroundColor: theme.colorScheme.primary,
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  report.topMerchants[i].name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${report.topMerchants[i].entryCount} txn${report.topMerchants[i].entryCount == 1 ? '' : 's'}',
+                                ),
+                                trailing: Text(
+                                  formatMinor(
+                                    report.topMerchants[i].amountMinor,
+                                    spec,
+                                  ),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                   ],
 
                   // 13. Income, PH Tax & Statutory Summary
                   if (hasTaxData) ...[
-                    const HyperSectionLabel('TAX & STATUTORY DEDUCTIONS'),
-                    HyperGlassCard(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          _ForecastLineRow(
-                            icon: Icons.payments_outlined,
-                            color: const Color(0xFF10B981),
-                            label: 'Gross Income (${_windowMonths}M)',
-                            value: formatMinor(
-                              report.windowActualIncomeMinor,
-                              spec,
+                    CollapsibleReportSection(
+                      title: 'TAX & STATUTORY DEDUCTIONS',
+                      summary:
+                          'Take-home: ${formatMinor(report.netTakeHomeMinor, spec)}',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: [
+                            _ForecastLineRow(
+                              icon: Icons.payments_outlined,
+                              color: const Color(0xFF10B981),
+                              label: 'Gross Income (${_windowMonths}M)',
+                              value: formatMinor(
+                                report.windowActualIncomeMinor,
+                                spec,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          _ForecastLineRow(
-                            icon: Icons.account_balance_rounded,
-                            color: const Color(0xFFDC2626),
-                            label: 'Withholding Tax (BIR)',
-                            value: formatMinor(
-                              -report.taxWithholdingMinor,
-                              spec,
-                              showSign: true,
+                            const SizedBox(height: 8),
+                            _ForecastLineRow(
+                              icon: Icons.account_balance_rounded,
+                              color: const Color(0xFFDC2626),
+                              label: 'Withholding Tax (BIR)',
+                              value: formatMinor(
+                                -report.taxWithholdingMinor,
+                                spec,
+                                showSign: true,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          _ForecastLineRow(
-                            icon: Icons.shield_outlined,
-                            color: const Color(0xFF2563EB),
-                            label: 'Statutory (SSS / PhilHealth / Pag-IBIG)',
-                            value: formatMinor(
-                              -report.statutoryDeductionsMinor,
-                              spec,
-                              showSign: true,
+                            const SizedBox(height: 8),
+                            _ForecastLineRow(
+                              icon: Icons.shield_outlined,
+                              color: const Color(0xFF2563EB),
+                              label: 'Statutory (SSS / PhilHealth / Pag-IBIG)',
+                              value: formatMinor(
+                                -report.statutoryDeductionsMinor,
+                                spec,
+                                showSign: true,
+                              ),
                             ),
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 10),
-                            child: Divider(height: 1),
-                          ),
-                          _ForecastLineRow(
-                            icon: Icons.savings_rounded,
-                            color: const Color(0xFF059669),
-                            label: 'Net Take-Home',
-                            value: formatMinor(report.netTakeHomeMinor, spec),
-                            valueColor: const Color(0xFF10B981),
-                          ),
-                        ],
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Divider(height: 1),
+                            ),
+                            _ForecastLineRow(
+                              icon: Icons.savings_rounded,
+                              color: const Color(0xFF059669),
+                              label: 'Net Take-Home',
+                              value: formatMinor(report.netTakeHomeMinor, spec),
+                              valueColor: const Color(0xFF10B981),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                   ],
 
                   // 14. Insights
                   if (report.insights.isNotEmpty) ...[
-                    const HyperSectionLabel('KEY INSIGHTS'),
-                    HyperGlassCard(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var i = 0; i < report.insights.length; i++) ...[
-                            if (i > 0) const SizedBox(height: 8),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  Icons.auto_awesome_rounded,
-                                  size: 16,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    report.insights[i],
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w600,
+                    CollapsibleReportSection(
+                      title: 'KEY INSIGHTS',
+                      summary:
+                          '${report.insights.length} insight${report.insights.length == 1 ? '' : 's'} · ${report.insights.first}',
+                      child: HyperGlassCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < report.insights.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 8),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 16,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      report.insights[i],
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ],
@@ -939,7 +932,7 @@ class _MonthlyHeroCard extends StatelessWidget {
             children: [
               Expanded(
                 child: _HeroMiniStat(
-                  label: 'Income',
+                  label: 'Money In',
                   value: formatMinor(report.windowForecastIncomeMinor, spec),
                   valueColor: const Color(0xFF10B981),
                 ),
@@ -947,7 +940,7 @@ class _MonthlyHeroCard extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: _HeroMiniStat(
-                  label: 'Net Flow',
+                  label: 'Left Over',
                   value: formatMinor(
                     report.windowForecastNetMinor,
                     spec,
@@ -960,6 +953,20 @@ class _MonthlyHeroCard extends StatelessWidget {
               ),
             ],
           ),
+          if (report.windowForecastIncomeMinor > 0 ||
+              ReportGlance.safeToSpendPerDayForMonthly(report) != null) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+            MoneyInVsOutBar(
+              incomeMinor: report.windowForecastIncomeMinor,
+              spendMinor: report.windowForecastSpendMinor,
+              spec: spec,
+              safePerDayMinor:
+                  ReportGlance.safeToSpendPerDayForMonthly(report),
+              isForecast: report.hasProjection,
+            ),
+          ],
         ],
       ),
     );
@@ -1042,6 +1049,177 @@ BillsVsDailyData _buildBillsVsDailyData({
     dailyMinor: dailyMinor,
     items: items,
   );
+}
+
+class _FocusedMonthWeeksCard extends StatelessWidget {
+  final String shortFocusedLabel;
+  final List<MonthWeekBucket> buckets;
+  final CurrencySpec spec;
+  final ValueChanged<DateTime> onTapWeek;
+
+  const _FocusedMonthWeeksCard({
+    required this.shortFocusedLabel,
+    required this.buckets,
+    required this.spec,
+    required this.onTapWeek,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final maxSpend = buckets.fold<int>(
+      0,
+      (m, w) => w.totalSpendMinor > m ? w.totalSpendMinor : m,
+    );
+    final trackColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.06);
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'By Week ($shortFocusedLabel)',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                'Tap week to inspect',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < buckets.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            () {
+              final w = buckets[i];
+              final mName = shortMonthNames[w.startDate.month - 1];
+              final rangeText = w.startDate.day == w.endDate.day
+                  ? '$mName ${w.startDate.day}'
+                  : '$mName ${w.startDate.day}–${w.endDate.day}';
+              final frac = maxSpend > 0
+                  ? (w.totalSpendMinor / maxSpend).clamp(0.0, 1.0)
+                  : 0.0;
+              final barColor = w.containsToday
+                  ? theme.colorScheme.primary
+                  : (w.isAllFuture
+                      ? const Color(0xFF6366F1).withValues(alpha: 0.7)
+                      : theme.colorScheme.secondary);
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onTapWeek(w.startDate),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Week ${w.weekNumber} · $rangeText',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (w.containsToday || w.isAllFuture) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: (w.containsToday
+                                              ? theme.colorScheme.primary
+                                              : const Color(0xFF6366F1))
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                    child: Text(
+                                      w.containsToday ? 'This week' : 'Est.',
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: w.containsToday
+                                            ? theme.colorScheme.primary
+                                            : const Color(0xFF6366F1),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (w.incomeMinor > 0) ...[
+                            Text(
+                              '+${formatMinor(w.incomeMinor, spec)} in',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: const Color(0xFF10B981),
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Text(
+                            formatMinor(w.totalSpendMinor, spec),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: frac,
+                          minHeight: 6,
+                          backgroundColor: trackColor,
+                          valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }(),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _SectionScopeHeader extends StatelessWidget {
@@ -1803,7 +1981,6 @@ class _MonthlyCategoryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pct = (slice.shareFraction * 100).round();
-    final deltaPct = slice.deltaPercent;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
@@ -1838,29 +2015,9 @@ class _MonthlyCategoryRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (deltaPct != null) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: (slice.deltaMinor > 0
-                          ? theme.colorScheme.error
-                          : const Color(0xFF10B981))
-                      .withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '${slice.deltaMinor > 0 ? '+' : ''}${deltaPct.round()}%',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 10,
-                    color: slice.deltaMinor > 0
-                        ? theme.colorScheme.error
-                        : const Color(0xFF10B981),
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
+            CategoryDeltaChip(slice: slice, spec: spec),
+            if (slice.previousAmountMinor > 0 && slice.deltaMinor != 0)
               const SizedBox(width: 8),
-            ],
             Text(
               formatMinor(slice.amountMinor, spec),
               style: theme.textTheme.bodyMedium?.copyWith(
@@ -1950,6 +2107,59 @@ class _MonthlyPaymentSourceRow extends StatelessWidget {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+class _ChartModeTogglePills extends StatelessWidget {
+  final bool showLine;
+  final ValueChanged<bool> onChanged;
+
+  const _ChartModeTogglePills({
+    required this.showLine,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color:
+            theme.colorScheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.06),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final entry in const [(true, 'Line'), (false, 'Bars')])
+            InkWell(
+              borderRadius: BorderRadius.circular(99),
+              onTap: () => onChanged(entry.$1),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: showLine == entry.$1
+                      ? theme.colorScheme.primary
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  entry.$2,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: showLine == entry.$1
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

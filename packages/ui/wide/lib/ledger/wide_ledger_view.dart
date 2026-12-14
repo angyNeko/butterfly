@@ -440,7 +440,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                       ),
               ),
               const SizedBox(height: 16),
-              const HyperSectionLabel('REPORTS & ANALYSIS'),
+              const HyperSectionLabel('ACTIVITY & TRENDS'),
               HyperGlassCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
@@ -454,7 +454,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                         child: const Icon(Icons.today_rounded, size: 18),
                       ),
                       title: const Text(
-                        'Daily Report',
+                        'Daily Activity',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: const Text('Day pace, dues & transactions'),
@@ -476,7 +476,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                         ),
                       ),
                       title: const Text(
-                        'Weekly Report',
+                        'Weekly Activity',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: const Text('Past, live & future forecast'),
@@ -495,7 +495,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                         child: const Icon(Icons.bar_chart_rounded, size: 18),
                       ),
                       title: const Text(
-                        'Monthly Report',
+                        'Monthly Trends',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: const Text('3M–12M trends & projections'),

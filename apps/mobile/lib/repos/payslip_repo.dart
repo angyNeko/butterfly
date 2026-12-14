@@ -166,6 +166,23 @@ class DriftPayslipRepository implements PayslipRepository {
     return stat == null ? const [] : [stat.uuid];
   }
 
+  Future<String> _resolveOpeningEquityAccountUuid() async {
+    final row = await (db.select(db.accounts)
+          ..where(
+            (t) =>
+                t.code.equals(SystemAccountCodes.openingBalanceEquity) &
+                t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    if (row == null) {
+      throw const InvalidPostingException(
+        'Missing system opening-balance equity account.',
+      );
+    }
+    return row.uuid;
+  }
+
   @override
   Future<String> recordProvisionalSalary({
     required String paydayDate,
@@ -176,6 +193,7 @@ class DriftPayslipRepository implements PayslipRepository {
     String? employerName,
     String? existingEntryUuid,
     String? notes,
+    bool affectWalletBalance = true,
   }) async {
     if (netPayMinor <= 0) {
       throw const InvalidPostingException(
@@ -205,6 +223,9 @@ class DriftPayslipRepository implements PayslipRepository {
         linkedEntryUuid = existingEntry.uuid;
       } else {
         final fallbacks = await _resolveFallbackAccounts();
+        final netDebitAccountUuid = affectWalletBalance
+            ? depositAccountUuid
+            : await _resolveOpeningEquityAccountUuid();
         final memoParts = <String>[
           'Salary (Pending Payslip)',
           ?cleanPeriod,
@@ -217,7 +238,7 @@ class DriftPayslipRepository implements PayslipRepository {
             memo: memoParts.join(' · '),
             postings: [
               PostingDraft.debit(
-                accountUuid: depositAccountUuid,
+                accountUuid: netDebitAccountUuid,
                 amountMinor: netPayMinor,
                 currencyCode: currency,
               ),
@@ -269,6 +290,7 @@ class DriftPayslipRepository implements PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    bool affectWalletBalance = true,
   }) async {
     if (netPayMinor <= 0) {
       throw const InvalidPostingException(
@@ -339,9 +361,12 @@ class DriftPayslipRepository implements PayslipRepository {
       }
 
       final statutoryTags = await _resolveStatutoryTagUuids();
+      final netDebitAccountUuid = affectWalletBalance
+          ? depositAccountUuid
+          : await _resolveOpeningEquityAccountUuid();
       final postings = <PostingDraft>[
         PostingDraft.debit(
-          accountUuid: depositAccountUuid,
+          accountUuid: netDebitAccountUuid,
           amountMinor: netPayMinor,
           currencyCode: currency,
         ),

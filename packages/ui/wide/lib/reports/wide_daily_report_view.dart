@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/wide_helpers.dart';
+import 'wide_report_glance.dart';
 
 const List<Color> _wideDailyPalette = [
   Color(0xFF3B82F6),
@@ -58,6 +59,7 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
+  int _activityWindowDays = 30;
 
   void _shiftDay(int deltaDays) {
     setState(() {
@@ -110,7 +112,7 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
 
-    final contextStart = _selectedDate.subtract(const Duration(days: 6));
+    final contextStart = _selectedDate.subtract(const Duration(days: 29));
     final rollups = ref
             .watch(
               dailyRollupsProvider(
@@ -252,7 +254,7 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                   const SizedBox(width: 10),
                 ],
                 Text(
-                  'Daily Report',
+                  'Daily Activity',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -318,11 +320,11 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                     segments: const [
                       HyperSegment(
                         value: ReportSpendMode.actual,
-                        label: 'All Spend',
+                        label: 'Everything (incl. bills)',
                       ),
                       HyperSegment(
                         value: ReportSpendMode.discretionary,
-                        label: 'Daily Budget',
+                        label: 'Everyday Spending',
                       ),
                     ],
                   ),
@@ -337,11 +339,11 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                       segments: const [
                         HyperSegment(
                           value: ReportProjectionBasis.historicalDailyAvg,
-                          label: '30d Avg',
+                          label: 'Daily Avg',
                         ),
                         HyperSegment(
                           value: ReportProjectionBasis.dailyLimit,
-                          label: 'Daily Limit',
+                          label: 'My Budget',
                         ),
                       ],
                     ),
@@ -351,18 +353,71 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
             ),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
+        WideReportVerdictBanner(verdict: ReportGlance.forDaily(report, spec)),
+        const SizedBox(height: 16),
 
         // Two-column responsive body
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Left: Hero + 7-Day Context + Bills vs Daily + Transactions
+            // Left: Daily Activity Graph (first!) + Hero + Bills vs Daily + Transactions
             Expanded(
               flex: 7,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: HyperSectionLabel(
+                          _activityWindowDays == 30
+                              ? 'DAILY ACTIVITY · PAST 30 DAYS'
+                              : 'DAILY ACTIVITY · PAST 7 DAYS',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 30, label: Text('30D')),
+                          ButtonSegment(value: 7, label: Text('7D')),
+                        ],
+                        selected: {_activityWindowDays},
+                        onSelectionChanged: (s) =>
+                            setState(() => _activityWindowDays = s.first),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(18),
+                    child: _activityWindowDays == 30
+                        ? Daily30DayActivityChart(
+                            days: report.last30Days,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            dailyLimitMinor: prefs.dailySpendLimitMinor,
+                            averageMinor: report.historicalDailyAvgMinor,
+                            onSelectDay: (d) => setState(
+                              () => _selectedDate =
+                                  ReportCalculator.dateOnly(d),
+                            ),
+                          )
+                        : ForecastDailyBarChart(
+                            days: report.contextDays,
+                            spendMode: _spendMode,
+                            currency: spec,
+                            dailyLimitMinor: prefs.dailySpendLimitMinor,
+                            averageMinor: report.historicalDailyAvgMinor,
+                            projectionLabel:
+                                _projectionBasis ==
+                                        ReportProjectionBasis.dailyLimit
+                                    ? 'Daily Limit'
+                                    : 'Avg Spend',
+                          ),
+                  ),
+                  const SizedBox(height: 16),
                   HyperGlassCard(
                     tintColor: const Color(0xFF10B981),
                     padding: const EdgeInsets.all(20),
@@ -371,8 +426,12 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                       children: [
                         Text(
                           report.periodState == ReportPeriodState.future
-                              ? 'Projected ${report.spendMode.label}'
-                              : report.spendMode.label,
+                              ? (_spendMode == ReportSpendMode.actual
+                                  ? 'Estimated Total (incl. bills)'
+                                  : 'Estimated Everyday Spending')
+                              : (_spendMode == ReportSpendMode.actual
+                                  ? 'Everything (incl. bills)'
+                                  : 'Everyday Spending'),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w700,
@@ -454,22 +513,6 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                           ],
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const HyperSectionLabel('7-DAY SPENDING CONTEXT'),
-                  HyperGlassCard(
-                    padding: const EdgeInsets.all(18),
-                    child: ForecastDailyBarChart(
-                      days: report.contextDays,
-                      spendMode: _spendMode,
-                      currency: spec,
-                      dailyLimitMinor: prefs.dailySpendLimitMinor,
-                      averageMinor: report.historicalDailyAvgMinor,
-                      projectionLabel:
-                          _projectionBasis == ReportProjectionBasis.dailyLimit
-                              ? 'Daily Limit'
-                              : 'Avg Spend',
                     ),
                   ),
                   if (billsVsDaily.billsMinor > 0 ||
@@ -611,14 +654,29 @@ class _WideDailyReportViewState extends ConsumerState<WideDailyReportView> {
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                    trailing: Text(
-                                      wideFormatMinor(
-                                        report.categories[i].amountMinor,
-                                        spec,
-                                      ),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                      ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        WideCategoryDeltaChip(
+                                          slice: report.categories[i],
+                                          spec: spec,
+                                        ),
+                                        if (report.categories[i]
+                                                    .previousAmountMinor >
+                                                0 &&
+                                            report.categories[i].deltaMinor !=
+                                                0)
+                                          const SizedBox(width: 8),
+                                        Text(
+                                          wideFormatMinor(
+                                            report.categories[i].amountMinor,
+                                            spec,
+                                          ),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],

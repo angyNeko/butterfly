@@ -14,8 +14,15 @@ export 'compact_settings_screens.dart';
 // 1. Accounts (Chart of Accounts grouped by AccountGroup)
 // ---------------------------------------------------------------------------
 
+enum AccountsManageScope { wallets, categories }
+
 class CompactAccountsManageScreen extends ConsumerWidget {
-  const CompactAccountsManageScreen({super.key});
+  final AccountsManageScope scope;
+
+  const CompactAccountsManageScreen({
+    super.key,
+    this.scope = AccountsManageScope.wallets,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -26,20 +33,28 @@ class CompactAccountsManageScreen extends ConsumerWidget {
 
     final providerById = {for (final p in providers) p.uuid: p};
     final specByCode = {for (final c in currencies) c.code: c.toSpec()};
+    final isWallets = scope == AccountsManageScope.wallets;
+    final allowedNatures = isWallets
+        ? const {AccountNature.asset, AccountNature.liability}
+        : const {AccountNature.expense, AccountNature.income};
 
     return Scaffold(
       body: HyperAmbientCanvas(
         child: CustomScrollView(
           slivers: [
             HyperSliverAppBar(
-              title: 'Wallets & Categories',
+              title: isWallets ? 'Wallets & Cards' : 'Categories',
               actions: [
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: HyperGlassIconButton(
                     icon: const Icon(Icons.add_rounded, size: 22),
-                    tooltip: 'Add Wallet or Category',
-                    onPressed: () => showAccountEditorSheet(context, ref),
+                    tooltip: isWallets ? 'Add Wallet or Card' : 'Add Category',
+                    onPressed: () => showAccountEditorSheet(
+                      context,
+                      ref,
+                      allowedNatures: allowedNatures,
+                    ),
                   ),
                 ),
               ],
@@ -56,17 +71,24 @@ class CompactAccountsManageScreen extends ConsumerWidget {
                       ),
                     )
                   else ...[
-                    for (final group in groupsAsync.asData?.value ?? const <AccountGroup>[])
+                    for (final group in (groupsAsync.asData?.value ??
+                            const <AccountGroup>[])
+                        .where((g) => allowedNatures.contains(g.nature)))
                       () {
-                        final groupItems = (balancesAsync.asData?.value ?? const <AccountBalance>[])
-                            .where((b) => b.account.accountGroupUuid == group.uuid)
+                        final groupItems = (balancesAsync.asData?.value ??
+                                const <AccountBalance>[])
+                            .where(
+                              (b) =>
+                                  !b.account.isSystem &&
+                                  b.account.accountGroupUuid == group.uuid,
+                            )
                             .toList();
                         if (groupItems.isEmpty) return const SizedBox.shrink();
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             HyperSectionLabel(
-                              '${group.name.toUpperCase()} • ${group.nature.dbValue.toUpperCase()}',
+                              group.name.toUpperCase(),
                               padding: const EdgeInsets.fromLTRB(6, 14, 6, 8),
                             ),
                             HyperGlassCard(
@@ -81,6 +103,7 @@ class CompactAccountsManageScreen extends ConsumerWidget {
                                           : providerById[groupItems[i].account.providerUuid]?.name,
                                       spec: specByCode[groupItems[i].account.currencyCode] ??
                                           CurrencySpec.php,
+                                      showBalance: isWallets,
                                     ),
                                   ],
                                 ],
@@ -104,11 +127,13 @@ class _AccountRowTile extends ConsumerWidget {
   final AccountBalance balance;
   final String? providerName;
   final CurrencySpec spec;
+  final bool showBalance;
 
   const _AccountRowTile({
     required this.balance,
     required this.providerName,
     required this.spec,
+    this.showBalance = true,
   });
 
   @override
@@ -149,10 +174,11 @@ class _AccountRowTile extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            moneyText,
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
+          if (showBalance)
+            Text(
+              moneyText,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
           PopupMenuButton<String>(
             onSelected: (action) async {
               if (action == 'edit') {

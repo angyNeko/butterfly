@@ -379,4 +379,80 @@ void main() {
       );
     },
   );
+
+  test(
+    'saveCompletedPayslip with affectWalletBalance: false records income & deductions without changing wallet balance',
+    () async {
+      final wallet = await findAccount(nameContains: 'cash');
+      final grossAcc = await findAccount(code: '4000');
+      final allowAcc = await findAccount(code: '4100');
+      final wtaxAcc = await findAccount(code: '5900');
+      final compiledStatAcc = await findAccount(code: '5915');
+
+      // Seed wallet with ₱10,000.00 opening balance.
+      await ledger.postOpeningBalance(
+        accountUuid: wallet.uuid,
+        amountMinor: 1000000,
+        currencyCode: 'PHP',
+        date: '2026-12-01',
+      );
+      expect(await getBalanceMinor(wallet.uuid), 1000000);
+
+      final payslipId = await payslipRepo.saveCompletedPayslip(
+        paydayDate: '2026-12-10',
+        payslipReceivedDate: '2026-12-10',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 1650000, // 15,000 + 3,000 - 1,000 - 500 = 16,500.00
+        currencyCode: 'PHP',
+        periodLabel: 'Dec 1st Half 2026',
+        employerName: 'Acme Corp',
+        affectWalletBalance: false,
+        lines: [
+          PayslipLineItem(
+            id: '1',
+            label: 'Basic Pay',
+            category: PayslipLineCategory.earningTaxable,
+            amountMinor: 1500000,
+            accountUuid: grossAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: '2',
+            label: 'Allowance',
+            category: PayslipLineCategory.earningNonTaxable,
+            amountMinor: 300000,
+            accountUuid: allowAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: '3',
+            label: 'Withholding Tax',
+            category: PayslipLineCategory.deductionTax,
+            amountMinor: 100000,
+            accountUuid: wtaxAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: '4',
+            label: 'Statutory',
+            category: PayslipLineCategory.deductionStatutory,
+            amountMinor: 50000,
+            accountUuid: compiledStatAcc.uuid,
+          ),
+        ],
+      );
+
+      // Wallet balance must remain completely unchanged.
+      expect(await getBalanceMinor(wallet.uuid), 1000000);
+
+      // Income and deduction accounts reflect the payslip.
+      expect(await getBalanceMinor(grossAcc.uuid), 1500000);
+      expect(await getBalanceMinor(allowAcc.uuid), 300000);
+      expect(await getBalanceMinor(wtaxAcc.uuid), 100000);
+      expect(await getBalanceMinor(compiledStatAcc.uuid), 50000);
+
+      final saved = await payslipRepo.getByUuid(payslipId);
+      expect(saved, isNotNull);
+      expect(saved!.isCompleted, isTrue);
+      expect(saved.depositAccountUuid, wallet.uuid);
+      expect(saved.netPayMinor, 1650000);
+    },
+  );
 }

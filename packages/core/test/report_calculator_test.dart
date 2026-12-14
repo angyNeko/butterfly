@@ -491,4 +491,279 @@ void main() {
       expect(report.scheduledItems.single.title, 'Fiber Internet');
     });
   });
+
+  group('ReportGlance', () {
+    test('forDaily returns overBudget when discretionary spend exceeds dailyLimitMinor', () {
+      final report = ReportCalculator.buildDailyReport(
+        date: DateTime(2026, 12, 10),
+        today: DateTime(2026, 12, 10),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000, // ₱500
+        rollups: [
+          DailyRollupBucket(
+            date: '2026-12-10',
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 75000, // ₱750
+            entryCount: 1,
+          ),
+        ],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      final verdict = ReportGlance.forDaily(report, CurrencySpec.php);
+      expect(verdict.status, ReportHealthStatus.overBudget);
+      expect(verdict.badge, 'Over budget');
+      expect(verdict.headline, contains('₱250.00'));
+      expect(verdict.detail, contains('Food'));
+    });
+
+    test('forWeekly & safeToSpendPerDayForWeekly compute remaining daily budget from income', () {
+      // Monday Dec 7, 2026; today = Wednesday Dec 9, 2026 -> 4 future days left (Thu-Sun).
+      final report = ReportCalculator.buildWeeklyReport(
+        weekStart: DateTime(2026, 12, 7),
+        today: DateTime(2026, 12, 9),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: [
+          DailyRollupBucket(
+            date: '2026-12-07',
+            currencyCode: 'PHP',
+            accountUuid: salaryAcc.uuid,
+            incomeMinor: 1000000, // ₱10,000 income
+            entryCount: 1,
+          ),
+          DailyRollupBucket(
+            date: '2026-12-08',
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 200000, // ₱2,000 spent
+            entryCount: 1,
+          ),
+        ],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      // Remaining = 10,000 - 2,000 = 8,000 across 4 future days => 2,000/day (200000 minor).
+      expect(ReportGlance.safeToSpendPerDayForWeekly(report), 200000);
+      final verdict = ReportGlance.forWeekly(report, CurrencySpec.php);
+      expect(verdict.status, ReportHealthStatus.onTrack);
+      expect(verdict.badge, 'On track');
+      expect(verdict.detail, contains('Safe to spend'));
+    });
+
+    test('forMonthly returns overBudget when outflows exceed income', () {
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2026, 12, 1),
+        windowMonths: 3,
+        focusedMonth: DateTime(2026, 12, 1),
+        today: DateTime(2026, 12, 10),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: [
+          DailyRollupBucket(
+            date: '2026-12-01',
+            currencyCode: 'PHP',
+            accountUuid: salaryAcc.uuid,
+            incomeMinor: 500000, // ₱5,000
+            entryCount: 1,
+          ),
+          DailyRollupBucket(
+            date: '2026-12-05',
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 800000, // ₱8,000
+            entryCount: 1,
+          ),
+        ],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      final verdict = ReportGlance.forMonthly(report, CurrencySpec.php);
+      expect(verdict.status, ReportHealthStatus.overBudget);
+      expect(verdict.badge, 'Over budget');
+      expect(verdict.headline, contains('more is going out than coming in'));
+    });
+
+    test('groupFocusedMonthByWeek splits Dec 2026 into 5 Mon–Sun week buckets clipped to the month', () {
+      // Dec 1, 2026 is Tuesday -> Week 1: Dec 1–6, Week 2: Dec 7–13, Week 3: Dec 14–20,
+      // Week 4: Dec 21–27, Week 5: Dec 28–31.
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2026, 12, 1),
+        windowMonths: 3,
+        focusedMonth: DateTime(2026, 12, 1),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: [
+          DailyRollupBucket(
+            date: '2026-12-03',
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 120000,
+            entryCount: 1,
+          ),
+          DailyRollupBucket(
+            date: '2026-12-14',
+            currencyCode: 'PHP',
+            accountUuid: salaryAcc.uuid,
+            incomeMinor: 2500000,
+            entryCount: 1,
+          ),
+        ],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      final weeks = ReportGlance.groupFocusedMonthByWeek(report);
+      expect(weeks, hasLength(5));
+      expect(weeks[0].startDate, DateTime(2026, 12, 1));
+      expect(weeks[0].endDate, DateTime(2026, 12, 6));
+      expect(weeks[0].actualSpendMinor, 120000);
+      expect(weeks[0].containsToday, isFalse);
+
+      expect(weeks[2].startDate, DateTime(2026, 12, 14));
+      expect(weeks[2].endDate, DateTime(2026, 12, 20));
+      expect(weeks[2].containsToday, isTrue);
+      expect(weeks[2].incomeMinor, 2500000);
+
+      expect(weeks[4].startDate, DateTime(2026, 12, 28));
+      expect(weeks[4].endDate, DateTime(2026, 12, 31));
+      expect(weeks[4].isAllFuture, isTrue);
+    });
+
+    test('DailyReportData.last30Days returns 30 ordered points ending on target date and matches contextDays', () {
+      // Target date = Dec 14, 2026 -> 30-day window is Nov 15 .. Dec 14, 2026.
+      final report = ReportCalculator.buildDailyReport(
+        date: DateTime(2026, 12, 14),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: [
+          DailyRollupBucket(
+            date: '2026-11-18', // 26 days prior
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 75000,
+            entryCount: 1,
+          ),
+          DailyRollupBucket(
+            date: '2026-12-12', // within last 7 days
+            currencyCode: 'PHP',
+            accountUuid: foodAcc.uuid,
+            paymentAccountUuid: gcashAcc.uuid,
+            expenseMinor: 30000,
+            entryCount: 1,
+          ),
+        ],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      expect(report.last30Days, hasLength(30));
+      expect(report.last30Days.first.isoDate, '2026-11-15');
+      expect(report.last30Days.last.isoDate, '2026-12-14');
+      expect(report.last30Days[3].isoDate, '2026-11-18');
+      expect(report.last30Days[3].actualDiscretionaryMinor, 75000);
+      expect(report.contextDays, hasLength(7));
+      for (var i = 0; i < 7; i++) {
+        expect(
+          report.contextDays[i].isoDate,
+          report.last30Days[23 + i].isoDate,
+        );
+        expect(
+          report.contextDays[i].actualDiscretionaryMinor,
+          report.last30Days[23 + i].actualDiscretionaryMinor,
+        );
+      }
+    });
+
+    test('startOfWeek & buildWeeklyReport support Sunday week start', () {
+      // Monday Dec 14, 2026 -> when week starts Sunday, week is Sun Dec 13 .. Sat Dec 19.
+      final start = ReportCalculator.startOfWeek(
+        DateTime(2026, 12, 14),
+        weekStartDay: DateTime.sunday,
+      );
+      expect(start, DateTime(2026, 12, 13));
+
+      final weekly = ReportCalculator.buildWeeklyReport(
+        weekStart: DateTime(2026, 12, 14),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+        weekStartDay: DateTime.sunday,
+      );
+      expect(weekly.weekStart, DateTime(2026, 12, 13));
+      expect(weekly.weekEnd, DateTime(2026, 12, 19));
+      expect(weekly.days.first.isoDate, '2026-12-13');
+      expect(weekly.days.last.isoDate, '2026-12-19');
+    });
+
+    test('groupFocusedMonthByWeek splits Dec 2026 on Sundays when weekStartDay is Sunday', () {
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2026, 12, 1),
+        windowMonths: 3,
+        focusedMonth: DateTime(2026, 12, 1),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: const [],
+        occurrences: const [],
+        cadences: cadences,
+      );
+
+      final weeks = ReportGlance.groupFocusedMonthByWeek(
+        report,
+        weekStartDay: DateTime.sunday,
+      );
+      expect(weeks, hasLength(5));
+      expect(weeks[0].startDate, DateTime(2026, 12, 1));
+      expect(weeks[0].endDate, DateTime(2026, 12, 5));
+      expect(weeks[1].startDate, DateTime(2026, 12, 6));
+      expect(weeks[1].endDate, DateTime(2026, 12, 12));
+      expect(weeks[2].startDate, DateTime(2026, 12, 13));
+      expect(weeks[2].endDate, DateTime(2026, 12, 19));
+      expect(weeks[4].startDate, DateTime(2026, 12, 27));
+      expect(weeks[4].endDate, DateTime(2026, 12, 31));
+    });
+  });
 }

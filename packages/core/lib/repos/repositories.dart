@@ -397,6 +397,7 @@ abstract class PayslipRepository {
     String? employerName,
     String? existingEntryUuid,
     String? notes,
+    bool affectWalletBalance = true,
   });
 
   /// Creates or completes/updates a full itemized payslip.
@@ -422,6 +423,7 @@ abstract class PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    bool affectWalletBalance = true,
   });
 
   /// Soft-deletes [payslipUuid] and optionally voids its linked ledger entry.

@@ -38,6 +38,9 @@ class CompactSettingsScreen extends ConsumerWidget {
         CurrencySpec.php;
     final formattedLimit =
         Money(prefs.dailySpendLimitMinor, activeSpec.code).format(activeSpec);
+    const shortWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final weekStartShort =
+        shortWeekdays[(prefs.weekStartDay - 1).clamp(0, 6)];
 
     void open(Widget screen) {
       Navigator.of(context).push(
@@ -74,7 +77,7 @@ class CompactSettingsScreen extends ConsumerWidget {
                           color: const Color(0xFF4F46E5),
                           title: 'Ledger & Daily Limit',
                           subtitle:
-                              '$formattedLimit / day · ${activeSpec.code}',
+                              '$formattedLimit / day · ${activeSpec.code} · Week starts $weekStartShort',
                           onTap: () =>
                               open(const CompactLedgerSettingsScreen()),
                         ),
@@ -728,6 +731,49 @@ class _CompactLedgerSettingsScreenState
                           onPressed:
                               canSave ? () => _saveLimit(activeSpec) : null,
                           child: const Text('Save Daily Limit'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  const HyperSectionLabel('START OF WEEK'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Choose which day starts your week in Weekly Activity and Monthly calendars.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final entry in const [
+                              (DateTime.sunday, 'Sun'),
+                              (DateTime.monday, 'Mon'),
+                              (DateTime.tuesday, 'Tue'),
+                              (DateTime.wednesday, 'Wed'),
+                              (DateTime.thursday, 'Thu'),
+                              (DateTime.friday, 'Fri'),
+                              (DateTime.saturday, 'Sat'),
+                            ])
+                              ChoiceChip(
+                                label: Text(entry.$2),
+                                selected: prefs.weekStartDay == entry.$1,
+                                onSelected: (selected) async {
+                                  if (!selected) return;
+                                  HapticFeedback.selectionClick();
+                                  await ref
+                                      .read(preferencesActionsProvider)
+                                      .setWeekStartDay(entry.$1);
+                                },
+                              ),
+                          ],
                         ),
                       ],
                     ),

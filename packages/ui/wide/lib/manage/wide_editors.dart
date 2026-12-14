@@ -69,20 +69,49 @@ class _WideColorSwatches extends StatelessWidget {
   }
 }
 
+const Set<String> _wideSystemOnlyGroupNames = {
+  'Receivable',
+  'Payable',
+  'Equity',
+  'Adjustments',
+};
+
 Future<void> showWideAccountDialog(
   BuildContext context,
   WidgetRef ref, {
   LedgerAccount? existing,
+  Set<AccountNature>? allowedNatures,
 }) async {
-  final groups = ref.read(accountGroupsProvider).asData?.value ?? const [];
+  final allGroups = ref.read(accountGroupsProvider).asData?.value ?? const [];
   final providers = ref.read(providersListProvider).asData?.value ?? const [];
   final currencies = ref.read(currenciesProvider).asData?.value ?? const [];
-  if (groups.isEmpty) return;
+  if (allGroups.isEmpty) return;
+
+  final effectiveNatures = allowedNatures ??
+      (existing != null
+          ? ((existing.nature == AccountNature.asset ||
+                  existing.nature == AccountNature.liability)
+              ? const {AccountNature.asset, AccountNature.liability}
+              : const {AccountNature.expense, AccountNature.income})
+          : null);
+
+  final filteredGroups = effectiveNatures == null
+      ? allGroups
+      : allGroups
+          .where(
+            (g) =>
+                effectiveNatures.contains(g.nature) &&
+                (!_wideSystemOnlyGroupNames.contains(g.name) ||
+                    g.uuid == existing?.accountGroupUuid),
+          )
+          .toList(growable: false);
+  final groups = filteredGroups.isNotEmpty ? filteredGroups : allGroups;
 
   await _showWideDialog<void>(
     context,
     _WideAccountDialogBody(
       existing: existing,
+      allowedNatures: effectiveNatures,
       groups: groups,
       providers: providers,
       currencies: currencies,
@@ -95,6 +124,7 @@ Future<void> showWideAccountDialog(
 
 class _WideAccountDialogBody extends StatefulWidget {
   final LedgerAccount? existing;
+  final Set<AccountNature>? allowedNatures;
   final List<AccountGroup> groups;
   final List<FinancialProvider> providers;
   final List<CurrencyRecord> currencies;
@@ -102,6 +132,7 @@ class _WideAccountDialogBody extends StatefulWidget {
 
   const _WideAccountDialogBody({
     required this.existing,
+    this.allowedNatures,
     required this.groups,
     required this.providers,
     required this.currencies,
@@ -226,7 +257,27 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              widget.existing == null ? 'New Account' : 'Edit Account',
+              () {
+                final natures = widget.allowedNatures;
+                final isNew = widget.existing == null;
+                if (natures != null &&
+                    natures.every(
+                      (n) =>
+                          n == AccountNature.asset ||
+                          n == AccountNature.liability,
+                    )) {
+                  return isNew ? 'New Wallet / Card' : 'Edit Wallet / Card';
+                }
+                if (natures != null &&
+                    natures.every(
+                      (n) =>
+                          n == AccountNature.expense ||
+                          n == AccountNature.income,
+                    )) {
+                  return isNew ? 'New Category' : 'Edit Category';
+                }
+                return isNew ? 'New Account' : 'Edit Account';
+              }(),
               style: Theme.of(context)
                   .textTheme
                   .titleLarge

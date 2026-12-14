@@ -392,6 +392,10 @@ class AppPreferences {
   /// Epoch milliseconds when [fxRates] were last fetched or edited.
   final int? fxRatesUpdatedEpochMs;
 
+  /// ISO weekday (`DateTime.monday` = 1 .. `DateTime.sunday` = 7) that starts
+  /// the user's week (default Monday).
+  final int weekStartDay;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -401,6 +405,7 @@ class AppPreferences {
     this.lastStatusBarScanEpochMs,
     this.fxRates = const {},
     this.fxRatesUpdatedEpochMs,
+    this.weekStartDay = DateTime.monday,
   });
 
   AppPreferences copyWith({
@@ -414,6 +419,7 @@ class AppPreferences {
     Map<String, double>? fxRates,
     int? fxRatesUpdatedEpochMs,
     bool clearFxRatesUpdatedEpochMs = false,
+    int? weekStartDay,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -429,6 +435,7 @@ class AppPreferences {
       fxRatesUpdatedEpochMs: clearFxRatesUpdatedEpochMs
           ? null
           : (fxRatesUpdatedEpochMs ?? this.fxRatesUpdatedEpochMs),
+      weekStartDay: weekStartDay ?? this.weekStartDay,
     );
   }
 
@@ -443,7 +450,8 @@ class AppPreferences {
           notificationCaptureEnabled == other.notificationCaptureEnabled &&
           lastStatusBarScanEpochMs == other.lastStatusBarScanEpochMs &&
           _fxMapEquals(fxRates, other.fxRates) &&
-          fxRatesUpdatedEpochMs == other.fxRatesUpdatedEpochMs;
+          fxRatesUpdatedEpochMs == other.fxRatesUpdatedEpochMs &&
+          weekStartDay == other.weekStartDay;
 
   @override
   int get hashCode => Object.hash(
@@ -457,5 +465,6 @@ class AppPreferences {
           fxRates.entries.map((e) => Object.hash(e.key, e.value)),
         ),
         fxRatesUpdatedEpochMs,
+        weekStartDay,
       );
 }

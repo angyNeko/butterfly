@@ -17,11 +17,21 @@ abstract final class ReportCalculator {
   /// Returns local midnight `DateTime(y, m, d)` with time stripped.
   static DateTime dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
-  /// Returns Monday of the ISO week containing [date].
-  static DateTime startOfIsoWeek(DateTime date) {
+  /// Returns the start of the week containing [date] when the week begins on
+  /// [weekStartDay] (ISO weekday `1..7`, default `DateTime.monday`).
+  static DateTime startOfWeek(
+    DateTime date, {
+    int weekStartDay = DateTime.monday,
+  }) {
     final d = dateOnly(date);
-    return d.subtract(Duration(days: d.weekday - DateTime.monday));
+    final safeStart = weekStartDay.clamp(DateTime.monday, DateTime.sunday);
+    final diff = (d.weekday - safeStart + 7) % 7;
+    return d.subtract(Duration(days: diff));
   }
+
+  /// Returns Monday of the ISO week containing [date].
+  static DateTime startOfIsoWeek(DateTime date) =>
+      startOfWeek(date, weekStartDay: DateTime.monday);
 
   /// Returns Sunday of the ISO week containing [date].
   static DateTime endOfIsoWeek(DateTime date) =>
@@ -228,8 +238,9 @@ abstract final class ReportCalculator {
     ReportSpendMode spendMode = ReportSpendMode.actual,
     ReportProjectionBasis projectionBasis =
         ReportProjectionBasis.historicalDailyAvg,
+    int weekStartDay = DateTime.monday,
   }) {
-    final start = startOfIsoWeek(weekStart);
+    final start = startOfWeek(weekStart, weekStartDay: weekStartDay);
     final end = start.add(const Duration(days: 6));
     final prevStart = start.subtract(const Duration(days: 7));
     final prevEnd = start.subtract(const Duration(days: 1));
@@ -1185,8 +1196,8 @@ abstract final class ReportCalculator {
     final targetIso = formatIsoDate(targetDate);
     final prevIso = formatIsoDate(targetDate.subtract(const Duration(days: 1)));
     final todayIso = formatIsoDate(todayDate);
-    final contextStart = targetDate.subtract(const Duration(days: 6));
-    final contextStartIso = formatIsoDate(contextStart);
+    final last30Start = targetDate.subtract(const Duration(days: 29));
+    final last30StartIso = formatIsoDate(last30Start);
 
     final periodState = targetDate.isBefore(todayDate)
         ? ReportPeriodState.past
@@ -1239,9 +1250,9 @@ abstract final class ReportCalculator {
         ? (sameWeekdayTotal / matchingWeekdays).round()
         : 0;
 
-    // Project scheduled items across the 7-day context window ending on targetDate.
+    // Project scheduled items across the 30-day window ending on targetDate.
     final contextScheduled = projectScheduledItemsInRange(
-      range: DateRange(startDate: contextStartIso, endDate: targetIso),
+      range: DateRange(startDate: last30StartIso, endDate: targetIso),
       schedules: schedules,
       occurrences: occurrences,
       cadences: cadences,
@@ -1286,7 +1297,7 @@ abstract final class ReportCalculator {
     for (final b in rollups) {
       if (b.currencyCode.toUpperCase() != upperCcy) continue;
 
-      if (b.date.compareTo(contextStartIso) >= 0 &&
+      if (b.date.compareTo(last30StartIso) >= 0 &&
           b.date.compareTo(targetIso) <= 0) {
         if (b.expenseMinor != 0) {
           if (b.excludedFromDaily) {
@@ -1340,10 +1351,10 @@ abstract final class ReportCalculator {
       }
     }
 
-    // Build 7-day context series ending on targetDate.
-    final contextDays = <ReportDayPoint>[];
-    for (var i = 0; i < 7; i++) {
-      final d = contextStart.add(Duration(days: i));
+    // Build 30-day daily activity series ending on targetDate (and 7-day context slice).
+    final last30Days = <ReportDayPoint>[];
+    for (var i = 0; i < 30; i++) {
+      final d = last30Start.add(Duration(days: i));
       final iso = formatIsoDate(d);
       final isToday = iso == todayIso;
       final isFuture = d.isAfter(todayDate);
@@ -1355,7 +1366,7 @@ abstract final class ReportCalculator {
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
 
-      contextDays.add(
+      last30Days.add(
         ReportDayPoint(
           date: d,
           isoDate: iso,
@@ -1371,7 +1382,8 @@ abstract final class ReportCalculator {
       );
     }
 
-    final targetPoint = contextDays.last;
+    final contextDays = last30Days.sublist(last30Days.length - 7);
+    final targetPoint = last30Days.last;
     final categories = _buildCategorySlices(
       currentByAcc: catCurr,
       currentCountByAcc: catCurrCount,
@@ -1425,6 +1437,7 @@ abstract final class ReportCalculator {
       previousDaySpendMinor: prevDaySpend < 0 ? 0 : prevDaySpend,
       previousDayIncomeMinor: prevDayIncome < 0 ? 0 : prevDayIncome,
       contextDays: List.unmodifiable(contextDays),
+      last30Days: List.unmodifiable(last30Days),
       categories: categories,
       paymentSources: paymentSources,
       topMerchants: topMerchants,

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/wide_helpers.dart';
+import 'wide_report_glance.dart';
 
 const List<Color> _wideWeeklyPalette = [
   Color(0xFF3B82F6),
@@ -41,7 +42,7 @@ class WideWeeklyReportView extends ConsumerStatefulWidget {
 }
 
 class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
-  late DateTime _weekStart = ReportCalculator.startOfIsoWeek(
+  late DateTime _anchorDate = ReportCalculator.dateOnly(
     widget.initialWeekDate ?? DateTime.now(),
   );
   ReportSpendMode _spendMode = ReportSpendMode.actual;
@@ -50,7 +51,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
 
   void _shiftWeek(int deltaWeeks) {
     setState(() {
-      _weekStart = _weekStart.add(Duration(days: 7 * deltaWeeks));
+      _anchorDate = _anchorDate.add(Duration(days: 7 * deltaWeeks));
     });
   }
 
@@ -72,11 +73,19 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
     ref.watch(currentLocalDateProvider);
 
     final today = ReportCalculator.dateOnly(DateTime.now());
-    final currentWeekStart = ReportCalculator.startOfIsoWeek(today);
-    final isThisWeek = _weekStart == currentWeekStart;
-
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final weekStartDay = prefs.weekStartDay;
+    final weekStart = ReportCalculator.startOfWeek(
+      _anchorDate,
+      weekStartDay: weekStartDay,
+    );
+    final currentWeekStart = ReportCalculator.startOfWeek(
+      today,
+      weekStartDay: weekStartDay,
+    );
+    final isThisWeek = weekStart == currentWeekStart;
+
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
@@ -87,8 +96,8 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
     final cadences =
         ref.watch(scheduleCadencesProvider).asData?.value ?? const [];
 
-    final prevWeekStart = _weekStart.subtract(const Duration(days: 7));
-    final weekEnd = _weekStart.add(const Duration(days: 6));
+    final prevWeekStart = weekStart.subtract(const Duration(days: 7));
+    final weekEnd = weekStart.add(const Duration(days: 6));
     final rollups = ref
             .watch(
               dailyRollupsProvider(
@@ -117,7 +126,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
         const <DailyRollupBucket>[];
 
     final report = ReportCalculator.buildWeeklyReport(
-      weekStart: _weekStart,
+      weekStart: weekStart,
       today: today,
       currencyCode: spec.code,
       dailyLimitMinor: prefs.dailySpendLimitMinor,
@@ -130,6 +139,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
       cadences: cadences,
       spendMode: _spendMode,
       projectionBasis: _projectionBasis,
+      weekStartDay: weekStartDay,
     );
 
     final rangeLabel = _formatRange(report.weekStart, report.weekEnd);
@@ -210,7 +220,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                   const SizedBox(width: 10),
                 ],
                 Text(
-                  'Weekly Report',
+                  'Weekly Activity',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -250,7 +260,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: () => setState(() {
-                      _weekStart = ReportCalculator.startOfIsoWeek(DateTime.now());
+                      _anchorDate = ReportCalculator.dateOnly(DateTime.now());
                     }),
                     child: const Text('This Week'),
                   ),
@@ -268,11 +278,11 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                     segments: const [
                       HyperSegment(
                         value: ReportSpendMode.actual,
-                        label: 'All Spend',
+                        label: 'Everything (incl. bills)',
                       ),
                       HyperSegment(
                         value: ReportSpendMode.discretionary,
-                        label: 'Daily Budget',
+                        label: 'Everyday Spending',
                       ),
                     ],
                   ),
@@ -287,11 +297,11 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                       segments: const [
                         HyperSegment(
                           value: ReportProjectionBasis.historicalDailyAvg,
-                          label: '30d Avg',
+                          label: 'Daily Avg',
                         ),
                         HyperSegment(
                           value: ReportProjectionBasis.dailyLimit,
-                          label: 'Daily Limit',
+                          label: 'My Budget',
                         ),
                       ],
                     ),
@@ -301,6 +311,8 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        WideReportVerdictBanner(verdict: ReportGlance.forWeekly(report, spec)),
         const SizedBox(height: 16),
 
         // KPI Row
@@ -322,7 +334,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
             const SizedBox(width: 12),
             Expanded(
               child: _WideKpiCard(
-                label: 'Income (incl. scheduled)',
+                label: 'Money In (incl. scheduled)',
                 value: wideFormatMinor(report.forecastTotalIncomeMinor, spec),
                 valueColor: const Color(0xFF10B981),
                 sub:
@@ -332,7 +344,7 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
             const SizedBox(width: 12),
             Expanded(
               child: _WideKpiCard(
-                label: 'Projected Net Flow',
+                label: 'Left Over',
                 value: wideFormatMinor(
                   report.forecastNetCashflowMinor,
                   spec,
@@ -341,9 +353,15 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                 valueColor: report.forecastNetCashflowMinor >= 0
                     ? const Color(0xFF10B981)
                     : theme.colorScheme.error,
-                sub: report.elapsedDays > 0
-                    ? '${report.daysOnTrack}/${report.elapsedDays} days on track · ${report.noSpendDays} no-spend'
-                    : 'Forecast week',
+                sub: () {
+                  final safe = ReportGlance.safeToSpendPerDayForWeekly(report);
+                  if (safe != null) {
+                    return 'Safe/day: ${wideFormatMinor(safe, spec)}';
+                  }
+                  return report.elapsedDays > 0
+                      ? '${report.daysOnTrack}/${report.elapsedDays} days on track · ${report.noSpendDays} no-spend'
+                      : 'Forecast week';
+                }(),
               ),
             ),
           ],
@@ -526,14 +544,28 @@ class _WideWeeklyReportViewState extends ConsumerState<WideWeeklyReportView> {
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  trailing: Text(
-                                    wideFormatMinor(
-                                      report.categories[i].amountMinor,
-                                      spec,
-                                    ),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      WideCategoryDeltaChip(
+                                        slice: report.categories[i],
+                                        spec: spec,
+                                      ),
+                                      if (report.categories[i]
+                                                  .previousAmountMinor >
+                                              0 &&
+                                          report.categories[i].deltaMinor != 0)
+                                        const SizedBox(width: 8),
+                                      Text(
+                                        wideFormatMinor(
+                                          report.categories[i].amountMinor,
+                                          spec,
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   onTap: widget.onSelectCategory == null
                                       ? null

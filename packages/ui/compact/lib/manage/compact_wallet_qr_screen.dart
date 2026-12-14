@@ -367,7 +367,7 @@ class _CompactWalletQrScreenState extends ConsumerState<CompactWalletQrScreen> {
                     HyperGlassCard(
                       padding: const EdgeInsets.all(20),
                       child: Text(
-                        'No wallets found yet. Add a wallet under Wallets & Categories first.',
+                        'No wallets found yet. Add a wallet under Wallets & Cards first.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

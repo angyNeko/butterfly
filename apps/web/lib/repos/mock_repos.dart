@@ -3354,6 +3354,7 @@ class _MockPayslipRepo implements PayslipRepository {
     String? employerName,
     String? existingEntryUuid,
     String? notes,
+    bool affectWalletBalance = true,
   }) async {
     if (netPayMinor <= 0) {
       throw const InvalidPostingException(
@@ -3364,6 +3365,13 @@ class _MockPayslipRepo implements PayslipRepository {
     final cleanPeriod = periodLabel?.trim();
     final cleanEmployer = employerName?.trim();
     final fb = _fallbacks();
+    final openingEquityUuid = db.accounts.values
+        .where((a) => a.code == SystemAccountCodes.openingBalanceEquity)
+        .firstOrNull
+        ?.uuid;
+    final netDebitAccountUuid = affectWalletBalance
+        ? depositAccountUuid
+        : (openingEquityUuid ?? depositAccountUuid);
 
     final linkedEntryUuid = (existingEntryUuid != null &&
             existingEntryUuid.isNotEmpty)
@@ -3380,7 +3388,7 @@ class _MockPayslipRepo implements PayslipRepository {
               ].join(' · '),
               postings: [
                 PostingDraft.debit(
-                  accountUuid: depositAccountUuid,
+                  accountUuid: netDebitAccountUuid,
                   amountMinor: netPayMinor,
                   currencyCode: ccy,
                 ),
@@ -3429,6 +3437,7 @@ class _MockPayslipRepo implements PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    bool affectWalletBalance = true,
   }) async {
     final activeLines = lines.where((l) => l.amountMinor != 0).toList();
     final totals = PayslipCalculator.summarizeLines(activeLines);
@@ -3461,6 +3470,14 @@ class _MockPayslipRepo implements PayslipRepository {
         .firstOrNull;
     final tagIds = statTag == null ? const <String>[] : [statTag.uuid];
 
+    final openingEquityUuid = db.accounts.values
+        .where((a) => a.code == SystemAccountCodes.openingBalanceEquity)
+        .firstOrNull
+        ?.uuid;
+    final netDebitAccountUuid = affectWalletBalance
+        ? depositAccountUuid
+        : (openingEquityUuid ?? depositAccountUuid);
+
     final draft = EntryDraft(
       date: paydayDate,
       kind: EntryKind.income,
@@ -3473,7 +3490,7 @@ class _MockPayslipRepo implements PayslipRepository {
       ].join(' · '),
       postings: [
         PostingDraft.debit(
-          accountUuid: depositAccountUuid,
+          accountUuid: netDebitAccountUuid,
           amountMinor: netPayMinor,
           currencyCode: ccy,
         ),

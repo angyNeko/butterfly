@@ -716,6 +716,9 @@ class DailyReportData {
 
   /// 7-day trend ending on [date] (for daily context bar chart).
   final List<ReportDayPoint> contextDays;
+
+  /// 30-day daily activity series ending on [date].
+  final List<ReportDayPoint> last30Days;
   final List<ReportCategorySlice> categories;
   final List<ReportPaymentSourceStat> paymentSources;
   final List<ReportMerchantStat> topMerchants;
@@ -743,6 +746,7 @@ class DailyReportData {
     required this.previousDaySpendMinor,
     required this.previousDayIncomeMinor,
     required this.contextDays,
+    this.last30Days = const [],
     required this.categories,
     required this.paymentSources,
     required this.topMerchants,

@@ -1782,6 +1782,7 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   static const _kLastStatusBarScan = 'butterfly.pref.last_status_bar_scan_ms';
   static const _kFxRatesJson = 'butterfly.pref.fx_rates_json';
   static const _kFxRatesUpdatedMs = 'butterfly.pref.fx_rates_updated_ms';
+  static const _kWeekStartDay = 'butterfly.pref.week_start_day';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
@@ -1821,6 +1822,8 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       lastStatusBarScanEpochMs: _prefs.getInt(_kLastStatusBarScan),
       fxRates: _readFxRates(),
       fxRatesUpdatedEpochMs: _prefs.getInt(_kFxRatesUpdatedMs),
+      weekStartDay: (_prefs.getInt(_kWeekStartDay) ?? DateTime.monday)
+          .clamp(DateTime.monday, DateTime.sunday),
     );
   }
 
@@ -1858,6 +1861,10 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
     } else {
       await _prefs.setInt(_kFxRatesUpdatedMs, next.fxRatesUpdatedEpochMs!);
     }
+    await _prefs.setInt(
+      _kWeekStartDay,
+      next.weekStartDay.clamp(DateTime.monday, DateTime.sunday),
+    );
     if (!_controller.isClosed) {
       _controller.add(next);
     }

@@ -1705,6 +1705,7 @@ class MonthlySpendingHeatmap extends StatefulWidget {
   final CurrencySpec currency;
   final int dailyLimitMinor;
   final List<ProjectedScheduleItem> scheduledItems;
+  final int weekStartDay;
 
   const MonthlySpendingHeatmap({
     super.key,
@@ -1713,6 +1714,7 @@ class MonthlySpendingHeatmap extends StatefulWidget {
     required this.currency,
     required this.dailyLimitMinor,
     this.scheduledItems = const [],
+    this.weekStartDay = DateTime.monday,
   });
 
   @override
@@ -1736,7 +1738,13 @@ class _MonthlySpendingHeatmapState extends State<MonthlySpendingHeatmap> {
     final isDark = theme.brightness == Brightness.dark;
     if (widget.days.isEmpty) return const SizedBox.shrink();
 
-    final firstWeekdayOffset = widget.days.first.date.weekday - DateTime.monday;
+    final safeStart = widget.weekStartDay.clamp(DateTime.monday, DateTime.sunday);
+    final firstWeekdayOffset =
+        (widget.days.first.date.weekday - safeStart + 7) % 7;
+    final rotatedWeekdays = List<String>.generate(
+      7,
+      (i) => _reportShortWeekdays[(safeStart - 1 + i) % 7],
+    );
     final totalCells = firstWeekdayOffset + widget.days.length;
     final rows = (totalCells / 7).ceil();
 
@@ -1775,7 +1783,7 @@ class _MonthlySpendingHeatmapState extends State<MonthlySpendingHeatmap> {
         // Weekday header
         Row(
           children: [
-            for (final wd in _reportShortWeekdays)
+            for (final wd in rotatedWeekdays)
               Expanded(
                 child: Center(
                   child: Text(
@@ -2475,4 +2483,896 @@ class _HorizontalDashedPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _HorizontalDashedPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+// ===========================================================================
+// 6. Daily30DayActivityChart (30-Day Interactive Daily Activity Bar Chart)
+// ===========================================================================
+
+/// Interactive 30-day daily spending activity bar chart with daily-limit
+/// threshold coloring, tap-to-inspect callout pill (with optional jump-to-day),
+/// clean 5-tick X-axis labels, and a compact summary strip.
+class Daily30DayActivityChart extends StatefulWidget {
+  final List<ReportDayPoint> days;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int dailyLimitMinor;
+  final int averageMinor;
+  final double height;
+  final ValueChanged<DateTime>? onSelectDay;
+
+  const Daily30DayActivityChart({
+    super.key,
+    required this.days,
+    required this.spendMode,
+    required this.currency,
+    this.dailyLimitMinor = 0,
+    this.averageMinor = 0,
+    this.height = 140,
+    this.onSelectDay,
+  });
+
+  @override
+  State<Daily30DayActivityChart> createState() =>
+      _Daily30DayActivityChartState();
+}
+
+class _Daily30DayActivityChartState extends State<Daily30DayActivityChart> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant Daily30DayActivityChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null && _selectedIndex! >= widget.days.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (widget.days.isEmpty) return const SizedBox.shrink();
+
+    var maxVal = 0;
+    var totalMinor = 0;
+    var activeDays = 0;
+    var peakMinor = 0;
+    for (final d in widget.days) {
+      final actual = d.actualSpendFor(widget.spendMode);
+      final total = d.totalCombinedSpendFor(widget.spendMode);
+      if (total > maxVal) maxVal = total;
+      totalMinor += actual;
+      if (actual > 0) activeDays++;
+      if (actual > peakMinor) peakMinor = actual;
+    }
+    if (widget.dailyLimitMinor > maxVal) maxVal = widget.dailyLimitMinor;
+    if (widget.averageMinor > maxVal) maxVal = widget.averageMinor;
+
+    final selectedIdx = _selectedIndex ?? (widget.days.length - 1);
+    final selected = widget.days[selectedIdx];
+    final canOpenSelected = widget.onSelectDay != null &&
+        selectedIdx != widget.days.length - 1;
+
+    final actualColor = theme.colorScheme.primary;
+    final overLimitColor =
+        isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+    final projectedColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+    final limitLineColor =
+        isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488);
+
+    final dayCount = widget.days.length;
+    final avgMinor = dayCount > 0 ? (totalMinor / dayCount).round() : 0;
+
+    final tickIndices = <int>{
+      0,
+      if (dayCount > 8) (dayCount - 1) ~/ 4,
+      if (dayCount > 4) (dayCount - 1) ~/ 2,
+      if (dayCount > 8) ((dayCount - 1) * 3) ~/ 4,
+      dayCount - 1,
+    }.toList()
+      ..sort();
+
+    final selWeekday = _reportShortWeekdays[selected.date.weekday - 1];
+    final selMonth = _reportShortMonths[selected.date.month - 1];
+    final selSpend = selected.isFuture
+        ? selected.totalCombinedSpendFor(widget.spendMode)
+        : selected.actualSpendFor(widget.spendMode);
+    final calloutText =
+        '$selWeekday, $selMonth ${selected.date.day} · ${_fmtReportMoney(selSpend, widget.currency)}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: actualColor, label: 'Actual'),
+                if (widget.dailyLimitMinor > 0) ...[
+                  _ChartLegendChip(color: overLimitColor, label: 'Over limit'),
+                  _ChartLegendChip(
+                    color: limitLineColor,
+                    label:
+                        'Limit ${_fmtReportCompact(widget.dailyLimitMinor, widget.currency)}',
+                    dashed: true,
+                  ),
+                ],
+              ],
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: canOpenSelected
+                  ? () => widget.onSelectDay!(selected.date)
+                  : null,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: canOpenSelected
+                      ? theme.colorScheme.primary.withValues(alpha: 0.14)
+                      : theme.colorScheme.surfaceContainerHighest
+                          .withValues(alpha: isDark ? 0.65 : 0.8),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      calloutText,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: canOpenSelected
+                            ? theme.colorScheme.primary
+                            : null,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (canOpenSelected) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.open_in_new_rounded,
+                        size: 12,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const bottomLabelH = 20.0;
+              const topPad = 6.0;
+              final barAreaH = math.max(
+                36.0,
+                constraints.maxHeight - bottomLabelH - topPad,
+              );
+              final limitRatio = (maxVal > 0 && widget.dailyLimitMinor > 0)
+                  ? (widget.dailyLimitMinor / maxVal).clamp(0.0, 1.0)
+                  : null;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: topPad + barAreaH,
+                    child: Stack(
+                      children: [
+                        if (limitRatio != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: topPad + barAreaH * (1 - limitRatio),
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                size: Size(constraints.maxWidth, 1.5),
+                                painter: _HorizontalDashedPainter(
+                                  color: limitLineColor.withValues(alpha: 0.72),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (var i = 0; i < dayCount; i++)
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(() {
+                                    _selectedIndex =
+                                        _selectedIndex == i ? null : i;
+                                  }),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 1,
+                                    ),
+                                    child: () {
+                                      final d = widget.days[i];
+                                      final actual =
+                                          d.actualSpendFor(widget.spendMode);
+                                      final combined = d.totalCombinedSpendFor(
+                                        widget.spendMode,
+                                      );
+                                      final val = d.isFuture ? combined : actual;
+                                      final frac = maxVal > 0
+                                          ? (val / maxVal).clamp(0.0, 1.0)
+                                          : 0.0;
+                                      final barH = val > 0
+                                          ? math.max(4.0, barAreaH * frac)
+                                          : 2.0;
+                                      final isOver = widget.dailyLimitMinor >
+                                              0 &&
+                                          actual > widget.dailyLimitMinor;
+                                      final isSel = selectedIdx == i;
+                                      final barColor = val <= 0
+                                          ? theme.colorScheme.onSurface
+                                              .withValues(
+                                              alpha: isDark ? 0.14 : 0.10,
+                                            )
+                                          : (d.isFuture
+                                              ? projectedColor.withValues(
+                                                  alpha: 0.55,
+                                                )
+                                              : (isOver
+                                                  ? overLimitColor
+                                                  : actualColor));
+
+                                      return Container(
+                                        height: barAreaH,
+                                        alignment: Alignment.bottomCenter,
+                                        decoration: isSel
+                                            ? BoxDecoration(
+                                                color: theme.colorScheme.primary
+                                                    .withValues(alpha: 0.10),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              )
+                                            : null,
+                                        child: Container(
+                                          height: barH,
+                                          decoration: BoxDecoration(
+                                            color: barColor,
+                                            borderRadius:
+                                                BorderRadius.circular(3),
+                                            border: isSel && val > 0
+                                                ? Border.all(
+                                                    color: theme
+                                                        .colorScheme.onSurface
+                                                        .withValues(
+                                                            alpha: 0.55),
+                                                    width: 1,
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                      );
+                                    }(),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: bottomLabelH - 4,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final idx in tickIndices)
+                          Text(
+                            '${_reportShortMonths[widget.days[idx].date.month - 1]} ${widget.days[idx].date.day}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9.5,
+                              color: idx == selectedIdx
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                              fontWeight: idx == selectedIdx
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Divider(height: 1),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _Daily30StatCell(
+                label: '30-Day Total',
+                value: _fmtReportCompact(totalMinor, widget.currency),
+              ),
+            ),
+            Expanded(
+              child: _Daily30StatCell(
+                label: 'Daily Avg',
+                value: _fmtReportCompact(avgMinor, widget.currency),
+              ),
+            ),
+            Expanded(
+              child: _Daily30StatCell(
+                label: 'Active Days',
+                value: '$activeDays/$dayCount',
+              ),
+            ),
+            Expanded(
+              child: _Daily30StatCell(
+                label: 'Peak',
+                value: _fmtReportCompact(peakMinor, widget.currency),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Daily30StatCell extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _Daily30StatCell({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10,
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// 7. MultiMonthSpendLineChart (Past Actuals + Current Partial/Proj + Future)
+// ===========================================================================
+
+/// Interactive multi-month spending trend line chart:
+/// - **Past months**: solid line & dots at actual spend.
+/// - **Current month**: solid dot for actual spent so far, vertical dotted stem
+///   up to an outlined projected month-end dot.
+/// - **Future months**: dashed line & outlined dots for projected spend.
+class MultiMonthSpendLineChart extends StatelessWidget {
+  final List<MonthlyBucketPoint> months;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int focusedYear;
+  final int focusedMonth;
+  final void Function(int year, int month)? onSelectMonth;
+  final int monthlyAverageMinor;
+  final double height;
+
+  const MultiMonthSpendLineChart({
+    super.key,
+    required this.months,
+    required this.spendMode,
+    required this.currency,
+    required this.focusedYear,
+    required this.focusedMonth,
+    this.onSelectMonth,
+    this.monthlyAverageMinor = 0,
+    this.height = 168,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (months.isEmpty) return const SizedBox.shrink();
+
+    var maxVal = monthlyAverageMinor;
+    var hasProjected = false;
+    var focusedIdx = months.length - 1;
+    for (var i = 0; i < months.length; i++) {
+      final m = months[i];
+      if (m.year == focusedYear && m.month == focusedMonth) {
+        focusedIdx = i;
+      }
+      final combined = m.combinedSpendFor(spendMode);
+      final actual = m.actualSpendFor(spendMode);
+      if (combined > maxVal) maxVal = combined;
+      if (actual > maxVal) maxVal = actual;
+      if (m.isCurrentMonth || m.isFutureMonth || m.hasProjection) {
+        hasProjected = true;
+      }
+    }
+
+    final actualColor = theme.colorScheme.primary;
+    final projectedColor =
+        isDark ? const Color(0xFF818CF8) : const Color(0xFF6366F1);
+    final avgColor =
+        isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488);
+
+    final focused = months[focusedIdx];
+    final fActual = focused.actualSpendFor(spendMode);
+    final fCombined = focused.combinedSpendFor(spendMode);
+    final mLabel = '${_reportShortMonths[focused.month - 1]} ${focused.year}';
+    final calloutText = focused.isFutureMonth
+        ? '$mLabel · Est. ${_fmtReportCompact(fCombined, currency)}'
+        : (focused.isCurrentMonth && fCombined > fActual
+            ? '$mLabel · So far ${_fmtReportCompact(fActual, currency)} → Est. ${_fmtReportCompact(fCombined, currency)}'
+            : '$mLabel · Actual ${_fmtReportCompact(fActual, currency)}');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: actualColor, label: 'Actual'),
+                if (hasProjected)
+                  _ChartLegendChip(
+                    color: projectedColor,
+                    label: 'Projected',
+                    dashed: true,
+                  ),
+                if (monthlyAverageMinor > 0)
+                  _ChartLegendChip(
+                    color: avgColor,
+                    label: 'Avg ${_fmtReportCompact(monthlyAverageMinor, currency)}',
+                    dashed: true,
+                  ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: isDark ? 0.65 : 0.8),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                calloutText,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const leftAxisW = 46.0;
+              const rightPad = 10.0;
+              const topPad = 10.0;
+              const bottomLabelH = 22.0;
+              final plotW =
+                  math.max(40.0, constraints.maxWidth - leftAxisW - rightPad);
+
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: onSelectMonth == null
+                    ? null
+                    : (details) {
+                        final localX = details.localPosition.dx - leftAxisW;
+                        final idx = months.length == 1
+                            ? 0
+                            : ((localX / plotW) * (months.length - 1))
+                                .round()
+                                .clamp(0, months.length - 1);
+                        final picked = months[idx];
+                        onSelectMonth!(picked.year, picked.month);
+                      },
+                child: CustomPaint(
+                  size: Size(constraints.maxWidth, height),
+                  painter: _MultiMonthSpendLinePainter(
+                    months: months,
+                    spendMode: spendMode,
+                    currency: currency,
+                    focusedIndex: focusedIdx,
+                    maxVal: maxVal,
+                    monthlyAverageMinor: monthlyAverageMinor,
+                    actualColor: actualColor,
+                    projectedColor: projectedColor,
+                    avgColor: avgColor,
+                    gridColor: theme.colorScheme.onSurface
+                        .withValues(alpha: isDark ? 0.10 : 0.08),
+                    labelColor: theme.colorScheme.onSurfaceVariant,
+                    surfaceColor: theme.colorScheme.surface,
+                    leftAxisW: leftAxisW,
+                    rightPad: rightPad,
+                    topPad: topPad,
+                    bottomLabelH: bottomLabelH,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MultiMonthSpendLinePainter extends CustomPainter {
+  final List<MonthlyBucketPoint> months;
+  final ReportSpendMode spendMode;
+  final CurrencySpec currency;
+  final int focusedIndex;
+  final int maxVal;
+  final int monthlyAverageMinor;
+  final Color actualColor;
+  final Color projectedColor;
+  final Color avgColor;
+  final Color gridColor;
+  final Color labelColor;
+  final Color surfaceColor;
+  final double leftAxisW;
+  final double rightPad;
+  final double topPad;
+  final double bottomLabelH;
+
+  const _MultiMonthSpendLinePainter({
+    required this.months,
+    required this.spendMode,
+    required this.currency,
+    required this.focusedIndex,
+    required this.maxVal,
+    required this.monthlyAverageMinor,
+    required this.actualColor,
+    required this.projectedColor,
+    required this.avgColor,
+    required this.gridColor,
+    required this.labelColor,
+    required this.surfaceColor,
+    required this.leftAxisW,
+    required this.rightPad,
+    required this.topPad,
+    required this.bottomLabelH,
+  });
+
+  double _xFor(int idx, double plotW) {
+    if (months.length <= 1) return leftAxisW + plotW / 2;
+    return leftAxisW + (idx / (months.length - 1)) * plotW;
+  }
+
+  double _yFor(int minor, double plotH) {
+    if (maxVal <= 0) return topPad + plotH;
+    final frac = (minor / maxVal).clamp(0.0, 1.0);
+    return topPad + plotH * (1 - frac);
+  }
+
+  void _drawDashedSegment(
+    Canvas canvas,
+    Offset p1,
+    Offset p2,
+    Paint paint, {
+    double dash = 5.0,
+    double gap = 4.0,
+  }) {
+    final dx = p2.dx - p1.dx;
+    final dy = p2.dy - p1.dy;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    if (dist <= 0.1) return;
+    final ux = dx / dist;
+    final uy = dy / dist;
+    var traveled = 0.0;
+    while (traveled < dist) {
+      final end = math.min(traveled + dash, dist);
+      canvas.drawLine(
+        Offset(p1.dx + ux * traveled, p1.dy + uy * traveled),
+        Offset(p1.dx + ux * end, p1.dy + uy * end),
+        paint,
+      );
+      traveled = end + gap;
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plotW = math.max(20.0, size.width - leftAxisW - rightPad);
+    final plotH = math.max(30.0, size.height - topPad - bottomLabelH);
+    final bottomY = topPad + plotH;
+
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+
+    // Horizontal grid & Y-axis ticks (0, mid, max)
+    final ticks = maxVal > 0 ? [0, (maxVal / 2).round(), maxVal] : [0];
+    for (final v in ticks) {
+      final y = _yFor(v, plotH);
+      canvas.drawLine(Offset(leftAxisW, y), Offset(leftAxisW + plotW, y), gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: _fmtReportCompact(v, currency),
+          style: TextStyle(
+            fontSize: 9.5,
+            color: labelColor,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: leftAxisW - 6);
+      tp.paint(
+        canvas,
+        Offset(leftAxisW - 6 - tp.width, y - tp.height / 2),
+      );
+    }
+
+    // Focused column highlight band
+    if (focusedIndex >= 0 && focusedIndex < months.length) {
+      final fx = _xFor(focusedIndex, plotW);
+      final colW = months.length > 1 ? plotW / (months.length - 1) : plotW;
+      final bandW = math.min(28.0, colW * 0.72);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(fx - bandW / 2, topPad, bandW, plotH),
+        const Radius.circular(8),
+      );
+      canvas.drawRRect(
+        rect,
+        Paint()..color = actualColor.withValues(alpha: 0.08),
+      );
+    }
+
+    // Monthly average dashed horizontal reference line
+    if (monthlyAverageMinor > 0 && maxVal > 0) {
+      final avgY = _yFor(monthlyAverageMinor, plotH);
+      _drawDashedSegment(
+        canvas,
+        Offset(leftAxisW, avgY),
+        Offset(leftAxisW + plotW, avgY),
+        Paint()
+          ..color = avgColor.withValues(alpha: 0.72)
+          ..strokeWidth = 1.4
+          ..strokeCap = StrokeCap.round,
+        dash: 4,
+        gap: 3,
+      );
+    }
+
+    // Collect actual points (past + current) and projected points (current + future)
+    final actualPts = <({int idx, Offset pt})>[];
+    final projPts = <({int idx, Offset pt})>[];
+    int? lastPastIdx;
+    int? currentIdx;
+
+    for (var i = 0; i < months.length; i++) {
+      final m = months[i];
+      final x = _xFor(i, plotW);
+      if (!m.isFutureMonth) {
+        actualPts.add((
+          idx: i,
+          pt: Offset(x, _yFor(m.actualSpendFor(spendMode), plotH)),
+        ));
+        if (m.isCurrentMonth) {
+          currentIdx = i;
+        } else {
+          lastPastIdx = i;
+        }
+      }
+      if (m.isCurrentMonth || m.isFutureMonth || m.hasProjection) {
+        projPts.add((
+          idx: i,
+          pt: Offset(x, _yFor(m.combinedSpendFor(spendMode), plotH)),
+        ));
+      }
+    }
+
+    // Gradient fill under actual line
+    if (actualPts.length >= 2) {
+      final area = Path()..moveTo(actualPts.first.pt.dx, bottomY);
+      for (final p in actualPts) {
+        area.lineTo(p.pt.dx, p.pt.dy);
+      }
+      area.lineTo(actualPts.last.pt.dx, bottomY);
+      area.close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              actualColor.withValues(alpha: 0.22),
+              actualColor.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromLTWH(leftAxisW, topPad, plotW, plotH)),
+      );
+    }
+
+    // Solid actual line
+    if (actualPts.length >= 2) {
+      final line = Path()..moveTo(actualPts.first.pt.dx, actualPts.first.pt.dy);
+      for (var i = 1; i < actualPts.length; i++) {
+        line.lineTo(actualPts[i].pt.dx, actualPts[i].pt.dy);
+      }
+      canvas.drawPath(
+        line,
+        Paint()
+          ..color = actualColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    // Vertical dotted stem on current month from Actual So Far -> Est. Month-End
+    if (currentIdx != null) {
+      final currMonth = months[currentIdx];
+      final actualVal = currMonth.actualSpendFor(spendMode);
+      final combinedVal = currMonth.combinedSpendFor(spendMode);
+      if (combinedVal > actualVal) {
+        final cx = _xFor(currentIdx, plotW);
+        _drawDashedSegment(
+          canvas,
+          Offset(cx, _yFor(actualVal, plotH)),
+          Offset(cx, _yFor(combinedVal, plotH)),
+          Paint()
+            ..color = projectedColor.withValues(alpha: 0.65)
+            ..strokeWidth = 1.6
+            ..strokeCap = StrokeCap.round,
+          dash: 2.5,
+          gap: 2.5,
+        );
+      }
+    }
+
+    // Dashed projection line: anchor from last past month (or current So Far) -> Est. Month-End -> Future months
+    if (projPts.isNotEmpty) {
+      final dashedSeries = <Offset>[];
+      if (lastPastIdx != null) {
+        dashedSeries.add(
+          Offset(
+            _xFor(lastPastIdx, plotW),
+            _yFor(months[lastPastIdx].actualSpendFor(spendMode), plotH),
+          ),
+        );
+      } else if (currentIdx != null) {
+        dashedSeries.add(
+          Offset(
+            _xFor(currentIdx, plotW),
+            _yFor(months[currentIdx].actualSpendFor(spendMode), plotH),
+          ),
+        );
+      }
+      for (final p in projPts) {
+        if (dashedSeries.isEmpty || dashedSeries.last != p.pt) {
+          dashedSeries.add(p.pt);
+        }
+      }
+      final dashPaint = Paint()
+        ..color = projectedColor
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round;
+      for (var i = 0; i < dashedSeries.length - 1; i++) {
+        _drawDashedSegment(
+          canvas,
+          dashedSeries[i],
+          dashedSeries[i + 1],
+          dashPaint,
+        );
+      }
+    }
+
+    // Draw projected outlined dots (current Est. Month-End + future months)
+    for (final p in projPts) {
+      final isFocus = p.idx == focusedIndex;
+      if (isFocus) {
+        canvas.drawCircle(
+          p.pt,
+          6.5,
+          Paint()..color = projectedColor.withValues(alpha: 0.22),
+        );
+      }
+      canvas.drawCircle(p.pt, isFocus ? 4.2 : 3.4, Paint()..color = surfaceColor);
+      canvas.drawCircle(
+        p.pt,
+        isFocus ? 4.2 : 3.4,
+        Paint()
+          ..color = projectedColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
+    }
+
+    // Draw solid actual dots (past months + current So Far)
+    for (final p in actualPts) {
+      final isFocus = p.idx == focusedIndex;
+      if (isFocus) {
+        canvas.drawCircle(
+          p.pt,
+          6.5,
+          Paint()..color = actualColor.withValues(alpha: 0.22),
+        );
+      }
+      canvas.drawCircle(
+        p.pt,
+        isFocus ? 4.2 : 3.2,
+        Paint()..color = actualColor,
+      );
+    }
+
+    // X-axis month labels (prevent crowding on 12M)
+    final skipOdd = months.length > 9;
+    for (var i = 0; i < months.length; i++) {
+      final isFocus = i == focusedIndex;
+      final isEdge = i == 0 || i == months.length - 1;
+      if (skipOdd && !isFocus && !isEdge && i.isOdd) continue;
+      final m = months[i];
+      final tp = TextPainter(
+        text: TextSpan(
+          text: _reportShortMonths[m.month - 1],
+          style: TextStyle(
+            fontSize: skipOdd ? 9.0 : 10.0,
+            color: isFocus ? actualColor : labelColor,
+            fontWeight: isFocus ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final x = (_xFor(i, plotW) - tp.width / 2)
+          .clamp(leftAxisW - 4, size.width - tp.width);
+      tp.paint(canvas, Offset(x, bottomY + 5));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MultiMonthSpendLinePainter oldDelegate) =>
+      oldDelegate.months != months ||
+      oldDelegate.spendMode != spendMode ||
+      oldDelegate.focusedIndex != focusedIndex ||
+      oldDelegate.maxVal != maxVal ||
+      oldDelegate.monthlyAverageMinor != monthlyAverageMinor ||
+      oldDelegate.actualColor != actualColor;
 }

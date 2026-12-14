@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/wide_helpers.dart';
+import 'wide_report_glance.dart';
 
 const List<Color> _wideMonthlyPalette = [
   Color(0xFF3B82F6),
@@ -59,6 +60,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
+  bool _showLineChart = true;
 
   void _shiftWindow(int deltaMonths) {
     setState(() {
@@ -185,6 +187,10 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
       scheduledItems: report.windowScheduledItems,
       todayIso: todayIso,
     );
+    final weekBuckets = ReportGlance.groupFocusedMonthByWeek(
+      report,
+      weekStartDay: prefs.weekStartDay,
+    );
 
     return ListView(
       children: [
@@ -207,7 +213,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                   const SizedBox(width: 10),
                 ],
                 Text(
-                  'Monthly Report',
+                  'Monthly Trends',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -281,11 +287,11 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                     segments: const [
                       HyperSegment(
                         value: ReportSpendMode.actual,
-                        label: 'All Spend',
+                        label: 'Everything (incl. bills)',
                       ),
                       HyperSegment(
                         value: ReportSpendMode.discretionary,
-                        label: 'Daily Budget',
+                        label: 'Everyday Spending',
                       ),
                     ],
                   ),
@@ -300,11 +306,11 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                       segments: const [
                         HyperSegment(
                           value: ReportProjectionBasis.historicalDailyAvg,
-                          label: '30d Avg',
+                          label: 'Daily Avg',
                         ),
                         HyperSegment(
                           value: ReportProjectionBasis.dailyLimit,
-                          label: 'Daily Limit',
+                          label: 'My Budget',
                         ),
                       ],
                     ),
@@ -314,6 +320,8 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        WideReportVerdictBanner(verdict: ReportGlance.forMonthly(report, spec)),
         const SizedBox(height: 16),
 
         // KPI Row
@@ -331,7 +339,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             const SizedBox(width: 12),
             Expanded(
               child: _WideMonthlyKpi(
-                label: 'Bills & Fixed (${(report.windowBillsShareFraction * 100).round()}%)',
+                label: 'Fixed Bills (${(report.windowBillsShareFraction * 100).round()}%)',
                 value: wideFormatMinor(report.windowTotalBillsMinor, spec),
                 valueColor: const Color(0xFF6366F1),
                 sub:
@@ -341,7 +349,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             const SizedBox(width: 12),
             Expanded(
               child: _WideMonthlyKpi(
-                label: '${report.windowMonths}M Income',
+                label: '${report.windowMonths}M Money In',
                 value: wideFormatMinor(report.windowForecastIncomeMinor, spec),
                 valueColor: const Color(0xFF10B981),
                 sub: report.windowSavingsRate != null
@@ -352,7 +360,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             const SizedBox(width: 12),
             Expanded(
               child: _WideMonthlyKpi(
-                label: 'Net Cashflow',
+                label: 'Left Over',
                 value: wideFormatMinor(
                   report.windowForecastNetMinor,
                   spec,
@@ -361,33 +369,70 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                 valueColor: report.windowForecastNetMinor >= 0
                     ? const Color(0xFF10B981)
                     : theme.colorScheme.error,
-                sub:
-                    'Avg ${wideFormatMinor(report.activeMonthlyAverageSpendMinor, spec)}/mo · ${wideFormatMinor(report.projectionDailyRateMinor, spec)}/day',
+                sub: () {
+                  final safe = ReportGlance.safeToSpendPerDayForMonthly(report);
+                  if (safe != null) {
+                    return 'Safe/day: ${wideFormatMinor(safe, spec)}';
+                  }
+                  return 'Avg ${wideFormatMinor(report.activeMonthlyAverageSpendMinor, spec)}/mo · ${wideFormatMinor(report.projectionDailyRateMinor, spec)}/day';
+                }(),
               ),
             ),
           ],
         ),
         const SizedBox(height: 16),
 
-        // Multi-Month Cashflow Chart (Full Width)
-        HyperSectionLabel('$_windowMonths-MONTH CASHFLOW & FORECAST'),
+        // Multi-Month Cashflow Chart (Full Width — Line graph first)
+        Row(
+          children: [
+            Expanded(
+              child: HyperSectionLabel(
+                '$_windowMonths-MONTH CASHFLOW & FORECAST',
+              ),
+            ),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: true, label: Text('Line')),
+                ButtonSegment(value: false, label: Text('Bars')),
+              ],
+              selected: {_showLineChart},
+              onSelectionChanged: (s) =>
+                  setState(() => _showLineChart = s.first),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         HyperGlassCard(
           padding: const EdgeInsets.all(16),
-          child: MultiMonthCashflowChart(
-            months: report.months,
-            spendMode: _spendMode,
-            currency: spec,
-            focusedYear: report.focusedMonth.year,
-            focusedMonth: report.focusedMonth.month,
-            projectionLabel:
-                _projectionBasis == ReportProjectionBasis.dailyLimit
-                    ? 'Daily Limit'
-                    : 'Avg Spend',
-            onSelectMonth: (y, m) => setState(() {
-              _focusedMonth = DateTime(y, m, 1);
-            }),
-            height: 192,
-          ),
+          child: _showLineChart
+              ? MultiMonthSpendLineChart(
+                  months: report.months,
+                  spendMode: _spendMode,
+                  currency: spec,
+                  focusedYear: report.focusedMonth.year,
+                  focusedMonth: report.focusedMonth.month,
+                  monthlyAverageMinor: report.activeMonthlyAverageSpendMinor,
+                  onSelectMonth: (y, m) => setState(() {
+                    _focusedMonth = DateTime(y, m, 1);
+                  }),
+                  height: 192,
+                )
+              : MultiMonthCashflowChart(
+                  months: report.months,
+                  spendMode: _spendMode,
+                  currency: spec,
+                  focusedYear: report.focusedMonth.year,
+                  focusedMonth: report.focusedMonth.month,
+                  projectionLabel:
+                      _projectionBasis == ReportProjectionBasis.dailyLimit
+                          ? 'Daily Limit'
+                          : 'Avg Spend',
+                  onSelectMonth: (y, m) => setState(() {
+                    _focusedMonth = DateTime(y, m, 1);
+                  }),
+                  height: 192,
+                ),
         ),
         const SizedBox(height: 16),
 
@@ -423,6 +468,14 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
             ],
           ),
         ),
+        if (weekBuckets.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _WideFocusedMonthWeeksCard(
+            shortFocusedLabel: shortFocusedLabel,
+            buckets: weekBuckets,
+            spec: spec,
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -487,6 +540,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                       currency: spec,
                       dailyLimitMinor: prefs.dailySpendLimitMinor,
                       scheduledItems: report.focusedMonthScheduledItems,
+                      weekStartDay: prefs.weekStartDay,
                     ),
                   ],
                 ),
@@ -593,14 +647,28 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  trailing: Text(
-                                    wideFormatMinor(
-                                      report.categories[i].amountMinor,
-                                      spec,
-                                    ),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      WideCategoryDeltaChip(
+                                        slice: report.categories[i],
+                                        spec: spec,
+                                      ),
+                                      if (report.categories[i]
+                                                  .previousAmountMinor >
+                                              0 &&
+                                          report.categories[i].deltaMinor != 0)
+                                        const SizedBox(width: 8),
+                                      Text(
+                                        wideFormatMinor(
+                                          report.categories[i].amountMinor,
+                                          spec,
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   onTap: widget.onSelectCategory == null
                                       ? null
@@ -702,6 +770,135 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
         ),
         const SizedBox(height: 24),
       ],
+    );
+  }
+}
+
+class _WideFocusedMonthWeeksCard extends StatelessWidget {
+  final String shortFocusedLabel;
+  final List<MonthWeekBucket> buckets;
+  final CurrencySpec spec;
+
+  const _WideFocusedMonthWeeksCard({
+    required this.shortFocusedLabel,
+    required this.buckets,
+    required this.spec,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final maxSpend = buckets.fold<int>(
+      0,
+      (m, w) => w.totalSpendMinor > m ? w.totalSpendMinor : m,
+    );
+    final trackColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.06);
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'By Week ($shortFocusedLabel)',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < buckets.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            () {
+              final w = buckets[i];
+              final mName = wideShortMonths[w.startDate.month - 1];
+              final rangeText = w.startDate.day == w.endDate.day
+                  ? '$mName ${w.startDate.day}'
+                  : '$mName ${w.startDate.day}–${w.endDate.day}';
+              final frac = maxSpend > 0
+                  ? (w.totalSpendMinor / maxSpend).clamp(0.0, 1.0)
+                  : 0.0;
+              final barColor = w.containsToday
+                  ? theme.colorScheme.primary
+                  : (w.isAllFuture
+                      ? const Color(0xFF6366F1).withValues(alpha: 0.7)
+                      : theme.colorScheme.secondary);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'Week ${w.weekNumber} · $rangeText',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (w.containsToday || w.isAllFuture) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (w.containsToday
+                                    ? theme.colorScheme.primary
+                                    : const Color(0xFF6366F1))
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            w.containsToday ? 'This week' : 'Est.',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: w.containsToday
+                                  ? theme.colorScheme.primary
+                                  : const Color(0xFF6366F1),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      if (w.incomeMinor > 0) ...[
+                        Text(
+                          '+${wideFormatMinor(w.incomeMinor, spec)} in',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: const Color(0xFF10B981),
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Text(
+                        wideFormatMinor(w.totalSpendMinor, spec),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: frac,
+                      minHeight: 6,
+                      backgroundColor: trackColor,
+                      valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                    ),
+                  ),
+                ],
+              );
+            }(),
+          ],
+        ],
+      ),
     );
   }
 }

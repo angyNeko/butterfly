@@ -220,6 +220,7 @@ class _QuickSalaryDepositSheetState
   final TextEditingController _employerCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   bool _initialized = false;
+  bool _affectWalletBalance = true;
   bool _saving = false;
   String? _error;
 
@@ -302,6 +303,7 @@ class _QuickSalaryDepositSheetState
             ? _selectedExistingEntryUuid
             : null,
         notes: _notesCtrl.text,
+        affectWalletBalance: _affectWalletBalance,
       );
       if (mounted) Navigator.of(context).pop(id);
     } catch (e) {
@@ -581,6 +583,27 @@ class _QuickSalaryDepositSheetState
                       ? null
                       : (v) => setState(() => _depositAccountUuid = v),
                 ),
+                if (_source == _ProvisionalSource.newDeposit) ...[
+                  const SizedBox(height: 6),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Already in my wallet',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      !_affectWalletBalance
+                          ? 'Logs income on this date without changing your wallet balance.'
+                          : 'Adds net pay to the selected bank/wallet balance.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    value: !_affectWalletBalance,
+                    onChanged: (alreadyInWallet) => setState(
+                      () => _affectWalletBalance = !alreadyInWallet,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -738,6 +761,7 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
 
   final List<_EditablePayslipLine> _lines = [];
   bool _hydrated = false;
+  bool _affectWalletBalance = true;
   bool _showEmployerYtd = false;
   bool _allowNetUpdateOnPending = false;
   bool? _applyProfileUpdate;
@@ -768,6 +792,33 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
         ex?.periodLabel ?? PayslipCalculator.suggestPeriodLabel(_paydayDate);
     _employerCtrl.text = ex?.employerName ?? '';
     _notesCtrl.text = ex?.notes ?? '';
+    final linkedUuid = ex?.linkedEntryUuid;
+    if (linkedUuid != null && linkedUuid.isNotEmpty) {
+      _detectInitialAffectWalletBalance(linkedUuid);
+    }
+  }
+
+  Future<void> _detectInitialAffectWalletBalance(String entryUuid) async {
+    try {
+      final details = await ref
+          .read(entryActionsProvider)
+          .loadEntryDetails(entryUuid);
+      if (!mounted || details == null) return;
+      final accounts = ref.read(accountsProvider).asData?.value ?? const [];
+      final openingEquityUuid = accounts
+          .where((a) => a.code == SystemAccountCodes.openingBalanceEquity)
+          .firstOrNull
+          ?.uuid;
+      if (openingEquityUuid == null) return;
+      final debitsOpeningEquity = details.postings.any(
+        (p) => p.accountUuid == openingEquityUuid && p.debitMinor > 0,
+      );
+      if (debitsOpeningEquity && _affectWalletBalance) {
+        setState(() => _affectWalletBalance = false);
+      }
+    } catch (_) {
+      // Ignore lookup failures when hydrating optional toggle.
+    }
   }
 
   @override
@@ -1505,6 +1556,7 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
         employerTaxWithheldYtdMinor: empTaxYtd,
         notes: _notesCtrl.text,
         existingEntryUuid: widget.linkExistingEntryUuid,
+        affectWalletBalance: _affectWalletBalance,
       );
       if (shouldUpdateProfile && profileChange != null) {
         final cur = profileChange.currentProfile;
@@ -1834,6 +1886,28 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
                         onChanged: (v) =>
                             setState(() => _depositAccountUuid = v),
                       ),
+                      if (!_isCompletingPending &&
+                          widget.linkExistingEntryUuid == null) ...[
+                        const SizedBox(height: 6),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: const Text(
+                            'Already in my wallet',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            !_affectWalletBalance
+                                ? 'Records income, taxes & payslip history without changing your wallet balance.'
+                                : 'Adds net pay to the selected bank/wallet balance.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          value: !_affectWalletBalance,
+                          onChanged: (alreadyInWallet) => setState(
+                            () => _affectWalletBalance = !alreadyInWallet,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Row(
                         children: [

@@ -1,0 +1,352 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import '../models/report_models.dart';
+import '../money/money.dart';
+
+/// Traffic-light health status for at-a-glance report verdicts.
+enum ReportHealthStatus {
+  onTrack,
+  watchOut,
+  overBudget,
+}
+
+/// Plain-English summary verdict displayed at the top of Daily, Weekly, and
+/// Monthly reports.
+class ReportGlanceVerdict {
+  final ReportHealthStatus status;
+  final String badge;
+  final String headline;
+  final String detail;
+
+  const ReportGlanceVerdict({
+    required this.status,
+    required this.badge,
+    required this.headline,
+    required this.detail,
+  });
+}
+
+/// One calendar week slice inside a focused month (Monday–Sunday, clipped to
+/// the month's first and last day).
+class MonthWeekBucket {
+  final int weekNumber;
+  final DateTime startDate;
+  final DateTime endDate;
+  final int actualSpendMinor;
+  final int projectedSpendMinor;
+  final int incomeMinor;
+  final bool containsToday;
+  final bool isAllFuture;
+
+  const MonthWeekBucket({
+    required this.weekNumber,
+    required this.startDate,
+    required this.endDate,
+    required this.actualSpendMinor,
+    required this.projectedSpendMinor,
+    required this.incomeMinor,
+    required this.containsToday,
+    required this.isAllFuture,
+  });
+
+  int get totalSpendMinor => actualSpendMinor + projectedSpendMinor;
+  bool get hasProjection => projectedSpendMinor > 0;
+}
+
+/// Pure-Dart helpers that turn [DailyReportData], [WeeklyReportData], and
+/// [MonthlyReportData] into plain-English verdicts and daily safe-to-spend
+/// guidance.
+abstract final class ReportGlance {
+  /// Safe-to-spend per remaining day in the current week, or `null` when
+  /// viewing a past/future week or when neither income nor daily limit is set.
+  static int? safeToSpendPerDayForWeekly(WeeklyReportData report) {
+    if (report.periodState != ReportPeriodState.current ||
+        report.futureDays <= 0) {
+      return null;
+    }
+    if (report.forecastTotalIncomeMinor > 0) {
+      final remaining = report.forecastTotalIncomeMinor -
+          report.actualTotalSpendMinor -
+          report.projectedBillsMinor;
+      return (remaining / report.futureDays).floor().clamp(0, 1 << 50);
+    }
+    if (report.dailyLimitMinor > 0) {
+      final remaining =
+          (report.dailyLimitMinor * 7) - report.actualDiscretionaryMinor;
+      return (remaining / report.futureDays).floor().clamp(0, 1 << 50);
+    }
+    return null;
+  }
+
+  /// Safe-to-spend per remaining day in the focused current month, or `null`
+  /// when viewing a past/future month or when neither income nor limit is set.
+  static int? safeToSpendPerDayForMonthly(MonthlyReportData report) {
+    final fm = report.focusedMonthPoint;
+    if (!fm.isCurrentMonth || fm.remainingFutureDays <= 0) {
+      return null;
+    }
+    if (fm.combinedIncomeMinor > 0) {
+      final remaining = fm.combinedIncomeMinor -
+          fm.actualTotalSpendMinor -
+          fm.projectedBillsMinor;
+      return (remaining / fm.remainingFutureDays).floor().clamp(0, 1 << 50);
+    }
+    if (report.dailyLimitMinor > 0) {
+      final daysInMonth = DateTime(fm.year, fm.month + 1, 0).day;
+      final remaining =
+          (report.dailyLimitMinor * daysInMonth) - fm.actualDiscretionaryMinor;
+      return (remaining / fm.remainingFutureDays).floor().clamp(0, 1 << 50);
+    }
+    return null;
+  }
+
+  /// Plain-English verdict for [DailyReportData].
+  static ReportGlanceVerdict forDaily(
+    DailyReportData report,
+    CurrencySpec spec,
+  ) {
+    String fmt(int minor) => Money(minor, spec.code).format(spec);
+    final topCat = report.categories.isNotEmpty ? report.categories.first : null;
+
+    if (report.periodState == ReportPeriodState.future) {
+      final hasIncome = report.forecastTotalIncomeMinor > 0;
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.onTrack,
+        badge: 'Forecast',
+        headline:
+            'Estimated ${fmt(report.forecastTotalSpendMinor)} planned for this day.',
+        detail: hasIncome
+            ? 'Expected income of ${fmt(report.forecastTotalIncomeMinor)} leaves ${fmt(report.forecastNetCashflowMinor)} left over.'
+            : (report.projectedBillsMinor > 0
+                ? 'Includes ${fmt(report.projectedBillsMinor)} in scheduled bills.'
+                : 'Based on your ${report.projectionBasis == ReportProjectionBasis.dailyLimit ? 'daily budget' : 'usual daily pace'}.'),
+      );
+    }
+
+    if (report.isOverDailyLimit) {
+      final overBy = -report.dailyBudgetRemainingMinor;
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Over budget',
+        headline:
+            '${fmt(overBy)} over your ${fmt(report.dailyLimitMinor)} daily budget.',
+        detail: topCat != null
+            ? 'Biggest driver: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'Everyday spending exceeded your daily budget.',
+      );
+    }
+
+    if (report.dailyLimitMinor > 0 && report.dailyBudgetUsedFraction >= 0.85) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.watchOut,
+        badge: 'Heads up',
+        headline:
+            'Close to your daily limit — ${fmt(report.dailyBudgetRemainingMinor)} left today.',
+        detail: topCat != null
+            ? 'Top category so far: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'You have used ${(report.dailyBudgetUsedFraction * 100).round()}% of your daily budget.',
+      );
+    }
+
+    if (report.forecastTotalSpendMinor == 0 &&
+        report.forecastTotalIncomeMinor == 0) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.onTrack,
+        badge: 'On track',
+        headline: 'No spending logged for this day yet.',
+        detail: report.dailyLimitMinor > 0
+            ? 'Full ${fmt(report.dailyLimitMinor)} daily budget available.'
+            : 'A quiet no-spend day so far.',
+      );
+    }
+
+    final detailParts = <String>[];
+    if (report.dailyLimitMinor > 0) {
+      detailParts.add('${fmt(report.dailyBudgetRemainingMinor)} left in daily budget');
+    }
+    if (topCat != null) {
+      detailParts.add('Top spend: ${topCat.name} (${fmt(topCat.amountMinor)})');
+    }
+    return ReportGlanceVerdict(
+      status: ReportHealthStatus.onTrack,
+      badge: 'On track',
+      headline: report.periodState == ReportPeriodState.past
+          ? 'Finished the day within budget at ${fmt(report.forecastTotalSpendMinor)}.'
+          : 'On track today with ${fmt(report.forecastTotalSpendMinor)} spent so far.',
+      detail: detailParts.isNotEmpty
+          ? '${detailParts.join(' · ')}.'
+          : 'Spending is well within your daily average.',
+    );
+  }
+
+  /// Plain-English verdict for [WeeklyReportData].
+  static ReportGlanceVerdict forWeekly(
+    WeeklyReportData report,
+    CurrencySpec spec,
+  ) {
+    String fmt(int minor) => Money(minor, spec.code).format(spec);
+    final topCat = report.categories.isNotEmpty ? report.categories.first : null;
+    final wowPct = report.displayWowDeltaPercent;
+    final safePerDay = safeToSpendPerDayForWeekly(report);
+    final hasIncome = report.forecastTotalIncomeMinor > 0;
+    final net = report.forecastNetCashflowMinor;
+
+    if (hasIncome && net < 0) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Over budget',
+        headline:
+            '${fmt(-net)} more is going out than coming in this week.',
+        detail: topCat != null
+            ? 'Biggest driver: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'Spending and bills exceed this week’s income.',
+      );
+    }
+
+    final highWow = wowPct != null && wowPct > 15.0;
+    final moreOverDays =
+        report.elapsedDays > 0 && report.daysOverLimit > report.daysOnTrack;
+    if (highWow || moreOverDays) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.watchOut,
+        badge: 'Heads up',
+        headline: highWow
+            ? 'Spending is ${wowPct.round()}% higher than last week (${fmt(report.wowDeltaMinor.abs())} more).'
+            : '${report.daysOverLimit} of ${report.elapsedDays} days went over your daily budget.',
+        detail: safePerDay != null
+            ? 'Safe to spend ${fmt(safePerDay)}/day for the rest of the week.'
+            : (topCat != null
+                ? 'Mostly driven by ${topCat.name} (${fmt(topCat.amountMinor)}).'
+                : 'Keep an eye on everyday spending for the rest of the week.'),
+      );
+    }
+
+    final headline = hasIncome
+        ? 'On track — ${fmt(net)} expected left over this week.'
+        : (report.periodState == ReportPeriodState.past
+            ? 'Finished the week at ${fmt(report.forecastTotalSpendMinor)} spent.'
+            : 'On track for ${fmt(report.forecastTotalSpendMinor)} this week.');
+    final detail = safePerDay != null
+        ? 'Safe to spend ${fmt(safePerDay)}/day for the remaining ${report.futureDays} day${report.futureDays == 1 ? '' : 's'}.'
+        : (topCat != null
+            ? 'Top category: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'Spending is steady compared to your daily average.');
+
+    return ReportGlanceVerdict(
+      status: ReportHealthStatus.onTrack,
+      badge: 'On track',
+      headline: headline,
+      detail: detail,
+    );
+  }
+
+  /// Plain-English verdict for [MonthlyReportData].
+  static ReportGlanceVerdict forMonthly(
+    MonthlyReportData report,
+    CurrencySpec spec,
+  ) {
+    String fmt(int minor) => Money(minor, spec.code).format(spec);
+    final topCat = report.categories.isNotEmpty ? report.categories.first : null;
+    final deltaPct = report.displayDeltaPercent;
+    final safePerDay = safeToSpendPerDayForMonthly(report);
+    final hasIncome = report.windowForecastIncomeMinor > 0;
+    final net = report.windowForecastNetMinor;
+
+    if (hasIncome && net < 0) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Over budget',
+        headline:
+            '${fmt(-net)} more is going out than coming in across this ${report.windowMonths}M window.',
+        detail: topCat != null
+            ? 'Biggest driver: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'Outflows exceed income across the selected months.',
+      );
+    }
+
+    if (deltaPct != null && deltaPct > 15.0) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.watchOut,
+        badge: 'Heads up',
+        headline:
+            'Spending is ${deltaPct.round()}% higher than the prior ${report.windowMonths} months.',
+        detail: safePerDay != null
+            ? 'Safe to spend ${fmt(safePerDay)}/day for the rest of this month.'
+            : (topCat != null
+                ? 'Top category: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+                : 'Your spending pace is above your previous window.'),
+      );
+    }
+
+    final headline = hasIncome
+        ? 'On track — ${fmt(net)} left over across this ${report.windowMonths}M window.'
+        : 'Averaging ${fmt(report.activeMonthlyAverageSpendMinor)}/month across ${report.activeMonthCount} active month${report.activeMonthCount == 1 ? '' : 's'}.';
+    final detail = safePerDay != null
+        ? 'Safe to spend ${fmt(safePerDay)}/day for the rest of this month.'
+        : (topCat != null
+            ? 'Top category: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+            : 'Cashflow and spending pace look healthy.');
+
+    return ReportGlanceVerdict(
+      status: ReportHealthStatus.onTrack,
+      badge: 'On track',
+      headline: headline,
+      detail: detail,
+    );
+  }
+
+  /// Groups `report.focusedMonthDays` into week buckets starting on
+  /// [weekStartDay] (ISO weekday `1..7`, default `DateTime.monday`), clipped to
+  /// the focused month's boundaries.
+  static List<MonthWeekBucket> groupFocusedMonthByWeek(
+    MonthlyReportData report, {
+    int weekStartDay = DateTime.monday,
+  }) {
+    final days = report.focusedMonthDays;
+    if (days.isEmpty) return const [];
+    final safeStart = weekStartDay.clamp(DateTime.monday, DateTime.sunday);
+
+    final buckets = <MonthWeekBucket>[];
+    var currentGroup = <ReportDayPoint>[];
+
+    void flushGroup() {
+      if (currentGroup.isEmpty) return;
+      var actual = 0;
+      var projected = 0;
+      var income = 0;
+      var containsToday = false;
+      var allFuture = true;
+      for (final d in currentGroup) {
+        actual += d.actualSpendFor(report.spendMode);
+        projected += d.projectedSpendFor(report.spendMode);
+        income += d.actualIncomeMinor + d.projectedIncomeMinor;
+        if (d.isToday) containsToday = true;
+        if (!d.isFuture) allFuture = false;
+      }
+      buckets.add(
+        MonthWeekBucket(
+          weekNumber: buckets.length + 1,
+          startDate: currentGroup.first.date,
+          endDate: currentGroup.last.date,
+          actualSpendMinor: actual,
+          projectedSpendMinor: projected,
+          incomeMinor: income,
+          containsToday: containsToday,
+          isAllFuture: allFuture,
+        ),
+      );
+      currentGroup = <ReportDayPoint>[];
+    }
+
+    for (final day in days) {
+      if (currentGroup.isNotEmpty && day.date.weekday == safeStart) {
+        flushGroup();
+      }
+      currentGroup.add(day);
+    }
+    flushGroup();
+
+    return List.unmodifiable(buckets);
+  }
+}

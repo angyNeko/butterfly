@@ -196,7 +196,7 @@ void main() {
     expect(find.byType(CompactFinanceView), findsOneWidget);
     expect(find.textContaining('Total Balance'), findsNothing);
     expect(find.textContaining('My Spending'), findsOneWidget);
-    expect(find.text('Daily Avg'), findsOneWidget);
+    expect(find.textContaining('Daily Avg'), findsOneWidget);
     expect(find.text('Activities'), findsNothing);
     expect(find.text('BILLS & DUES'), findsOneWidget);
     expect(find.text('ACTIVITY & TRENDS'), findsOneWidget);
@@ -245,25 +245,19 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Scroll to Spending by Category donut on Finance
+    // Verify CategoryDonutChart is merged into the top My Spending card on Finance
     final financeScrollable = find
         .descendant(
           of: find.byType(CompactFinanceView),
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.scrollUntilVisible(
-      find.byType(CategoryDonutChart),
-      300,
-      scrollable: financeScrollable,
-    );
-    await tester.pumpAndSettle();
     expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    // Scroll back up to Bills & Dues card → Bills & Dues page and switch to Active Bills
+    // Scroll down to Bills & Dues card → Bills & Dues page and switch to Active Bills
     await tester.scrollUntilVisible(
       find.text('Bills & Dues'),
-      -300,
+      300,
       scrollable: financeScrollable,
     );
     await tester.pumpAndSettle();

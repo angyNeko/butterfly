@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import '../models/enums.dart';
 import '../models/report_models.dart';
 import '../money/money.dart';
 
@@ -349,4 +350,153 @@ abstract final class ReportGlance {
 
     return List.unmodifiable(buckets);
   }
+
+  /// Builds a month-by-month dues series (Fixed Bills vs. Installments) from
+  /// [report.months] and [report.windowScheduledItems].
+  static List<MonthlyDuesPoint> buildMonthlyDuesSeries(
+    MonthlyReportData report,
+  ) {
+    final byYm = <String, List<ProjectedScheduleItem>>{};
+    for (final item in report.windowScheduledItems) {
+      if (item.isSkipped || !item.isOutflow) continue;
+      if (item.date.length < 7) continue;
+      final ym = item.date.substring(0, 7);
+      (byYm[ym] ??= <ProjectedScheduleItem>[]).add(item);
+    }
+
+    final points = <MonthlyDuesPoint>[];
+    for (final m in report.months) {
+      final ym = '${m.year}-${m.month.toString().padLeft(2, '0')}';
+      final items = List<ProjectedScheduleItem>.unmodifiable(
+        byYm[ym] ?? const <ProjectedScheduleItem>[],
+      );
+      var bills = 0;
+      var installments = 0;
+      for (final item in items) {
+        if (item.kind == ScheduleKind.installment) {
+          installments += item.amountMinor;
+        } else {
+          bills += item.amountMinor;
+        }
+      }
+      points.add(
+        MonthlyDuesPoint(
+          year: m.year,
+          month: m.month,
+          billsMinor: bills,
+          installmentsMinor: installments,
+          items: items,
+          isCurrentMonth: m.isCurrentMonth,
+          isFutureMonth: m.isFutureMonth,
+        ),
+      );
+    }
+    return List.unmodifiable(points);
+  }
+
+  /// Computes a plain-English daily limit recommendation from current cash/bank
+  /// balances, expected income, and upcoming dues.
+  static DailyLimitPlan buildDailyLimitPlan({
+    required String periodLabel,
+    required int remainingDays,
+    required int liquidCashMinor,
+    required int upcomingIncomeMinor,
+    required int upcomingDuesMinor,
+    required int currentDailyLimitMinor,
+    required int dailyAvgSpendMinor,
+    required CurrencySpec spec,
+  }) {
+    final safeDays = remainingDays < 1 ? 1 : remainingDays;
+    final available =
+        liquidCashMinor + upcomingIncomeMinor - upcomingDuesMinor;
+    final safeDaily = available > 0 ? (available / safeDays).floor() : 0;
+
+    String fmt(int minor) => Money(minor, spec.code).format(spec);
+
+    final ReportHealthStatus status;
+    final String headline;
+    if (available <= 0) {
+      status = ReportHealthStatus.overBudget;
+      headline =
+          'Upcoming dues exceed your available money by ${fmt(-available)}.';
+    } else if (currentDailyLimitMinor > safeDaily) {
+      status = ReportHealthStatus.watchOut;
+      headline = 'Lower your daily limit to ${fmt(safeDaily)}/day to stay covered.';
+    } else if (dailyAvgSpendMinor > safeDaily) {
+      status = ReportHealthStatus.watchOut;
+      headline =
+          'Your limit fits, but your daily avg (${fmt(dailyAvgSpendMinor)}) is above ${fmt(safeDaily)}/day.';
+    } else {
+      status = ReportHealthStatus.onTrack;
+      headline =
+          'Your ${fmt(currentDailyLimitMinor)}/day limit fits comfortably.';
+    }
+
+    return DailyLimitPlan(
+      periodLabel: periodLabel,
+      remainingDays: safeDays,
+      liquidCashMinor: liquidCashMinor,
+      upcomingIncomeMinor: upcomingIncomeMinor,
+      upcomingDuesMinor: upcomingDuesMinor,
+      availableForEverydayMinor: available,
+      currentDailyLimitMinor: currentDailyLimitMinor,
+      dailyAvgSpendMinor: dailyAvgSpendMinor,
+      safeDailyLimitMinor: safeDaily,
+      status: status,
+      headline: headline,
+    );
+  }
+}
+
+/// Monthly dues summary separating Fixed Bills from Installments.
+class MonthlyDuesPoint {
+  final int year;
+  final int month;
+  final int billsMinor;
+  final int installmentsMinor;
+  final List<ProjectedScheduleItem> items;
+  final bool isCurrentMonth;
+  final bool isFutureMonth;
+
+  const MonthlyDuesPoint({
+    required this.year,
+    required this.month,
+    required this.billsMinor,
+    required this.installmentsMinor,
+    required this.items,
+    this.isCurrentMonth = false,
+    this.isFutureMonth = false,
+  });
+
+  int get totalDuesMinor => billsMinor + installmentsMinor;
+}
+
+/// Plain-English Daily Limit Planner summary connecting balances, dues, and
+/// everyday spending capacity.
+class DailyLimitPlan {
+  final String periodLabel;
+  final int remainingDays;
+  final int liquidCashMinor;
+  final int upcomingIncomeMinor;
+  final int upcomingDuesMinor;
+  final int availableForEverydayMinor;
+  final int currentDailyLimitMinor;
+  final int dailyAvgSpendMinor;
+  final int safeDailyLimitMinor;
+  final ReportHealthStatus status;
+  final String headline;
+
+  const DailyLimitPlan({
+    required this.periodLabel,
+    required this.remainingDays,
+    required this.liquidCashMinor,
+    required this.upcomingIncomeMinor,
+    required this.upcomingDuesMinor,
+    required this.availableForEverydayMinor,
+    required this.currentDailyLimitMinor,
+    required this.dailyAvgSpendMinor,
+    required this.safeDailyLimitMinor,
+    required this.status,
+    required this.headline,
+  });
 }

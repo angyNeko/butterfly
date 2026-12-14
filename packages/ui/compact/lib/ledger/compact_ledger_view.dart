@@ -51,6 +51,7 @@ class CompactFinanceView extends ConsumerStatefulWidget {
 class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
   late DateTime _selectedMonth =
       DateTime(DateTime.now().year, DateTime.now().month);
+  bool _showAllCategories = false;
 
   void _shiftMonth(int delta) {
     setState(() {
@@ -167,7 +168,6 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
     final spendByCatUuid = <String, int>{};
     var postedActivityCount = 0;
     var todaySpendMinor = 0;
-    var totalIncomeMinor = 0;
 
     for (final e in monthFeed) {
       if (e.entry.status != EntryStatus.posted ||
@@ -189,11 +189,6 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
               todaySpendMinor += exp;
             }
           }
-        } else if (acc.nature == AccountNature.income) {
-          final inc = p.creditMinor - p.debitMinor;
-          if (inc > 0) {
-            totalIncomeMinor += inc;
-          }
         }
       }
     }
@@ -203,7 +198,6 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
     final elapsedDays =
         isCurrentMonth ? now.day.clamp(1, monthEnd.day) : monthEnd.day;
     final dailyAvgMinor = (totalCategorySpend / elapsedDays).round();
-    final netMinor = totalIncomeMinor - totalCategorySpend;
 
     final sortedCategories = spendByCatUuid.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
@@ -321,75 +315,194 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            formatMinor(totalCategorySpend, spec),
-            style: theme.textTheme.displaySmall?.copyWith(
-              color: useOledHero ? const Color(0xFF0A0D12) : null,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -1.1,
-              height: 1.05,
-              fontFeatures: const [FontFeature.tabularFigures()],
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMinor(totalCategorySpend, spec),
+                      style: theme.textTheme.displaySmall?.copyWith(
+                        color: useOledHero ? const Color(0xFF0A0D12) : null,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -1.1,
+                        height: 1.05,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.calendar_today_rounded,
+                        size: 14,
+                        color: useOledHero
+                            ? const Color(0xFF0A0D12)
+                            : theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Daily Avg · ${formatMinor(dailyAvgMinor, spec)}/day',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: useOledHero
+                                ? const Color(0xFF0A0D12).withValues(alpha: 0.78)
+                                : theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
+            if (donutItems.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Builder(
+                builder: (context) {
+                  final chart = CategoryDonutChart(
+                    categories: [
+                      for (final d in donutItems) d.item,
+                    ],
+                    centerAmountLabel:
+                        '${(donutItems.first.item.shareFraction * 100).round()}%',
+                    centerSubtitle: 'Top',
+                    size: 108,
+                  );
+                  if (!useOledHero) return chart;
+                  return Theme(
+                    data: theme.copyWith(
+                      colorScheme: theme.colorScheme.copyWith(
+                        onSurface: const Color(0xFF0A0D12),
+                        onSurfaceVariant:
+                            const Color(0xFF0A0D12).withValues(alpha: 0.72),
+                        surfaceContainerHighest:
+                            Colors.white.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: chart,
+                  );
+                },
+              ),
+            ],
+          ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Divider(
           height: 1,
           color: useOledHero
               ? const Color(0xFF0A0D12).withValues(alpha: 0.12)
               : null,
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _SpendingStatCol(
-                icon: Icons.calendar_today_rounded,
-                iconColor: useOledHero
-                    ? const Color(0xFF0A0D12)
-                    : theme.colorScheme.primary,
-                label: 'Daily Avg',
-                value: formatMinor(dailyAvgMinor, spec),
-                onLightSurface: useOledHero,
-              ),
+        const SizedBox(height: 10),
+        if (donutItems.isEmpty)
+          Text(
+            'No category spending in $monthLabel yet.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: useOledHero
+                  ? const Color(0xFF0A0D12).withValues(alpha: 0.72)
+                  : theme.colorScheme.onSurfaceVariant,
             ),
-            Expanded(
-              child: _SpendingStatCol(
-                icon: Icons.arrow_downward_rounded,
-                iconColor: useOledHero
-                    ? const Color(0xFF047857)
-                    : const Color(0xFF10B981),
-                label: 'Income',
-                value: formatMinor(totalIncomeMinor, spec),
-                onLightSurface: useOledHero,
+          )
+        else ...[
+          for (var i = 0;
+              i <
+                  (_showAllCategories
+                      ? donutItems.length
+                      : donutItems.length.clamp(0, 4));
+              i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                color: useOledHero
+                    ? const Color(0xFF0A0D12).withValues(alpha: 0.10)
+                    : null,
               ),
-            ),
-            Expanded(
-              child: _SpendingStatCol(
-                icon: Icons.balance_rounded,
-                iconColor: useOledHero
-                    ? const Color(0xFF0A0D12)
-                    : theme.colorScheme.onSurfaceVariant,
-                label: 'Net',
-                value: formatMinor(
-                  netMinor,
-                  spec,
-                  showSign: true,
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => openActivities(accountUuid: donutItems[i].uuid),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: donutItems[i].item.color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        donutItems[i].item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: useOledHero ? const Color(0xFF0A0D12) : null,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${(donutItems[i].item.shareFraction * 100).round()}%',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: useOledHero
+                            ? const Color(0xFF0A0D12).withValues(alpha: 0.72)
+                            : theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formatMinor(donutItems[i].item.amountMinor, spec),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: useOledHero ? const Color(0xFF0A0D12) : null,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
-                valueColor: useOledHero
-                    ? (netMinor > 0
-                        ? const Color(0xFF065F46)
-                        : const Color(0xFF0A0D12))
-                    : (netMinor > 0 ? const Color(0xFF10B981) : null),
-                onLightSurface: useOledHero,
               ),
             ),
           ],
-        ),
+          if (donutItems.length > 4)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(
+                  () => _showAllCategories = !_showAllCategories,
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  foregroundColor: useOledHero
+                      ? const Color(0xFF0A0D12)
+                      : theme.colorScheme.primary,
+                ),
+                child: Text(
+                  _showAllCategories
+                      ? 'Show less'
+                      : 'Show all ${donutItems.length} categories',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+        ],
       ],
     );
 
@@ -771,203 +884,11 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 22),
-
-                // 6. Spending by Category Graph (synced to top Month Selector)
-                Row(
-                  children: [
-                    const Expanded(
-                      child: HyperSectionLabel('SPENDING BY CATEGORY'),
-                    ),
-                    Text(
-                      shortMonthLabel,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                HyperGlassCard(
-                  padding: const EdgeInsets.all(16),
-                  child: donutItems.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.pie_chart_outline_rounded,
-                                size: 36,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'No category spending in $monthLabel',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Log expenses in Transactions to see your spending breakdown.',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : Column(
-                          children: [
-                            Center(
-                              child: CategoryDonutChart(
-                                categories: [
-                                  for (final d in donutItems) d.item,
-                                ],
-                                centerAmountLabel: formatMinor(
-                                  totalCategorySpend,
-                                  spec,
-                                ),
-                                centerSubtitle: 'Spent',
-                                size: 164,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            for (var i = 0; i < donutItems.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () => openActivities(
-                                  accountUuid: donutItems[i].uuid,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                    horizontal: 4,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 11,
-                                        height: 11,
-                                        decoration: BoxDecoration(
-                                          color: donutItems[i].item.color,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          donutItems[i].item.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${(donutItems[i].item.shareFraction * 100).round()}%',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        formatMinor(
-                                          donutItems[i].item.amountMinor,
-                                          spec,
-                                        ),
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                ),
               ],
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SpendingStatCol extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final bool onLightSurface;
-
-  const _SpendingStatCol({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.onLightSurface = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final labelColor = onLightSurface
-        ? const Color(0xFF0A0D12).withValues(alpha: 0.68)
-        : theme.colorScheme.onSurfaceVariant;
-    final effectiveValueColor =
-        valueColor ?? (onLightSurface ? const Color(0xFF0A0D12) : null);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 13, color: iconColor),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: labelColor,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 3),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w900,
-              color: effectiveValueColor,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

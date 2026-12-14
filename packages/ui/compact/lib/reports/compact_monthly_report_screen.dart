@@ -44,6 +44,8 @@ class CompactMonthlyReportScreen extends ConsumerStatefulWidget {
       _CompactMonthlyReportScreenState();
 }
 
+enum _MonthlyChartMode { line, dues, bars }
+
 class _CompactMonthlyReportScreenState
     extends ConsumerState<CompactMonthlyReportScreen> {
   late int _windowMonths = ReportCalculator.supportedMonthlyWindows.contains(
@@ -60,7 +62,7 @@ class _CompactMonthlyReportScreenState
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
-  bool _showLineChart = true;
+  _MonthlyChartMode _chartMode = _MonthlyChartMode.line;
 
   void _shiftWindow(int deltaMonths) {
     setState(() {
@@ -76,6 +78,16 @@ class _CompactMonthlyReportScreenState
     setState(() {
       _windowEndMonth = DateTime(now.year, now.month, 1);
       _focusedMonth = _windowEndMonth;
+    });
+  }
+
+  void _jumpToNext12Months() {
+    final now = DateTime.now();
+    setState(() {
+      _windowMonths = 12;
+      _windowEndMonth = DateTime(now.year, now.month + 11, 1);
+      _focusedMonth = DateTime(now.year, now.month, 1);
+      _chartMode = _MonthlyChartMode.dues;
     });
   }
 
@@ -101,6 +113,16 @@ class _CompactMonthlyReportScreenState
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = resolveCurrencySpec(currencies, prefs.activeCurrencyCode);
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+    final liquidCashMinor = balances
+        .where(
+          (b) =>
+              !b.account.isSystem &&
+              b.account.nature == AccountNature.asset &&
+              b.account.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+        )
+        .fold<int>(0, (s, b) => s + b.balanceMinor);
     final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
     final schedules = ref.watch(allSchedulesProvider).asData?.value ?? const [];
     final occurrences =
@@ -200,6 +222,55 @@ class _CompactMonthlyReportScreenState
       report,
       weekStartDay: prefs.weekStartDay,
     );
+    final duesSeries = ReportGlance.buildMonthlyDuesSeries(report);
+    final focusedDuesPoint = duesSeries.firstWhere(
+      (d) =>
+          d.year == report.focusedMonth.year &&
+          d.month == report.focusedMonth.month,
+      orElse: () => duesSeries.last,
+    );
+
+    final DailyLimitPlan dailyLimitPlan;
+    if (report.focusedMonthPoint.isFutureMonth) {
+      dailyLimitPlan = ReportGlance.buildDailyLimitPlan(
+        periodLabel: shortFocusedLabel,
+        remainingDays: report.focusedMonthDays.length,
+        liquidCashMinor: liquidCashMinor,
+        upcomingIncomeMinor: report.focusedMonthPoint.projectedIncomeMinor,
+        upcomingDuesMinor: report.focusedMonthPoint.projectedBillsMinor,
+        currentDailyLimitMinor: prefs.dailySpendLimitMinor,
+        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
+        spec: spec,
+      );
+    } else {
+      final endOfCurrMonth = ReportCalculator.endOfMonth(today.year, today.month);
+      final endOfCurrMonthIso = formatIsoDate(endOfCurrMonth);
+      final remainingDays = (endOfCurrMonth.day - today.day + 1).clamp(1, 31);
+      var upcomingInc = 0;
+      var upcomingDues = 0;
+      for (final item in report.windowScheduledItems) {
+        if (!item.isPending) continue;
+        if (item.date.compareTo(todayIso) < 0 ||
+            item.date.compareTo(endOfCurrMonthIso) > 0) {
+          continue;
+        }
+        if (item.isInflow) {
+          upcomingInc += item.amountMinor;
+        } else if (item.isOutflow) {
+          upcomingDues += item.amountMinor;
+        }
+      }
+      dailyLimitPlan = ReportGlance.buildDailyLimitPlan(
+        periodLabel: 'Rest of ${shortMonthNames[today.month - 1]}',
+        remainingDays: remainingDays,
+        liquidCashMinor: liquidCashMinor,
+        upcomingIncomeMinor: upcomingInc,
+        upcomingDuesMinor: upcomingDues,
+        currentDailyLimitMinor: prefs.dailySpendLimitMinor,
+        dailyAvgSpendMinor: report.historicalDailyAvgMinor,
+        spec: spec,
+      );
+    }
 
     return Scaffold(
       body: HyperAmbientCanvas(
@@ -244,15 +315,33 @@ class _CompactMonthlyReportScreenState
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
               sliver: SliverList.list(
                 children: [
-                  // 1. 3M / 6M / 9M / 12M Horizon Selector
-                  HyperSegmentedControl<int>(
-                    selected: _windowMonths,
-                    onChanged: (v) => setState(() => _windowMonths = v),
-                    segments: const [
-                      HyperSegment(value: 3, label: '3M'),
-                      HyperSegment(value: 6, label: '6M'),
-                      HyperSegment(value: 9, label: '9M'),
-                      HyperSegment(value: 12, label: '12M'),
+                  // 1. 3M / 6M / 9M / 12M Horizon Selector + 1-tap Next 12M
+                  Row(
+                    children: [
+                      Expanded(
+                        child: HyperSegmentedControl<int>(
+                          selected: _windowMonths,
+                          onChanged: (v) => setState(() => _windowMonths = v),
+                          segments: const [
+                            HyperSegment(value: 3, label: '3M'),
+                            HyperSegment(value: 6, label: '6M'),
+                            HyperSegment(value: 9, label: '9M'),
+                            HyperSegment(value: 12, label: '12M'),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ActionChip(
+                        avatar: Icon(
+                          Icons.event_repeat_rounded,
+                          size: 15,
+                          color: theme.colorScheme.primary,
+                        ),
+                        label: const Text('Next 12M'),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        onPressed: _jumpToNext12Months,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -300,51 +389,108 @@ class _CompactMonthlyReportScreenState
                   ),
                   const SizedBox(height: 16),
 
-                  // 4. Multi-Month Cashflow Chart (3M/6M/9M/12M) — line graph first
-                  Row(
+                  // 4. Multi-Month Chart (Line / Dues / Bars) — graphs first
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: HyperSectionLabel(
-                          '$_windowMonths-MONTH CASHFLOW & FORECAST',
-                        ),
+                      HyperSectionLabel(
+                        '$_windowMonths-MONTH CASHFLOW & FORECAST',
                       ),
-                      const SizedBox(width: 8),
                       _ChartModeTogglePills(
-                        showLine: _showLineChart,
-                        onChanged: (v) => setState(() => _showLineChart = v),
+                        mode: _chartMode,
+                        onChanged: (v) => setState(() => _chartMode = v),
                       ),
                     ],
                   ),
                   HyperGlassCard(
                     padding: const EdgeInsets.all(16),
-                    child: _showLineChart
-                        ? MultiMonthSpendLineChart(
-                            months: report.months,
-                            spendMode: _spendMode,
-                            currency: spec,
-                            focusedYear: report.focusedMonth.year,
-                            focusedMonth: report.focusedMonth.month,
-                            monthlyAverageMinor:
-                                report.activeMonthlyAverageSpendMinor,
-                            onSelectMonth: (y, m) => setState(() {
-                              _focusedMonth = DateTime(y, m, 1);
-                            }),
-                          )
-                        : MultiMonthCashflowChart(
-                            months: report.months,
-                            spendMode: _spendMode,
-                            currency: spec,
-                            focusedYear: report.focusedMonth.year,
-                            focusedMonth: report.focusedMonth.month,
-                            projectionLabel:
-                                _projectionBasis ==
-                                        ReportProjectionBasis.dailyLimit
-                                    ? 'My Budget'
-                                    : 'Daily Avg',
-                            onSelectMonth: (y, m) => setState(() {
-                              _focusedMonth = DateTime(y, m, 1);
-                            }),
-                          ),
+                    child: switch (_chartMode) {
+                      _MonthlyChartMode.line => MultiMonthSpendLineChart(
+                          months: report.months,
+                          spendMode: _spendMode,
+                          currency: spec,
+                          focusedYear: report.focusedMonth.year,
+                          focusedMonth: report.focusedMonth.month,
+                          monthlyAverageMinor:
+                              report.activeMonthlyAverageSpendMinor,
+                          onSelectMonth: (y, m) => setState(() {
+                            _focusedMonth = DateTime(y, m, 1);
+                          }),
+                        ),
+                      _MonthlyChartMode.dues => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MonthlyDuesBarChart(
+                              months: duesSeries,
+                              currency: spec,
+                              focusedYear: report.focusedMonth.year,
+                              focusedMonth: report.focusedMonth.month,
+                              onSelectMonth: (y, m) => setState(() {
+                                _focusedMonth = DateTime(y, m, 1);
+                              }),
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Divider(height: 1),
+                            ),
+                            Text(
+                              'Dues in $shortFocusedLabel (${focusedDuesPoint.items.length})',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (focusedDuesPoint.items.isEmpty)
+                              Text(
+                                'No scheduled dues in $shortFocusedLabel.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              )
+                            else ...[
+                              for (var i = 0;
+                                  i <
+                                      focusedDuesPoint.items.length.clamp(0, 5);
+                                  i++) ...[
+                                if (i > 0) const Divider(height: 1),
+                                _MonthlyDuePreviewRow(
+                                  item: focusedDuesPoint.items[i],
+                                  spec: spec,
+                                ),
+                              ],
+                              if (focusedDuesPoint.items.length > 5)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    '+${focusedDuesPoint.items.length - 5} more in $shortFocusedLabel',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ],
+                        ),
+                      _MonthlyChartMode.bars => MultiMonthCashflowChart(
+                          months: report.months,
+                          spendMode: _spendMode,
+                          currency: spec,
+                          focusedYear: report.focusedMonth.year,
+                          focusedMonth: report.focusedMonth.month,
+                          projectionLabel:
+                              _projectionBasis ==
+                                      ReportProjectionBasis.dailyLimit
+                                  ? 'My Budget'
+                                  : 'Daily Avg',
+                          onSelectMonth: (y, m) => setState(() {
+                            _focusedMonth = DateTime(y, m, 1);
+                          }),
+                        ),
+                    },
                   ),
                   const SizedBox(height: 18),
 
@@ -353,6 +499,18 @@ class _CompactMonthlyReportScreenState
                     report: report,
                     spec: spec,
                     isOled: visual.isOled,
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 5b. Plain-English Daily Limit Planner
+                  _DailyLimitPlannerCard(
+                    plan: dailyLimitPlan,
+                    spec: spec,
+                    onApplyLimit: (minor) async {
+                      await ref
+                          .read(preferencesActionsProvider)
+                          .setDailySpendLimit(minor);
+                    },
                   ),
                   const SizedBox(height: 18),
 
@@ -2113,11 +2271,11 @@ class _MonthlyPaymentSourceRow extends StatelessWidget {
 }
 
 class _ChartModeTogglePills extends StatelessWidget {
-  final bool showLine;
-  final ValueChanged<bool> onChanged;
+  final _MonthlyChartMode mode;
+  final ValueChanged<_MonthlyChartMode> onChanged;
 
   const _ChartModeTogglePills({
-    required this.showLine,
+    required this.mode,
     required this.onChanged,
   });
 
@@ -2135,7 +2293,11 @@ class _ChartModeTogglePills extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final entry in const [(true, 'Line'), (false, 'Bars')])
+          for (final entry in const [
+            (_MonthlyChartMode.line, 'Line'),
+            (_MonthlyChartMode.dues, 'Dues'),
+            (_MonthlyChartMode.bars, 'Bars'),
+          ])
             InkWell(
               borderRadius: BorderRadius.circular(99),
               onTap: () => onChanged(entry.$1),
@@ -2143,7 +2305,7 @@ class _ChartModeTogglePills extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
-                  color: showLine == entry.$1
+                  color: mode == entry.$1
                       ? theme.colorScheme.primary
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(99),
@@ -2152,7 +2314,7 @@ class _ChartModeTogglePills extends StatelessWidget {
                   entry.$2,
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontWeight: FontWeight.w800,
-                    color: showLine == entry.$1
+                    color: mode == entry.$1
                         ? theme.colorScheme.onPrimary
                         : theme.colorScheme.onSurfaceVariant,
                   ),
@@ -2163,4 +2325,417 @@ class _ChartModeTogglePills extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MonthlyDuePreviewRow extends StatelessWidget {
+  final ProjectedScheduleItem item;
+  final CurrencySpec spec;
+
+  const _MonthlyDuePreviewRow({required this.item, required this.spec});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isInst = item.kind == ScheduleKind.installment;
+    final badgeColor =
+        isInst ? const Color(0xFF8B5CF6) : const Color(0xFFF59E0B);
+    final dayLabel = item.date.length >= 10 ? item.date.substring(8, 10) : '';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            decoration: BoxDecoration(
+              color: badgeColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              dayLabel,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: badgeColor,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: badgeColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              isInst ? 'Inst.' : 'Bill',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 9.5,
+                color: badgeColor,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            formatMinor(item.amountMinor, spec),
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DailyLimitPlannerCard extends StatelessWidget {
+  final DailyLimitPlan plan;
+  final CurrencySpec spec;
+  final Future<void> Function(int newLimitMinor) onApplyLimit;
+
+  const _DailyLimitPlannerCard({
+    required this.plan,
+    required this.spec,
+    required this.onApplyLimit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final statusColor = switch (plan.status) {
+      ReportHealthStatus.onTrack => const Color(0xFF10B981),
+      ReportHealthStatus.watchOut => const Color(0xFFF59E0B),
+      ReportHealthStatus.overBudget => theme.colorScheme.error,
+    };
+
+    return HyperGlassCard(
+      padding: const EdgeInsets.all(16),
+      tintColor: statusColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 17, color: statusColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'DAILY LIMIT PLANNER · ${plan.periodLabel.toUpperCase()}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+              Text(
+                '${plan.remainingDays}d',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            plan.headline,
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: statusColor,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.onSurface
+                  .withValues(alpha: isDark ? 0.06 : 0.04),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              children: [
+                _PlannerMathRow(
+                  label: 'Cash & Banks',
+                  value: formatMinor(plan.liquidCashMinor, spec),
+                ),
+                if (plan.upcomingIncomeMinor > 0) ...[
+                  const SizedBox(height: 4),
+                  _PlannerMathRow(
+                    label: '+ Expected Income',
+                    value: '+${formatMinor(plan.upcomingIncomeMinor, spec)}',
+                    valueColor: const Color(0xFF10B981),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                _PlannerMathRow(
+                  label: '− Upcoming Dues',
+                  value: '-${formatMinor(plan.upcomingDuesMinor, spec)}',
+                  valueColor: const Color(0xFFF59E0B),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Divider(height: 1),
+                ),
+                _PlannerMathRow(
+                  label: '= Left for Everyday (${plan.remainingDays}d)',
+                  value: formatMinor(plan.availableForEverydayMinor, spec),
+                  bold: true,
+                  valueColor: plan.availableForEverydayMinor <= 0
+                      ? theme.colorScheme.error
+                      : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _PlannerStatPill(
+                  label: 'Current Limit',
+                  value: formatMinor(plan.currentDailyLimitMinor, spec),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _PlannerStatPill(
+                  label: '30d Daily Avg',
+                  value: formatMinor(plan.dailyAvgSpendMinor, spec),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _PlannerStatPill(
+                  label: 'Safe Limit',
+                  value: formatMinor(plan.safeDailyLimitMinor, spec),
+                  highlightColor: statusColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (plan.safeDailyLimitMinor > 0 &&
+                  plan.safeDailyLimitMinor != plan.currentDailyLimitMinor)
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    await onApplyLimit(plan.safeDailyLimitMinor);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Daily limit updated to ${formatMinor(plan.safeDailyLimitMinor, spec)}/day',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: Text(
+                    'Set to ${formatMinor(plan.safeDailyLimitMinor, spec)}/day',
+                  ),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => _showAdjustDailyLimitSheet(
+                  context,
+                  currentLimitMinor: plan.currentDailyLimitMinor,
+                  safeLimitMinor: plan.safeDailyLimitMinor,
+                  spec: spec,
+                  onSave: onApplyLimit,
+                ),
+                icon: const Icon(Icons.edit_rounded, size: 15),
+                label: const Text('Adjust'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlannerMathRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final bool bold;
+
+  const _PlannerMathRow({
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.bold = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              color: bold ? null : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+            color: valueColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlannerStatPill extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? highlightColor;
+
+  const _PlannerStatPill({
+    required this.label,
+    required this.value,
+    this.highlightColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: highlightColor != null
+            ? highlightColor!.withValues(alpha: 0.14)
+            : theme.colorScheme.onSurface
+                .withValues(alpha: isDark ? 0.06 : 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: highlightColor != null
+            ? Border.all(color: highlightColor!.withValues(alpha: 0.35))
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 10,
+              color: highlightColor ?? theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w900,
+                color: highlightColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showAdjustDailyLimitSheet(
+  BuildContext context, {
+  required int currentLimitMinor,
+  required int safeLimitMinor,
+  required CurrencySpec spec,
+  required Future<void> Function(int minor) onSave,
+}) {
+  final ctrl = TextEditingController(
+    text: (currentLimitMinor / spec.minorUnitFactor)
+        .toStringAsFixed(spec.decimalDigits),
+  );
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        8,
+        20,
+        24 + MediaQuery.of(ctx).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const HyperSheetHandle(),
+          Text(
+            'Adjust Daily Spending Limit',
+            style: Theme.of(ctx)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          if (safeLimitMinor > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Suggested safe limit: ${formatMinor(safeLimitMinor, spec)}/day',
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Daily Limit',
+              prefixText: '${spec.symbol} ',
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () async {
+              final parsed = Money.tryParse(ctrl.text, spec);
+              if (parsed == null || parsed.minor <= 0) return;
+              await onSave(parsed.minor);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Save Daily Limit'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

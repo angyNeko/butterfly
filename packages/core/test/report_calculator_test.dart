@@ -765,5 +765,118 @@ void main() {
       expect(weeks[4].startDate, DateTime(2026, 12, 27));
       expect(weeks[4].endDate, DateTime(2026, 12, 31));
     });
+
+    test('buildMonthlyDuesSeries separates Fixed Bills vs Installments and ignores skipped', () {
+      final report = ReportCalculator.buildMonthlyReport(
+        windowEndMonth: DateTime(2027, 2, 1),
+        windowMonths: 3,
+        focusedMonth: DateTime(2027, 1, 1),
+        today: DateTime(2026, 12, 14),
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: const [],
+        baselineRollups: const [],
+        accounts: accounts,
+        merchants: merchants,
+        schedules: [
+          LedgerSchedule(
+            uuid: 'sch-rent',
+            name: 'Rent',
+            kind: ScheduleKind.bill,
+            timingMode: ScheduleTimingMode.staticTiming,
+            cadenceUuid: monthlyCadence.uuid,
+            accountUuid: billsAcc.uuid,
+            nextRunDate: '2026-12-05',
+            templateJson: const ScheduleTemplate(
+              amountMinor: 1200000,
+              currencyCode: 'PHP',
+            ).toJsonString(),
+          ),
+          LedgerSchedule(
+            uuid: 'sch-phone',
+            name: 'Phone Installment',
+            kind: ScheduleKind.installment,
+            timingMode: ScheduleTimingMode.staticTiming,
+            cadenceUuid: monthlyCadence.uuid,
+            accountUuid: billsAcc.uuid,
+            nextRunDate: '2026-12-15',
+            templateJson: const ScheduleTemplate(
+              amountMinor: 250000,
+              currencyCode: 'PHP',
+            ).toJsonString(),
+          ),
+        ],
+        occurrences: const [
+          ScheduleOccurrence(
+            uuid: 'occ-skip',
+            scheduleUuid: 'sch-phone',
+            sequence: 3,
+            dueDate: '2027-02-15',
+            amountMinor: 250000,
+            currencyCode: 'PHP',
+            status: ScheduleOccurrenceStatus.skipped,
+          ),
+        ],
+        cadences: cadences,
+      );
+
+      final dues = ReportGlance.buildMonthlyDuesSeries(report);
+      expect(dues, hasLength(3)); // Dec 2026, Jan 2027, Feb 2027
+      expect(dues[0].billsMinor, 1200000);
+      expect(dues[0].installmentsMinor, 250000);
+      expect(dues[0].totalDuesMinor, 1450000);
+
+      expect(dues[1].billsMinor, 1200000);
+      expect(dues[1].installmentsMinor, 250000);
+
+      // Feb phone installment was skipped.
+      expect(dues[2].billsMinor, 1200000);
+      expect(dues[2].installmentsMinor, 0);
+    });
+
+    test('buildDailyLimitPlan computes available funds, safe daily limit, and status', () {
+      // Cash 10,000 + Income 5,000 - Dues 6,000 = 9,000 over 15 days => 600/day safe limit.
+      final onTrack = ReportGlance.buildDailyLimitPlan(
+        periodLabel: 'Rest of Dec',
+        remainingDays: 15,
+        liquidCashMinor: 1000000,
+        upcomingIncomeMinor: 500000,
+        upcomingDuesMinor: 600000,
+        currentDailyLimitMinor: 50000, // ₱500
+        dailyAvgSpendMinor: 45000, // ₱450
+        spec: CurrencySpec.php,
+      );
+      expect(onTrack.availableForEverydayMinor, 900000);
+      expect(onTrack.safeDailyLimitMinor, 60000);
+      expect(onTrack.status, ReportHealthStatus.onTrack);
+
+      // Current limit 800 > safe 600 -> watchOut
+      final tooHigh = ReportGlance.buildDailyLimitPlan(
+        periodLabel: 'Rest of Dec',
+        remainingDays: 15,
+        liquidCashMinor: 1000000,
+        upcomingIncomeMinor: 500000,
+        upcomingDuesMinor: 600000,
+        currentDailyLimitMinor: 80000,
+        dailyAvgSpendMinor: 45000,
+        spec: CurrencySpec.php,
+      );
+      expect(tooHigh.status, ReportHealthStatus.watchOut);
+      expect(tooHigh.headline, contains('₱600.00'));
+
+      // Dues exceed money -> overBudget
+      final over = ReportGlance.buildDailyLimitPlan(
+        periodLabel: 'Rest of Dec',
+        remainingDays: 10,
+        liquidCashMinor: 200000,
+        upcomingIncomeMinor: 0,
+        upcomingDuesMinor: 500000,
+        currentDailyLimitMinor: 50000,
+        dailyAvgSpendMinor: 40000,
+        spec: CurrencySpec.php,
+      );
+      expect(over.status, ReportHealthStatus.overBudget);
+      expect(over.safeDailyLimitMinor, 0);
+    });
   });
 }

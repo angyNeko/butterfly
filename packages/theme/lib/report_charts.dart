@@ -3376,3 +3376,251 @@ class _MultiMonthSpendLinePainter extends CustomPainter {
       oldDelegate.monthlyAverageMinor != monthlyAverageMinor ||
       oldDelegate.actualColor != actualColor;
 }
+
+// ===========================================================================
+// 8. MonthlyDuesBarChart (Fixed Bills vs Installments per Month)
+// ===========================================================================
+
+/// Interactive stacked bar chart of monthly scheduled dues separated into
+/// **Fixed Bills** (amber) and **Installments** (violet).
+class MonthlyDuesBarChart extends StatelessWidget {
+  final List<MonthlyDuesPoint> months;
+  final CurrencySpec currency;
+  final int focusedYear;
+  final int focusedMonth;
+  final void Function(int year, int month)? onSelectMonth;
+  final double height;
+
+  const MonthlyDuesBarChart({
+    super.key,
+    required this.months,
+    required this.currency,
+    required this.focusedYear,
+    required this.focusedMonth,
+    this.onSelectMonth,
+    this.height = 160,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (months.isEmpty) return const SizedBox.shrink();
+
+    const billsColor = Color(0xFFF59E0B);
+    const installmentsColor = Color(0xFF8B5CF6);
+
+    var maxVal = 0;
+    var windowTotal = 0;
+    var focusedIdx = months.length - 1;
+    for (var i = 0; i < months.length; i++) {
+      final m = months[i];
+      if (m.year == focusedYear && m.month == focusedMonth) {
+        focusedIdx = i;
+      }
+      if (m.totalDuesMinor > maxVal) maxVal = m.totalDuesMinor;
+      windowTotal += m.totalDuesMinor;
+    }
+    final avgPerMonth = (windowTotal / months.length).round();
+    final f = months[focusedIdx];
+    final calloutText =
+        '${_reportShortMonths[f.month - 1]} ${f.year} · ${_fmtReportCompact(f.totalDuesMinor, currency)} (${f.items.length} due${f.items.length == 1 ? '' : 's'})';
+    final skipOdd = months.length > 9;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: billsColor, label: 'Fixed Bills'),
+                _ChartLegendChip(
+                  color: installmentsColor,
+                  label: 'Installments',
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: isDark ? 0.65 : 0.8),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                calloutText,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const bottomLabelH = 22.0;
+              const topValueH = 16.0;
+              final barAreaH = math.max(
+                36.0,
+                constraints.maxHeight - bottomLabelH - topValueH,
+              );
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < months.length; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onSelectMonth == null
+                            ? null
+                            : () => onSelectMonth!(
+                                  months[i].year,
+                                  months[i].month,
+                                ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: () {
+                            final m = months[i];
+                            final isFocus = i == focusedIdx;
+                            final total = m.totalDuesMinor;
+                            final totalH = (maxVal > 0 && total > 0)
+                                ? math.max(6.0, (total / maxVal) * barAreaH)
+                                : 2.0;
+                            final billsH = total > 0
+                                ? totalH * (m.billsMinor / total)
+                                : 0.0;
+                            final instH = total > 0
+                                ? totalH * (m.installmentsMinor / total)
+                                : 0.0;
+                            final showLabel = !skipOdd ||
+                                isFocus ||
+                                i == 0 ||
+                                i == months.length - 1 ||
+                                i.isEven;
+
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                SizedBox(
+                                  height: topValueH,
+                                  child: isFocus && total > 0
+                                      ? FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            _fmtReportCompact(total, currency),
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                                Container(
+                                  height: barAreaH,
+                                  alignment: Alignment.bottomCenter,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  decoration: isFocus
+                                      ? BoxDecoration(
+                                          color: theme.colorScheme.primary
+                                              .withValues(alpha: 0.10),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        )
+                                      : null,
+                                  child: total <= 0
+                                      ? Container(
+                                          height: 2,
+                                          decoration: BoxDecoration(
+                                            color: theme.colorScheme.onSurface
+                                                .withValues(
+                                              alpha: isDark ? 0.14 : 0.10,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(2),
+                                          ),
+                                        )
+                                      : ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (instH > 0)
+                                                Container(
+                                                  height: instH,
+                                                  color: installmentsColor,
+                                                ),
+                                              if (billsH > 0)
+                                                Container(
+                                                  height: billsH,
+                                                  color: billsColor,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                                SizedBox(
+                                  height: bottomLabelH,
+                                  child: Center(
+                                    child: showLabel
+                                        ? Text(
+                                            _reportShortMonths[m.month - 1],
+                                            maxLines: 1,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              fontSize: skipOdd ? 9.0 : 10.0,
+                                              color: isFocus
+                                                  ? theme.colorScheme.primary
+                                                  : theme.colorScheme
+                                                      .onSurfaceVariant,
+                                              fontWeight: isFocus
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            );
+                          }(),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Total ${_fmtReportCompact(windowTotal, currency)} · Avg ${_fmtReportCompact(avgPerMonth, currency)}/mo',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}

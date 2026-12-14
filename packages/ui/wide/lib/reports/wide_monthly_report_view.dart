@@ -45,6 +45,8 @@ class WideMonthlyReportView extends ConsumerStatefulWidget {
       _WideMonthlyReportViewState();
 }
 
+enum _WideMonthlyChartMode { line, dues, bars }
+
 class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
   late int _windowMonths = ReportCalculator.supportedMonthlyWindows.contains(
     widget.initialWindowMonths,
@@ -60,7 +62,17 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
   ReportSpendMode _spendMode = ReportSpendMode.actual;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
-  bool _showLineChart = true;
+  _WideMonthlyChartMode _chartMode = _WideMonthlyChartMode.line;
+
+  void _jumpToNext12Months() {
+    final now = DateTime.now();
+    setState(() {
+      _windowMonths = 12;
+      _windowEndMonth = DateTime(now.year, now.month + 11, 1);
+      _focusedMonth = DateTime(now.year, now.month, 1);
+      _chartMode = _WideMonthlyChartMode.dues;
+    });
+  }
 
   void _shiftWindow(int deltaMonths) {
     setState(() {
@@ -191,6 +203,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
       report,
       weekStartDay: prefs.weekStartDay,
     );
+    final duesSeries = ReportGlance.buildMonthlyDuesSeries(report);
 
     return ListView(
       children: [
@@ -262,6 +275,16 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(width: 8),
+                ActionChip(
+                  avatar: Icon(
+                    Icons.event_repeat_rounded,
+                    size: 16,
+                    color: theme.colorScheme.primary,
+                  ),
+                  label: const Text('Next 12M'),
+                  onPressed: _jumpToNext12Months,
                 ),
                 if (!isEndingAtCurrent) ...[
                   const SizedBox(width: 8),
@@ -382,7 +405,7 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
         ),
         const SizedBox(height: 16),
 
-        // Multi-Month Cashflow Chart (Full Width — Line graph first)
+        // Multi-Month Cashflow Chart (Full Width — Line / Dues / Bars)
         Row(
           children: [
             Expanded(
@@ -390,49 +413,69 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
                 '$_windowMonths-MONTH CASHFLOW & FORECAST',
               ),
             ),
-            SegmentedButton<bool>(
+            SegmentedButton<_WideMonthlyChartMode>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: true, label: Text('Line')),
-                ButtonSegment(value: false, label: Text('Bars')),
+                ButtonSegment(
+                  value: _WideMonthlyChartMode.line,
+                  label: Text('Line'),
+                ),
+                ButtonSegment(
+                  value: _WideMonthlyChartMode.dues,
+                  label: Text('Dues'),
+                ),
+                ButtonSegment(
+                  value: _WideMonthlyChartMode.bars,
+                  label: Text('Bars'),
+                ),
               ],
-              selected: {_showLineChart},
-              onSelectionChanged: (s) =>
-                  setState(() => _showLineChart = s.first),
+              selected: {_chartMode},
+              onSelectionChanged: (s) => setState(() => _chartMode = s.first),
             ),
           ],
         ),
         const SizedBox(height: 8),
         HyperGlassCard(
           padding: const EdgeInsets.all(16),
-          child: _showLineChart
-              ? MultiMonthSpendLineChart(
-                  months: report.months,
-                  spendMode: _spendMode,
-                  currency: spec,
-                  focusedYear: report.focusedMonth.year,
-                  focusedMonth: report.focusedMonth.month,
-                  monthlyAverageMinor: report.activeMonthlyAverageSpendMinor,
-                  onSelectMonth: (y, m) => setState(() {
-                    _focusedMonth = DateTime(y, m, 1);
-                  }),
-                  height: 192,
-                )
-              : MultiMonthCashflowChart(
-                  months: report.months,
-                  spendMode: _spendMode,
-                  currency: spec,
-                  focusedYear: report.focusedMonth.year,
-                  focusedMonth: report.focusedMonth.month,
-                  projectionLabel:
-                      _projectionBasis == ReportProjectionBasis.dailyLimit
-                          ? 'Daily Limit'
-                          : 'Avg Spend',
-                  onSelectMonth: (y, m) => setState(() {
-                    _focusedMonth = DateTime(y, m, 1);
-                  }),
-                  height: 192,
-                ),
+          child: switch (_chartMode) {
+            _WideMonthlyChartMode.line => MultiMonthSpendLineChart(
+                months: report.months,
+                spendMode: _spendMode,
+                currency: spec,
+                focusedYear: report.focusedMonth.year,
+                focusedMonth: report.focusedMonth.month,
+                monthlyAverageMinor: report.activeMonthlyAverageSpendMinor,
+                onSelectMonth: (y, m) => setState(() {
+                  _focusedMonth = DateTime(y, m, 1);
+                }),
+                height: 192,
+              ),
+            _WideMonthlyChartMode.dues => MonthlyDuesBarChart(
+                months: duesSeries,
+                currency: spec,
+                focusedYear: report.focusedMonth.year,
+                focusedMonth: report.focusedMonth.month,
+                onSelectMonth: (y, m) => setState(() {
+                  _focusedMonth = DateTime(y, m, 1);
+                }),
+                height: 192,
+              ),
+            _WideMonthlyChartMode.bars => MultiMonthCashflowChart(
+                months: report.months,
+                spendMode: _spendMode,
+                currency: spec,
+                focusedYear: report.focusedMonth.year,
+                focusedMonth: report.focusedMonth.month,
+                projectionLabel:
+                    _projectionBasis == ReportProjectionBasis.dailyLimit
+                        ? 'Daily Limit'
+                        : 'Avg Spend',
+                onSelectMonth: (y, m) => setState(() {
+                  _focusedMonth = DateTime(y, m, 1);
+                }),
+                height: 192,
+              ),
+          },
         ),
         const SizedBox(height: 16),
 

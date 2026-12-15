@@ -217,7 +217,7 @@ class DriftSyncSerializer {
               if (accountExists == null) continue;
             }
 
-            // Backward compatibility with v2.8.0 peers that still sent
+            // Backward compatibility with older peers that still sent
             // `qr_image_base64` inline on `accounts`.
             final legacyAccountQr = table == 'accounts'
                 ? row.data['qr_image_base64']?.toString().trim()

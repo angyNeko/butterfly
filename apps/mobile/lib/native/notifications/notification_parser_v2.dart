@@ -91,7 +91,7 @@ class ParsedNotificationV2 {
 }
 
 /// Pure-Dart financial notification parser + account & merchant matcher wired
-/// directly to Butterfly v2's `butterfly_core` models.
+/// directly to Butterfly's `butterfly_core` models.
 class NotificationParserV2 {
   static const Set<String> smsPackages = {
     'com.google.android.apps.messaging',

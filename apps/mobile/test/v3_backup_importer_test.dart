@@ -222,7 +222,7 @@ String _buildRealisticV3BackupJson() {
         'date': '2026-03-01T00:00:00.000',
         'status': 'confirmed',
       },
-      // Opening Balance for BPI Visa (owed 4,000.00 -> stored as -4000.00 in v1.0.3)
+      // Opening Balance for BPI Visa (owed 4,000.00 -> stored as -4000.00 in legacy backup)
       {
         'txId': 'tx_open_bpi',
         'type': 'adjustment',

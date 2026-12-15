@@ -62,7 +62,7 @@ class Accounts extends Table with SyncableTable {
   TextColumn get iconKey => text().nullable()();
   TextColumn get colorHex => text().nullable()();
 
-  // Preserved v1.0.3 card matching & Home/Widget presentation metadata.
+  // Card matching & Home/Widget presentation metadata.
   TextColumn get lastFourDigits => text().nullable()();
   TextColumn get matchKeywordsJson => text().nullable()();
   BoolColumn get hasQrImage => boolean().withDefault(const Constant(false))();

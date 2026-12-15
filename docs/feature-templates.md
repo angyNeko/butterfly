@@ -1,6 +1,6 @@
 # Butterfly Feature Templates (Model, Controller & Views)
 
-Copy-paste starter templates matching Butterfly's v2 monorepo conventions:
+Copy-paste starter templates matching Butterfly's monorepo conventions:
 - **Models & Contracts**: `packages/core/lib/` (pure Dart, zero Flutter/Drift imports)
 - **Compact Views (<840dp)**: `packages/ui/compact/lib/`
 - **Wide Views (>=840dp)**: `packages/ui/wide/lib/`

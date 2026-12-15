@@ -39,19 +39,19 @@ void main() {
           if (apiStatusCode == HttpStatus.ok) {
             req.response.write(
               jsonEncode({
-                'tag_name': 'v2.7.2',
+                'tag_name': 'v1.0.1',
                 'body': 'API release notes',
                 'assets': [
                   {
-                    'name': 'red-cracker-v2.7.2-standard-release.apk',
+                    'name': 'red-cracker-v1.0.1-standard-release.apk',
                     'browser_download_url':
-                        '$baseUrl/angyNeko/butterfly/releases/download/v2.7.2/red-cracker-v2.7.2-standard-release.apk',
+                        '$baseUrl/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-standard-release.apk',
                     'size': 25000000,
                   },
                   {
-                    'name': 'red-cracker-v2.7.2-auto-release.apk',
+                    'name': 'red-cracker-v1.0.1-auto-release.apk',
                     'browser_download_url':
-                        '$baseUrl/angyNeko/butterfly/releases/download/v2.7.2/red-cracker-v2.7.2-auto-release.apk',
+                        '$baseUrl/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-auto-release.apk',
                     'size': 26000000,
                   },
                 ],
@@ -69,26 +69,26 @@ void main() {
           if (webRedirectStatus == HttpStatus.movedTemporarily) {
             req.response.headers.set(
               HttpHeaders.locationHeader,
-              '$baseUrl/angyNeko/butterfly/releases/tag/v2.7.2',
+              '$baseUrl/angyNeko/butterfly/releases/tag/v1.0.1',
             );
           }
           await req.response.close();
           return;
         }
 
-        if (path == '/angyNeko/butterfly/releases/expanded_assets/v2.7.2') {
+        if (path == '/angyNeko/butterfly/releases/expanded_assets/v1.0.1') {
           req.response.statusCode = HttpStatus.ok;
           req.response.write('''
 <ul>
-  <li><a href="/angyNeko/butterfly/releases/download/v2.7.2/red-cracker-v2.7.2-standard-release.apk">standard</a></li>
-  <li><a href="/angyNeko/butterfly/releases/download/v2.7.2/red-cracker-v2.7.2-auto-release.apk">auto</a></li>
+  <li><a href="/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-standard-release.apk">standard</a></li>
+  <li><a href="/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-auto-release.apk">auto</a></li>
 </ul>
 ''');
           await req.response.close();
           return;
         }
 
-        if (path == '/angyNeko/butterfly/raw/v2.7.2/docs/releases/v2.7.2.md') {
+        if (path == '/angyNeko/butterfly/raw/v1.0.1/docs/releases/v1.0.1.md') {
           req.response.statusCode = HttpStatus.ok;
           req.response.write('Fallback release notes from docs');
           await req.response.close();
@@ -119,12 +119,12 @@ void main() {
         preferAutoFlavor: true,
         apiLatestUrl: '$baseUrl/api/latest',
         webBaseUrl: baseUrl,
-        currentVersionOverride: '2.7.1',
+        currentVersionOverride: '1.0.0',
       );
       final summary = await service.checkForUpdate();
       expect(summary.updateAvailable, isTrue);
-      expect(summary.latestVersion, '2.7.2');
-      expect(summary.apkName, 'red-cracker-v2.7.2-auto-release.apk');
+      expect(summary.latestVersion, '1.0.1');
+      expect(summary.apkName, 'red-cracker-v1.0.1-auto-release.apk');
       expect(summary.releaseNotes, 'API release notes');
       expect(summary.apkSizeBytes, 26000000);
     });
@@ -138,15 +138,15 @@ void main() {
         preferAutoFlavor: true,
         apiLatestUrl: '$baseUrl/api/latest',
         webBaseUrl: baseUrl,
-        currentVersionOverride: '2.7.1',
+        currentVersionOverride: '1.0.0',
       );
       final summary = await autoService.checkForUpdate();
       expect(summary.updateAvailable, isTrue);
-      expect(summary.latestVersion, '2.7.2');
-      expect(summary.apkName, 'red-cracker-v2.7.2-auto-release.apk');
+      expect(summary.latestVersion, '1.0.1');
+      expect(summary.apkName, 'red-cracker-v1.0.1-auto-release.apk');
       expect(
         summary.downloadUrl,
-        '$baseUrl/angyNeko/butterfly/releases/download/v2.7.2/red-cracker-v2.7.2-auto-release.apk',
+        '$baseUrl/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-auto-release.apk',
       );
       expect(summary.releaseNotes, 'Fallback release notes from docs');
 
@@ -154,13 +154,13 @@ void main() {
         preferAutoFlavor: false,
         apiLatestUrl: '$baseUrl/api/latest',
         webBaseUrl: baseUrl,
-        currentVersionOverride: '2.7.1',
+        currentVersionOverride: '1.0.0',
       );
       final standardSummary = await standardService.checkForUpdate();
       expect(standardSummary.updateAvailable, isTrue);
       expect(
         standardSummary.apkName,
-        'red-cracker-v2.7.2-standard-release.apk',
+        'red-cracker-v1.0.1-standard-release.apk',
       );
     });
 
@@ -174,7 +174,7 @@ void main() {
         preferAutoFlavor: true,
         apiLatestUrl: '$baseUrl/api/latest',
         webBaseUrl: baseUrl,
-        currentVersionOverride: '2.7.1',
+        currentVersionOverride: '1.0.0',
       );
       await expectLater(
         service.checkForUpdate(),
@@ -238,7 +238,7 @@ void main() {
           backupBridge: backupService,
           apiLatestUrl: '$baseUrl/api/latest',
           webBaseUrl: baseUrl,
-          currentVersionOverride: '2.7.1',
+          currentVersionOverride: '1.0.0',
           isAndroidOverride: true,
           canInstallPackagesOverride: () async => true,
           tempDirOverride: () async => tempDir,
@@ -300,12 +300,12 @@ void main() {
         // Concurrent calls to createPreUpdateAutoBackup must also keep 1 file.
         final concurrent = await Future.wait([
           backupService.createPreUpdateAutoBackup(
-            currentVersion: '2.7.1',
-            targetVersion: '2.7.2',
+            currentVersion: '1.0.0',
+            targetVersion: '1.0.1',
           ),
           backupService.createPreUpdateAutoBackup(
-            currentVersion: '2.7.1',
-            targetVersion: '2.7.2',
+            currentVersion: '1.0.0',
+            targetVersion: '1.0.1',
           ),
         ]);
         expect(concurrent[0]?.skippedAsUnchanged, isTrue);
@@ -318,7 +318,7 @@ void main() {
           LedgerAccount(
             uuid: 'acct-ota-wallet-2',
             accountGroupUuid: groupUuid,
-            name: 'Updated Wallet After v2.7.2',
+            name: 'Updated Wallet After v1.0.1',
             nature: AccountNature.asset,
             currencyCode: 'PHP',
             sync: const SyncMeta(updatedAt: 1700000002000),
@@ -327,11 +327,11 @@ void main() {
         final statuses3 = <String>[];
         final started3 = await otaService.downloadAndInstall(
           OtaCheckSummary(
-            currentVersion: '2.7.2',
-            latestVersion: '2.7.3',
+            currentVersion: '1.0.1',
+            latestVersion: '1.0.2',
             downloadUrl:
-                '$baseUrl/angyNeko/butterfly/releases/download/v2.7.3/red-cracker-v2.7.3-auto-release.apk',
-            apkName: 'red-cracker-v2.7.3-auto-release.apk',
+                '$baseUrl/angyNeko/butterfly/releases/download/v1.0.2/red-cracker-v1.0.2-auto-release.apk',
+            apkName: 'red-cracker-v1.0.2-auto-release.apk',
             updateAvailable: true,
           ),
           onStatus: statuses3.add,
@@ -343,7 +343,7 @@ void main() {
         );
         expect(listBackups(), hasLength(1));
 
-        // Older cached APK should also have been cleaned up (only v2.7.3 APK).
+        // Older cached APK should also have been cleaned up (only v1.0.2 APK).
         final cachedApks = Directory(p.join(tempDir.path, 'updates'))
             .listSync()
             .whereType<File>()
@@ -352,7 +352,7 @@ void main() {
         expect(cachedApks, hasLength(1));
         expect(
           p.basename(cachedApks.single.path),
-          'red-cracker-v2.7.3-auto-release.apk',
+          'red-cracker-v1.0.2-auto-release.apk',
         );
 
         // Restore the auto-backup into a brand-new database and confirm latest
@@ -368,8 +368,8 @@ void main() {
           );
           final info = await restoreService.getLatestAutoBackupInfo();
           expect(info, isNotNull);
-          expect(info!.fromVersion, '2.7.2');
-          expect(info.targetVersion, '2.7.3');
+          expect(info!.fromVersion, '1.0.1');
+          expect(info.targetVersion, '1.0.2');
 
           final ok = await restoreService.restoreLatestAutoBackup();
           expect(ok, isTrue);
@@ -378,7 +378,7 @@ void main() {
               await DriftAccountRepository(restoredDb).watchAll().first;
           expect(
             accounts.map((a) => a.name),
-            containsAll(['OTA Test Wallet', 'Updated Wallet After v2.7.2']),
+            containsAll(['OTA Test Wallet', 'Updated Wallet After v1.0.1']),
           );
           final staged =
               await DriftStagedEventRepository(restoredDb).watchAll().first;
@@ -391,8 +391,8 @@ void main() {
         await listBackups().single.delete();
         expect(await backupService.getLatestAutoBackupInfo(), isNull);
         final recreated = await backupService.createPreUpdateAutoBackup(
-          currentVersion: '2.7.2',
-          targetVersion: '2.7.3',
+          currentVersion: '1.0.1',
+          targetVersion: '1.0.2',
         );
         expect(recreated, isNotNull);
         expect(recreated!.skippedAsUnchanged, isFalse);
@@ -430,7 +430,7 @@ void main() {
           backupBridge: backupService,
           apiLatestUrl: '$baseUrl/api/latest',
           webBaseUrl: baseUrl,
-          currentVersionOverride: '2.7.1',
+          currentVersionOverride: '1.0.0',
           isAndroidOverride: true,
           canInstallPackagesOverride: () async => true,
           tempDirOverride: () async => tempDir,

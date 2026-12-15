@@ -183,7 +183,7 @@ class CompactSettingsScreen extends ConsumerWidget {
                               color: const Color(0xFF10B981),
                               title: 'Backups & Import',
                               subtitle:
-                                  'Backup, restore, CSV & v1.0.3 migration',
+                                  'Backup, restore, CSV & legacy JSON import',
                               onTap: () =>
                                   open(const CompactBackupsSettingsScreen()),
                             ),
@@ -2942,7 +2942,7 @@ class _CompactBackupsSettingsScreenState
                     color: const Color(0xFF2563EB),
                     title: 'Import from Old App (v3 JSON)',
                     subtitle:
-                        'Load your Butterfly v1.0.3 JSON backup and verify every wallet balance automatically.',
+                        'Load a legacy Butterfly JSON backup (schema v1–v3) and verify every wallet balance automatically.',
                     buttonLabel: 'Pick v3 JSON File',
                     primary: false,
                     busy: _busyAction == 'import_v3',

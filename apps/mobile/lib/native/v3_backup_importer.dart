@@ -11,7 +11,7 @@ import '../db/app_db.dart';
 import '../db/syncable.dart';
 import '../repos/ledger_queries.dart';
 
-/// Deterministic, atomic converter migrating a Butterfly v1.0.3 Schema v1/v2/v3
+/// Deterministic, atomic converter migrating a legacy Butterfly Schema v1/v2/v3
 /// JSON backup (12 Sembast stores) into Drift v4's 20-table double-entry ledger.
 class V3BackupImporter {
   final AppDatabase db;
@@ -488,7 +488,7 @@ class V3BackupImporter {
         if (legacyCatId != null && legacyCatToExpenseUuid.containsKey(legacyCatId)) {
           return legacyCatToExpenseUuid[legacyCatId]!;
         }
-        // Fallback by well-known built-in v1.0.3 slugs.
+        // Fallback by well-known built-in legacy category slugs.
         switch (legacyCatId) {
           case 'food_dining':
             return expenseAccountByNormName['food & dining'] ?? fallbackExpenseUuid;
@@ -1699,7 +1699,7 @@ class V3BackupImporter {
         );
       }
 
-      // 12. Balance Diff Table comparing live v1.0.3 balances vs Drift derived balances.
+      // 12. Balance Diff Table comparing legacy live balances vs Drift derived balances.
       final driftBalances =
           await DriftLedgerQueries(db).watchAccountBalances(includeArchived: true).first;
       final driftByUuid = {
@@ -1709,7 +1709,7 @@ class V3BackupImporter {
         final legacyCurrentMinor =
             meta.staticOpeningMinor + (legacyDeltaByAccount[meta.legacyId] ?? 0);
         // Drift liability accounts are credit-normal (positive = amount owed),
-        // whereas v1.0.3 stored credit card debt as negative currentBalance.
+        // whereas legacy backups stored credit card debt as negative currentBalance.
         final expectedDriftMinor =
             meta.isLiability ? -legacyCurrentMinor : legacyCurrentMinor;
         final actualDriftMinor = driftByUuid[meta.driftUuid] ?? 0;
@@ -1731,7 +1731,7 @@ class V3BackupImporter {
     }
 
     if (skippedBudgets > 0) {
-      notes.add('$skippedBudgets legacy budget(s) skipped (not used in v2).');
+      notes.add('$skippedBudgets legacy budget(s) skipped.');
     }
     if (skippedDedupedTxns > 0) {
       notes.add(
@@ -1883,7 +1883,7 @@ class V3BackupImporter {
     return _InsertedEntry(entryUuid: entryUuid, postings: insertedPostings);
   }
 
-  /// Exact mirror of v1.0.3 `AccountsController.isBeforeOpeningAnchor`.
+  /// Exact mirror of legacy `AccountsController.isBeforeOpeningAnchor`.
   static bool isBeforeOpeningAnchor(DateTime entryDate, DateTime anchor) {
     final entryIsDateOnly = entryDate.hour == 0 &&
         entryDate.minute == 0 &&

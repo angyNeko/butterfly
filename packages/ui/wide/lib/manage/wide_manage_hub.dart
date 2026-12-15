@@ -1412,7 +1412,7 @@ class _WideSettingsPaneState extends ConsumerState<_WideSettingsPane> {
                                   'Import from Old App (v3 JSON)',
                                 ),
                                 subtitle: const Text(
-                                  'Load your v1.0.3 backup & verify every wallet balance',
+                                  'Load a legacy JSON backup (schema v1–v3) & verify every wallet balance',
                                 ),
                                 trailing: FilledButton.tonal(
                                   onPressed: () async {

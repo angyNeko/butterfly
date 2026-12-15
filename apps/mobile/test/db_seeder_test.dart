@@ -200,7 +200,7 @@ void main() {
     test('repairDefaultProviderPackages fixes legacy package IDs and adds missing providers idempotently', () async {
       final providerRepo = DriftProviderRepository(db);
 
-      // Simulate a legacy v2.1/v2.2.0 database with wrong seeded package IDs
+      // Simulate an older database with wrong seeded package IDs
       // and missing UnionBank / Lazada / Shopee / Grab / PayPal / BDO Pay.
       await (db.update(db.providerPackages)
             ..where((t) => t.androidPackage.equals('com.securitybank.bbx')))

@@ -54,8 +54,8 @@ class _FakeOcrBridge extends UnsupportedOcrBridge {
 class _FakeOtaUpdateBridge extends UnsupportedOtaUpdateBridge {
   @override
   Future<OtaCheckSummary> checkForUpdate() async => const OtaCheckSummary(
-        currentVersion: '2.1.0',
-        latestVersion: '2.2.0',
+        currentVersion: '1.0.0',
+        latestVersion: '1.1.0',
         releaseNotes: '- Dedicated Settings pages\n- Cleaner UI',
         apkSizeBytes: 52 * 1024 * 1024,
         updateAvailable: true,
@@ -238,7 +238,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(CompactUpdatesSettingsScreen), findsOneWidget);
-    expect(find.text('Update Available: v2.2.0'), findsOneWidget);
+    expect(find.text('Update Available: v1.1.0'), findsOneWidget);
     expect(find.textContaining('Dedicated Settings pages'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

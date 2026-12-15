@@ -14,7 +14,7 @@ import '../models/payslip_models.dart';
 // Backup, Restore, Ledger CSV Export & Legacy v3 Importer Bridge
 // ---------------------------------------------------------------------------
 
-/// Per-wallet comparison between legacy v1.0.3 live balance and imported
+/// Per-wallet comparison between legacy JSON backup live balance and imported
 /// Drift double-entry derived balance.
 class AccountBalanceDiff {
   final String accountName;
@@ -35,8 +35,8 @@ class AccountBalanceDiff {
   bool get matches => diffMinor == 0;
 }
 
-/// Summary & automated verification report produced after importing a Butterfly
-/// v1.0.3 (Schema v1/v2/v3) JSON backup into Drift v4.
+/// Summary & automated verification report produced after importing a legacy
+/// Butterfly (Schema v1/v2/v3) JSON backup into Drift v4.
 class V3ImportReport {
   final int schemaVersion;
   final DateTime? exportedAt;

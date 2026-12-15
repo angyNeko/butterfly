@@ -18,7 +18,7 @@ abstract final class MobileHomeWidgetActions {
   static const String addTransaction = 'add_transaction';
 }
 
-/// Bridges Butterfly v2's reactive Drift ledger streams to Android's
+/// Bridges Butterfly's reactive Drift ledger streams to Android's
 /// `WidgetDataStore.kt` (Bento Dashboard, Wallets, Daily Spend Mini, Daily Spending).
 class MobileHomeWidgetBridge {
   static const MethodChannel _channel = MethodChannel(

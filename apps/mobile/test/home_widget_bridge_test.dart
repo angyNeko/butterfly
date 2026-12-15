@@ -197,4 +197,54 @@ void main() {
       );
     },
   );
+
+  test(
+    'buildSnapshotJson counts only Cash, E-Wallet, and Bank in liquidTotal when accountGroups provided',
+    () {
+      const cashGrp = AccountGroup(uuid: 'g-cash', name: 'Cash', nature: AccountNature.asset);
+      const walletGrp = AccountGroup(uuid: 'g-ewallet', name: 'E-Wallet', nature: AccountNature.asset);
+      const bankGrp = AccountGroup(uuid: 'g-bank', name: 'Bank', nature: AccountNature.asset);
+      const recGrp = AccountGroup(uuid: 'g-rec', name: 'Receivable', nature: AccountNature.asset);
+      const ccGrp = AccountGroup(uuid: 'g-cc', name: 'Credit Card', nature: AccountNature.liability);
+
+      final balances = [
+        const AccountBalance(
+          account: LedgerAccount(uuid: 'a1', accountGroupUuid: 'g-cash', name: 'Cash', nature: AccountNature.asset, currencyCode: 'PHP'),
+          balanceMinor: 100000, // ₱1,000
+        ),
+        const AccountBalance(
+          account: LedgerAccount(uuid: 'a2', accountGroupUuid: 'g-ewallet', name: 'Maya', nature: AccountNature.asset, currencyCode: 'PHP'),
+          balanceMinor: 250000, // ₱2,500
+        ),
+        const AccountBalance(
+          account: LedgerAccount(uuid: 'a3', accountGroupUuid: 'g-bank', name: 'BPI', nature: AccountNature.asset, currencyCode: 'PHP'),
+          balanceMinor: 500000, // ₱5,000
+        ),
+        const AccountBalance(
+          account: LedgerAccount(uuid: 'a4', accountGroupUuid: 'g-rec', name: 'Loaned Asset', nature: AccountNature.asset, currencyCode: 'PHP'),
+          balanceMinor: 900000, // ₱9,000 — must be excluded
+        ),
+        const AccountBalance(
+          account: LedgerAccount(uuid: 'a5', accountGroupUuid: 'g-cc', name: 'Luvit', nature: AccountNature.liability, currencyCode: 'PHP', creditLimitMinor: 1000000),
+          balanceMinor: 355286,
+        ),
+      ];
+
+      final raw = MobileHomeWidgetBridge.buildSnapshotJson(
+        accountBalances: balances,
+        accountGroups: const [cashGrp, walletGrp, bankGrp, recGrp, ccGrp],
+        last7DaysSummary: const DailySpendSummary(startDate: '2026-12-09', endDate: '2026-12-15', totalMinor: 0, currencyCode: 'PHP'),
+        monthSummary: const DailySpendSummary(startDate: '2026-12-01', endDate: '2026-12-31', totalMinor: 0, currencyCode: 'PHP'),
+        peopleBalances: const [],
+        monthlyDues: const [],
+        prefs: const AppPreferences(),
+        currencySpec: CurrencySpec.php,
+        now: DateTime(2026, 12, 15, 15, 0),
+      );
+
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      // Only ₱1,000 + ₱2,500 + ₱5,000 = ₱8,500
+      expect(data['liquidTotal'], 8500.0);
+    },
+  );
 }

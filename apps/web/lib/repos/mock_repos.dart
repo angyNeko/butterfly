@@ -489,6 +489,18 @@ class MockButterflyBackend {
         showOnHome: false,
       ),
     );
+    addAccount(
+      LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: groupsByKey['expense']!.uuid,
+        currencyCode: 'PHP',
+        name: 'Bank & Transaction Fees',
+        nature: AccountNature.expense,
+        iconKey: 'account_balance',
+        colorHex: '#F59E0B',
+        showOnHome: false,
+      ),
+    );
     final birTax = addAccount(
       LedgerAccount(
         uuid: newUuidV7(),
@@ -1896,34 +1908,58 @@ class _MockLedgerRepo implements LedgerRepository {
     required String expenseAccountUuid,
     required String paymentAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? merchantUuid,
     String? memo,
     String? externalRef,
     List<String> tagUuids = const [],
-  }) =>
-      _postSync(
-        EntryDraft(
-          date: date,
-          kind: EntryKind.expense,
-          merchantUuid: merchantUuid,
-          memo: memo,
-          externalRef: externalRef,
-          postings: [
+  }) {
+    if (amountMinor <= 0) {
+      throw const InvalidPostingException('Expense amount must be positive.');
+    }
+    if (feeMinor < 0) {
+      throw const InvalidPostingException(
+        'Transaction fee must be non-negative.',
+      );
+    }
+    if (feeMinor > 0 &&
+        (feeExpenseAccountUuid == null || feeExpenseAccountUuid.isEmpty)) {
+      throw const InvalidPostingException(
+        'Select an expense category for the transaction fee.',
+      );
+    }
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.expense,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: expenseAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currencyCode,
+            tagUuids: tagUuids,
+          ),
+          if (feeMinor > 0)
             PostingDraft.debit(
-              accountUuid: expenseAccountUuid,
-              amountMinor: amountMinor,
+              accountUuid: feeExpenseAccountUuid!,
+              amountMinor: feeMinor,
               currencyCode: currencyCode,
               tagUuids: tagUuids,
             ),
-            PostingDraft.credit(
-              accountUuid: paymentAccountUuid,
-              amountMinor: amountMinor,
-              currencyCode: currencyCode,
-            ),
-          ],
-        ),
-      );
+          PostingDraft.credit(
+            accountUuid: paymentAccountUuid,
+            amountMinor: amountMinor + feeMinor,
+            currencyCode: currencyCode,
+          ),
+        ],
+      ),
+    );
+  }
 
   String postReceiptSync({
     required String date,
@@ -2560,6 +2596,8 @@ class _MockLedgerRepo implements LedgerRepository {
     required String expenseAccountUuid,
     required String paymentAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? merchantUuid,
     String? memo,
@@ -2571,6 +2609,8 @@ class _MockLedgerRepo implements LedgerRepository {
         expenseAccountUuid: expenseAccountUuid,
         paymentAccountUuid: paymentAccountUuid,
         amountMinor: amountMinor,
+        feeMinor: feeMinor,
+        feeExpenseAccountUuid: feeExpenseAccountUuid,
         currencyCode: currencyCode,
         merchantUuid: merchantUuid,
         memo: memo,
@@ -2584,30 +2624,58 @@ class _MockLedgerRepo implements LedgerRepository {
     required String fromAccountUuid,
     required String toAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? memo,
     String? externalRef,
-  }) async =>
-      _postSync(
-        EntryDraft(
-          date: date,
-          kind: EntryKind.transfer,
-          memo: memo,
-          externalRef: externalRef,
-          postings: [
-            PostingDraft.debit(
-              accountUuid: toAccountUuid,
-              amountMinor: amountMinor,
-              currencyCode: currencyCode,
-            ),
-            PostingDraft.credit(
-              accountUuid: fromAccountUuid,
-              amountMinor: amountMinor,
-              currencyCode: currencyCode,
-            ),
-          ],
-        ),
+  }) async {
+    if (amountMinor <= 0) {
+      throw const InvalidPostingException('Transfer amount must be positive.');
+    }
+    if (feeMinor < 0) {
+      throw const InvalidPostingException(
+        'Transaction fee must be non-negative.',
       );
+    }
+    if (feeMinor > 0 &&
+        (feeExpenseAccountUuid == null || feeExpenseAccountUuid.isEmpty)) {
+      throw const InvalidPostingException(
+        'Select an expense category for the transaction fee.',
+      );
+    }
+    if (fromAccountUuid == toAccountUuid) {
+      throw const InvalidPostingException(
+        'Transfer source and destination accounts must differ.',
+      );
+    }
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.transfer,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: toAccountUuid,
+            amountMinor: amountMinor,
+            currencyCode: currencyCode,
+          ),
+          if (feeMinor > 0)
+            PostingDraft.debit(
+              accountUuid: feeExpenseAccountUuid!,
+              amountMinor: feeMinor,
+              currencyCode: currencyCode,
+            ),
+          PostingDraft.credit(
+            accountUuid: fromAccountUuid,
+            amountMinor: amountMinor + feeMinor,
+            currencyCode: currencyCode,
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Future<String> postCardPayment({

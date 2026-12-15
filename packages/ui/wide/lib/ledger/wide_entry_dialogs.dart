@@ -78,11 +78,13 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
   late WideEntryMode _mode = widget.initialMode;
   late String _date = widget.initialDate ?? todayIsoDate();
   final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _feeCtrl = TextEditingController();
   late final TextEditingController _memoCtrl =
       TextEditingController(text: widget.initialMemo ?? '');
 
   String? _paymentAccountUuid;
   String? _expenseAccountUuid;
+  String? _feeAccountUuid;
   String? _fromAccountUuid;
   String? _toAccountUuid;
   String? _openingAccountUuid;
@@ -99,6 +101,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _feeCtrl.dispose();
     _memoCtrl.dispose();
     for (final r in _incomeRows) {
       r.dispose();
@@ -143,6 +146,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
       _paymentAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
       _expenseAccountUuid = expenses.firstOrNull?.uuid;
+      _feeAccountUuid = EntryActions.pickDefaultFeeExpenseUuid(expenses);
       _fromAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
       _toAccountUuid =
@@ -184,13 +188,15 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
 
       switch (_mode) {
         case WideEntryMode.expense:
-          final expPosting = existing.postings
+          final expPostings = existing.postings
               .where(
                 (p) =>
                     p.debitMinor > 0 &&
                     accById[p.accountUuid]?.nature == AccountNature.expense,
               )
-              .firstOrNull;
+              .toList();
+          final expPosting = expPostings.firstOrNull;
+          final feePosting = expPostings.length >= 2 ? expPostings[1] : null;
           final payPosting = existing.postings
               .where((p) => p.creditMinor > 0)
               .firstOrNull;
@@ -200,6 +206,10 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
           } else if (existing.totalDebitMinor > 0) {
             _amountCtrl.text =
                 wideEditableMajor(existing.totalDebitMinor, spec);
+          }
+          if (feePosting != null) {
+            _feeAccountUuid = feePosting.accountUuid;
+            _feeCtrl.text = wideEditableMajor(feePosting.debitMinor, spec);
           }
           if (payPosting != null) {
             _paymentAccountUuid = payPosting.accountUuid;
@@ -226,18 +236,38 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
 
         case WideEntryMode.transfer:
           final toPosting = existing.postings
-              .where((p) => p.debitMinor > 0)
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        (accById[p.accountUuid]?.nature == AccountNature.asset ||
+                            accById[p.accountUuid]?.nature ==
+                                AccountNature.liability),
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final feePosting = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    accById[p.accountUuid]?.nature == AccountNature.expense,
+              )
               .firstOrNull;
           final fromPosting = existing.postings
               .where((p) => p.creditMinor > 0)
               .firstOrNull;
           if (fromPosting != null) {
             _fromAccountUuid = fromPosting.accountUuid;
-            _amountCtrl.text =
-                wideEditableMajor(fromPosting.creditMinor, spec);
           }
           if (toPosting != null) {
             _toAccountUuid = toPosting.accountUuid;
+            _amountCtrl.text = wideEditableMajor(toPosting.debitMinor, spec);
+          } else if (fromPosting != null) {
+            _amountCtrl.text =
+                wideEditableMajor(fromPosting.creditMinor, spec);
+          }
+          if (feePosting != null) {
+            _feeAccountUuid = feePosting.accountUuid;
+            _feeCtrl.text = wideEditableMajor(feePosting.debitMinor, spec);
           }
 
         case WideEntryMode.opening:
@@ -349,6 +379,11 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
             memo: _memoCtrl.text,
             merchantUuid: _merchantUuid,
             amountText: _amountCtrl.text,
+            feeAmountText: (_mode == WideEntryMode.transfer ||
+                    _mode == WideEntryMode.expense)
+                ? _feeCtrl.text
+                : null,
+            feeAccountUuid: _feeAccountUuid,
             paymentAccountUuid: _paymentAccountUuid,
             expenseAccountUuid: _expenseAccountUuid,
             fromAccountUuid: _fromAccountUuid,
@@ -568,6 +603,15 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                       ),
                     ],
                   ),
+                  if (_mode == WideEntryMode.expense) ...[
+                    const SizedBox(height: 12),
+                    _buildWideFeeSection(
+                      theme: theme,
+                      spec: spec,
+                      expenses: expenses,
+                      totalLabel: 'Total Charged',
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String?>(
                     key: ValueKey('wide_merch_$_hydratedEntryUuid'),
@@ -608,7 +652,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                     ],
                   ),
                 ],
-                if (_mode == WideEntryMode.transfer)
+                if (_mode == WideEntryMode.transfer) ...[
                   Row(
                     children: [
                       Expanded(
@@ -655,6 +699,14 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  _buildWideFeeSection(
+                    theme: theme,
+                    spec: spec,
+                    expenses: expenses,
+                    totalLabel: 'Total Deducted',
+                  ),
+                ],
                 if (_mode == WideEntryMode.opening)
                   DropdownButtonFormField<String>(
                     key: ValueKey('wide_open_$_hydratedEntryUuid'),
@@ -874,6 +926,94 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildWideFeeSection({
+    required ThemeData theme,
+    required CurrencySpec spec,
+    required List<LedgerAccount> expenses,
+    required String totalLabel,
+  }) {
+    final feeMinor = wideParseMinor(_feeCtrl.text, spec) ?? 0;
+    final amountMinor = wideParseMinor(_amountCtrl.text, spec) ?? 0;
+    final countable = expenses
+        .where((a) => !a.isSystem && a.taxTag == TaxTag.none)
+        .toList();
+    final safeFeeUuid = countable.any((a) => a.uuid == _feeAccountUuid)
+        ? _feeAccountUuid
+        : EntryActions.pickDefaultFeeExpenseUuid(countable);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _feeCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() => _error = null),
+                decoration: InputDecoration(
+                  labelText: 'Transaction Fee (optional)',
+                  prefixText: '${spec.symbol} ',
+                  hintText: '0.00',
+                ),
+              ),
+            ),
+            if (feeMinor > 0) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('wide_fee_${_hydratedEntryUuid}_$safeFeeUuid'),
+                  isExpanded: true,
+                  initialValue: safeFeeUuid,
+                  decoration: const InputDecoration(
+                    labelText: 'Fee Category',
+                  ),
+                  items: [
+                    for (final a in countable)
+                      DropdownMenuItem(
+                        value: a.uuid,
+                        child: Text(a.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _feeAccountUuid = v),
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (feeMinor > 0 && amountMinor > 0) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  totalLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  wideFormatMinor(amountMinor + feeMinor, spec),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1474,6 +1614,26 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                             )
                             .map((a) => a.name)
                             .toSet();
+                        final expDebits = details.postings
+                            .where(
+                              (p) =>
+                                  p.debitMinor > 0 &&
+                                  accById[p.accountUuid]?.nature ==
+                                      AccountNature.expense,
+                            )
+                            .toList();
+                        final transferTo = entry.kind == EntryKind.transfer
+                            ? details.postings
+                                .where(
+                                  (p) =>
+                                      p.debitMinor > 0 &&
+                                      (accById[p.accountUuid]?.nature ==
+                                              AccountNature.asset ||
+                                          accById[p.accountUuid]?.nature ==
+                                              AccountNature.liability),
+                                )
+                                .firstOrNull
+                            : null;
                         return ListView(
                           children: [
                             HyperGlassCard(
@@ -1492,6 +1652,30 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                                     ),
                                   ),
                                   const SizedBox(height: 8),
+                                  if (entry.kind == EntryKind.transfer &&
+                                      transferTo != null &&
+                                      expDebits.isNotEmpty) ...[
+                                    Text(
+                                      'Transfer Amount: ${wideFormatMinor(transferTo.debitMinor, spec)}',
+                                    ),
+                                    Text(
+                                      'Transaction Fee: ${wideFormatMinor(expDebits.fold<int>(0, (s, p) => s + p.debitMinor), spec)}',
+                                    ),
+                                    Text(
+                                      'Total Deducted: ${wideFormatMinor(totalDr, spec)}',
+                                    ),
+                                  ] else if (entry.kind == EntryKind.expense &&
+                                      expDebits.length >= 2) ...[
+                                    Text(
+                                      'Amount: ${wideFormatMinor(expDebits.first.debitMinor, spec)}',
+                                    ),
+                                    Text(
+                                      'Transaction Fee: ${wideFormatMinor(expDebits.skip(1).fold<int>(0, (s, p) => s + p.debitMinor), spec)}',
+                                    ),
+                                    Text(
+                                      'Total Paid: ${wideFormatMinor(totalDr, spec)}',
+                                    ),
+                                  ],
                                   if (cats.isNotEmpty)
                                     Text('Category: ${cats.join(', ')}'),
                                   if (accts.isNotEmpty)

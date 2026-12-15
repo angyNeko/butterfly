@@ -1668,8 +1668,70 @@ class _SummaryCard extends StatelessWidget {
       }
     }
 
+    final expDebits = details.postings
+        .where(
+          (p) =>
+              p.debitMinor > 0 &&
+              accById[p.accountUuid]?.nature == AccountNature.expense,
+        )
+        .toList();
+    final transferToPosting = details.entry.kind == EntryKind.transfer
+        ? details.postings
+            .where(
+              (p) =>
+                  p.debitMinor > 0 &&
+                  (accById[p.accountUuid]?.nature == AccountNature.asset ||
+                      accById[p.accountUuid]?.nature ==
+                          AccountNature.liability),
+            )
+            .firstOrNull
+        : null;
+
+    final amountRows = <(String, String)>[];
+    if (details.entry.kind == EntryKind.transfer &&
+        transferToPosting != null &&
+        expDebits.isNotEmpty) {
+      final feeMinor = expDebits.fold<int>(0, (s, p) => s + p.debitMinor);
+      final feeCats = expDebits
+          .map((p) => accById[p.accountUuid]?.name)
+          .whereType<String>()
+          .toSet()
+          .join(', ');
+      amountRows.addAll([
+        ('Transfer Amount', formatMinor(transferToPosting.debitMinor, spec)),
+        (
+          'Transaction Fee',
+          feeCats.isNotEmpty
+              ? '${formatMinor(feeMinor, spec)} ($feeCats)'
+              : formatMinor(feeMinor, spec),
+        ),
+        ('Total Deducted', formatMinor(details.totalDebitMinor, spec)),
+      ]);
+    } else if (details.entry.kind == EntryKind.expense &&
+        expDebits.length >= 2) {
+      final feePostings = expDebits.skip(1).toList();
+      final feeMinor = feePostings.fold<int>(0, (s, p) => s + p.debitMinor);
+      final feeCats = feePostings
+          .map((p) => accById[p.accountUuid]?.name)
+          .whereType<String>()
+          .toSet()
+          .join(', ');
+      amountRows.addAll([
+        ('Amount', formatMinor(expDebits.first.debitMinor, spec)),
+        (
+          'Transaction Fee',
+          feeCats.isNotEmpty
+              ? '${formatMinor(feeMinor, spec)} ($feeCats)'
+              : formatMinor(feeMinor, spec),
+        ),
+        ('Total Paid', formatMinor(details.totalDebitMinor, spec)),
+      ]);
+    } else {
+      amountRows.add(('Amount', formatMinor(details.totalDebitMinor, spec)));
+    }
+
     final rows = <(String, String)>[
-      ('Amount', formatMinor(details.totalDebitMinor, spec)),
+      ...amountRows,
       ('Date', '${formatHumanDate(details.entry.date)} (${details.entry.date})'),
       if (categoryNames.isNotEmpty) ('Category', categoryNames.join(', ')),
       if (accountNames.isNotEmpty) ('Account', accountNames.join(' → ')),

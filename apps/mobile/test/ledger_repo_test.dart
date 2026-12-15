@@ -1175,5 +1175,81 @@ void main() {
         expect(reloaded.interestRateBps, 699);
       },
     );
+
+    test(
+      'postTransfer and postExpense with transaction fee update balances and daily spend accurately',
+      () async {
+        final allAccs = await accountRepo.watchAll().first;
+        final feeAccount = allAccs.firstWhere(
+          (a) => a.name == 'Bank & Transaction Fees',
+        );
+
+        await ledger.postOpeningBalance(
+          accountUuid: mayaWallet.uuid,
+          amountMinor: 500000, // ₱5,000.00
+          currencyCode: 'PHP',
+          date: '2026-04-01',
+        );
+
+        // 1. ATM withdrawal / bank transfer of ₱1,000.00 with ₱18.00 fee
+        final trUuid = await ledger.postTransfer(
+          date: '2026-04-10',
+          fromAccountUuid: mayaWallet.uuid,
+          toAccountUuid: gotymeBank.uuid,
+          amountMinor: 100000,
+          feeMinor: 1800,
+          feeExpenseAccountUuid: feeAccount.uuid,
+          currencyCode: 'PHP',
+          memo: 'ATM Withdrawal',
+        );
+
+        // Source drops by ₱1,018.00; destination rises by ₱1,000.00; fee rises by ₱18.00
+        expect(await balanceOf(mayaWallet.uuid), 398200);
+        expect(await balanceOf(gotymeBank.uuid), 100000);
+        expect(await balanceOf(feeAccount.uuid), 1800);
+
+        final trDetails = await ledger.watchEntryDetails(trUuid).first;
+        expect(trDetails!.postings, hasLength(3));
+        expect(trDetails.totalDebitMinor, 101800);
+
+        // Daily spend on transfer day includes ONLY the ₱18.00 fee
+        final trSpend = await ledger
+            .watchDailySpend(
+              const DateRange(startDate: '2026-04-10', endDate: '2026-04-10'),
+            )
+            .first;
+        expect(trSpend.totalMinor, 1800);
+        expect(trSpend.byAccountUuidMinor[feeAccount.uuid], 1800);
+
+        // 2. Expense of ₱250.00 with ₱15.00 convenience fee
+        final expUuid = await ledger.postExpense(
+          date: '2026-04-11',
+          expenseAccountUuid: foodAccount.uuid,
+          paymentAccountUuid: mayaWallet.uuid,
+          amountMinor: 25000,
+          feeMinor: 1500,
+          feeExpenseAccountUuid: feeAccount.uuid,
+          currencyCode: 'PHP',
+          memo: 'Concert Ticket',
+        );
+
+        expect(await balanceOf(mayaWallet.uuid), 371700);
+        expect(await balanceOf(foodAccount.uuid), 25000);
+        expect(await balanceOf(feeAccount.uuid), 3300);
+
+        final expDetails = await ledger.watchEntryDetails(expUuid).first;
+        expect(expDetails!.postings, hasLength(3));
+        expect(expDetails.totalDebitMinor, 26500);
+
+        final expSpend = await ledger
+            .watchDailySpend(
+              const DateRange(startDate: '2026-04-11', endDate: '2026-04-11'),
+            )
+            .first;
+        expect(expSpend.totalMinor, 26500);
+        expect(expSpend.byAccountUuidMinor[foodAccount.uuid], 25000);
+        expect(expSpend.byAccountUuidMinor[feeAccount.uuid], 1500);
+      },
+    );
   });
 }

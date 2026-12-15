@@ -108,6 +108,7 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
       widget.initialShowActiveBills ? _SchedulesTab.active : _SchedulesTab.dues;
   _ScheduleStatusFilter _statusFilter = _ScheduleStatusFilter.active;
   ScheduleKind? _kindFilter;
+  int _cutoffChartMonths = 6;
 
   void _shiftMonth(int delta) {
     setState(() {
@@ -179,6 +180,28 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
     final dues = duesAsync.asData?.value ?? const [];
     final openDues = dues.where((d) => !d.isPaid && !d.isSkipped);
     final totalDueMinor = openDues.fold<int>(0, (s, d) => s + d.amountMinor);
+
+    final now = DateTime.now();
+    final nowMonthStart = DateTime(now.year, now.month, 1);
+    final windowEndMonth = DateTime(
+      now.year,
+      now.month + _cutoffChartMonths - 1,
+      1,
+    );
+    final chartAnchor = (!_month.isBefore(nowMonthStart) &&
+            !_month.isAfter(windowEndMonth))
+        ? nowMonthStart
+        : DateTime(_month.year, _month.month, 1);
+    final cutoffSeries = ReportGlance.buildCutoffDuesSeries(
+      startYear: chartAnchor.year,
+      startMonth: chartAnchor.month,
+      monthCount: _cutoffChartMonths,
+      schedules: allSchedules,
+      occurrences: allOccurrences,
+      cadences: cadences,
+      currencyCode: defaultSpec.code,
+      includeCardPayments: true,
+    );
 
     return CustomScrollView(
       slivers: [
@@ -284,6 +307,50 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
                       IconButton(
                         icon: const Icon(Icons.chevron_right_rounded),
                         onPressed: () => _shiftMonth(1),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                HyperGlassCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: HyperSectionLabel(
+                              '15TH & MONTH-END DUES',
+                              padding: EdgeInsets.zero,
+                            ),
+                          ),
+                          SegmentedButton<int>(
+                            showSelectedIcon: false,
+                            style: SegmentedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            segments: const [
+                              ButtonSegment<int>(value: 6, label: Text('6M')),
+                              ButtonSegment<int>(value: 12, label: Text('12M')),
+                            ],
+                            selected: {_cutoffChartMonths},
+                            onSelectionChanged: (sel) => setState(
+                              () => _cutoffChartMonths = sel.first,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      CutoffDuesBarChart(
+                        months: cutoffSeries,
+                        currency: defaultSpec,
+                        focusedYear: _month.year,
+                        focusedMonth: _month.month,
+                        onSelectMonth: (y, m) => setState(
+                          () => _month = DateTime(y, m),
+                        ),
                       ),
                     ],
                   ),
@@ -1138,9 +1205,10 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
             .firstOrNull
         : null;
     final selectedCard = selectedCardBalance?.account;
-    final feeMinor = isCardPayment
+    final feeMinor = !isIncome
         ? (parseMinorInput(_feeCtrl.text, spec) ?? 0)
         : 0;
+    final amountMinor = parseMinorInput(_amountCtrl.text, spec) ?? 0;
     final parsedRateBps = CreditCardCycleCalculator.parseInterestRateBps(
       _ratePctCtrl.text,
     );
@@ -1327,6 +1395,66 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
                   onChanged: (v) => setState(() => _interestExpenseUuid = v),
                 ),
               ],
+            ] else if (!isIncome) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _feeCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Transaction Fee (optional)',
+                  prefixText: '${spec.symbol} ',
+                  hintText: '0.00',
+                ),
+              ),
+              if (feeMinor > 0 && expenseAccounts.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      expenseAccounts.any((e) => e.uuid == _interestExpenseUuid)
+                          ? _interestExpenseUuid
+                          : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Fee Category',
+                  ),
+                  items: [
+                    for (final e in expenseAccounts)
+                      DropdownMenuItem(value: e.uuid, child: Text(e.name)),
+                  ],
+                  onChanged: (v) => setState(() => _interestExpenseUuid = v),
+                ),
+                if (amountMinor > 0) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondaryContainer
+                          .withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Total Paid',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          formatMinor(amountMinor + feeMinor, spec),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -1403,16 +1531,17 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
                         : () async {
                             final minor =
                                 parseMinorInput(_amountCtrl.text, spec);
-                            final fee = isCardPayment
+                            final fee = !isIncome
                                 ? (parseMinorInput(_feeCtrl.text, spec) ?? 0)
                                 : 0;
                             if (minor == null ||
                                 minor <= 0 ||
+                                fee < 0 ||
                                 _paymentAccountUuid == null ||
                                 _categoryAccountUuid == null) {
                               return;
                             }
-                            if (isCardPayment &&
+                            if (!isIncome &&
                                 fee > 0 &&
                                 _interestExpenseUuid == null) {
                               return;
@@ -1455,6 +1584,10 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
                                         paymentAccountUuid:
                                             _paymentAccountUuid!,
                                         amountMinor: minor,
+                                        feeMinor: fee,
+                                        feeExpenseAccountUuid: fee > 0
+                                            ? _interestExpenseUuid
+                                            : null,
                                         currencyCode: spec.code,
                                         merchantUuid: widget.due.merchantUuid,
                                         memo: memo,

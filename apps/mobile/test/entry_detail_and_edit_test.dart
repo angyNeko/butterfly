@@ -664,4 +664,102 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+      'showEntryComposerSheet pre-fills transfer amount (excluding fee) and transaction fee when editing',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final seeded = (await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+
+      final ledger = DriftLedgerRepository(db);
+      final accountRepo = DriftAccountRepository(db);
+      final groupRepo = DriftAccountGroupRepository(db);
+
+      final groups = await groupRepo.watchAll().first;
+      final bankGroup = groups.firstWhere((g) => g.name == 'Bank');
+      final bpi = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: bankGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'BPI Savings',
+        nature: AccountNature.asset,
+        showOnHome: true,
+      );
+      await accountRepo.upsert(bpi);
+
+      final allAccs = await accountRepo.watchAll().first;
+      final cash = allAccs.firstWhere((a) => a.name == 'Cash on Hand');
+      final fees =
+          allAccs.firstWhere((a) => a.name == 'Bank & Transaction Fees');
+
+      final trUuid = await ledger.postTransfer(
+        date: todayIsoDate(),
+        fromAccountUuid: bpi.uuid,
+        toAccountUuid: cash.uuid,
+        amountMinor: 100000, // ₱1,000.00
+        feeMinor: 1800, // ₱18.00
+        feeExpenseAccountUuid: fees.uuid,
+        currencyCode: 'PHP',
+        memo: 'ATM Withdrawal',
+      );
+      final details = await ledger.watchEntryDetails(trUuid).first;
+
+      return (db: db, prefs: prefs, trUuid: trUuid, details: details!);
+    }))!;
+    addTearDown(() => tester.runAsync(seeded.db.close));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: buildMobileRepositoryOverrides(
+          db: seeded.db,
+          prefs: seeded.prefs,
+        ),
+        child: MaterialApp(
+          theme: ThemeData.light(useMaterial3: true),
+          home: Consumer(
+            builder: (ctx, ref, _) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showEntryComposerSheet(
+                    ctx,
+                    ref,
+                    initialMode: ManualEntryMode.transfer,
+                    replaceEntryUuid: seeded.trUuid,
+                    initialDetails: seeded.details,
+                  ),
+                  child: const Text('Edit Transfer'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Edit Transfer'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pumpAndSettle();
+
+    // Transfer amount must be 1000.00 (NOT 1018.00), and fee must be 18.00
+    expect(find.text('1000.00'), findsOneWidget);
+    expect(find.text('18.00'), findsOneWidget);
+    expect(find.text('1018.00'), findsNothing);
+    expect(find.text('Total Deducted'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 }

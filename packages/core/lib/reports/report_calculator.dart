@@ -161,7 +161,9 @@ abstract final class ReportCalculator {
       if (!sched.active || sched.timingMode != ScheduleTimingMode.staticTiming) {
         continue;
       }
-      if (sched.kind == ScheduleKind.cardPayment) continue;
+      if (!includeCardPayments && sched.kind == ScheduleKind.cardPayment) {
+        continue;
+      }
       final cadence =
           sched.cadenceUuid == null ? null : cadenceById[sched.cadenceUuid!];
       if (cadence == null) continue;

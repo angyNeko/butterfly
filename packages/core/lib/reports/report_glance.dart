@@ -3,6 +3,8 @@
 
 import '../models/derived_models.dart';
 import '../models/enums.dart';
+import '../models/ledger_models.dart';
+import '../models/masterdata_models.dart';
 import '../models/report_models.dart';
 import '../money/money.dart';
 import '../utils/schedule_template.dart';
@@ -482,17 +484,18 @@ abstract final class ReportGlance {
     required MonthlyReportData report,
     required DateTime today,
     required List<AccountBalance> balances,
+    List<AccountGroup> accountGroups = const [],
     required List<PersonBalance> peopleBalances,
     required bool includeOwesMe,
     required int currentDailyLimitMinor,
     required CurrencySpec spec,
   }) {
     final upperCcy = spec.code.toUpperCase();
+    final groupById = {for (final g in accountGroups) g.uuid: g};
     final liquidCashMinor = balances
         .where(
           (b) =>
-              !b.account.isSystem &&
-              b.account.nature == AccountNature.asset &&
+              isLiquidMoneyAccount(b.account, groupById) &&
               b.account.currencyCode.toUpperCase() == upperCcy,
         )
         .fold<int>(0, (s, b) => s + b.balanceMinor);
@@ -559,6 +562,99 @@ abstract final class ReportGlance {
       liquidCashMinor: liquidCashMinor,
     );
   }
+
+  /// Groups projected outgoing dues per month into **15th cutoff** (days 1–15)
+  /// and **Month-End cutoff** (days 16–end of month) across [monthCount] months
+  /// starting from `(startYear, startMonth)`.
+  static List<CutoffDuesMonthPoint> buildCutoffDuesSeries({
+    required int startYear,
+    required int startMonth,
+    int monthCount = 6,
+    required List<LedgerSchedule> schedules,
+    required List<ScheduleOccurrence> occurrences,
+    required List<ScheduleCadence> cadences,
+    required String currencyCode,
+    bool includeCardPayments = true,
+  }) {
+    if (monthCount <= 0) return const [];
+    final startDate = DateTime(startYear, startMonth, 1);
+    final lastMonthEnd = DateTime(startYear, startMonth + monthCount, 0);
+    final rangeStart = formatIsoDate(startDate);
+    final rangeEnd = formatIsoDate(lastMonthEnd);
+
+    final projected = ReportCalculator.projectScheduledItemsInRange(
+      range: DateRange(startDate: rangeStart, endDate: rangeEnd),
+      schedules: schedules,
+      occurrences: occurrences,
+      cadences: cadences,
+      currencyCode: currencyCode,
+      includeCardPayments: includeCardPayments,
+    );
+
+    final buckets = <(int, int),
+        ({
+          int firstMinor,
+          int secondMinor,
+          int firstCount,
+          int secondCount,
+          int firstPaid,
+          int secondPaid,
+        })>{};
+
+    for (final item in projected) {
+      if (item.isSkipped || item.kind == ScheduleKind.income) continue;
+      final dt = parseIsoDate(item.date);
+      if (dt == null) continue;
+      final key = (dt.year, dt.month);
+      final prev = buckets[key] ??
+          (
+            firstMinor: 0,
+            secondMinor: 0,
+            firstCount: 0,
+            secondCount: 0,
+            firstPaid: 0,
+            secondPaid: 0,
+          );
+      if (dt.day <= 15) {
+        buckets[key] = (
+          firstMinor: prev.firstMinor + item.amountMinor,
+          secondMinor: prev.secondMinor,
+          firstCount: prev.firstCount + 1,
+          secondCount: prev.secondCount,
+          firstPaid: prev.firstPaid + (item.isPaid ? item.amountMinor : 0),
+          secondPaid: prev.secondPaid,
+        );
+      } else {
+        buckets[key] = (
+          firstMinor: prev.firstMinor,
+          secondMinor: prev.secondMinor + item.amountMinor,
+          firstCount: prev.firstCount,
+          secondCount: prev.secondCount + 1,
+          firstPaid: prev.firstPaid,
+          secondPaid: prev.secondPaid + (item.isPaid ? item.amountMinor : 0),
+        );
+      }
+    }
+
+    final result = <CutoffDuesMonthPoint>[];
+    for (var i = 0; i < monthCount; i++) {
+      final mDate = DateTime(startYear, startMonth + i, 1);
+      final b = buckets[(mDate.year, mDate.month)];
+      result.add(
+        CutoffDuesMonthPoint(
+          year: mDate.year,
+          month: mDate.month,
+          firstHalfMinor: b?.firstMinor ?? 0,
+          secondHalfMinor: b?.secondMinor ?? 0,
+          firstHalfCount: b?.firstCount ?? 0,
+          secondHalfCount: b?.secondCount ?? 0,
+          firstHalfPaidMinor: b?.firstPaid ?? 0,
+          secondHalfPaidMinor: b?.secondPaid ?? 0,
+        ),
+      );
+    }
+    return List.unmodifiable(result);
+  }
 }
 
 /// Monthly dues summary separating Fixed Bills from Installments.
@@ -615,4 +711,34 @@ class DailyLimitPlan {
     required this.status,
     required this.headline,
   });
+}
+
+/// Monthly dues split by semi-monthly cutoff: 15th (days 1–15) vs Month-End (days 16–end).
+class CutoffDuesMonthPoint {
+  final int year;
+  final int month;
+  final int firstHalfMinor;
+  final int secondHalfMinor;
+  final int firstHalfCount;
+  final int secondHalfCount;
+  final int firstHalfPaidMinor;
+  final int secondHalfPaidMinor;
+
+  const CutoffDuesMonthPoint({
+    required this.year,
+    required this.month,
+    required this.firstHalfMinor,
+    required this.secondHalfMinor,
+    this.firstHalfCount = 0,
+    this.secondHalfCount = 0,
+    this.firstHalfPaidMinor = 0,
+    this.secondHalfPaidMinor = 0,
+  });
+
+  int get totalMinor => firstHalfMinor + secondHalfMinor;
+  int get totalCount => firstHalfCount + secondHalfCount;
+  int get firstHalfUnpaidMinor =>
+      (firstHalfMinor - firstHalfPaidMinor).clamp(0, firstHalfMinor);
+  int get secondHalfUnpaidMinor =>
+      (secondHalfMinor - secondHalfPaidMinor).clamp(0, secondHalfMinor);
 }

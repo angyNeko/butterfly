@@ -56,6 +56,8 @@ class ManualEntrySubmission {
   final String? memo;
   final String? merchantUuid;
   final String? amountText;
+  final String? feeAmountText;
+  final String? feeAccountUuid;
   final String? paymentAccountUuid;
   final String? expenseAccountUuid;
   final String? fromAccountUuid;
@@ -74,6 +76,8 @@ class ManualEntrySubmission {
     this.memo,
     this.merchantUuid,
     this.amountText,
+    this.feeAmountText,
+    this.feeAccountUuid,
     this.paymentAccountUuid,
     this.expenseAccountUuid,
     this.fromAccountUuid,
@@ -113,6 +117,73 @@ class EntryActions {
     final cleaned = raw.trim().replaceAll(',', '').replaceAll(spec.symbol, '');
     if (cleaned.isEmpty) return null;
     return Money.tryParse(cleaned, spec)?.minor;
+  }
+
+  /// Picks the best default Expense category for transaction / bank fees.
+  static String? pickDefaultFeeExpenseUuid(
+    List<LedgerAccount> expenseAccounts,
+  ) {
+    final candidates = expenseAccounts
+        .where((a) => !a.isSystem && a.nature == AccountNature.expense)
+        .toList();
+    if (candidates.isEmpty) return null;
+    const keywords = ['fee', 'bank', 'charge', 'finance', 'interest'];
+    for (final kw in keywords) {
+      final hit = candidates
+          .where((a) => a.name.toLowerCase().contains(kw))
+          .firstOrNull;
+      if (hit != null) return hit.uuid;
+    }
+    final other = candidates
+        .where((a) => a.name.toLowerCase().contains('other'))
+        .firstOrNull;
+    return other?.uuid ?? candidates.first.uuid;
+  }
+
+  static ({int feeMinor, String? feeAccountUuid, String? error})
+      _resolveFeeInput({
+    required String? feeAmountText,
+    required String? feeAccountUuid,
+    required CurrencySpec spec,
+    required List<LedgerAccount> accounts,
+  }) {
+    final raw = feeAmountText?.trim() ?? '';
+    if (raw.isEmpty) {
+      return (feeMinor: 0, feeAccountUuid: null, error: null);
+    }
+    final parsed = parseMinor(raw, spec);
+    if (parsed == null || parsed < 0) {
+      return (
+        feeMinor: 0,
+        feeAccountUuid: null,
+        error: 'Enter a valid transaction fee (0 or greater).',
+      );
+    }
+    if (parsed == 0) {
+      return (feeMinor: 0, feeAccountUuid: null, error: null);
+    }
+    final userExpenseAccounts = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              a.nature == AccountNature.expense &&
+              a.taxTag == TaxTag.none,
+        )
+        .toList();
+    final validChosen = feeAccountUuid != null &&
+            userExpenseAccounts.any((a) => a.uuid == feeAccountUuid)
+        ? feeAccountUuid
+        : null;
+    final resolvedUuid =
+        validChosen ?? pickDefaultFeeExpenseUuid(userExpenseAccounts);
+    if (resolvedUuid == null) {
+      return (
+        feeMinor: parsed,
+        feeAccountUuid: null,
+        error: 'Select a fee expense category.',
+      );
+    }
+    return (feeMinor: parsed, feeAccountUuid: resolvedUuid, error: null);
   }
 
   static String? _blankToNull(String? value) {
@@ -183,6 +254,15 @@ class EntryActions {
               'Enter a valid amount greater than 0.',
             );
           }
+          final fee = _resolveFeeInput(
+            feeAmountText: submission.feeAmountText,
+            feeAccountUuid: submission.feeAccountUuid,
+            spec: spec,
+            accounts: accounts,
+          );
+          if (fee.error != null) {
+            return EntryActionResult.failure(fee.error!);
+          }
           final memo = _appendForeignNoteIfActive(
             baseMemo: rawMemo,
             foreign: submission.foreignCurrency,
@@ -207,9 +287,16 @@ class EntryActions {
                     currencyCode: ccy,
                     tagUuids: submission.tagUuids,
                   ),
+                  if (fee.feeMinor > 0)
+                    PostingDraft.debit(
+                      accountUuid: fee.feeAccountUuid!,
+                      amountMinor: fee.feeMinor,
+                      currencyCode: ccy,
+                      tagUuids: submission.tagUuids,
+                    ),
                   PostingDraft.credit(
                     accountUuid: submission.paymentAccountUuid!,
-                    amountMinor: minor,
+                    amountMinor: minor + fee.feeMinor,
                     currencyCode: ccy,
                   ),
                 ],
@@ -221,6 +308,8 @@ class EntryActions {
               expenseAccountUuid: submission.expenseAccountUuid!,
               paymentAccountUuid: submission.paymentAccountUuid!,
               amountMinor: minor,
+              feeMinor: fee.feeMinor,
+              feeExpenseAccountUuid: fee.feeAccountUuid,
               currencyCode: ccy,
               merchantUuid: submission.merchantUuid,
               memo: memo,
@@ -330,6 +419,15 @@ class EntryActions {
               'Enter a valid transfer amount.',
             );
           }
+          final fee = _resolveFeeInput(
+            feeAmountText: submission.feeAmountText,
+            feeAccountUuid: submission.feeAccountUuid,
+            spec: spec,
+            accounts: accounts,
+          );
+          if (fee.error != null) {
+            return EntryActionResult.failure(fee.error!);
+          }
           final memo = _appendForeignNoteIfActive(
             baseMemo: rawMemo,
             foreign: submission.foreignCurrency,
@@ -352,9 +450,15 @@ class EntryActions {
                     amountMinor: minor,
                     currencyCode: ccy,
                   ),
+                  if (fee.feeMinor > 0)
+                    PostingDraft.debit(
+                      accountUuid: fee.feeAccountUuid!,
+                      amountMinor: fee.feeMinor,
+                      currencyCode: ccy,
+                    ),
                   PostingDraft.credit(
                     accountUuid: submission.fromAccountUuid!,
-                    amountMinor: minor,
+                    amountMinor: minor + fee.feeMinor,
                     currencyCode: ccy,
                   ),
                 ],
@@ -366,6 +470,8 @@ class EntryActions {
               fromAccountUuid: submission.fromAccountUuid!,
               toAccountUuid: submission.toAccountUuid!,
               amountMinor: minor,
+              feeMinor: fee.feeMinor,
+              feeExpenseAccountUuid: fee.feeAccountUuid,
               currencyCode: ccy,
               memo: memo,
             );

@@ -208,10 +208,13 @@ class _WideMonthlyReportViewState extends ConsumerState<WideMonthlyReportView> {
       weekStartDay: prefs.weekStartDay,
     );
     final duesSeries = ReportGlance.buildMonthlyDuesSeries(report);
+    final accountGroups =
+        ref.watch(accountGroupsProvider).asData?.value ?? const [];
     final plannerResult = ReportGlance.buildMonthlyLimitPlan(
       report: report,
       today: today,
       balances: balances,
+      accountGroups: accountGroups,
       peopleBalances: peopleBalances,
       includeOwesMe: false,
       currentDailyLimitMinor: prefs.dailySpendLimitMinor,

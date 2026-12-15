@@ -303,6 +303,142 @@ void main() {
       expect(staged.calls.single.name, #relinkEntry);
       expect(staged.calls.single.positional, ['open-old', 'open-new']);
     });
+
+    test('posts transfer with fee and replaces transfer with 3 postings',
+        () async {
+      final feeAcc = _acc('exp-fees', AccountNature.expense);
+      final customAcc = LedgerAccount(
+        uuid: 'exp-bank-fee',
+        accountGroupUuid: 'g1',
+        currencyCode: 'PHP',
+        name: 'Bank & Transaction Fees',
+        nature: AccountNature.expense,
+        colorHex: '#F59E0B',
+      );
+      final withFees = [...accounts, customAcc, feeAcc];
+
+      expect(
+        EntryActions.pickDefaultFeeExpenseUuid(withFees),
+        'exp-bank-fee',
+      );
+
+      final created = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.transfer,
+          date: '2026-04-15',
+          fromAccountUuid: 'wallet-1',
+          toAccountUuid: 'wallet-2',
+          amountText: '1,000.00',
+          feeAmountText: '15.00',
+          memo: 'ATM Withdrawal',
+        ),
+        accounts: withFees,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(created.isSuccess, isTrue, reason: created.error);
+      expect(ledger.calls.single.name, #postTransfer);
+      expect(ledger.calls.single.named[#amountMinor], 100000);
+      expect(ledger.calls.single.named[#feeMinor], 1500);
+      expect(ledger.calls.single.named[#feeExpenseAccountUuid], 'exp-bank-fee');
+
+      ledger.calls.clear();
+      final replaced = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.transfer,
+          date: '2026-04-15',
+          replaceEntryUuid: 'tr-1',
+          fromAccountUuid: 'wallet-1',
+          toAccountUuid: 'wallet-2',
+          amountText: '500.00',
+          feeAmountText: '18.00',
+          feeAccountUuid: 'exp-food',
+        ),
+        accounts: withFees,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(replaced.isSuccess, isTrue, reason: replaced.error);
+      expect(ledger.calls.single.name, #voidAndRepost);
+      final draft = ledger.calls.single.named[#replacement] as EntryDraft;
+      expect(draft.postings, hasLength(3));
+      expect(draft.postings[0].debitMinor, 50000);
+      expect(draft.postings[0].accountUuid, 'wallet-2');
+      expect(draft.postings[1].debitMinor, 1800);
+      expect(draft.postings[1].accountUuid, 'exp-food');
+      expect(draft.postings[2].creditMinor, 51800);
+      expect(draft.postings[2].accountUuid, 'wallet-1');
+    });
+
+    test('posts expense with fee, replaces with 3 postings, and rejects negative fee',
+        () async {
+      final invalid = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.expense,
+          date: '2026-04-15',
+          paymentAccountUuid: 'wallet-1',
+          expenseAccountUuid: 'exp-food',
+          amountText: '200.00',
+          feeAmountText: '-10.00',
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(invalid.isSuccess, isFalse);
+
+      final created = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.expense,
+          date: '2026-04-15',
+          paymentAccountUuid: 'wallet-1',
+          expenseAccountUuid: 'exp-food',
+          amountText: '200.00',
+          feeAmountText: '25.00',
+          feeAccountUuid: 'ded-tax',
+          tagUuids: ['tag-custom'],
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(created.isSuccess, isTrue, reason: created.error);
+      expect(ledger.calls.single.name, #postExpense);
+      expect(ledger.calls.single.named[#amountMinor], 20000);
+      expect(ledger.calls.single.named[#feeMinor], 2500);
+      expect(ledger.calls.single.named[#feeExpenseAccountUuid], 'ded-tax');
+
+      ledger.calls.clear();
+      final replaced = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.expense,
+          date: '2026-04-15',
+          replaceEntryUuid: 'exp-old',
+          paymentAccountUuid: 'wallet-1',
+          expenseAccountUuid: 'exp-food',
+          amountText: '300.00',
+          feeAmountText: '15.00',
+          feeAccountUuid: 'ded-tax',
+          tagUuids: ['tag-custom'],
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(replaced.isSuccess, isTrue, reason: replaced.error);
+      expect(ledger.calls.single.name, #voidAndRepost);
+      final draft = ledger.calls.single.named[#replacement] as EntryDraft;
+      expect(draft.postings, hasLength(3));
+      expect(draft.postings[0].debitMinor, 30000);
+      expect(draft.postings[1].debitMinor, 1500);
+      expect(draft.postings[1].accountUuid, 'ded-tax');
+      expect(draft.postings[2].creditMinor, 31500);
+    });
   });
 
   group('detail & staged-event actions', () {

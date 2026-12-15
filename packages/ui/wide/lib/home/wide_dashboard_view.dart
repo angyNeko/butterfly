@@ -116,7 +116,11 @@ class _WideDashboardViewState extends ConsumerState<WideDashboardView> {
         .toList();
     final walletCards = [...assetWallets, ...liabilityCards];
     final liquidTotalMinor = assetWallets
-        .where((b) => b.account.currencyCode == spec.code)
+        .where(
+          (b) =>
+              isLiquidMoneyAccount(b.account, groupById) &&
+              b.account.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+        )
         .fold<int>(0, (s, b) => s + b.balanceMinor);
     final todayFeedRaw = ref
             .watch(

@@ -169,5 +169,48 @@ void main() {
         throwsA(isA<Object>()),
       );
     });
+
+    test('isLiquidMoneyAccount includes only Cash, E-Wallet, and Bank asset accounts', () {
+      const cashGrp = AccountGroup(uuid: 'g-cash', name: 'Cash', nature: AccountNature.asset);
+      const walletGrp = AccountGroup(uuid: 'g-wallet', name: 'E-Wallet', nature: AccountNature.asset);
+      const bankGrp = AccountGroup(uuid: 'g-bank', name: 'Bank', nature: AccountNature.asset);
+      const recGrp = AccountGroup(uuid: 'g-rec', name: 'Receivable', nature: AccountNature.asset);
+      const ccGrp = AccountGroup(uuid: 'g-cc', name: 'Credit Card', nature: AccountNature.liability);
+      const bnplGrp = AccountGroup(uuid: 'g-bnpl', name: 'BNPL & Loans', nature: AccountNature.liability);
+      const customAssetGrp = AccountGroup(uuid: 'g-inv', name: 'Investments', nature: AccountNature.asset);
+
+      expect(cashGrp.isLiquidMoneyGroup, isTrue);
+      expect(walletGrp.isLiquidMoneyGroup, isTrue);
+      expect(bankGrp.isLiquidMoneyGroup, isTrue);
+      expect(recGrp.isLiquidMoneyGroup, isFalse);
+      expect(ccGrp.isLiquidMoneyGroup, isFalse);
+      expect(bnplGrp.isLiquidMoneyGroup, isFalse);
+      expect(customAssetGrp.isLiquidMoneyGroup, isFalse);
+
+      final groupById = {
+        for (final g in [cashGrp, walletGrp, bankGrp, recGrp, ccGrp, bnplGrp, customAssetGrp])
+          g.uuid: g,
+      };
+
+      LedgerAccount mk(String uuid, String grpUuid, AccountNature nature, {bool isSystem = false, bool archived = false}) =>
+          LedgerAccount(
+            uuid: uuid,
+            accountGroupUuid: grpUuid,
+            currencyCode: 'PHP',
+            name: uuid,
+            nature: nature,
+            isSystem: isSystem,
+            archived: archived,
+          );
+
+      expect(isLiquidMoneyAccount(mk('cash', 'g-cash', AccountNature.asset), groupById), isTrue);
+      expect(isLiquidMoneyAccount(mk('gcash', 'g-wallet', AccountNature.asset), groupById), isTrue);
+      expect(isLiquidMoneyAccount(mk('bpi', 'g-bank', AccountNature.asset), groupById), isTrue);
+      expect(isLiquidMoneyAccount(mk('rec', 'g-rec', AccountNature.asset), groupById), isFalse);
+      expect(isLiquidMoneyAccount(mk('inv', 'g-inv', AccountNature.asset), groupById), isFalse);
+      expect(isLiquidMoneyAccount(mk('cc', 'g-cc', AccountNature.liability), groupById), isFalse);
+      expect(isLiquidMoneyAccount(mk('sys', 'g-cash', AccountNature.asset, isSystem: true), groupById), isFalse);
+      expect(isLiquidMoneyAccount(mk('arch', 'g-cash', AccountNature.asset, archived: true), groupById), isFalse);
+    });
   });
 }

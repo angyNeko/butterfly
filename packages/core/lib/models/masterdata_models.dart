@@ -94,6 +94,20 @@ class AccountGroup {
     this.sync = const SyncMeta(),
   });
 
+  /// Whether this group holds liquid money (physical Cash, E-Wallet, or Bank)
+  /// counted toward the spendable Wallets & Cards balance.
+  bool get isLiquidMoneyGroup {
+    if (nature != AccountNature.asset) return false;
+    final lower = name.trim().toLowerCase();
+    return lower == 'cash' ||
+        lower == 'e-wallet' ||
+        lower == 'ewallet' ||
+        lower == 'wallet' ||
+        lower == 'wallets' ||
+        lower == 'bank' ||
+        lower == 'banks';
+  }
+
   AccountGroup copyWith({
     String? uuid,
     String? name,
@@ -487,4 +501,17 @@ class ScheduleCadence {
         active,
         sync,
       );
+}
+
+/// Returns `true` if [account] holds liquid money (physical Cash, E-Wallet,
+/// or Bank) that should be counted in the Wallets & Cards balance total.
+bool isLiquidMoneyAccount(
+  LedgerAccount account,
+  Map<String, AccountGroup> groupById,
+) {
+  if (account.isSystem || account.archived) return false;
+  if (account.nature != AccountNature.asset) return false;
+  if (groupById.isEmpty) return true;
+  final group = groupById[account.accountGroupUuid];
+  return group != null && group.isLiquidMoneyGroup;
 }

@@ -74,6 +74,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   late ManualEntryMode _mode = widget.initialMode;
   late String _date = widget.initialDate ?? todayIsoDate();
   late final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _feeCtrl = TextEditingController();
   late final TextEditingController _memoCtrl =
       TextEditingController(text: widget.initialMemo ?? '');
   final TextEditingController _foreignAmountCtrl = TextEditingController();
@@ -81,6 +82,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
   String? _paymentAccountUuid;
   String? _expenseAccountUuid;
+  String? _feeAccountUuid;
   String? _fromAccountUuid;
   String? _toAccountUuid;
   String? _openingAccountUuid;
@@ -105,6 +107,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _feeCtrl.dispose();
     _memoCtrl.dispose();
     _foreignAmountCtrl.dispose();
     _fxRateCtrl.dispose();
@@ -227,6 +230,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           rememberedWallet ??
           liquid.firstOrNull?.uuid;
       _expenseAccountUuid = expenses.firstOrNull?.uuid;
+      _feeAccountUuid = EntryActions.pickDefaultFeeExpenseUuid(expenses);
       _fromAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
       _toAccountUuid =
@@ -306,14 +310,16 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
       switch (_mode) {
         case ManualEntryMode.expense:
-          final expPosting = existing.postings
-                  .where(
-                    (p) =>
-                        p.debitMinor > 0 &&
-                        byId[p.accountUuid]?.nature == AccountNature.expense,
-                  )
-                  .firstOrNull ??
+          final expPostings = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    byId[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .toList();
+          final expPosting = expPostings.firstOrNull ??
               existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final feePosting = expPostings.length >= 2 ? expPostings[1] : null;
           final payPosting = existing.postings
                   .where(
                     (p) =>
@@ -332,6 +338,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           } else if (payPosting != null) {
             existingMinor = payPosting.creditMinor;
             _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          }
+          if (feePosting != null) {
+            _feeAccountUuid = feePosting.accountUuid;
+            _feeCtrl.text = _formatEditableMinor(feePosting.debitMinor, spec);
           }
           if (payPosting != null) {
             _paymentAccountUuid = payPosting.accountUuid;
@@ -375,18 +385,40 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           maybeHydrateForeignMismatch(existingMinor, _paymentAccountUuid);
 
         case ManualEntryMode.transfer:
-          final toPosting =
+          final toPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                            byId[p.accountUuid]?.nature ==
+                                AccountNature.liability),
+                  )
+                  .firstOrNull ??
               existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final feePosting = existing.postings
+              .where(
+                (p) =>
+                    p.debitMinor > 0 &&
+                    byId[p.accountUuid]?.nature == AccountNature.expense,
+              )
+              .firstOrNull;
           final fromPosting =
               existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
           var existingMinor = 0;
           if (fromPosting != null) {
             _fromAccountUuid = fromPosting.accountUuid;
-            existingMinor = fromPosting.creditMinor;
-            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
           }
           if (toPosting != null) {
             _toAccountUuid = toPosting.accountUuid;
+            existingMinor = toPosting.debitMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          } else if (fromPosting != null) {
+            existingMinor = fromPosting.creditMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          }
+          if (feePosting != null) {
+            _feeAccountUuid = feePosting.accountUuid;
+            _feeCtrl.text = _formatEditableMinor(feePosting.debitMinor, spec);
           }
           maybeHydrateForeignMismatch(existingMinor, _fromAccountUuid);
 
@@ -509,6 +541,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             memo: _memoCtrl.text,
             merchantUuid: _merchantUuid,
             amountText: _amountCtrl.text,
+            feeAmountText: (_mode == ManualEntryMode.transfer ||
+                    _mode == ManualEntryMode.expense)
+                ? _feeCtrl.text
+                : null,
+            feeAccountUuid: _feeAccountUuid,
             paymentAccountUuid: _paymentAccountUuid,
             expenseAccountUuid: _expenseAccountUuid,
             fromAccountUuid: _fromAccountUuid,
@@ -1167,6 +1204,15 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ],
                 onChanged: (v) => setState(() => _paymentAccountUuid = v),
               ),
+              if (_mode == ManualEntryMode.expense) ...[
+                const SizedBox(height: 12),
+                _buildTransactionFeeSection(
+                  theme: theme,
+                  spec: spec,
+                  expenseAccounts: expenseAccounts,
+                  totalLabel: 'Total Charged',
+                ),
+              ],
               const SizedBox(height: 12),
               DropdownButtonFormField<String?>(
                 key: ValueKey('mrc_$_hydratedEntryUuid'),
@@ -1285,6 +1331,13 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                   ),
                 ),
               ],
+              const SizedBox(height: 12),
+              _buildTransactionFeeSection(
+                theme: theme,
+                spec: spec,
+                expenseAccounts: expenseAccounts,
+                totalLabel: 'Total Deducted',
+              ),
             ],
             if (_mode == ManualEntryMode.opening) ...[
               DropdownButtonFormField<String>(
@@ -1604,6 +1657,88 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
       memo: _memoCtrl.text.trim().isEmpty ? label : _memoCtrl.text.trim(),
     );
     await ref.read(preferencesActionsProvider).addQuickExpenseTemplate(tpl);
+  }
+
+  Widget _buildTransactionFeeSection({
+    required ThemeData theme,
+    required CurrencySpec spec,
+    required List<LedgerAccount> expenseAccounts,
+    required String totalLabel,
+  }) {
+    final feeMinor = parseMinorInput(_feeCtrl.text, spec) ?? 0;
+    final amountMinor = parseMinorInput(_amountCtrl.text, spec) ?? 0;
+    final countableExpenses = expenseAccounts
+        .where((a) => !a.isSystem && a.taxTag == TaxTag.none)
+        .toList();
+    final safeFeeUuid =
+        countableExpenses.any((a) => a.uuid == _feeAccountUuid)
+            ? _feeAccountUuid
+            : EntryActions.pickDefaultFeeExpenseUuid(countableExpenses);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _feeCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => setState(() {
+            _error = null;
+          }),
+          decoration: InputDecoration(
+            labelText: 'Transaction Fee (optional)',
+            prefixText: '${spec.symbol} ',
+            hintText: '0.00',
+          ),
+        ),
+        if (feeMinor > 0) ...[
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            key: ValueKey('fee_${_hydratedEntryUuid}_$safeFeeUuid'),
+            isExpanded: true,
+            initialValue: safeFeeUuid,
+            decoration: const InputDecoration(
+              labelText: 'Fee Category',
+            ),
+            items: [
+              for (final a in countableExpenses)
+                DropdownMenuItem(
+                  value: a.uuid,
+                  child: Text(a.name, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() => _feeAccountUuid = v),
+          ),
+          if (amountMinor > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    totalLabel,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    formatMinor(amountMinor + feeMinor, spec),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
   }
 
   String _modeLabel(ManualEntryMode m) => switch (m) {

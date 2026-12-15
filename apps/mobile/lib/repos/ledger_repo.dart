@@ -508,6 +508,8 @@ class DriftLedgerRepository implements LedgerRepository {
     required String expenseAccountUuid,
     required String paymentAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? merchantUuid,
     String? memo,
@@ -517,6 +519,19 @@ class DriftLedgerRepository implements LedgerRepository {
     if (amountMinor <= 0) {
       return Future.error(
         const InvalidPostingException('Expense amount must be positive.'),
+      );
+    }
+    if (feeMinor < 0) {
+      return Future.error(
+        const InvalidPostingException('Transaction fee must be non-negative.'),
+      );
+    }
+    if (feeMinor > 0 &&
+        (feeExpenseAccountUuid == null || feeExpenseAccountUuid.isEmpty)) {
+      return Future.error(
+        const InvalidPostingException(
+          'Select an expense category for the transaction fee.',
+        ),
       );
     }
     final currency = currencyCode.toUpperCase();
@@ -534,9 +549,16 @@ class DriftLedgerRepository implements LedgerRepository {
             currencyCode: currency,
             tagUuids: tagUuids,
           ),
+          if (feeMinor > 0)
+            PostingDraft.debit(
+              accountUuid: feeExpenseAccountUuid!,
+              amountMinor: feeMinor,
+              currencyCode: currency,
+              tagUuids: tagUuids,
+            ),
           PostingDraft.credit(
             accountUuid: paymentAccountUuid,
-            amountMinor: amountMinor,
+            amountMinor: amountMinor + feeMinor,
             currencyCode: currency,
           ),
         ],
@@ -550,6 +572,8 @@ class DriftLedgerRepository implements LedgerRepository {
     required String fromAccountUuid,
     required String toAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? memo,
     String? externalRef,
@@ -557,6 +581,19 @@ class DriftLedgerRepository implements LedgerRepository {
     if (amountMinor <= 0) {
       return Future.error(
         const InvalidPostingException('Transfer amount must be positive.'),
+      );
+    }
+    if (feeMinor < 0) {
+      return Future.error(
+        const InvalidPostingException('Transaction fee must be non-negative.'),
+      );
+    }
+    if (feeMinor > 0 &&
+        (feeExpenseAccountUuid == null || feeExpenseAccountUuid.isEmpty)) {
+      return Future.error(
+        const InvalidPostingException(
+          'Select an expense category for the transaction fee.',
+        ),
       );
     }
     if (fromAccountUuid == toAccountUuid) {
@@ -579,9 +616,15 @@ class DriftLedgerRepository implements LedgerRepository {
             amountMinor: amountMinor,
             currencyCode: currency,
           ),
+          if (feeMinor > 0)
+            PostingDraft.debit(
+              accountUuid: feeExpenseAccountUuid!,
+              amountMinor: feeMinor,
+              currencyCode: currency,
+            ),
           PostingDraft.credit(
             accountUuid: fromAccountUuid,
-            amountMinor: amountMinor,
+            amountMinor: amountMinor + feeMinor,
             currencyCode: currency,
           ),
         ],

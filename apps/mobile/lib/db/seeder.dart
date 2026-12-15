@@ -296,6 +296,18 @@ Future<void> seedInitialMasterdata(AppDatabase db) async {
           uuid: newUuidV7(),
           accountGroupUuid: groupIds['expense']!,
           currencyCode: 'PHP',
+          name: 'Bank & Transaction Fees',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('account_balance'),
+          colorHex: const Value('#F59E0B'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(85),
+          updatedAt: now,
+        ),
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: groupIds['expense']!,
+          currencyCode: 'PHP',
           name: 'Other',
           nature: AccountNature.expense.dbValue,
           iconKey: const Value('category'),
@@ -1012,6 +1024,72 @@ Future<void> ensureCompiledStatutoryAccount(AppDatabase db) async {
           colorHex: const Value('#0EA5E9'),
           showOnHome: const Value(false),
           sortOrder: const Value(205),
+          updatedAt: nowEpochMs(),
+        ),
+      );
+}
+
+/// Idempotently ensures a `'Bank & Transaction Fees'` expense category exists
+/// for existing databases that were created before it was added to the seeder.
+///
+/// Queries all `accounts` rows (including soft-deleted/archived) so a category
+/// intentionally removed by the user is never recreated.
+Future<void> ensureBankFeesAccount(AppDatabase db) async {
+  final tableRows = await db
+      .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .get();
+  final tables = {for (final r in tableRows) r.read<String>('name')};
+  if (!tables.contains('accounts') ||
+      !tables.contains('account_groups') ||
+      !tables.contains('currencies')) {
+    return;
+  }
+
+  final allExpenseAccounts = await (db.select(db.accounts)
+        ..where((t) => t.nature.equals(AccountNature.expense.dbValue)))
+      .get();
+  final hasFeeAccount = allExpenseAccounts.any(
+    (a) => a.name.toLowerCase().contains('fee'),
+  );
+  if (hasFeeAccount) return;
+
+  final groups = await db.select(db.accountGroups).get();
+  final expenseGroup = groups
+          .where(
+            (g) =>
+                g.deletedAt == null &&
+                g.nature == AccountNature.expense.dbValue &&
+                g.name.toLowerCase().contains('operating'),
+          )
+          .firstOrNull ??
+      groups
+          .where(
+            (g) =>
+                g.deletedAt == null &&
+                g.nature == AccountNature.expense.dbValue,
+          )
+          .firstOrNull;
+  if (expenseGroup == null) return;
+
+  final currencies = await db.select(db.currencies).get();
+  final defaultCcy = currencies
+          .where((c) => c.deletedAt == null && c.isDefault)
+          .firstOrNull
+          ?.code ??
+      currencies.where((c) => c.deletedAt == null).firstOrNull?.code ??
+      'PHP';
+
+  await db.into(db.accounts).insert(
+        AccountsCompanion.insert(
+          uuid: newUuidV7(),
+          accountGroupUuid: expenseGroup.uuid,
+          currencyCode: defaultCcy,
+          name: 'Bank & Transaction Fees',
+          nature: AccountNature.expense.dbValue,
+          iconKey: const Value('account_balance'),
+          colorHex: const Value('#F59E0B'),
+          showOnHome: const Value(false),
+          sortOrder: const Value(85),
           updatedAt: nowEpochMs(),
         ),
       );

@@ -944,5 +944,118 @@ void main() {
       expect(withOwesMe.plan.availableForEverydayMinor, 1080000);
       expect(withOwesMe.plan.safeDailyLimitMinor, 60000);
     });
+
+    test('buildCutoffDuesSeries buckets 1-15 vs 16-end per month and excludes income/skipped', () {
+      const monthlyCadence = ScheduleCadence(
+        uuid: 'cad-m',
+        name: 'Monthly',
+        intervalUnit: CadenceIntervalUnit.month,
+        intervalCount: 1,
+      );
+
+      final schedules = [
+        LedgerSchedule(
+          uuid: 's-bill-15',
+          name: 'Internet',
+          kind: ScheduleKind.bill,
+          timingMode: ScheduleTimingMode.staticTiming,
+          cadenceUuid: 'cad-m',
+          nextRunDate: '2026-12-15',
+          templateJson: const ScheduleTemplate(
+            amountMinor: 150000,
+            currencyCode: 'PHP',
+          ).toJsonString(),
+        ),
+        LedgerSchedule(
+          uuid: 's-cc-28',
+          name: 'Card Due',
+          kind: ScheduleKind.cardPayment,
+          timingMode: ScheduleTimingMode.staticTiming,
+          cadenceUuid: 'cad-m',
+          nextRunDate: '2026-12-28',
+          templateJson: const ScheduleTemplate(
+            amountMinor: 350000,
+            currencyCode: 'PHP',
+          ).toJsonString(),
+        ),
+        LedgerSchedule(
+          uuid: 's-inc',
+          name: 'Payday',
+          kind: ScheduleKind.income,
+          timingMode: ScheduleTimingMode.staticTiming,
+          cadenceUuid: 'cad-m',
+          nextRunDate: '2026-12-15',
+          templateJson: const ScheduleTemplate(
+            amountMinor: 5000000,
+            currencyCode: 'PHP',
+          ).toJsonString(),
+        ),
+        LedgerSchedule(
+          uuid: 's-inst',
+          name: 'Installment',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          nextRunDate: '2026-12-10',
+          templateJson: const ScheduleTemplate(
+            amountMinor: 100000,
+            currencyCode: 'PHP',
+          ).toJsonString(),
+        ),
+      ];
+
+      final occurrences = [
+        const ScheduleOccurrence(
+          uuid: 'o-1',
+          scheduleUuid: 's-inst',
+          sequence: 1,
+          dueDate: '2026-12-10',
+          amountMinor: 100000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.unpaid,
+        ),
+        const ScheduleOccurrence(
+          uuid: 'o-2',
+          scheduleUuid: 's-inst',
+          sequence: 2,
+          dueDate: '2027-01-20',
+          amountMinor: 100000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.skipped,
+        ),
+      ];
+
+      final series = ReportGlance.buildCutoffDuesSeries(
+        startYear: 2026,
+        startMonth: 12,
+        monthCount: 3,
+        schedules: schedules,
+        occurrences: occurrences,
+        cadences: const [monthlyCadence],
+        currencyCode: 'PHP',
+        includeCardPayments: true,
+      );
+
+      expect(series, hasLength(3));
+
+      // Dec 2026: Internet (150k, day 15) + Installment (100k, day 10) in 1st half; Card Due (350k, day 28) in 2nd half. Income excluded.
+      expect(series[0].year, 2026);
+      expect(series[0].month, 12);
+      expect(series[0].firstHalfMinor, 250000);
+      expect(series[0].firstHalfCount, 2);
+      expect(series[0].secondHalfMinor, 350000);
+      expect(series[0].secondHalfCount, 1);
+
+      // Jan 2027: Internet (150k, day 15) in 1st half; Card Due (350k, day 28) in 2nd half; skipped Installment excluded.
+      expect(series[1].year, 2027);
+      expect(series[1].month, 1);
+      expect(series[1].firstHalfMinor, 150000);
+      expect(series[1].secondHalfMinor, 350000);
+
+      // Feb 2027: Internet (150k, day 15) in 1st half; Card Due (350k, day 28) in 2nd half.
+      expect(series[2].year, 2027);
+      expect(series[2].month, 2);
+      expect(series[2].firstHalfMinor, 150000);
+      expect(series[2].secondHalfMinor, 350000);
+    });
   });
 }

@@ -61,6 +61,7 @@ class MobileHomeWidgetBridge {
   /// Builds the exact JSON payload expected by `WidgetDataStore.kt`.
   static String buildSnapshotJson({
     required List<AccountBalance> accountBalances,
+    List<AccountGroup> accountGroups = const [],
     required DailySpendSummary last7DaysSummary,
     required DailySpendSummary monthSummary,
     required List<PersonBalance> peopleBalances,
@@ -92,6 +93,8 @@ class MobileHomeWidgetBridge {
             ? '${_compactMoney(delta, sym)} left!'
             : '${_compactMoney(delta, sym)} left';
 
+    final groupById = {for (final g in accountGroups) g.uuid: g};
+    final targetCcy = currencySpec.code.toUpperCase();
     var ccOwedMinor = 0;
     var ccLimitMinor = 0;
     var liquidTotalMinor = 0;
@@ -103,7 +106,8 @@ class MobileHomeWidgetBridge {
       if (ab.account.nature == AccountNature.asset) {
         walletBalances.add(ab);
         assetWalletCount++;
-        if (ab.account.currencyCode == currencySpec.code) {
+        if (isLiquidMoneyAccount(ab.account, groupById) &&
+            ab.account.currencyCode.toUpperCase() == targetCcy) {
           liquidTotalMinor += ab.balanceMinor;
         }
       } else if (ab.account.nature == AccountNature.liability) {
@@ -353,6 +357,8 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
   final crossesMonth = fiveDaysAhead.month != now.month;
 
   final balances = ref.watch(accountBalancesProvider).asData?.value;
+  final accountGroups =
+      ref.watch(accountGroupsProvider).asData?.value ?? const [];
   final last7 = ref.watch(dailySpendProvider(last7Range)).asData?.value;
   final monthSpend = ref.watch(dailySpendProvider(monthRange)).asData?.value;
   final people = ref.watch(peopleBalancesProvider).asData?.value ?? const [];
@@ -386,6 +392,7 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
 
   final json = MobileHomeWidgetBridge.buildSnapshotJson(
     accountBalances: balances,
+    accountGroups: accountGroups,
     last7DaysSummary: last7,
     monthSummary: monthSpend,
     peopleBalances: people,

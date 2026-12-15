@@ -253,10 +253,13 @@ class _CompactMonthlyReportScreenState
       orElse: () => duesSeries.last,
     );
 
+    final accountGroups =
+        ref.watch(accountGroupsProvider).asData?.value ?? const [];
     final plannerResult = ReportGlance.buildMonthlyLimitPlan(
       report: report,
       today: today,
       balances: balances,
+      accountGroups: accountGroups,
       peopleBalances: peopleBalances,
       includeOwesMe: _includeOwesMeInPlanner,
       currentDailyLimitMinor: prefs.dailySpendLimitMinor,

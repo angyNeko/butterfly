@@ -240,11 +240,15 @@ abstract class LedgerRepository {
   });
 
   /// Convenience builder: posts a direct `expense` entry (`DR` expense, `CR` source).
+  /// When [feeMinor] > 0, also debits [feeExpenseAccountUuid] for [feeMinor] and
+  /// credits [paymentAccountUuid] for `amountMinor + feeMinor`.
   Future<String> postExpense({
     required String date,
     required String expenseAccountUuid,
     required String paymentAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? merchantUuid,
     String? memo,
@@ -253,11 +257,15 @@ abstract class LedgerRepository {
   });
 
   /// Convenience builder: posts a `transfer` / credit-card payment (`DR` to, `CR` from).
+  /// When [feeMinor] > 0, also debits [feeExpenseAccountUuid] for [feeMinor] and
+  /// credits [fromAccountUuid] for `amountMinor + feeMinor`.
   Future<String> postTransfer({
     required String date,
     required String fromAccountUuid,
     required String toAccountUuid,
     required int amountMinor,
+    int feeMinor = 0,
+    String? feeExpenseAccountUuid,
     required String currencyCode,
     String? memo,
     String? externalRef,

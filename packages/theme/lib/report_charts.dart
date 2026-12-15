@@ -3640,3 +3640,323 @@ class MonthlyDuesBarChart extends StatelessWidget {
     );
   }
 }
+
+// ===========================================================================
+// 9. CutoffDuesBarChart (15th vs Month-End Cutoff Dues per Month)
+// ===========================================================================
+
+/// Interactive grouped bar chart comparing **15th (days 1–15)** vs
+/// **Month-End (days 16–End)** scheduled dues per month.
+class CutoffDuesBarChart extends StatelessWidget {
+  final List<CutoffDuesMonthPoint> months;
+  final CurrencySpec currency;
+  final int focusedYear;
+  final int focusedMonth;
+  final void Function(int year, int month)? onSelectMonth;
+  final double height;
+
+  const CutoffDuesBarChart({
+    super.key,
+    required this.months,
+    required this.currency,
+    required this.focusedYear,
+    required this.focusedMonth,
+    this.onSelectMonth,
+    this.height = 152,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (months.isEmpty) return const SizedBox.shrink();
+
+    const firstHalfColor = Color(0xFF6366F1);
+    const secondHalfColor = Color(0xFFF59E0B);
+
+    var maxCutoffVal = 0;
+    var focusedIdx = 0;
+    for (var i = 0; i < months.length; i++) {
+      final m = months[i];
+      if (m.year == focusedYear && m.month == focusedMonth) {
+        focusedIdx = i;
+      }
+      if (m.firstHalfMinor > maxCutoffVal) maxCutoffVal = m.firstHalfMinor;
+      if (m.secondHalfMinor > maxCutoffVal) maxCutoffVal = m.secondHalfMinor;
+    }
+
+    final f = months[focusedIdx];
+    final skipOdd = months.length > 9;
+    final calloutText =
+        '${_reportShortMonths[f.month - 1]} ${f.year} · ${_fmtReportCompact(f.totalMinor, currency)}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _ChartLegendChip(color: firstHalfColor, label: '15th (1–15)'),
+                _ChartLegendChip(
+                  color: secondHalfColor,
+                  label: 'Month-End (16–End)',
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: isDark ? 0.65 : 0.8),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                calloutText,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const bottomLabelH = 22.0;
+              const topValueH = 16.0;
+              final barAreaH = math.max(
+                36.0,
+                constraints.maxHeight - bottomLabelH - topValueH,
+              );
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < months.length; i++)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onSelectMonth == null
+                            ? null
+                            : () => onSelectMonth!(
+                                  months[i].year,
+                                  months[i].month,
+                                ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: () {
+                            final m = months[i];
+                            final isFocus = i == focusedIdx;
+                            final h1 = (maxCutoffVal > 0 && m.firstHalfMinor > 0)
+                                ? math.max(
+                                    4.0,
+                                    (m.firstHalfMinor / maxCutoffVal) * barAreaH,
+                                  )
+                                : 2.0;
+                            final h2 =
+                                (maxCutoffVal > 0 && m.secondHalfMinor > 0)
+                                    ? math.max(
+                                        4.0,
+                                        (m.secondHalfMinor / maxCutoffVal) *
+                                            barAreaH,
+                                      )
+                                    : 2.0;
+                            final showLabel = !skipOdd ||
+                                isFocus ||
+                                i == 0 ||
+                                i == months.length - 1 ||
+                                i.isEven;
+
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                SizedBox(
+                                  height: topValueH,
+                                  child: isFocus && m.totalMinor > 0
+                                      ? FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            _fmtReportCompact(
+                                              m.totalMinor,
+                                              currency,
+                                            ),
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                                Container(
+                                  height: barAreaH,
+                                  alignment: Alignment.bottomCenter,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  decoration: isFocus
+                                      ? BoxDecoration(
+                                          color: theme.colorScheme.primary
+                                              .withValues(alpha: 0.10),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        )
+                                      : null,
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Expanded(
+                                        child: Container(
+                                          height: h1,
+                                          decoration: BoxDecoration(
+                                            color: m.firstHalfMinor > 0
+                                                ? firstHalfColor
+                                                : theme.colorScheme.onSurface
+                                                    .withValues(
+                                                    alpha: isDark ? 0.14 : 0.10,
+                                                  ),
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                              top: Radius.circular(3),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Expanded(
+                                        child: Container(
+                                          height: h2,
+                                          decoration: BoxDecoration(
+                                            color: m.secondHalfMinor > 0
+                                                ? secondHalfColor
+                                                : theme.colorScheme.onSurface
+                                                    .withValues(
+                                                    alpha: isDark ? 0.14 : 0.10,
+                                                  ),
+                                            borderRadius:
+                                                const BorderRadius.vertical(
+                                              top: Radius.circular(3),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                SizedBox(
+                                  height: bottomLabelH,
+                                  child: Center(
+                                    child: showLabel
+                                        ? Text(
+                                            _reportShortMonths[m.month - 1],
+                                            maxLines: 1,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              fontSize: skipOdd ? 9.0 : 10.0,
+                                              color: isFocus
+                                                  ? theme.colorScheme.primary
+                                                  : theme.colorScheme
+                                                      .onSurfaceVariant,
+                                              fontWeight: isFocus
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            );
+                          }(),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: firstHalfColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '15th (1–15) · ${f.firstHalfCount} ${f.firstHalfCount == 1 ? 'bill' : 'bills'}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: firstHalfColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _fmtReportMoney(f.firstHalfMinor, currency),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color:
+                      secondHalfColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Month-End (16–End) · ${f.secondHalfCount} ${f.secondHalfCount == 1 ? 'bill' : 'bills'}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: secondHalfColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _fmtReportMoney(f.secondHalfMinor, currency),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

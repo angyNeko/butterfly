@@ -25,6 +25,7 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
   late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   _WideScheduleStatusFilter _statusFilter = _WideScheduleStatusFilter.active;
   ScheduleKind? _kindFilter;
+  int _cutoffChartMonths = 6;
 
   @override
   Widget build(BuildContext context) {
@@ -89,6 +90,28 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
 
     final openDues = dues.where((d) => !d.isPaid && !d.isSkipped);
     final unpaidTotal = openDues.fold<int>(0, (s, d) => s + d.amountMinor);
+
+    final now = DateTime.now();
+    final nowMonthStart = DateTime(now.year, now.month, 1);
+    final windowEndMonth = DateTime(
+      now.year,
+      now.month + _cutoffChartMonths - 1,
+      1,
+    );
+    final chartAnchor = (!_month.isBefore(nowMonthStart) &&
+            !_month.isAfter(windowEndMonth))
+        ? nowMonthStart
+        : DateTime(_month.year, _month.month, 1);
+    final cutoffSeries = ReportGlance.buildCutoffDuesSeries(
+      startYear: chartAnchor.year,
+      startMonth: chartAnchor.month,
+      monthCount: _cutoffChartMonths,
+      schedules: allSchedules,
+      occurrences: allOccurrences,
+      cadences: cadences,
+      currencyCode: spec.code,
+      includeCardPayments: true,
+    );
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -167,15 +190,81 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                         ),
                         const Divider(height: 18),
                         Expanded(
-                          child: dues.isEmpty
-                              ? const Center(
-                                  child: Text('No bills due this month.'),
+                          child: ListView(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: theme
+                                      .colorScheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.35),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: HyperSectionLabel(
+                                            '15TH & MONTH-END DUES',
+                                            padding: EdgeInsets.zero,
+                                          ),
+                                        ),
+                                        SegmentedButton<int>(
+                                          showSelectedIcon: false,
+                                          style: SegmentedButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          segments: const [
+                                            ButtonSegment<int>(
+                                              value: 6,
+                                              label: Text('6M'),
+                                            ),
+                                            ButtonSegment<int>(
+                                              value: 12,
+                                              label: Text('12M'),
+                                            ),
+                                          ],
+                                          selected: {_cutoffChartMonths},
+                                          onSelectionChanged: (sel) => setState(
+                                            () => _cutoffChartMonths = sel.first,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    CutoffDuesBarChart(
+                                      months: cutoffSeries,
+                                      currency: spec,
+                                      focusedYear: _month.year,
+                                      focusedMonth: _month.month,
+                                      height: 136,
+                                      onSelectMonth: (y, m) => setState(
+                                        () => _month = DateTime(y, m),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              if (dues.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 28),
+                                  child: Center(
+                                    child: Text('No bills due this month.'),
+                                  ),
                                 )
-                              : ListView.separated(
-                                  itemCount: dues.length,
-                                  separatorBuilder: (_, _) =>
-                                      const Divider(height: 1),
-                                  itemBuilder: (context, idx) {
+                              else
+                                for (var idx = 0;
+                                    idx < dues.length;
+                                    idx++) ...[
+                                  if (idx > 0) const Divider(height: 1),
+                                  () {
                                     final d = dues[idx];
                                     final dSpec = wideResolveCurrency(
                                       currencies,
@@ -263,8 +352,10 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                         ],
                                       ),
                                     );
-                                  },
-                                ),
+                                  }(),
+                                ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -853,9 +944,10 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
             .firstOrNull
         : null;
     final selectedCard = selectedCardBalance?.account;
-    final feeMinor = isCardPayment
+    final feeMinor = !isIncome
         ? (wideParseMinor(_feeCtrl.text, spec) ?? 0)
         : 0;
+    final amountMinor = wideParseMinor(_amountCtrl.text, spec) ?? 0;
     final parsedRateBps = CreditCardCycleCalculator.parseInterestRateBps(
       _ratePctCtrl.text,
     );
@@ -1013,6 +1105,77 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                 onChanged: (v) => setState(() => _interestExpenseUuid = v),
               ),
             ],
+          ] else if (!isIncome) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _feeCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Transaction Fee (optional)',
+                      prefixText: '${spec.symbol} ',
+                      hintText: '0.00',
+                    ),
+                  ),
+                ),
+                if (feeMinor > 0 && expenseAccounts.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: expenseAccounts
+                              .any((e) => e.uuid == _interestExpenseUuid)
+                          ? _interestExpenseUuid
+                          : null,
+                      decoration: const InputDecoration(
+                        labelText: 'Fee Category',
+                      ),
+                      items: [
+                        for (final e in expenseAccounts)
+                          DropdownMenuItem(value: e.uuid, child: Text(e.name)),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _interestExpenseUuid = v),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (feeMinor > 0 && amountMinor > 0) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .secondaryContainer
+                      .withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Total Paid',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    Text(
+                      wideFormatMinor(amountMinor + feeMinor, spec),
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
@@ -1092,16 +1255,17 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                     ? null
                     : () async {
                         final minor = wideParseMinor(_amountCtrl.text, spec);
-                        final fee = isCardPayment
+                        final fee = !isIncome
                             ? (wideParseMinor(_feeCtrl.text, spec) ?? 0)
                             : 0;
                         if (minor == null ||
                             minor <= 0 ||
+                            fee < 0 ||
                             _paymentAccountUuid == null ||
                             _catAccountUuid == null) {
                           return;
                         }
-                        if (isCardPayment &&
+                        if (!isIncome &&
                             fee > 0 &&
                             _interestExpenseUuid == null) {
                           return;
@@ -1139,6 +1303,9 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                                     expenseAccountUuid: _catAccountUuid!,
                                     paymentAccountUuid: _paymentAccountUuid!,
                                     amountMinor: minor,
+                                    feeMinor: fee,
+                                    feeExpenseAccountUuid:
+                                        fee > 0 ? _interestExpenseUuid : null,
                                     currencyCode: spec.code,
                                     merchantUuid: widget.due.merchantUuid,
                                     memo: memo,

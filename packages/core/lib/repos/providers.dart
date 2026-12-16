@@ -3,18 +3,22 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../forecast/cash_flow_projector.dart';
 import '../models/ai_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
+import '../models/forecast_models.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../models/payslip_models.dart';
 import '../models/report_models.dart';
+import '../money/currency_converter.dart';
 import '../sync/capabilities.dart';
 import '../sync/lan_sync_bridge.dart';
 import '../sync/lan_sync_protocol.dart';
 import '../sync/sync_driver.dart';
+import '../utils/schedule_template.dart';
 import 'repositories.dart';
 
 Never _unimplemented(String providerName) => throw UnimplementedError(
@@ -107,6 +111,10 @@ final payslipRepositoryProvider = Provider<PayslipRepository>(
 
 final aiConfigRepositoryProvider = Provider<AiConfigRepository>(
   (ref) => const UnsupportedAiConfigRepository(),
+);
+
+final forecastRepositoryProvider = Provider<ForecastRepository>(
+  (ref) => _unimplemented('forecastRepositoryProvider'),
 );
 
 // ---------------------------------------------------------------------------
@@ -332,3 +340,132 @@ final currentLocalDateProvider =
     NotifierProvider<CurrentLocalDateNotifier, String>(
   CurrentLocalDateNotifier.new,
 );
+
+// ---------------------------------------------------------------------------
+// Cash Flow Forecast Providers (shared by Compact & Wide UI packages)
+// ---------------------------------------------------------------------------
+
+final projectionScenarioProvider = StreamProvider<ProjectionScenario>(
+  (ref) => ref.watch(forecastRepositoryProvider).watchScenario(),
+);
+
+final projectionAdjustmentsProvider =
+    StreamProvider<List<ProjectionAdjustment>>(
+  (ref) => ref.watch(forecastRepositoryProvider).watchAdjustments(),
+);
+
+final variableSpendRunRateProvider =
+    StreamProvider.family<VariableSpendRunRate, int>(
+  (ref, lookbackDays) {
+    final prefs = ref.watch(appPreferencesProvider).asData?.value;
+    return ref.watch(ledgerRepositoryProvider).watchVariableSpendRunRate(
+          lookbackDays: lookbackDays,
+          currencyCode: prefs?.activeCurrencyCode,
+        );
+  },
+);
+
+/// Synchronous, side-effect-free Cash Flow Forecast derived from ledger
+/// balances, payslips, schedules, run-rate, and local What-If scenario.
+final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
+  final balancesAsync = ref.watch(accountBalancesProvider);
+  final groupsAsync = ref.watch(accountGroupsProvider);
+  final currenciesAsync = ref.watch(currenciesProvider);
+  final prefsAsync = ref.watch(appPreferencesProvider);
+  final payslipsAsync = ref.watch(payslipsProvider);
+  final profilesAsync = ref.watch(payrollProfilesProvider);
+  final schedulesAsync = ref.watch(schedulesProvider);
+  final cadencesAsync = ref.watch(scheduleCadencesProvider);
+  final occurrencesAsync = ref.watch(allScheduleOccurrencesProvider);
+  final scenarioAsync = ref.watch(projectionScenarioProvider);
+  final adjustmentsAsync = ref.watch(projectionAdjustmentsProvider);
+
+  final scenario =
+      scenarioAsync.asData?.value ?? const ProjectionScenario();
+  final runRateAsync = ref.watch(
+    variableSpendRunRateProvider(scenario.lookbackDays),
+  );
+  final todayIso = ref.watch(currentLocalDateProvider);
+
+  if (balancesAsync.isLoading && !balancesAsync.hasValue) {
+    return const AsyncValue.loading();
+  }
+  if (balancesAsync.hasError) {
+    return AsyncValue.error(
+      balancesAsync.error!,
+      balancesAsync.stackTrace ?? StackTrace.current,
+    );
+  }
+
+  final balances = balancesAsync.asData?.value ?? const <AccountBalance>[];
+  final groups = groupsAsync.asData?.value ?? const <AccountGroup>[];
+  final currencies = currenciesAsync.asData?.value ?? const <CurrencyRecord>[];
+  final prefs = prefsAsync.asData?.value ?? const AppPreferences();
+  final payslips = payslipsAsync.asData?.value ?? const <PayslipRecord>[];
+  final profiles = profilesAsync.asData?.value ?? const <PayrollProfile>[];
+  final schedules = schedulesAsync.asData?.value ?? const <LedgerSchedule>[];
+  final cadences = cadencesAsync.asData?.value ?? const <ScheduleCadence>[];
+  final occurrences =
+      occurrencesAsync.asData?.value ?? const <ScheduleOccurrence>[];
+  final adjustments =
+      adjustmentsAsync.asData?.value ?? const <ProjectionAdjustment>[];
+  final runRate = runRateAsync.asData?.value ?? VariableSpendRunRate.empty;
+
+  final targetSpec =
+      CurrencyConverter.specForCode(prefs.activeCurrencyCode, currencies);
+  final groupById = {for (final g in groups) g.uuid: g};
+
+  var liquidCashMinor = 0;
+  for (final bal in balances) {
+    if (!isLiquidMoneyAccount(bal.account, groupById)) continue;
+    liquidCashMinor += ForecastResult.convertToTargetMinor(
+      sourceMinor: bal.balanceMinor,
+      sourceCurrencyCode: bal.account.currencyCode,
+      targetSpec: targetSpec,
+      currencies: currencies,
+      fxRates: prefs.fxRates,
+    );
+  }
+
+  // Latest completed payslip (sorted by paydayDate DESC).
+  PayslipRecord? latestCompleted;
+  for (final p in payslips) {
+    if (p.isCompleted) {
+      if (latestCompleted == null ||
+          p.paydayDate.compareTo(latestCompleted.paydayDate) > 0) {
+        latestCompleted = p;
+      }
+    }
+  }
+  final latestCompletedNetMinor = latestCompleted != null
+      ? ForecastResult.convertToTargetMinor(
+          sourceMinor: latestCompleted.netPayMinor,
+          sourceCurrencyCode: latestCompleted.currencyCode,
+          targetSpec: targetSpec,
+          currencies: currencies,
+          fxRates: prefs.fxRates,
+        )
+      : null;
+
+  final asOfDate = parseIsoDate(todayIso) ?? DateTime.now();
+
+  final result = CashFlowProjector.project(
+    ForecastInputSnapshot(
+      asOfDate: asOfDate,
+      currencySpec: targetSpec,
+      currencies: currencies,
+      fxRates: prefs.fxRates,
+      ledgerLiquidCashMinor: liquidCashMinor,
+      latestCompletedPayslipNetMinor: latestCompletedNetMinor,
+      payrollProfile: profiles.firstOrNull,
+      activeSchedules: schedules,
+      cadences: cadences,
+      occurrences: occurrences,
+      runRate: runRate,
+      scenario: scenario,
+      adjustments: adjustments,
+    ),
+  );
+
+  return AsyncValue.data(result);
+});

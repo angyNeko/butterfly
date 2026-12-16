@@ -87,6 +87,10 @@ class MockButterflyBackend {
       _MockPreferencesRepo(this);
   late final LedgerRepository ledgerRepo = _MockLedgerRepo(this);
   late final PayslipRepository payslipRepo = _MockPayslipRepo(this);
+  late final ForecastRepository forecastRepo = _MockForecastRepo(this);
+
+  ProjectionScenario forecastScenario = const ProjectionScenario();
+  final Map<String, ProjectionAdjustment> forecastAdjustments = {};
 
   MockButterflyBackend({bool seedDemoData = true}) {
     if (seedDemoData) {
@@ -169,6 +173,7 @@ class MockButterflyBackend {
         appPreferencesRepositoryProvider.overrideWithValue(preferencesRepo),
         ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
         payslipRepositoryProvider.overrideWithValue(payslipRepo),
+        forecastRepositoryProvider.overrideWithValue(forecastRepo),
       ];
 
   void _seedRealisticPhilippineSampleData() {
@@ -3336,6 +3341,95 @@ class _MockLedgerRepo implements LedgerRepository {
           ..sort((a, b) => a.date.compareTo(b.date));
         return List.unmodifiable(out);
       });
+
+  @override
+  Stream<VariableSpendRunRate> watchVariableSpendRunRate({
+    required int lookbackDays,
+    String? currencyCode,
+  }) =>
+      _db._signal.watch(() {
+        final clampedLookback = lookbackDays.clamp(14, 30);
+        final targetCcy = (currencyCode ??
+                _db.currencies.values
+                    .where((c) => c.isDefault)
+                    .firstOrNull
+                    ?.code ??
+                'PHP')
+            .toUpperCase();
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final start = today.subtract(Duration(days: clampedLookback - 1));
+        final startIso = formatIsoDate(start);
+        final endIso = formatIsoDate(today);
+
+        final linkedScheduleEntries = _db.scheduleOccurrences.values
+            .where((o) => o.sync.deletedAt == null && o.linkedEntryUuid != null)
+            .map((o) => o.linkedEntryUuid!)
+            .toSet();
+        final linkedPayslipEntries = _db.payslips.values
+            .where((p) => p.sync.deletedAt == null && p.linkedEntryUuid != null)
+            .map((p) => p.linkedEntryUuid!)
+            .toSet();
+
+        var totalMinor = 0;
+        String? earliestDate;
+
+        for (final p in _db.postings.values) {
+          if (p.sync.deletedAt != null ||
+              p.currencyCode.toUpperCase() != targetCcy) {
+            continue;
+          }
+          final e = _db.entries[p.entryUuid];
+          if (e == null ||
+              e.sync.deletedAt != null ||
+              (e.status != EntryStatus.posted && e.status != EntryStatus.voided)) {
+            continue;
+          }
+          if (e.date.compareTo(startIso) < 0 || e.date.compareTo(endIso) > 0) {
+            continue;
+          }
+          if (linkedScheduleEntries.contains(e.uuid) ||
+              linkedPayslipEntries.contains(e.uuid)) {
+            continue;
+          }
+          final acc = _db.accounts[p.accountUuid];
+          if (acc == null ||
+              acc.nature != AccountNature.expense ||
+              acc.taxTag != TaxTag.none ||
+              acc.code == SystemAccountCodes.roundingVariance ||
+              acc.name.toLowerCase() == 'rounding & truth variance' ||
+              acc.name.toLowerCase() == 'bills & utilities') {
+            continue;
+          }
+          final grp = _db.accountGroups[acc.accountGroupUuid];
+          final grpName = grp?.name.toLowerCase();
+          if (grpName == 'bills & subscriptions' ||
+              grpName == 'bills & utilities') {
+            continue;
+          }
+          totalMinor += p.debitMinor - p.creditMinor;
+          if (earliestDate == null || e.date.compareTo(earliestDate) < 0) {
+            earliestDate = e.date;
+          }
+        }
+
+        var elapsedDays = 1;
+        if (earliestDate != null) {
+          final earliest = parseIsoDate(earliestDate);
+          if (earliest != null) {
+            elapsedDays = (today.difference(earliest).inDays + 1)
+                .clamp(1, clampedLookback);
+          }
+        }
+
+        return VariableSpendRunRate(
+          totalExpenseMinor: totalMinor < 0 ? 0 : totalMinor,
+          elapsedDays: elapsedDays,
+          earliestExpenseDate: earliestDate,
+          lookbackDays: clampedLookback,
+          currencyCode: targetCcy,
+        );
+      });
 }
 
 class _MockPayslipRepo implements PayslipRepository {
@@ -3740,6 +3834,63 @@ class _MockPayslipRepo implements PayslipRepository {
       notes: existing.notes,
       sync: existing.sync.copyWith(updatedAt: now, deletedAt: now),
     );
+    db._signal.notify();
+  }
+}
+
+class _MockForecastRepo implements ForecastRepository {
+  final MockButterflyBackend db;
+  _MockForecastRepo(this.db);
+
+  @override
+  Stream<ProjectionScenario> watchScenario() =>
+      db._signal.watch(() => db.forecastScenario);
+
+  @override
+  Future<void> saveScenario(ProjectionScenario scenario) async {
+    db.forecastScenario = scenario.copyWith(
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Stream<List<ProjectionAdjustment>> watchAdjustments({
+    String scenarioUuid = ProjectionScenario.defaultUuid,
+  }) =>
+      db._signal.watch(() {
+        final list = db.forecastAdjustments.values
+            .where((a) => a.scenarioUuid == scenarioUuid)
+            .toList()
+          ..sort((a, b) {
+            final cmp = a.targetDate.compareTo(b.targetDate);
+            return cmp != 0 ? cmp : a.sortOrder.compareTo(b.sortOrder);
+          });
+        return List.unmodifiable(list);
+      });
+
+  @override
+  Future<void> upsertAdjustment(ProjectionAdjustment adjustment) async {
+    db.forecastAdjustments[adjustment.uuid] = adjustment.copyWith(
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Future<void> toggleAdjustment(String uuid, bool enabled) async {
+    final existing = db.forecastAdjustments[uuid];
+    if (existing == null) return;
+    db.forecastAdjustments[uuid] = existing.copyWith(
+      enabled: enabled,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Future<void> deleteAdjustment(String uuid) async {
+    db.forecastAdjustments.remove(uuid);
     db._signal.notify();
   }
 }

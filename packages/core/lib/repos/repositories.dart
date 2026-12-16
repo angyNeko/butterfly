@@ -4,6 +4,7 @@
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
+import '../models/forecast_models.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../models/payslip_models.dart';
@@ -373,6 +374,14 @@ abstract class LedgerRepository {
     DateRange range, {
     String? currencyCode,
   });
+
+  /// Reactive stream of historical variable spend run-rate over [lookbackDays]
+  /// (14–30), excluding `SYS_ROUNDING`, `Bills & Utilities`/`Bills & Subscriptions`,
+  /// tax/statutory accounts, and entries linked to `schedule_occurrences` or `payslips`.
+  Stream<VariableSpendRunRate> watchVariableSpendRunRate({
+    required int lookbackDays,
+    String? currencyCode,
+  });
 }
 
 /// Manages the full two-stage salary -> payslip lifecycle:
@@ -469,4 +478,16 @@ abstract class PayslipRepository {
 
   /// Soft-deletes a single [SalaryHistoryEntry].
   Future<void> deleteSalaryHistoryEntry(String uuid);
+}
+
+/// Local-only persistence for Cash Flow Forecast scenario & What-If sandbox.
+abstract class ForecastRepository {
+  Stream<ProjectionScenario> watchScenario();
+  Future<void> saveScenario(ProjectionScenario scenario);
+  Stream<List<ProjectionAdjustment>> watchAdjustments({
+    String scenarioUuid = ProjectionScenario.defaultUuid,
+  });
+  Future<void> upsertAdjustment(ProjectionAdjustment adjustment);
+  Future<void> toggleAdjustment(String uuid, bool enabled);
+  Future<void> deleteAdjustment(String uuid);
 }

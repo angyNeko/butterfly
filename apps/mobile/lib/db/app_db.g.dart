@@ -22662,6 +22662,1780 @@ class SalaryHistoryCompanion extends UpdateCompanion<SalaryHistoryRow> {
   }
 }
 
+class $ProjectionScenariosTable extends ProjectionScenarios
+    with TableInfo<$ProjectionScenariosTable, ProjectionScenarioRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProjectionScenariosTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Primary Plan'),
+  );
+  static const VerificationMeta _horizonMonthsMeta = const VerificationMeta(
+    'horizonMonths',
+  );
+  @override
+  late final GeneratedColumn<int> horizonMonths = GeneratedColumn<int>(
+    'horizon_months',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(6),
+  );
+  static const VerificationMeta _variableModeMeta = const VerificationMeta(
+    'variableMode',
+  );
+  @override
+  late final GeneratedColumn<String> variableMode = GeneratedColumn<String>(
+    'variable_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('weekday_split'),
+  );
+  static const VerificationMeta _openingCashOverrideMinorMeta =
+      const VerificationMeta('openingCashOverrideMinor');
+  @override
+  late final GeneratedColumn<int> openingCashOverrideMinor =
+      GeneratedColumn<int>(
+        'opening_cash_override_minor',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _netPayPerCutoffOverrideMinorMeta =
+      const VerificationMeta('netPayPerCutoffOverrideMinor');
+  @override
+  late final GeneratedColumn<int> netPayPerCutoffOverrideMinor =
+      GeneratedColumn<int>(
+        'net_pay_per_cutoff_override_minor',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _baseSalaryMonthlyMinorMeta =
+      const VerificationMeta('baseSalaryMonthlyMinor');
+  @override
+  late final GeneratedColumn<int> baseSalaryMonthlyMinor = GeneratedColumn<int>(
+    'base_salary_monthly_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _firstPaydayDayMeta = const VerificationMeta(
+    'firstPaydayDay',
+  );
+  @override
+  late final GeneratedColumn<int> firstPaydayDay = GeneratedColumn<int>(
+    'first_payday_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondPaydayDayMeta = const VerificationMeta(
+    'secondPaydayDay',
+  );
+  @override
+  late final GeneratedColumn<int> secondPaydayDay = GeneratedColumn<int>(
+    'second_payday_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lookbackDaysMeta = const VerificationMeta(
+    'lookbackDays',
+  );
+  @override
+  late final GeneratedColumn<int> lookbackDays = GeneratedColumn<int>(
+    'lookback_days',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(30),
+  );
+  static const VerificationMeta _flatDailyCapMinorMeta = const VerificationMeta(
+    'flatDailyCapMinor',
+  );
+  @override
+  late final GeneratedColumn<int> flatDailyCapMinor = GeneratedColumn<int>(
+    'flat_daily_cap_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(50000),
+  );
+  static const VerificationMeta _flatMonthlyCapMinorMeta =
+      const VerificationMeta('flatMonthlyCapMinor');
+  @override
+  late final GeneratedColumn<int> flatMonthlyCapMinor = GeneratedColumn<int>(
+    'flat_monthly_cap_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1500000),
+  );
+  static const VerificationMeta _highDayCapMinorMeta = const VerificationMeta(
+    'highDayCapMinor',
+  );
+  @override
+  late final GeneratedColumn<int> highDayCapMinor = GeneratedColumn<int>(
+    'high_day_cap_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(70000),
+  );
+  static const VerificationMeta _lowDayCapMinorMeta = const VerificationMeta(
+    'lowDayCapMinor',
+  );
+  @override
+  late final GeneratedColumn<int> lowDayCapMinor = GeneratedColumn<int>(
+    'low_day_cap_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(20000),
+  );
+  static const VerificationMeta _highSpendWeekdaysJsonMeta =
+      const VerificationMeta('highSpendWeekdaysJson');
+  @override
+  late final GeneratedColumn<String> highSpendWeekdaysJson =
+      GeneratedColumn<String>(
+        'high_spend_weekdays_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[2,3,4,5]'),
+      );
+  static const VerificationMeta _showFixedOnlyCurveMeta =
+      const VerificationMeta('showFixedOnlyCurve');
+  @override
+  late final GeneratedColumn<bool> showFixedOnlyCurve = GeneratedColumn<bool>(
+    'show_fixed_only_curve',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("show_fixed_only_curve" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    name,
+    horizonMonths,
+    variableMode,
+    openingCashOverrideMinor,
+    netPayPerCutoffOverrideMinor,
+    baseSalaryMonthlyMinor,
+    firstPaydayDay,
+    secondPaydayDay,
+    lookbackDays,
+    flatDailyCapMinor,
+    flatMonthlyCapMinor,
+    highDayCapMinor,
+    lowDayCapMinor,
+    highSpendWeekdaysJson,
+    showFixedOnlyCurve,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'projection_scenarios';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProjectionScenarioRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    }
+    if (data.containsKey('horizon_months')) {
+      context.handle(
+        _horizonMonthsMeta,
+        horizonMonths.isAcceptableOrUnknown(
+          data['horizon_months']!,
+          _horizonMonthsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('variable_mode')) {
+      context.handle(
+        _variableModeMeta,
+        variableMode.isAcceptableOrUnknown(
+          data['variable_mode']!,
+          _variableModeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('opening_cash_override_minor')) {
+      context.handle(
+        _openingCashOverrideMinorMeta,
+        openingCashOverrideMinor.isAcceptableOrUnknown(
+          data['opening_cash_override_minor']!,
+          _openingCashOverrideMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('net_pay_per_cutoff_override_minor')) {
+      context.handle(
+        _netPayPerCutoffOverrideMinorMeta,
+        netPayPerCutoffOverrideMinor.isAcceptableOrUnknown(
+          data['net_pay_per_cutoff_override_minor']!,
+          _netPayPerCutoffOverrideMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('base_salary_monthly_minor')) {
+      context.handle(
+        _baseSalaryMonthlyMinorMeta,
+        baseSalaryMonthlyMinor.isAcceptableOrUnknown(
+          data['base_salary_monthly_minor']!,
+          _baseSalaryMonthlyMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('first_payday_day')) {
+      context.handle(
+        _firstPaydayDayMeta,
+        firstPaydayDay.isAcceptableOrUnknown(
+          data['first_payday_day']!,
+          _firstPaydayDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('second_payday_day')) {
+      context.handle(
+        _secondPaydayDayMeta,
+        secondPaydayDay.isAcceptableOrUnknown(
+          data['second_payday_day']!,
+          _secondPaydayDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('lookback_days')) {
+      context.handle(
+        _lookbackDaysMeta,
+        lookbackDays.isAcceptableOrUnknown(
+          data['lookback_days']!,
+          _lookbackDaysMeta,
+        ),
+      );
+    }
+    if (data.containsKey('flat_daily_cap_minor')) {
+      context.handle(
+        _flatDailyCapMinorMeta,
+        flatDailyCapMinor.isAcceptableOrUnknown(
+          data['flat_daily_cap_minor']!,
+          _flatDailyCapMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('flat_monthly_cap_minor')) {
+      context.handle(
+        _flatMonthlyCapMinorMeta,
+        flatMonthlyCapMinor.isAcceptableOrUnknown(
+          data['flat_monthly_cap_minor']!,
+          _flatMonthlyCapMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('high_day_cap_minor')) {
+      context.handle(
+        _highDayCapMinorMeta,
+        highDayCapMinor.isAcceptableOrUnknown(
+          data['high_day_cap_minor']!,
+          _highDayCapMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('low_day_cap_minor')) {
+      context.handle(
+        _lowDayCapMinorMeta,
+        lowDayCapMinor.isAcceptableOrUnknown(
+          data['low_day_cap_minor']!,
+          _lowDayCapMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('high_spend_weekdays_json')) {
+      context.handle(
+        _highSpendWeekdaysJsonMeta,
+        highSpendWeekdaysJson.isAcceptableOrUnknown(
+          data['high_spend_weekdays_json']!,
+          _highSpendWeekdaysJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('show_fixed_only_curve')) {
+      context.handle(
+        _showFixedOnlyCurveMeta,
+        showFixedOnlyCurve.isAcceptableOrUnknown(
+          data['show_fixed_only_curve']!,
+          _showFixedOnlyCurveMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  ProjectionScenarioRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProjectionScenarioRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      horizonMonths: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}horizon_months'],
+      )!,
+      variableMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}variable_mode'],
+      )!,
+      openingCashOverrideMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}opening_cash_override_minor'],
+      ),
+      netPayPerCutoffOverrideMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}net_pay_per_cutoff_override_minor'],
+      ),
+      baseSalaryMonthlyMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}base_salary_monthly_minor'],
+      ),
+      firstPaydayDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}first_payday_day'],
+      ),
+      secondPaydayDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}second_payday_day'],
+      ),
+      lookbackDays: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lookback_days'],
+      )!,
+      flatDailyCapMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}flat_daily_cap_minor'],
+      )!,
+      flatMonthlyCapMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}flat_monthly_cap_minor'],
+      )!,
+      highDayCapMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}high_day_cap_minor'],
+      )!,
+      lowDayCapMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}low_day_cap_minor'],
+      )!,
+      highSpendWeekdaysJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}high_spend_weekdays_json'],
+      )!,
+      showFixedOnlyCurve: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}show_fixed_only_curve'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProjectionScenariosTable createAlias(String alias) {
+    return $ProjectionScenariosTable(attachedDatabase, alias);
+  }
+}
+
+class ProjectionScenarioRow extends DataClass
+    implements Insertable<ProjectionScenarioRow> {
+  final String uuid;
+  final String name;
+  final int horizonMonths;
+  final String variableMode;
+  final int? openingCashOverrideMinor;
+  final int? netPayPerCutoffOverrideMinor;
+  final int? baseSalaryMonthlyMinor;
+  final int? firstPaydayDay;
+  final int? secondPaydayDay;
+  final int lookbackDays;
+  final int flatDailyCapMinor;
+  final int flatMonthlyCapMinor;
+  final int highDayCapMinor;
+  final int lowDayCapMinor;
+  final String highSpendWeekdaysJson;
+  final bool showFixedOnlyCurve;
+  final int updatedAt;
+  const ProjectionScenarioRow({
+    required this.uuid,
+    required this.name,
+    required this.horizonMonths,
+    required this.variableMode,
+    this.openingCashOverrideMinor,
+    this.netPayPerCutoffOverrideMinor,
+    this.baseSalaryMonthlyMinor,
+    this.firstPaydayDay,
+    this.secondPaydayDay,
+    required this.lookbackDays,
+    required this.flatDailyCapMinor,
+    required this.flatMonthlyCapMinor,
+    required this.highDayCapMinor,
+    required this.lowDayCapMinor,
+    required this.highSpendWeekdaysJson,
+    required this.showFixedOnlyCurve,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['name'] = Variable<String>(name);
+    map['horizon_months'] = Variable<int>(horizonMonths);
+    map['variable_mode'] = Variable<String>(variableMode);
+    if (!nullToAbsent || openingCashOverrideMinor != null) {
+      map['opening_cash_override_minor'] = Variable<int>(
+        openingCashOverrideMinor,
+      );
+    }
+    if (!nullToAbsent || netPayPerCutoffOverrideMinor != null) {
+      map['net_pay_per_cutoff_override_minor'] = Variable<int>(
+        netPayPerCutoffOverrideMinor,
+      );
+    }
+    if (!nullToAbsent || baseSalaryMonthlyMinor != null) {
+      map['base_salary_monthly_minor'] = Variable<int>(baseSalaryMonthlyMinor);
+    }
+    if (!nullToAbsent || firstPaydayDay != null) {
+      map['first_payday_day'] = Variable<int>(firstPaydayDay);
+    }
+    if (!nullToAbsent || secondPaydayDay != null) {
+      map['second_payday_day'] = Variable<int>(secondPaydayDay);
+    }
+    map['lookback_days'] = Variable<int>(lookbackDays);
+    map['flat_daily_cap_minor'] = Variable<int>(flatDailyCapMinor);
+    map['flat_monthly_cap_minor'] = Variable<int>(flatMonthlyCapMinor);
+    map['high_day_cap_minor'] = Variable<int>(highDayCapMinor);
+    map['low_day_cap_minor'] = Variable<int>(lowDayCapMinor);
+    map['high_spend_weekdays_json'] = Variable<String>(highSpendWeekdaysJson);
+    map['show_fixed_only_curve'] = Variable<bool>(showFixedOnlyCurve);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ProjectionScenariosCompanion toCompanion(bool nullToAbsent) {
+    return ProjectionScenariosCompanion(
+      uuid: Value(uuid),
+      name: Value(name),
+      horizonMonths: Value(horizonMonths),
+      variableMode: Value(variableMode),
+      openingCashOverrideMinor: openingCashOverrideMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(openingCashOverrideMinor),
+      netPayPerCutoffOverrideMinor:
+          netPayPerCutoffOverrideMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(netPayPerCutoffOverrideMinor),
+      baseSalaryMonthlyMinor: baseSalaryMonthlyMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(baseSalaryMonthlyMinor),
+      firstPaydayDay: firstPaydayDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(firstPaydayDay),
+      secondPaydayDay: secondPaydayDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondPaydayDay),
+      lookbackDays: Value(lookbackDays),
+      flatDailyCapMinor: Value(flatDailyCapMinor),
+      flatMonthlyCapMinor: Value(flatMonthlyCapMinor),
+      highDayCapMinor: Value(highDayCapMinor),
+      lowDayCapMinor: Value(lowDayCapMinor),
+      highSpendWeekdaysJson: Value(highSpendWeekdaysJson),
+      showFixedOnlyCurve: Value(showFixedOnlyCurve),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ProjectionScenarioRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProjectionScenarioRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      name: serializer.fromJson<String>(json['name']),
+      horizonMonths: serializer.fromJson<int>(json['horizonMonths']),
+      variableMode: serializer.fromJson<String>(json['variableMode']),
+      openingCashOverrideMinor: serializer.fromJson<int?>(
+        json['openingCashOverrideMinor'],
+      ),
+      netPayPerCutoffOverrideMinor: serializer.fromJson<int?>(
+        json['netPayPerCutoffOverrideMinor'],
+      ),
+      baseSalaryMonthlyMinor: serializer.fromJson<int?>(
+        json['baseSalaryMonthlyMinor'],
+      ),
+      firstPaydayDay: serializer.fromJson<int?>(json['firstPaydayDay']),
+      secondPaydayDay: serializer.fromJson<int?>(json['secondPaydayDay']),
+      lookbackDays: serializer.fromJson<int>(json['lookbackDays']),
+      flatDailyCapMinor: serializer.fromJson<int>(json['flatDailyCapMinor']),
+      flatMonthlyCapMinor: serializer.fromJson<int>(
+        json['flatMonthlyCapMinor'],
+      ),
+      highDayCapMinor: serializer.fromJson<int>(json['highDayCapMinor']),
+      lowDayCapMinor: serializer.fromJson<int>(json['lowDayCapMinor']),
+      highSpendWeekdaysJson: serializer.fromJson<String>(
+        json['highSpendWeekdaysJson'],
+      ),
+      showFixedOnlyCurve: serializer.fromJson<bool>(json['showFixedOnlyCurve']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'name': serializer.toJson<String>(name),
+      'horizonMonths': serializer.toJson<int>(horizonMonths),
+      'variableMode': serializer.toJson<String>(variableMode),
+      'openingCashOverrideMinor': serializer.toJson<int?>(
+        openingCashOverrideMinor,
+      ),
+      'netPayPerCutoffOverrideMinor': serializer.toJson<int?>(
+        netPayPerCutoffOverrideMinor,
+      ),
+      'baseSalaryMonthlyMinor': serializer.toJson<int?>(baseSalaryMonthlyMinor),
+      'firstPaydayDay': serializer.toJson<int?>(firstPaydayDay),
+      'secondPaydayDay': serializer.toJson<int?>(secondPaydayDay),
+      'lookbackDays': serializer.toJson<int>(lookbackDays),
+      'flatDailyCapMinor': serializer.toJson<int>(flatDailyCapMinor),
+      'flatMonthlyCapMinor': serializer.toJson<int>(flatMonthlyCapMinor),
+      'highDayCapMinor': serializer.toJson<int>(highDayCapMinor),
+      'lowDayCapMinor': serializer.toJson<int>(lowDayCapMinor),
+      'highSpendWeekdaysJson': serializer.toJson<String>(highSpendWeekdaysJson),
+      'showFixedOnlyCurve': serializer.toJson<bool>(showFixedOnlyCurve),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ProjectionScenarioRow copyWith({
+    String? uuid,
+    String? name,
+    int? horizonMonths,
+    String? variableMode,
+    Value<int?> openingCashOverrideMinor = const Value.absent(),
+    Value<int?> netPayPerCutoffOverrideMinor = const Value.absent(),
+    Value<int?> baseSalaryMonthlyMinor = const Value.absent(),
+    Value<int?> firstPaydayDay = const Value.absent(),
+    Value<int?> secondPaydayDay = const Value.absent(),
+    int? lookbackDays,
+    int? flatDailyCapMinor,
+    int? flatMonthlyCapMinor,
+    int? highDayCapMinor,
+    int? lowDayCapMinor,
+    String? highSpendWeekdaysJson,
+    bool? showFixedOnlyCurve,
+    int? updatedAt,
+  }) => ProjectionScenarioRow(
+    uuid: uuid ?? this.uuid,
+    name: name ?? this.name,
+    horizonMonths: horizonMonths ?? this.horizonMonths,
+    variableMode: variableMode ?? this.variableMode,
+    openingCashOverrideMinor: openingCashOverrideMinor.present
+        ? openingCashOverrideMinor.value
+        : this.openingCashOverrideMinor,
+    netPayPerCutoffOverrideMinor: netPayPerCutoffOverrideMinor.present
+        ? netPayPerCutoffOverrideMinor.value
+        : this.netPayPerCutoffOverrideMinor,
+    baseSalaryMonthlyMinor: baseSalaryMonthlyMinor.present
+        ? baseSalaryMonthlyMinor.value
+        : this.baseSalaryMonthlyMinor,
+    firstPaydayDay: firstPaydayDay.present
+        ? firstPaydayDay.value
+        : this.firstPaydayDay,
+    secondPaydayDay: secondPaydayDay.present
+        ? secondPaydayDay.value
+        : this.secondPaydayDay,
+    lookbackDays: lookbackDays ?? this.lookbackDays,
+    flatDailyCapMinor: flatDailyCapMinor ?? this.flatDailyCapMinor,
+    flatMonthlyCapMinor: flatMonthlyCapMinor ?? this.flatMonthlyCapMinor,
+    highDayCapMinor: highDayCapMinor ?? this.highDayCapMinor,
+    lowDayCapMinor: lowDayCapMinor ?? this.lowDayCapMinor,
+    highSpendWeekdaysJson: highSpendWeekdaysJson ?? this.highSpendWeekdaysJson,
+    showFixedOnlyCurve: showFixedOnlyCurve ?? this.showFixedOnlyCurve,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ProjectionScenarioRow copyWithCompanion(ProjectionScenariosCompanion data) {
+    return ProjectionScenarioRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      name: data.name.present ? data.name.value : this.name,
+      horizonMonths: data.horizonMonths.present
+          ? data.horizonMonths.value
+          : this.horizonMonths,
+      variableMode: data.variableMode.present
+          ? data.variableMode.value
+          : this.variableMode,
+      openingCashOverrideMinor: data.openingCashOverrideMinor.present
+          ? data.openingCashOverrideMinor.value
+          : this.openingCashOverrideMinor,
+      netPayPerCutoffOverrideMinor: data.netPayPerCutoffOverrideMinor.present
+          ? data.netPayPerCutoffOverrideMinor.value
+          : this.netPayPerCutoffOverrideMinor,
+      baseSalaryMonthlyMinor: data.baseSalaryMonthlyMinor.present
+          ? data.baseSalaryMonthlyMinor.value
+          : this.baseSalaryMonthlyMinor,
+      firstPaydayDay: data.firstPaydayDay.present
+          ? data.firstPaydayDay.value
+          : this.firstPaydayDay,
+      secondPaydayDay: data.secondPaydayDay.present
+          ? data.secondPaydayDay.value
+          : this.secondPaydayDay,
+      lookbackDays: data.lookbackDays.present
+          ? data.lookbackDays.value
+          : this.lookbackDays,
+      flatDailyCapMinor: data.flatDailyCapMinor.present
+          ? data.flatDailyCapMinor.value
+          : this.flatDailyCapMinor,
+      flatMonthlyCapMinor: data.flatMonthlyCapMinor.present
+          ? data.flatMonthlyCapMinor.value
+          : this.flatMonthlyCapMinor,
+      highDayCapMinor: data.highDayCapMinor.present
+          ? data.highDayCapMinor.value
+          : this.highDayCapMinor,
+      lowDayCapMinor: data.lowDayCapMinor.present
+          ? data.lowDayCapMinor.value
+          : this.lowDayCapMinor,
+      highSpendWeekdaysJson: data.highSpendWeekdaysJson.present
+          ? data.highSpendWeekdaysJson.value
+          : this.highSpendWeekdaysJson,
+      showFixedOnlyCurve: data.showFixedOnlyCurve.present
+          ? data.showFixedOnlyCurve.value
+          : this.showFixedOnlyCurve,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProjectionScenarioRow(')
+          ..write('uuid: $uuid, ')
+          ..write('name: $name, ')
+          ..write('horizonMonths: $horizonMonths, ')
+          ..write('variableMode: $variableMode, ')
+          ..write('openingCashOverrideMinor: $openingCashOverrideMinor, ')
+          ..write(
+            'netPayPerCutoffOverrideMinor: $netPayPerCutoffOverrideMinor, ',
+          )
+          ..write('baseSalaryMonthlyMinor: $baseSalaryMonthlyMinor, ')
+          ..write('firstPaydayDay: $firstPaydayDay, ')
+          ..write('secondPaydayDay: $secondPaydayDay, ')
+          ..write('lookbackDays: $lookbackDays, ')
+          ..write('flatDailyCapMinor: $flatDailyCapMinor, ')
+          ..write('flatMonthlyCapMinor: $flatMonthlyCapMinor, ')
+          ..write('highDayCapMinor: $highDayCapMinor, ')
+          ..write('lowDayCapMinor: $lowDayCapMinor, ')
+          ..write('highSpendWeekdaysJson: $highSpendWeekdaysJson, ')
+          ..write('showFixedOnlyCurve: $showFixedOnlyCurve, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    name,
+    horizonMonths,
+    variableMode,
+    openingCashOverrideMinor,
+    netPayPerCutoffOverrideMinor,
+    baseSalaryMonthlyMinor,
+    firstPaydayDay,
+    secondPaydayDay,
+    lookbackDays,
+    flatDailyCapMinor,
+    flatMonthlyCapMinor,
+    highDayCapMinor,
+    lowDayCapMinor,
+    highSpendWeekdaysJson,
+    showFixedOnlyCurve,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProjectionScenarioRow &&
+          other.uuid == this.uuid &&
+          other.name == this.name &&
+          other.horizonMonths == this.horizonMonths &&
+          other.variableMode == this.variableMode &&
+          other.openingCashOverrideMinor == this.openingCashOverrideMinor &&
+          other.netPayPerCutoffOverrideMinor ==
+              this.netPayPerCutoffOverrideMinor &&
+          other.baseSalaryMonthlyMinor == this.baseSalaryMonthlyMinor &&
+          other.firstPaydayDay == this.firstPaydayDay &&
+          other.secondPaydayDay == this.secondPaydayDay &&
+          other.lookbackDays == this.lookbackDays &&
+          other.flatDailyCapMinor == this.flatDailyCapMinor &&
+          other.flatMonthlyCapMinor == this.flatMonthlyCapMinor &&
+          other.highDayCapMinor == this.highDayCapMinor &&
+          other.lowDayCapMinor == this.lowDayCapMinor &&
+          other.highSpendWeekdaysJson == this.highSpendWeekdaysJson &&
+          other.showFixedOnlyCurve == this.showFixedOnlyCurve &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ProjectionScenariosCompanion
+    extends UpdateCompanion<ProjectionScenarioRow> {
+  final Value<String> uuid;
+  final Value<String> name;
+  final Value<int> horizonMonths;
+  final Value<String> variableMode;
+  final Value<int?> openingCashOverrideMinor;
+  final Value<int?> netPayPerCutoffOverrideMinor;
+  final Value<int?> baseSalaryMonthlyMinor;
+  final Value<int?> firstPaydayDay;
+  final Value<int?> secondPaydayDay;
+  final Value<int> lookbackDays;
+  final Value<int> flatDailyCapMinor;
+  final Value<int> flatMonthlyCapMinor;
+  final Value<int> highDayCapMinor;
+  final Value<int> lowDayCapMinor;
+  final Value<String> highSpendWeekdaysJson;
+  final Value<bool> showFixedOnlyCurve;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ProjectionScenariosCompanion({
+    this.uuid = const Value.absent(),
+    this.name = const Value.absent(),
+    this.horizonMonths = const Value.absent(),
+    this.variableMode = const Value.absent(),
+    this.openingCashOverrideMinor = const Value.absent(),
+    this.netPayPerCutoffOverrideMinor = const Value.absent(),
+    this.baseSalaryMonthlyMinor = const Value.absent(),
+    this.firstPaydayDay = const Value.absent(),
+    this.secondPaydayDay = const Value.absent(),
+    this.lookbackDays = const Value.absent(),
+    this.flatDailyCapMinor = const Value.absent(),
+    this.flatMonthlyCapMinor = const Value.absent(),
+    this.highDayCapMinor = const Value.absent(),
+    this.lowDayCapMinor = const Value.absent(),
+    this.highSpendWeekdaysJson = const Value.absent(),
+    this.showFixedOnlyCurve = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProjectionScenariosCompanion.insert({
+    required String uuid,
+    this.name = const Value.absent(),
+    this.horizonMonths = const Value.absent(),
+    this.variableMode = const Value.absent(),
+    this.openingCashOverrideMinor = const Value.absent(),
+    this.netPayPerCutoffOverrideMinor = const Value.absent(),
+    this.baseSalaryMonthlyMinor = const Value.absent(),
+    this.firstPaydayDay = const Value.absent(),
+    this.secondPaydayDay = const Value.absent(),
+    this.lookbackDays = const Value.absent(),
+    this.flatDailyCapMinor = const Value.absent(),
+    this.flatMonthlyCapMinor = const Value.absent(),
+    this.highDayCapMinor = const Value.absent(),
+    this.lowDayCapMinor = const Value.absent(),
+    this.highSpendWeekdaysJson = const Value.absent(),
+    this.showFixedOnlyCurve = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid);
+  static Insertable<ProjectionScenarioRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? name,
+    Expression<int>? horizonMonths,
+    Expression<String>? variableMode,
+    Expression<int>? openingCashOverrideMinor,
+    Expression<int>? netPayPerCutoffOverrideMinor,
+    Expression<int>? baseSalaryMonthlyMinor,
+    Expression<int>? firstPaydayDay,
+    Expression<int>? secondPaydayDay,
+    Expression<int>? lookbackDays,
+    Expression<int>? flatDailyCapMinor,
+    Expression<int>? flatMonthlyCapMinor,
+    Expression<int>? highDayCapMinor,
+    Expression<int>? lowDayCapMinor,
+    Expression<String>? highSpendWeekdaysJson,
+    Expression<bool>? showFixedOnlyCurve,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (name != null) 'name': name,
+      if (horizonMonths != null) 'horizon_months': horizonMonths,
+      if (variableMode != null) 'variable_mode': variableMode,
+      if (openingCashOverrideMinor != null)
+        'opening_cash_override_minor': openingCashOverrideMinor,
+      if (netPayPerCutoffOverrideMinor != null)
+        'net_pay_per_cutoff_override_minor': netPayPerCutoffOverrideMinor,
+      if (baseSalaryMonthlyMinor != null)
+        'base_salary_monthly_minor': baseSalaryMonthlyMinor,
+      if (firstPaydayDay != null) 'first_payday_day': firstPaydayDay,
+      if (secondPaydayDay != null) 'second_payday_day': secondPaydayDay,
+      if (lookbackDays != null) 'lookback_days': lookbackDays,
+      if (flatDailyCapMinor != null) 'flat_daily_cap_minor': flatDailyCapMinor,
+      if (flatMonthlyCapMinor != null)
+        'flat_monthly_cap_minor': flatMonthlyCapMinor,
+      if (highDayCapMinor != null) 'high_day_cap_minor': highDayCapMinor,
+      if (lowDayCapMinor != null) 'low_day_cap_minor': lowDayCapMinor,
+      if (highSpendWeekdaysJson != null)
+        'high_spend_weekdays_json': highSpendWeekdaysJson,
+      if (showFixedOnlyCurve != null)
+        'show_fixed_only_curve': showFixedOnlyCurve,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProjectionScenariosCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? name,
+    Value<int>? horizonMonths,
+    Value<String>? variableMode,
+    Value<int?>? openingCashOverrideMinor,
+    Value<int?>? netPayPerCutoffOverrideMinor,
+    Value<int?>? baseSalaryMonthlyMinor,
+    Value<int?>? firstPaydayDay,
+    Value<int?>? secondPaydayDay,
+    Value<int>? lookbackDays,
+    Value<int>? flatDailyCapMinor,
+    Value<int>? flatMonthlyCapMinor,
+    Value<int>? highDayCapMinor,
+    Value<int>? lowDayCapMinor,
+    Value<String>? highSpendWeekdaysJson,
+    Value<bool>? showFixedOnlyCurve,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ProjectionScenariosCompanion(
+      uuid: uuid ?? this.uuid,
+      name: name ?? this.name,
+      horizonMonths: horizonMonths ?? this.horizonMonths,
+      variableMode: variableMode ?? this.variableMode,
+      openingCashOverrideMinor:
+          openingCashOverrideMinor ?? this.openingCashOverrideMinor,
+      netPayPerCutoffOverrideMinor:
+          netPayPerCutoffOverrideMinor ?? this.netPayPerCutoffOverrideMinor,
+      baseSalaryMonthlyMinor:
+          baseSalaryMonthlyMinor ?? this.baseSalaryMonthlyMinor,
+      firstPaydayDay: firstPaydayDay ?? this.firstPaydayDay,
+      secondPaydayDay: secondPaydayDay ?? this.secondPaydayDay,
+      lookbackDays: lookbackDays ?? this.lookbackDays,
+      flatDailyCapMinor: flatDailyCapMinor ?? this.flatDailyCapMinor,
+      flatMonthlyCapMinor: flatMonthlyCapMinor ?? this.flatMonthlyCapMinor,
+      highDayCapMinor: highDayCapMinor ?? this.highDayCapMinor,
+      lowDayCapMinor: lowDayCapMinor ?? this.lowDayCapMinor,
+      highSpendWeekdaysJson:
+          highSpendWeekdaysJson ?? this.highSpendWeekdaysJson,
+      showFixedOnlyCurve: showFixedOnlyCurve ?? this.showFixedOnlyCurve,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (horizonMonths.present) {
+      map['horizon_months'] = Variable<int>(horizonMonths.value);
+    }
+    if (variableMode.present) {
+      map['variable_mode'] = Variable<String>(variableMode.value);
+    }
+    if (openingCashOverrideMinor.present) {
+      map['opening_cash_override_minor'] = Variable<int>(
+        openingCashOverrideMinor.value,
+      );
+    }
+    if (netPayPerCutoffOverrideMinor.present) {
+      map['net_pay_per_cutoff_override_minor'] = Variable<int>(
+        netPayPerCutoffOverrideMinor.value,
+      );
+    }
+    if (baseSalaryMonthlyMinor.present) {
+      map['base_salary_monthly_minor'] = Variable<int>(
+        baseSalaryMonthlyMinor.value,
+      );
+    }
+    if (firstPaydayDay.present) {
+      map['first_payday_day'] = Variable<int>(firstPaydayDay.value);
+    }
+    if (secondPaydayDay.present) {
+      map['second_payday_day'] = Variable<int>(secondPaydayDay.value);
+    }
+    if (lookbackDays.present) {
+      map['lookback_days'] = Variable<int>(lookbackDays.value);
+    }
+    if (flatDailyCapMinor.present) {
+      map['flat_daily_cap_minor'] = Variable<int>(flatDailyCapMinor.value);
+    }
+    if (flatMonthlyCapMinor.present) {
+      map['flat_monthly_cap_minor'] = Variable<int>(flatMonthlyCapMinor.value);
+    }
+    if (highDayCapMinor.present) {
+      map['high_day_cap_minor'] = Variable<int>(highDayCapMinor.value);
+    }
+    if (lowDayCapMinor.present) {
+      map['low_day_cap_minor'] = Variable<int>(lowDayCapMinor.value);
+    }
+    if (highSpendWeekdaysJson.present) {
+      map['high_spend_weekdays_json'] = Variable<String>(
+        highSpendWeekdaysJson.value,
+      );
+    }
+    if (showFixedOnlyCurve.present) {
+      map['show_fixed_only_curve'] = Variable<bool>(showFixedOnlyCurve.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProjectionScenariosCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('name: $name, ')
+          ..write('horizonMonths: $horizonMonths, ')
+          ..write('variableMode: $variableMode, ')
+          ..write('openingCashOverrideMinor: $openingCashOverrideMinor, ')
+          ..write(
+            'netPayPerCutoffOverrideMinor: $netPayPerCutoffOverrideMinor, ',
+          )
+          ..write('baseSalaryMonthlyMinor: $baseSalaryMonthlyMinor, ')
+          ..write('firstPaydayDay: $firstPaydayDay, ')
+          ..write('secondPaydayDay: $secondPaydayDay, ')
+          ..write('lookbackDays: $lookbackDays, ')
+          ..write('flatDailyCapMinor: $flatDailyCapMinor, ')
+          ..write('flatMonthlyCapMinor: $flatMonthlyCapMinor, ')
+          ..write('highDayCapMinor: $highDayCapMinor, ')
+          ..write('lowDayCapMinor: $lowDayCapMinor, ')
+          ..write('highSpendWeekdaysJson: $highSpendWeekdaysJson, ')
+          ..write('showFixedOnlyCurve: $showFixedOnlyCurve, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ProjectionAdjustmentsTable extends ProjectionAdjustments
+    with TableInfo<$ProjectionAdjustmentsTable, ProjectionAdjustmentRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProjectionAdjustmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scenarioUuidMeta = const VerificationMeta(
+    'scenarioUuid',
+  );
+  @override
+  late final GeneratedColumn<String> scenarioUuid = GeneratedColumn<String>(
+    'scenario_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES projection_scenarios (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _directionMeta = const VerificationMeta(
+    'direction',
+  );
+  @override
+  late final GeneratedColumn<String> direction = GeneratedColumn<String>(
+    'direction',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('outflow'),
+  );
+  static const VerificationMeta _targetDateMeta = const VerificationMeta(
+    'targetDate',
+  );
+  @override
+  late final GeneratedColumn<String> targetDate = GeneratedColumn<String>(
+    'target_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountModeMeta = const VerificationMeta(
+    'amountMode',
+  );
+  @override
+  late final GeneratedColumn<String> amountMode = GeneratedColumn<String>(
+    'amount_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('fixed'),
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _percentBpsMeta = const VerificationMeta(
+    'percentBps',
+  );
+  @override
+  late final GeneratedColumn<int> percentBps = GeneratedColumn<int>(
+    'percent_bps',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    scenarioUuid,
+    title,
+    direction,
+    targetDate,
+    amountMode,
+    amountMinor,
+    percentBps,
+    enabled,
+    notes,
+    sortOrder,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'projection_adjustments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProjectionAdjustmentRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('scenario_uuid')) {
+      context.handle(
+        _scenarioUuidMeta,
+        scenarioUuid.isAcceptableOrUnknown(
+          data['scenario_uuid']!,
+          _scenarioUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_scenarioUuidMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('direction')) {
+      context.handle(
+        _directionMeta,
+        direction.isAcceptableOrUnknown(data['direction']!, _directionMeta),
+      );
+    }
+    if (data.containsKey('target_date')) {
+      context.handle(
+        _targetDateMeta,
+        targetDate.isAcceptableOrUnknown(data['target_date']!, _targetDateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetDateMeta);
+    }
+    if (data.containsKey('amount_mode')) {
+      context.handle(
+        _amountModeMeta,
+        amountMode.isAcceptableOrUnknown(data['amount_mode']!, _amountModeMeta),
+      );
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('percent_bps')) {
+      context.handle(
+        _percentBpsMeta,
+        percentBps.isAcceptableOrUnknown(data['percent_bps']!, _percentBpsMeta),
+      );
+    }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  ProjectionAdjustmentRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProjectionAdjustmentRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      scenarioUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scenario_uuid'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      direction: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}direction'],
+      )!,
+      targetDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_date'],
+      )!,
+      amountMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}amount_mode'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      percentBps: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}percent_bps'],
+      ),
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProjectionAdjustmentsTable createAlias(String alias) {
+    return $ProjectionAdjustmentsTable(attachedDatabase, alias);
+  }
+}
+
+class ProjectionAdjustmentRow extends DataClass
+    implements Insertable<ProjectionAdjustmentRow> {
+  final String uuid;
+  final String scenarioUuid;
+  final String title;
+  final String direction;
+  final String targetDate;
+  final String amountMode;
+  final int amountMinor;
+  final int? percentBps;
+  final bool enabled;
+  final String? notes;
+  final int sortOrder;
+  final int updatedAt;
+  const ProjectionAdjustmentRow({
+    required this.uuid,
+    required this.scenarioUuid,
+    required this.title,
+    required this.direction,
+    required this.targetDate,
+    required this.amountMode,
+    required this.amountMinor,
+    this.percentBps,
+    required this.enabled,
+    this.notes,
+    required this.sortOrder,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['scenario_uuid'] = Variable<String>(scenarioUuid);
+    map['title'] = Variable<String>(title);
+    map['direction'] = Variable<String>(direction);
+    map['target_date'] = Variable<String>(targetDate);
+    map['amount_mode'] = Variable<String>(amountMode);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    if (!nullToAbsent || percentBps != null) {
+      map['percent_bps'] = Variable<int>(percentBps);
+    }
+    map['enabled'] = Variable<bool>(enabled);
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ProjectionAdjustmentsCompanion toCompanion(bool nullToAbsent) {
+    return ProjectionAdjustmentsCompanion(
+      uuid: Value(uuid),
+      scenarioUuid: Value(scenarioUuid),
+      title: Value(title),
+      direction: Value(direction),
+      targetDate: Value(targetDate),
+      amountMode: Value(amountMode),
+      amountMinor: Value(amountMinor),
+      percentBps: percentBps == null && nullToAbsent
+          ? const Value.absent()
+          : Value(percentBps),
+      enabled: Value(enabled),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
+      sortOrder: Value(sortOrder),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ProjectionAdjustmentRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProjectionAdjustmentRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      scenarioUuid: serializer.fromJson<String>(json['scenarioUuid']),
+      title: serializer.fromJson<String>(json['title']),
+      direction: serializer.fromJson<String>(json['direction']),
+      targetDate: serializer.fromJson<String>(json['targetDate']),
+      amountMode: serializer.fromJson<String>(json['amountMode']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      percentBps: serializer.fromJson<int?>(json['percentBps']),
+      enabled: serializer.fromJson<bool>(json['enabled']),
+      notes: serializer.fromJson<String?>(json['notes']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'scenarioUuid': serializer.toJson<String>(scenarioUuid),
+      'title': serializer.toJson<String>(title),
+      'direction': serializer.toJson<String>(direction),
+      'targetDate': serializer.toJson<String>(targetDate),
+      'amountMode': serializer.toJson<String>(amountMode),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'percentBps': serializer.toJson<int?>(percentBps),
+      'enabled': serializer.toJson<bool>(enabled),
+      'notes': serializer.toJson<String?>(notes),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ProjectionAdjustmentRow copyWith({
+    String? uuid,
+    String? scenarioUuid,
+    String? title,
+    String? direction,
+    String? targetDate,
+    String? amountMode,
+    int? amountMinor,
+    Value<int?> percentBps = const Value.absent(),
+    bool? enabled,
+    Value<String?> notes = const Value.absent(),
+    int? sortOrder,
+    int? updatedAt,
+  }) => ProjectionAdjustmentRow(
+    uuid: uuid ?? this.uuid,
+    scenarioUuid: scenarioUuid ?? this.scenarioUuid,
+    title: title ?? this.title,
+    direction: direction ?? this.direction,
+    targetDate: targetDate ?? this.targetDate,
+    amountMode: amountMode ?? this.amountMode,
+    amountMinor: amountMinor ?? this.amountMinor,
+    percentBps: percentBps.present ? percentBps.value : this.percentBps,
+    enabled: enabled ?? this.enabled,
+    notes: notes.present ? notes.value : this.notes,
+    sortOrder: sortOrder ?? this.sortOrder,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ProjectionAdjustmentRow copyWithCompanion(
+    ProjectionAdjustmentsCompanion data,
+  ) {
+    return ProjectionAdjustmentRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      scenarioUuid: data.scenarioUuid.present
+          ? data.scenarioUuid.value
+          : this.scenarioUuid,
+      title: data.title.present ? data.title.value : this.title,
+      direction: data.direction.present ? data.direction.value : this.direction,
+      targetDate: data.targetDate.present
+          ? data.targetDate.value
+          : this.targetDate,
+      amountMode: data.amountMode.present
+          ? data.amountMode.value
+          : this.amountMode,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      percentBps: data.percentBps.present
+          ? data.percentBps.value
+          : this.percentBps,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      notes: data.notes.present ? data.notes.value : this.notes,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProjectionAdjustmentRow(')
+          ..write('uuid: $uuid, ')
+          ..write('scenarioUuid: $scenarioUuid, ')
+          ..write('title: $title, ')
+          ..write('direction: $direction, ')
+          ..write('targetDate: $targetDate, ')
+          ..write('amountMode: $amountMode, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('percentBps: $percentBps, ')
+          ..write('enabled: $enabled, ')
+          ..write('notes: $notes, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    scenarioUuid,
+    title,
+    direction,
+    targetDate,
+    amountMode,
+    amountMinor,
+    percentBps,
+    enabled,
+    notes,
+    sortOrder,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProjectionAdjustmentRow &&
+          other.uuid == this.uuid &&
+          other.scenarioUuid == this.scenarioUuid &&
+          other.title == this.title &&
+          other.direction == this.direction &&
+          other.targetDate == this.targetDate &&
+          other.amountMode == this.amountMode &&
+          other.amountMinor == this.amountMinor &&
+          other.percentBps == this.percentBps &&
+          other.enabled == this.enabled &&
+          other.notes == this.notes &&
+          other.sortOrder == this.sortOrder &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ProjectionAdjustmentsCompanion
+    extends UpdateCompanion<ProjectionAdjustmentRow> {
+  final Value<String> uuid;
+  final Value<String> scenarioUuid;
+  final Value<String> title;
+  final Value<String> direction;
+  final Value<String> targetDate;
+  final Value<String> amountMode;
+  final Value<int> amountMinor;
+  final Value<int?> percentBps;
+  final Value<bool> enabled;
+  final Value<String?> notes;
+  final Value<int> sortOrder;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ProjectionAdjustmentsCompanion({
+    this.uuid = const Value.absent(),
+    this.scenarioUuid = const Value.absent(),
+    this.title = const Value.absent(),
+    this.direction = const Value.absent(),
+    this.targetDate = const Value.absent(),
+    this.amountMode = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.percentBps = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProjectionAdjustmentsCompanion.insert({
+    required String uuid,
+    required String scenarioUuid,
+    required String title,
+    this.direction = const Value.absent(),
+    required String targetDate,
+    this.amountMode = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.percentBps = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       scenarioUuid = Value(scenarioUuid),
+       title = Value(title),
+       targetDate = Value(targetDate);
+  static Insertable<ProjectionAdjustmentRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? scenarioUuid,
+    Expression<String>? title,
+    Expression<String>? direction,
+    Expression<String>? targetDate,
+    Expression<String>? amountMode,
+    Expression<int>? amountMinor,
+    Expression<int>? percentBps,
+    Expression<bool>? enabled,
+    Expression<String>? notes,
+    Expression<int>? sortOrder,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (scenarioUuid != null) 'scenario_uuid': scenarioUuid,
+      if (title != null) 'title': title,
+      if (direction != null) 'direction': direction,
+      if (targetDate != null) 'target_date': targetDate,
+      if (amountMode != null) 'amount_mode': amountMode,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (percentBps != null) 'percent_bps': percentBps,
+      if (enabled != null) 'enabled': enabled,
+      if (notes != null) 'notes': notes,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProjectionAdjustmentsCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? scenarioUuid,
+    Value<String>? title,
+    Value<String>? direction,
+    Value<String>? targetDate,
+    Value<String>? amountMode,
+    Value<int>? amountMinor,
+    Value<int?>? percentBps,
+    Value<bool>? enabled,
+    Value<String?>? notes,
+    Value<int>? sortOrder,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ProjectionAdjustmentsCompanion(
+      uuid: uuid ?? this.uuid,
+      scenarioUuid: scenarioUuid ?? this.scenarioUuid,
+      title: title ?? this.title,
+      direction: direction ?? this.direction,
+      targetDate: targetDate ?? this.targetDate,
+      amountMode: amountMode ?? this.amountMode,
+      amountMinor: amountMinor ?? this.amountMinor,
+      percentBps: percentBps ?? this.percentBps,
+      enabled: enabled ?? this.enabled,
+      notes: notes ?? this.notes,
+      sortOrder: sortOrder ?? this.sortOrder,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (scenarioUuid.present) {
+      map['scenario_uuid'] = Variable<String>(scenarioUuid.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (direction.present) {
+      map['direction'] = Variable<String>(direction.value);
+    }
+    if (targetDate.present) {
+      map['target_date'] = Variable<String>(targetDate.value);
+    }
+    if (amountMode.present) {
+      map['amount_mode'] = Variable<String>(amountMode.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (percentBps.present) {
+      map['percent_bps'] = Variable<int>(percentBps.value);
+    }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProjectionAdjustmentsCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('scenarioUuid: $scenarioUuid, ')
+          ..write('title: $title, ')
+          ..write('direction: $direction, ')
+          ..write('targetDate: $targetDate, ')
+          ..write('amountMode: $amountMode, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('percentBps: $percentBps, ')
+          ..write('enabled: $enabled, ')
+          ..write('notes: $notes, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -22715,6 +24489,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $SalaryHistoryTable salaryHistory = $SalaryHistoryTable(this);
+  late final $ProjectionScenariosTable projectionScenarios =
+      $ProjectionScenariosTable(this);
+  late final $ProjectionAdjustmentsTable projectionAdjustments =
+      $ProjectionAdjustmentsTable(this);
   late final Index idxCurrenciesActiveDefault = Index(
     'idx_currencies_active_default',
     'CREATE INDEX idx_currencies_active_default ON currencies (active, is_default)',
@@ -22883,6 +24661,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_salary_history_profile_date',
     'CREATE INDEX idx_salary_history_profile_date ON salary_history (profile_uuid, effective_date)',
   );
+  late final Index idxProjectionAdjScenarioDate = Index(
+    'idx_projection_adj_scenario_date',
+    'CREATE INDEX idx_projection_adj_scenario_date ON projection_adjustments (scenario_uuid, target_date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -22919,6 +24701,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     payslips,
     payrollProfiles,
     salaryHistory,
+    projectionScenarios,
+    projectionAdjustments,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
     idxAccountsNatureArchivedSort,
@@ -22961,6 +24745,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxPayslipsPaydayStatus,
     idxPayslipsLinkedEntry,
     idxSalaryHistoryProfileDate,
+    idxProjectionAdjScenarioDate,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -23166,6 +24951,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('salary_history', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'projection_scenarios',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('projection_adjustments', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -42337,6 +44129,1081 @@ typedef $$SalaryHistoryTableProcessedTableManager =
       SalaryHistoryRow,
       PrefetchHooks Function({bool profileUuid})
     >;
+typedef $$ProjectionScenariosTableCreateCompanionBuilder =
+    ProjectionScenariosCompanion Function({
+      required String uuid,
+      Value<String> name,
+      Value<int> horizonMonths,
+      Value<String> variableMode,
+      Value<int?> openingCashOverrideMinor,
+      Value<int?> netPayPerCutoffOverrideMinor,
+      Value<int?> baseSalaryMonthlyMinor,
+      Value<int?> firstPaydayDay,
+      Value<int?> secondPaydayDay,
+      Value<int> lookbackDays,
+      Value<int> flatDailyCapMinor,
+      Value<int> flatMonthlyCapMinor,
+      Value<int> highDayCapMinor,
+      Value<int> lowDayCapMinor,
+      Value<String> highSpendWeekdaysJson,
+      Value<bool> showFixedOnlyCurve,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ProjectionScenariosTableUpdateCompanionBuilder =
+    ProjectionScenariosCompanion Function({
+      Value<String> uuid,
+      Value<String> name,
+      Value<int> horizonMonths,
+      Value<String> variableMode,
+      Value<int?> openingCashOverrideMinor,
+      Value<int?> netPayPerCutoffOverrideMinor,
+      Value<int?> baseSalaryMonthlyMinor,
+      Value<int?> firstPaydayDay,
+      Value<int?> secondPaydayDay,
+      Value<int> lookbackDays,
+      Value<int> flatDailyCapMinor,
+      Value<int> flatMonthlyCapMinor,
+      Value<int> highDayCapMinor,
+      Value<int> lowDayCapMinor,
+      Value<String> highSpendWeekdaysJson,
+      Value<bool> showFixedOnlyCurve,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$ProjectionScenariosTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $ProjectionScenariosTable,
+          ProjectionScenarioRow
+        > {
+  $$ProjectionScenariosTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<
+    $ProjectionAdjustmentsTable,
+    List<ProjectionAdjustmentRow>
+  >
+  _projectionAdjustmentsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.projectionAdjustments,
+        aliasName:
+            'projection_scenarios__uuid__projection_adjustments__scenario_uuid',
+      );
+
+  $$ProjectionAdjustmentsTableProcessedTableManager
+  get projectionAdjustmentsRefs {
+    final manager =
+        $$ProjectionAdjustmentsTableTableManager(
+          $_db,
+          $_db.projectionAdjustments,
+        ).filter(
+          (f) => f.scenarioUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _projectionAdjustmentsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$ProjectionScenariosTableFilterComposer
+    extends Composer<_$AppDatabase, $ProjectionScenariosTable> {
+  $$ProjectionScenariosTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get horizonMonths => $composableBuilder(
+    column: $table.horizonMonths,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get variableMode => $composableBuilder(
+    column: $table.variableMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get openingCashOverrideMinor => $composableBuilder(
+    column: $table.openingCashOverrideMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get netPayPerCutoffOverrideMinor => $composableBuilder(
+    column: $table.netPayPerCutoffOverrideMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get baseSalaryMonthlyMinor => $composableBuilder(
+    column: $table.baseSalaryMonthlyMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lookbackDays => $composableBuilder(
+    column: $table.lookbackDays,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get flatDailyCapMinor => $composableBuilder(
+    column: $table.flatDailyCapMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get flatMonthlyCapMinor => $composableBuilder(
+    column: $table.flatMonthlyCapMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get highDayCapMinor => $composableBuilder(
+    column: $table.highDayCapMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lowDayCapMinor => $composableBuilder(
+    column: $table.lowDayCapMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get highSpendWeekdaysJson => $composableBuilder(
+    column: $table.highSpendWeekdaysJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get showFixedOnlyCurve => $composableBuilder(
+    column: $table.showFixedOnlyCurve,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> projectionAdjustmentsRefs(
+    Expression<bool> Function($$ProjectionAdjustmentsTableFilterComposer f) f,
+  ) {
+    final $$ProjectionAdjustmentsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.projectionAdjustments,
+          getReferencedColumn: (t) => t.scenarioUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ProjectionAdjustmentsTableFilterComposer(
+                $db: $db,
+                $table: $db.projectionAdjustments,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$ProjectionScenariosTableOrderingComposer
+    extends Composer<_$AppDatabase, $ProjectionScenariosTable> {
+  $$ProjectionScenariosTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get horizonMonths => $composableBuilder(
+    column: $table.horizonMonths,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get variableMode => $composableBuilder(
+    column: $table.variableMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get openingCashOverrideMinor => $composableBuilder(
+    column: $table.openingCashOverrideMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get netPayPerCutoffOverrideMinor => $composableBuilder(
+    column: $table.netPayPerCutoffOverrideMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get baseSalaryMonthlyMinor => $composableBuilder(
+    column: $table.baseSalaryMonthlyMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lookbackDays => $composableBuilder(
+    column: $table.lookbackDays,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get flatDailyCapMinor => $composableBuilder(
+    column: $table.flatDailyCapMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get flatMonthlyCapMinor => $composableBuilder(
+    column: $table.flatMonthlyCapMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get highDayCapMinor => $composableBuilder(
+    column: $table.highDayCapMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lowDayCapMinor => $composableBuilder(
+    column: $table.lowDayCapMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get highSpendWeekdaysJson => $composableBuilder(
+    column: $table.highSpendWeekdaysJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get showFixedOnlyCurve => $composableBuilder(
+    column: $table.showFixedOnlyCurve,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ProjectionScenariosTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ProjectionScenariosTable> {
+  $$ProjectionScenariosTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get horizonMonths => $composableBuilder(
+    column: $table.horizonMonths,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get variableMode => $composableBuilder(
+    column: $table.variableMode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get openingCashOverrideMinor => $composableBuilder(
+    column: $table.openingCashOverrideMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get netPayPerCutoffOverrideMinor => $composableBuilder(
+    column: $table.netPayPerCutoffOverrideMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get baseSalaryMonthlyMinor => $composableBuilder(
+    column: $table.baseSalaryMonthlyMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get firstPaydayDay => $composableBuilder(
+    column: $table.firstPaydayDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get secondPaydayDay => $composableBuilder(
+    column: $table.secondPaydayDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lookbackDays => $composableBuilder(
+    column: $table.lookbackDays,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get flatDailyCapMinor => $composableBuilder(
+    column: $table.flatDailyCapMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get flatMonthlyCapMinor => $composableBuilder(
+    column: $table.flatMonthlyCapMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get highDayCapMinor => $composableBuilder(
+    column: $table.highDayCapMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lowDayCapMinor => $composableBuilder(
+    column: $table.lowDayCapMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get highSpendWeekdaysJson => $composableBuilder(
+    column: $table.highSpendWeekdaysJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get showFixedOnlyCurve => $composableBuilder(
+    column: $table.showFixedOnlyCurve,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  Expression<T> projectionAdjustmentsRefs<T extends Object>(
+    Expression<T> Function($$ProjectionAdjustmentsTableAnnotationComposer a) f,
+  ) {
+    final $$ProjectionAdjustmentsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.projectionAdjustments,
+          getReferencedColumn: (t) => t.scenarioUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ProjectionAdjustmentsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.projectionAdjustments,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$ProjectionScenariosTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ProjectionScenariosTable,
+          ProjectionScenarioRow,
+          $$ProjectionScenariosTableFilterComposer,
+          $$ProjectionScenariosTableOrderingComposer,
+          $$ProjectionScenariosTableAnnotationComposer,
+          $$ProjectionScenariosTableCreateCompanionBuilder,
+          $$ProjectionScenariosTableUpdateCompanionBuilder,
+          (ProjectionScenarioRow, $$ProjectionScenariosTableReferences),
+          ProjectionScenarioRow,
+          PrefetchHooks Function({bool projectionAdjustmentsRefs})
+        > {
+  $$ProjectionScenariosTableTableManager(
+    _$AppDatabase db,
+    $ProjectionScenariosTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProjectionScenariosTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ProjectionScenariosTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ProjectionScenariosTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<int> horizonMonths = const Value.absent(),
+                Value<String> variableMode = const Value.absent(),
+                Value<int?> openingCashOverrideMinor = const Value.absent(),
+                Value<int?> netPayPerCutoffOverrideMinor = const Value.absent(),
+                Value<int?> baseSalaryMonthlyMinor = const Value.absent(),
+                Value<int?> firstPaydayDay = const Value.absent(),
+                Value<int?> secondPaydayDay = const Value.absent(),
+                Value<int> lookbackDays = const Value.absent(),
+                Value<int> flatDailyCapMinor = const Value.absent(),
+                Value<int> flatMonthlyCapMinor = const Value.absent(),
+                Value<int> highDayCapMinor = const Value.absent(),
+                Value<int> lowDayCapMinor = const Value.absent(),
+                Value<String> highSpendWeekdaysJson = const Value.absent(),
+                Value<bool> showFixedOnlyCurve = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProjectionScenariosCompanion(
+                uuid: uuid,
+                name: name,
+                horizonMonths: horizonMonths,
+                variableMode: variableMode,
+                openingCashOverrideMinor: openingCashOverrideMinor,
+                netPayPerCutoffOverrideMinor: netPayPerCutoffOverrideMinor,
+                baseSalaryMonthlyMinor: baseSalaryMonthlyMinor,
+                firstPaydayDay: firstPaydayDay,
+                secondPaydayDay: secondPaydayDay,
+                lookbackDays: lookbackDays,
+                flatDailyCapMinor: flatDailyCapMinor,
+                flatMonthlyCapMinor: flatMonthlyCapMinor,
+                highDayCapMinor: highDayCapMinor,
+                lowDayCapMinor: lowDayCapMinor,
+                highSpendWeekdaysJson: highSpendWeekdaysJson,
+                showFixedOnlyCurve: showFixedOnlyCurve,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> name = const Value.absent(),
+                Value<int> horizonMonths = const Value.absent(),
+                Value<String> variableMode = const Value.absent(),
+                Value<int?> openingCashOverrideMinor = const Value.absent(),
+                Value<int?> netPayPerCutoffOverrideMinor = const Value.absent(),
+                Value<int?> baseSalaryMonthlyMinor = const Value.absent(),
+                Value<int?> firstPaydayDay = const Value.absent(),
+                Value<int?> secondPaydayDay = const Value.absent(),
+                Value<int> lookbackDays = const Value.absent(),
+                Value<int> flatDailyCapMinor = const Value.absent(),
+                Value<int> flatMonthlyCapMinor = const Value.absent(),
+                Value<int> highDayCapMinor = const Value.absent(),
+                Value<int> lowDayCapMinor = const Value.absent(),
+                Value<String> highSpendWeekdaysJson = const Value.absent(),
+                Value<bool> showFixedOnlyCurve = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProjectionScenariosCompanion.insert(
+                uuid: uuid,
+                name: name,
+                horizonMonths: horizonMonths,
+                variableMode: variableMode,
+                openingCashOverrideMinor: openingCashOverrideMinor,
+                netPayPerCutoffOverrideMinor: netPayPerCutoffOverrideMinor,
+                baseSalaryMonthlyMinor: baseSalaryMonthlyMinor,
+                firstPaydayDay: firstPaydayDay,
+                secondPaydayDay: secondPaydayDay,
+                lookbackDays: lookbackDays,
+                flatDailyCapMinor: flatDailyCapMinor,
+                flatMonthlyCapMinor: flatMonthlyCapMinor,
+                highDayCapMinor: highDayCapMinor,
+                lowDayCapMinor: lowDayCapMinor,
+                highSpendWeekdaysJson: highSpendWeekdaysJson,
+                showFixedOnlyCurve: showFixedOnlyCurve,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ProjectionScenariosTable, ProjectionScenarioRow>(
+                    table,
+                  ),
+                  $$ProjectionScenariosTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({projectionAdjustmentsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (projectionAdjustmentsRefs) db.projectionAdjustments,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (projectionAdjustmentsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      ProjectionScenarioRow,
+                      $ProjectionScenariosTable,
+                      ProjectionAdjustmentRow,
+                      $ProjectionAdjustmentsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$ProjectionScenariosTableReferences
+                          ._projectionAdjustmentsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$ProjectionScenariosTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).projectionAdjustmentsRefs,
+                      currentColumn: 'uuid',
+                      referencedColumn: 'scenario_uuid',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ProjectionScenariosTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ProjectionScenariosTable,
+      ProjectionScenarioRow,
+      $$ProjectionScenariosTableFilterComposer,
+      $$ProjectionScenariosTableOrderingComposer,
+      $$ProjectionScenariosTableAnnotationComposer,
+      $$ProjectionScenariosTableCreateCompanionBuilder,
+      $$ProjectionScenariosTableUpdateCompanionBuilder,
+      (ProjectionScenarioRow, $$ProjectionScenariosTableReferences),
+      ProjectionScenarioRow,
+      PrefetchHooks Function({bool projectionAdjustmentsRefs})
+    >;
+typedef $$ProjectionAdjustmentsTableCreateCompanionBuilder =
+    ProjectionAdjustmentsCompanion Function({
+      required String uuid,
+      required String scenarioUuid,
+      required String title,
+      Value<String> direction,
+      required String targetDate,
+      Value<String> amountMode,
+      Value<int> amountMinor,
+      Value<int?> percentBps,
+      Value<bool> enabled,
+      Value<String?> notes,
+      Value<int> sortOrder,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ProjectionAdjustmentsTableUpdateCompanionBuilder =
+    ProjectionAdjustmentsCompanion Function({
+      Value<String> uuid,
+      Value<String> scenarioUuid,
+      Value<String> title,
+      Value<String> direction,
+      Value<String> targetDate,
+      Value<String> amountMode,
+      Value<int> amountMinor,
+      Value<int?> percentBps,
+      Value<bool> enabled,
+      Value<String?> notes,
+      Value<int> sortOrder,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$ProjectionAdjustmentsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $ProjectionAdjustmentsTable,
+          ProjectionAdjustmentRow
+        > {
+  $$ProjectionAdjustmentsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ProjectionScenariosTable _scenarioUuidTable(_$AppDatabase db) =>
+      db.projectionScenarios.createAlias(
+        'projection_adjustments__scenario_uuid__projection_scenarios__uuid',
+      );
+
+  $$ProjectionScenariosTableProcessedTableManager get scenarioUuid {
+    final $_column = $_itemColumn<String>('scenario_uuid')!;
+
+    final manager = $$ProjectionScenariosTableTableManager(
+      $_db,
+      $_db.projectionScenarios,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_scenarioUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ProjectionAdjustmentsTableFilterComposer
+    extends Composer<_$AppDatabase, $ProjectionAdjustmentsTable> {
+  $$ProjectionAdjustmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get direction => $composableBuilder(
+    column: $table.direction,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetDate => $composableBuilder(
+    column: $table.targetDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get amountMode => $composableBuilder(
+    column: $table.amountMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get percentBps => $composableBuilder(
+    column: $table.percentBps,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ProjectionScenariosTableFilterComposer get scenarioUuid {
+    final $$ProjectionScenariosTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scenarioUuid,
+      referencedTable: $db.projectionScenarios,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ProjectionScenariosTableFilterComposer(
+            $db: $db,
+            $table: $db.projectionScenarios,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ProjectionAdjustmentsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ProjectionAdjustmentsTable> {
+  $$ProjectionAdjustmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get direction => $composableBuilder(
+    column: $table.direction,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetDate => $composableBuilder(
+    column: $table.targetDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get amountMode => $composableBuilder(
+    column: $table.amountMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get percentBps => $composableBuilder(
+    column: $table.percentBps,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ProjectionScenariosTableOrderingComposer get scenarioUuid {
+    final $$ProjectionScenariosTableOrderingComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.scenarioUuid,
+          referencedTable: $db.projectionScenarios,
+          getReferencedColumn: (t) => t.uuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ProjectionScenariosTableOrderingComposer(
+                $db: $db,
+                $table: $db.projectionScenarios,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$ProjectionAdjustmentsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ProjectionAdjustmentsTable> {
+  $$ProjectionAdjustmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get direction =>
+      $composableBuilder(column: $table.direction, builder: (column) => column);
+
+  GeneratedColumn<String> get targetDate => $composableBuilder(
+    column: $table.targetDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get amountMode => $composableBuilder(
+    column: $table.amountMode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get percentBps => $composableBuilder(
+    column: $table.percentBps,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$ProjectionScenariosTableAnnotationComposer get scenarioUuid {
+    final $$ProjectionScenariosTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.scenarioUuid,
+          referencedTable: $db.projectionScenarios,
+          getReferencedColumn: (t) => t.uuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ProjectionScenariosTableAnnotationComposer(
+                $db: $db,
+                $table: $db.projectionScenarios,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$ProjectionAdjustmentsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ProjectionAdjustmentsTable,
+          ProjectionAdjustmentRow,
+          $$ProjectionAdjustmentsTableFilterComposer,
+          $$ProjectionAdjustmentsTableOrderingComposer,
+          $$ProjectionAdjustmentsTableAnnotationComposer,
+          $$ProjectionAdjustmentsTableCreateCompanionBuilder,
+          $$ProjectionAdjustmentsTableUpdateCompanionBuilder,
+          (ProjectionAdjustmentRow, $$ProjectionAdjustmentsTableReferences),
+          ProjectionAdjustmentRow,
+          PrefetchHooks Function({bool scenarioUuid})
+        > {
+  $$ProjectionAdjustmentsTableTableManager(
+    _$AppDatabase db,
+    $ProjectionAdjustmentsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProjectionAdjustmentsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ProjectionAdjustmentsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ProjectionAdjustmentsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> scenarioUuid = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> direction = const Value.absent(),
+                Value<String> targetDate = const Value.absent(),
+                Value<String> amountMode = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<int?> percentBps = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProjectionAdjustmentsCompanion(
+                uuid: uuid,
+                scenarioUuid: scenarioUuid,
+                title: title,
+                direction: direction,
+                targetDate: targetDate,
+                amountMode: amountMode,
+                amountMinor: amountMinor,
+                percentBps: percentBps,
+                enabled: enabled,
+                notes: notes,
+                sortOrder: sortOrder,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                required String scenarioUuid,
+                required String title,
+                Value<String> direction = const Value.absent(),
+                required String targetDate,
+                Value<String> amountMode = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<int?> percentBps = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProjectionAdjustmentsCompanion.insert(
+                uuid: uuid,
+                scenarioUuid: scenarioUuid,
+                title: title,
+                direction: direction,
+                targetDate: targetDate,
+                amountMode: amountMode,
+                amountMinor: amountMinor,
+                percentBps: percentBps,
+                enabled: enabled,
+                notes: notes,
+                sortOrder: sortOrder,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ProjectionAdjustmentsTable,
+                    ProjectionAdjustmentRow
+                  >(table),
+                  $$ProjectionAdjustmentsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({scenarioUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (scenarioUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.scenarioUuid,
+                        referencedTable: $$ProjectionAdjustmentsTableReferences
+                            ._scenarioUuidTable(db),
+                        referencedColumn: $$ProjectionAdjustmentsTableReferences
+                            ._scenarioUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ProjectionAdjustmentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ProjectionAdjustmentsTable,
+      ProjectionAdjustmentRow,
+      $$ProjectionAdjustmentsTableFilterComposer,
+      $$ProjectionAdjustmentsTableOrderingComposer,
+      $$ProjectionAdjustmentsTableAnnotationComposer,
+      $$ProjectionAdjustmentsTableCreateCompanionBuilder,
+      $$ProjectionAdjustmentsTableUpdateCompanionBuilder,
+      (ProjectionAdjustmentRow, $$ProjectionAdjustmentsTableReferences),
+      ProjectionAdjustmentRow,
+      PrefetchHooks Function({bool scenarioUuid})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -42403,4 +45270,8 @@ class $AppDatabaseManager {
       $$PayrollProfilesTableTableManager(_db, _db.payrollProfiles);
   $$SalaryHistoryTableTableManager get salaryHistory =>
       $$SalaryHistoryTableTableManager(_db, _db.salaryHistory);
+  $$ProjectionScenariosTableTableManager get projectionScenarios =>
+      $$ProjectionScenariosTableTableManager(_db, _db.projectionScenarios);
+  $$ProjectionAdjustmentsTableTableManager get projectionAdjustments =>
+      $$ProjectionAdjustmentsTableTableManager(_db, _db.projectionAdjustments);
 }

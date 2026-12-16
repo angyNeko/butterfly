@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../forecast/wide_forecast_view.dart';
 import '../manage/wide_editors.dart';
 import '../payslips/wide_payslips_view.dart';
 import '../reports/wide_daily_report_view.dart';
@@ -17,6 +18,7 @@ import 'wide_entry_dialogs.dart';
 
 enum _WideFinanceSection {
   overview,
+  forecast,
   bills,
   payslips,
   activities,
@@ -125,18 +127,24 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 ),
               ),
               SizedBox(
-                width: 320,
+                width: 410,
                 child: HyperSegmentedControl<_WideFinanceSection>(
                   selected: _section == _WideFinanceSection.bills
                       ? _WideFinanceSection.bills
                       : (_section == _WideFinanceSection.payslips
                           ? _WideFinanceSection.payslips
-                          : _WideFinanceSection.overview),
+                          : (_section == _WideFinanceSection.forecast
+                              ? _WideFinanceSection.forecast
+                              : _WideFinanceSection.overview)),
                   onChanged: (v) => setState(() => _section = v),
                   segments: const [
                     HyperSegment(
                       value: _WideFinanceSection.overview,
                       label: 'Overview',
+                    ),
+                    HyperSegment(
+                      value: _WideFinanceSection.forecast,
+                      label: 'Forecast',
                     ),
                     HyperSegment(
                       value: _WideFinanceSection.bills,
@@ -163,6 +171,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
           Expanded(
             child: switch (_section) {
               _WideFinanceSection.overview => _buildOverview(context, theme),
+              _WideFinanceSection.forecast => const WideForecastView(),
               _WideFinanceSection.bills => const WideSchedulesView(),
               _WideFinanceSection.payslips => const WidePayslipsView(),
               _WideFinanceSection.activities => _buildActivities(context, theme),

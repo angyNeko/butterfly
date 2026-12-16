@@ -1505,4 +1505,99 @@ class DriftLedgerQueries {
     final day = preferredDay > lastDay ? lastDay : preferredDay;
     return DateTime(normalized.year, normalized.month, day);
   }
+
+  /// Derives historical variable spend run-rate over [lookbackDays] (14–30),
+  /// excluding `Rounding & Truth Variance` (`SYS_ROUNDING`), `Bills & Utilities` /
+  /// `Bills & Subscriptions`, tax/statutory accounts, and entries linked to
+  /// `schedule_occurrences` or `payslips`.
+  ///
+  /// Divides by actual elapsed days from the earliest expense in the lookback
+  /// window (capped by `lookbackDays`, min 1).
+  Stream<VariableSpendRunRate> watchVariableSpendRunRate({
+    required int lookbackDays,
+    String? currencyCode,
+  }) {
+    final clampedLookback = lookbackDays.clamp(14, 30);
+    return _watchTables(
+      [
+        db.entries,
+        db.postings,
+        db.accounts,
+        db.accountGroups,
+        db.scheduleOccurrences,
+        db.payslips,
+      ],
+      () async {
+        final targetCurrency = await _resolveCurrencyCode(currencyCode);
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final start = today.subtract(Duration(days: clampedLookback - 1));
+        final startIso = formatIsoDate(start);
+        final endIso = formatIsoDate(today);
+
+        final row = await db.customSelect(
+          '''
+          SELECT COALESCE(SUM(p.debit_minor - p.credit_minor), 0) AS total_minor,
+                 MIN(e.date) AS earliest_date
+          FROM postings p
+          INNER JOIN entries e
+            ON e.uuid = p.entry_uuid
+           AND e.status IN ('posted', 'void')
+           AND e.deleted_at IS NULL
+          INNER JOIN accounts a
+            ON a.uuid = p.account_uuid
+          LEFT JOIN account_groups ag
+            ON ag.uuid = a.account_group_uuid
+          WHERE p.deleted_at IS NULL
+            AND p.currency_code = ?
+            AND e.date >= ?
+            AND e.date <= ?
+            AND a.nature = 'expense'
+            AND a.tax_tag = 'none'
+            AND (a.code IS NULL OR a.code != ?)
+            AND LOWER(a.name) != 'rounding & truth variance'
+            AND LOWER(a.name) != 'bills & utilities'
+            AND (ag.name IS NULL OR LOWER(ag.name) NOT IN ('bills & subscriptions', 'bills & utilities'))
+            AND NOT EXISTS (
+              SELECT 1
+              FROM schedule_occurrences so
+              WHERE so.linked_entry_uuid = e.uuid
+                AND so.deleted_at IS NULL
+            )
+            AND NOT EXISTS (
+              SELECT 1
+              FROM payslips ps
+              WHERE ps.linked_entry_uuid = e.uuid
+                AND ps.deleted_at IS NULL
+            )
+          ''',
+          variables: [
+            Variable.withString(targetCurrency),
+            Variable.withString(startIso),
+            Variable.withString(endIso),
+            Variable.withString(SystemAccountCodes.roundingVariance),
+          ],
+        ).getSingle();
+
+        final totalMinor = row.read<int>('total_minor');
+        final earliestDate = row.readNullable<String>('earliest_date');
+        var elapsedDays = 1;
+        if (earliestDate != null) {
+          final earliest = parseIsoDate(earliestDate);
+          if (earliest != null) {
+            elapsedDays = (today.difference(earliest).inDays + 1)
+                .clamp(1, clampedLookback);
+          }
+        }
+
+        return VariableSpendRunRate(
+          totalExpenseMinor: totalMinor < 0 ? 0 : totalMinor,
+          elapsedDays: elapsedDays,
+          earliestExpenseDate: earliestDate,
+          lookbackDays: clampedLookback,
+          currencyCode: targetCurrency,
+        );
+      },
+    );
+  }
 }

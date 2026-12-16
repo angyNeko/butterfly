@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../forecast/compact_forecast_screen.dart';
 import '../manage/manage_editors.dart';
 import '../manage/manage_sections.dart';
 import '../payslips/compact_payslips_screen.dart';
@@ -814,6 +815,21 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                     ),
                   ),
                 ],
+                const SizedBox(height: 22),
+
+                // 5a. Cash Flow Forecast
+                const HyperSectionLabel('CASH FLOW FORECAST'),
+                _FinanceReportShortcutCard(
+                  icon: Icons.show_chart_rounded,
+                  color: const Color(0xFF2563EB),
+                  title: 'Cash Flow Forecast',
+                  subtitle: '3M / 6M / 12M runway, break-even & What-If sandbox',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactForecastScreen(),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 22),
 
                 // 5b. Payslips & Salary (dedicated page with pending badge)

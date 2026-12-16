@@ -643,3 +643,67 @@ class SalaryHistory extends Table with SyncableTable {
   TextColumn get notes => text().nullable()();
 }
 
+// ===========================================================================
+// H. Cash Flow Forecast Sandbox (Local-Only)
+// ===========================================================================
+
+/// Table 30: `projection_scenarios` [Local-Only]
+@DataClassName('ProjectionScenarioRow')
+class ProjectionScenarios extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get name => text().withDefault(const Constant('Primary Plan'))();
+  IntColumn get horizonMonths => integer().withDefault(const Constant(6))();
+  TextColumn get variableMode =>
+      text().withDefault(const Constant('weekday_split'))();
+  IntColumn get openingCashOverrideMinor => integer().nullable()();
+  IntColumn get netPayPerCutoffOverrideMinor => integer().nullable()();
+  IntColumn get baseSalaryMonthlyMinor => integer().nullable()();
+  IntColumn get firstPaydayDay => integer().nullable()();
+  IntColumn get secondPaydayDay => integer().nullable()();
+  IntColumn get lookbackDays => integer().withDefault(const Constant(30))();
+  IntColumn get flatDailyCapMinor =>
+      integer().withDefault(const Constant(50000))();
+  IntColumn get flatMonthlyCapMinor =>
+      integer().withDefault(const Constant(1500000))();
+  IntColumn get highDayCapMinor =>
+      integer().withDefault(const Constant(70000))();
+  IntColumn get lowDayCapMinor =>
+      integer().withDefault(const Constant(20000))();
+  TextColumn get highSpendWeekdaysJson =>
+      text().withDefault(const Constant('[2,3,4,5]'))();
+  BoolColumn get showFixedOnlyCurve =>
+      boolean().withDefault(const Constant(false))();
+  IntColumn get updatedAt => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+}
+
+/// Table 31: `projection_adjustments` [Local-Only]
+@DataClassName('ProjectionAdjustmentRow')
+@TableIndex(
+  name: 'idx_projection_adj_scenario_date',
+  columns: {#scenarioUuid, #targetDate},
+)
+class ProjectionAdjustments extends Table {
+  TextColumn get uuid => text()();
+  TextColumn get scenarioUuid => text().references(
+        ProjectionScenarios,
+        #uuid,
+        onDelete: KeyAction.cascade,
+      )();
+  TextColumn get title => text()();
+  TextColumn get direction => text().withDefault(const Constant('outflow'))();
+  TextColumn get targetDate => text()();
+  TextColumn get amountMode => text().withDefault(const Constant('fixed'))();
+  IntColumn get amountMinor => integer().withDefault(const Constant(0))();
+  IntColumn get percentBps => integer().nullable()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  TextColumn get notes => text().nullable()();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  IntColumn get updatedAt => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {uuid};
+}
+

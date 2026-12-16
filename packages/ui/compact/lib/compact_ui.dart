@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+export 'forecast/compact_forecast_screen.dart';
 export 'home/compact_dashboard_view.dart';
 export 'ledger/compact_ledger_view.dart';
 export 'ledger/entry_composer_sheet.dart';

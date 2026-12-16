@@ -1,0 +1,550 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:math' as math;
+
+import '../models/ledger_models.dart';
+import '../models/enums.dart';
+import '../models/forecast_models.dart';
+import '../models/masterdata_models.dart';
+import '../models/payslip_models.dart';
+import '../payslips/payslip_calculator.dart';
+import '../utils/schedule_template.dart';
+
+/// Pure, side-effect-free Dart cash-flow projection & break-even engine.
+///
+/// Recalculates synchronously in integer minor units whenever scenario sliders,
+/// weekday toggles, What-If items, or ledger snapshots change.
+abstract final class CashFlowProjector {
+  static const List<String> _shortMonths = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// Computes a full multi-month cash-flow forecast from [input].
+  static ForecastResult project(ForecastInputSnapshot input) {
+    final scenario = input.scenario;
+    final today = DateTime(
+      input.asOfDate.year,
+      input.asOfDate.month,
+      input.asOfDate.day,
+    );
+    final horizonCount = ForecastHorizon.fromMonths(scenario.horizonMonths).months;
+    final horizonEnd = DateTime(today.year, today.month + horizonCount, 0);
+
+    final openingCashMinor =
+        scenario.openingCashOverrideMinor ?? input.ledgerLiquidCashMinor;
+    final isOpeningOverridden = scenario.openingCashOverrideMinor != null;
+
+    final profile = input.payrollProfile;
+    final fallbackProfileNet =
+        profile != null ? _estimateProfileNetMinor(profile) : 0;
+    final effectiveNetPayPerCutoff = scenario.netPayPerCutoffOverrideMinor ??
+        input.latestCompletedPayslipNetMinor ??
+        fallbackProfileNet;
+    final isNetPayOverridden = scenario.netPayPerCutoffOverrideMinor != null;
+
+    final effectiveBaseSalaryMonthly = scenario.baseSalaryMonthlyMinor ??
+        (profile != null
+            ? profile.basicPayPerCutoffMinor * 2
+            : effectiveNetPayPerCutoff * 2);
+
+    final firstPaydayDay =
+        (scenario.firstPaydayDay ?? profile?.firstPaydayDay ?? 10).clamp(1, 31);
+    final secondPaydayDay =
+        (scenario.secondPaydayDay ?? profile?.secondPaydayDay ?? 25)
+            .clamp(1, 31);
+
+    final cadenceByUuid = <String, ScheduleCadence>{
+      for (final c in input.cadences) c.uuid: c,
+    };
+
+    // Index unpaid occurrences by scheduleUuid for loans & manual/one-time bills.
+    final unpaidBySchedule = <String, List<ScheduleOccurrence>>{};
+    for (final occ in input.occurrences) {
+      if (occ.status == ScheduleOccurrenceStatus.unpaid &&
+          occ.linkedEntryUuid == null) {
+        unpaidBySchedule.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
+      }
+    }
+
+    // Identify the final unpaid occurrence UUID per active installment schedule
+    // across ALL unpaid occurrences (so loans ending past the horizon are not
+    // falsely flagged inside the horizon).
+    final finalInstallmentOccUuid = <String, String>{};
+    for (final sched in input.activeSchedules) {
+      if (!sched.active || sched.kind != ScheduleKind.installment) continue;
+      final list = unpaidBySchedule[sched.uuid];
+      if (list == null || list.isEmpty) continue;
+      list.sort((a, b) {
+        final cmp = a.dueDate.compareTo(b.dueDate);
+        return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
+      });
+      finalInstallmentOccUuid[sched.uuid] = list.last.uuid;
+    }
+
+    // Track remaining cycles per static bill schedule across the horizon.
+    final staticBillCursor = <String, ({DateTime anchor, int? remainingCycles})>{};
+    for (final sched in input.activeSchedules) {
+      if (!sched.active || sched.kind != ScheduleKind.bill) continue;
+      if (sched.timingMode != ScheduleTimingMode.staticTiming) continue;
+      final anchor = parseIsoDate(sched.nextRunDate);
+      if (anchor == null) continue;
+      staticBillCursor[sched.uuid] = (
+        anchor: anchor,
+        remainingCycles: sched.remainingCycles,
+      );
+    }
+
+    // Group active What-If adjustments by YYYY-MM within [today, horizonEnd].
+    final whatIfByMonth = <String, List<ProjectionAdjustment>>{};
+    for (final adj in input.adjustments) {
+      if (!adj.enabled) continue;
+      final dt = parseIsoDate(adj.targetDate);
+      if (dt == null) continue;
+      if (dt.isBefore(today) || dt.isAfter(horizonEnd)) continue;
+      final key = _monthKey(dt.year, dt.month);
+      whatIfByMonth.putIfAbsent(key, () => []).add(adj);
+    }
+
+    final dailyRunRateMinor = input.runRate.dailyRunRateMinor;
+
+    var runningActiveCash = openingCashMinor;
+    var runningFixedOnlyCash = openingCashMinor;
+
+    final rawBuckets = <MonthlyForecastBucket>[];
+    final cumDays = <int>[];
+    final cumHighDays = <int>[];
+    final cumLowDays = <int>[];
+    var totalCumDays = 0;
+    var totalCumHighDays = 0;
+    var totalCumLowDays = 0;
+
+    for (var idx = 0; idx < horizonCount; idx++) {
+      final monthDate = DateTime(today.year, today.month + idx, 1);
+      final year = monthDate.year;
+      final month = monthDate.month;
+      final key = _monthKey(year, month);
+      final shortMonth = _shortMonths[month - 1];
+      final label = '$shortMonth $year';
+      final isFirst = idx == 0;
+      final monthLastDay = DateTime(year, month + 1, 0);
+      final daysInCalendarMonth = monthLastDay.day;
+
+      final windowStart = isFirst ? today.add(const Duration(days: 1)) : monthDate;
+      final windowEnd = monthLastDay;
+
+      var totalDays = 0;
+      var highDays = 0;
+      if (!windowStart.isAfter(windowEnd)) {
+        var d = windowStart;
+        while (!d.isAfter(windowEnd)) {
+          totalDays++;
+          if (scenario.highSpendWeekdays.contains(d.weekday)) {
+            highDays++;
+          }
+          d = d.add(const Duration(days: 1));
+        }
+      }
+      final lowDays = totalDays - highDays;
+      totalCumDays += totalDays;
+      totalCumHighDays += highDays;
+      totalCumLowDays += lowDays;
+      cumDays.add(totalCumDays);
+      cumHighDays.add(totalCumHighDays);
+      cumLowDays.add(totalCumLowDays);
+
+      final items = <ForecastLineItem>[];
+
+      // 1. Regular semi-monthly paydays strictly after today.
+      var regularIncomeMinor = 0;
+      if (effectiveNetPayPerCutoff > 0) {
+        final paydayDates = <DateTime>{
+          clampCalendarDate(year, month, firstPaydayDay),
+          clampCalendarDate(year, month, secondPaydayDay),
+        }.toList()
+          ..sort();
+
+        for (final pd in paydayDates) {
+          if (pd.isAfter(today) && !pd.isAfter(windowEnd)) {
+            regularIncomeMinor += effectiveNetPayPerCutoff;
+            items.add(
+              ForecastLineItem(
+                date: formatIsoDate(pd),
+                title: profile?.employerName.isNotEmpty == true
+                    ? '${profile!.employerName} Payday'
+                    : 'Regular Net Pay',
+                amountMinor: effectiveNetPayPerCutoff,
+                kind: ForecastLineItemKind.income,
+                sourceCurrencyCode: input.currencySpec.code,
+                originalAmountMinor: effectiveNetPayPerCutoff,
+              ),
+            );
+          }
+        }
+      }
+
+      // 2. Fixed Recurring Bills (kind == 'bill', active == true).
+      var fixedBillsMinor = 0;
+      for (final sched in input.activeSchedules) {
+        if (!sched.active || sched.kind != ScheduleKind.bill) continue;
+        final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
+        if (sched.timingMode == ScheduleTimingMode.staticTiming) {
+          final cadence = sched.cadenceUuid != null
+              ? cadenceByUuid[sched.cadenceUuid!]
+              : null;
+          final state = staticBillCursor[sched.uuid];
+          if (cadence == null || state == null) continue;
+          if (state.remainingCycles != null && state.remainingCycles! <= 0) {
+            continue;
+          }
+
+          final dates = projectScheduleOccurrencesInMonth(
+            anchor: state.anchor,
+            targetYear: year,
+            targetMonth: month,
+            cadence: cadence,
+            remainingCycles: state.remainingCycles,
+          );
+          if (dates.isNotEmpty) {
+            // Advance anchor past the last emitted date in this month for next iteration.
+            final lastDt = dates.last;
+            final nextIso =
+                advanceScheduleNextRunDate(formatIsoDate(lastDt), cadence);
+            final nextAnchor = parseIsoDate(nextIso);
+            final usedCycles = dates.length;
+            final nextRemaining = state.remainingCycles != null
+                ? math.max(0, state.remainingCycles! - usedCycles)
+                : null;
+            if (nextAnchor != null) {
+              staticBillCursor[sched.uuid] = (
+                anchor: nextAnchor,
+                remainingCycles: nextRemaining,
+              );
+            }
+          }
+
+          for (final dt in dates) {
+            if (!dt.isAfter(today) || dt.isAfter(windowEnd)) continue;
+            final converted = ForecastResult.convertToTargetMinor(
+              sourceMinor: tmpl.amountMinor,
+              sourceCurrencyCode: tmpl.currencyCode,
+              targetSpec: input.currencySpec,
+              currencies: input.currencies,
+              fxRates: input.fxRates,
+            );
+            fixedBillsMinor += converted;
+            items.add(
+              ForecastLineItem(
+                date: formatIsoDate(dt),
+                title: sched.name,
+                amountMinor: converted,
+                kind: ForecastLineItemKind.fixedBill,
+                sourceCurrencyCode: tmpl.currencyCode,
+                originalAmountMinor: tmpl.amountMinor,
+                scheduleUuid: sched.uuid,
+              ),
+            );
+          }
+        } else {
+          // Manual or one-time bill occurrences.
+          final occs = unpaidBySchedule[sched.uuid] ?? const [];
+          for (final occ in occs) {
+            final dt = parseIsoDate(occ.dueDate);
+            if (dt == null) continue;
+            if (dt.year != year || dt.month != month) continue;
+            if (!dt.isAfter(today) || dt.isAfter(windowEnd)) continue;
+            final converted = ForecastResult.convertToTargetMinor(
+              sourceMinor: occ.amountMinor,
+              sourceCurrencyCode: occ.currencyCode,
+              targetSpec: input.currencySpec,
+              currencies: input.currencies,
+              fxRates: input.fxRates,
+            );
+            fixedBillsMinor += converted;
+            items.add(
+              ForecastLineItem(
+                date: occ.dueDate,
+                title: sched.name,
+                amountMinor: converted,
+                kind: ForecastLineItemKind.fixedBill,
+                sourceCurrencyCode: occ.currencyCode,
+                originalAmountMinor: occ.amountMinor,
+                scheduleUuid: sched.uuid,
+                subtitle: occ.memo,
+              ),
+            );
+          }
+        }
+      }
+
+      // 3. Loans & Installments (kind == 'installment', active == true).
+      var loansInstallmentsMinor = 0;
+      for (final sched in input.activeSchedules) {
+        if (!sched.active || sched.kind != ScheduleKind.installment) continue;
+        final occs = unpaidBySchedule[sched.uuid] ?? const [];
+        for (final occ in occs) {
+          final dt = parseIsoDate(occ.dueDate);
+          if (dt == null) continue;
+          if (dt.year != year || dt.month != month) continue;
+          if (!dt.isAfter(today) || dt.isAfter(windowEnd)) continue;
+          final converted = ForecastResult.convertToTargetMinor(
+            sourceMinor: occ.amountMinor,
+            sourceCurrencyCode: occ.currencyCode,
+            targetSpec: input.currencySpec,
+            currencies: input.currencies,
+            fxRates: input.fxRates,
+          );
+          loansInstallmentsMinor += converted;
+          items.add(
+            ForecastLineItem(
+              date: occ.dueDate,
+              title: sched.name,
+              amountMinor: converted,
+              kind: ForecastLineItemKind.loanInstallment,
+              sourceCurrencyCode: occ.currencyCode,
+              originalAmountMinor: occ.amountMinor,
+              isFinalLoanPayment: finalInstallmentOccUuid[sched.uuid] == occ.uuid,
+              scheduleUuid: sched.uuid,
+              subtitle: occ.memo ?? 'Installment #${occ.sequence}',
+            ),
+          );
+        }
+      }
+
+      // 4. What-If Adjustments.
+      var whatIfInflowsMinor = 0;
+      var whatIfOutflowsMinor = 0;
+      for (final adj in (whatIfByMonth[key] ?? const <ProjectionAdjustment>[])) {
+        final resolved = adj.resolvedAmountMinor(effectiveBaseSalaryMonthly);
+        if (adj.direction == AdjustmentDirection.inflow) {
+          whatIfInflowsMinor += resolved;
+          items.add(
+            ForecastLineItem(
+              date: adj.targetDate,
+              title: adj.title,
+              amountMinor: resolved,
+              kind: ForecastLineItemKind.whatIfInflow,
+              sourceCurrencyCode: input.currencySpec.code,
+              originalAmountMinor: resolved,
+              adjustmentUuid: adj.uuid,
+              subtitle: adj.notes,
+            ),
+          );
+        } else {
+          whatIfOutflowsMinor += resolved;
+          items.add(
+            ForecastLineItem(
+              date: adj.targetDate,
+              title: adj.title,
+              amountMinor: resolved,
+              kind: ForecastLineItemKind.whatIfOutflow,
+              sourceCurrencyCode: input.currencySpec.code,
+              originalAmountMinor: resolved,
+              adjustmentUuid: adj.uuid,
+              subtitle: adj.notes,
+            ),
+          );
+        }
+      }
+
+      // 5. Variable Spend for this month according to selected mode.
+      final int variableSpendMinor = switch (scenario.variableMode) {
+        VariableSpendMode.historicalPace => dailyRunRateMinor * totalDays,
+        VariableSpendMode.flatDaily => scenario.flatDailyCapMinor * totalDays,
+        VariableSpendMode.weekdaySplit =>
+          (highDays * scenario.highDayCapMinor) +
+              (lowDays * scenario.lowDayCapMinor),
+        VariableSpendMode.flatMonthly => isFirst
+            ? (daysInCalendarMonth > 0
+                ? (scenario.flatMonthlyCapMinor * totalDays / daysInCalendarMonth)
+                    .round()
+                : 0)
+            : scenario.flatMonthlyCapMinor,
+      };
+
+      final totalInflows = regularIncomeMinor + whatIfInflowsMinor;
+      final fixedOutflows =
+          fixedBillsMinor + loansInstallmentsMinor + whatIfOutflowsMinor;
+
+      runningFixedOnlyCash += totalInflows - fixedOutflows;
+      runningActiveCash += totalInflows - fixedOutflows - variableSpendMinor;
+
+      items.sort((a, b) => a.date.compareTo(b.date));
+
+      rawBuckets.add(
+        MonthlyForecastBucket(
+          year: year,
+          month: month,
+          monthKey: key,
+          label: label,
+          shortLabel: shortMonth,
+          isPartialFirstMonth: isFirst,
+          totalDays: totalDays,
+          highDays: highDays,
+          lowDays: lowDays,
+          regularIncomeMinor: regularIncomeMinor,
+          whatIfInflowsMinor: whatIfInflowsMinor,
+          fixedBillsMinor: fixedBillsMinor,
+          loansInstallmentsMinor: loansInstallmentsMinor,
+          whatIfOutflowsMinor: whatIfOutflowsMinor,
+          variableSpendMinor: variableSpendMinor,
+          endingCashMinor: runningActiveCash,
+          fixedOnlyEndingCashMinor: runningFixedOnlyCash,
+          breakEvenEndingCashMinor: runningFixedOnlyCash,
+          lineItems: items,
+        ),
+      );
+    }
+
+    // 6. Auto Break-Even Solver.
+    final breakEven = _solveBreakEven(
+      scenario: scenario,
+      buckets: rawBuckets,
+      cumDays: cumDays,
+      cumHighDays: cumHighDays,
+      cumLowDays: cumLowDays,
+    );
+
+    final finalBuckets = <MonthlyForecastBucket>[];
+    for (var i = 0; i < rawBuckets.length; i++) {
+      final b = rawBuckets[i];
+      final int breakEvenVariableCum;
+      if (!breakEven.isFeasible) {
+        breakEvenVariableCum = 0;
+      } else if (breakEven.isWeekdaySplitHighCap) {
+        breakEvenVariableCum = (breakEven.dailyCapMinor * cumHighDays[i]) +
+            ((breakEven.lowDayCapMinor ?? 0) * cumLowDays[i]);
+      } else {
+        breakEvenVariableCum = breakEven.dailyCapMinor * cumDays[i];
+      }
+      finalBuckets.add(
+        b.copyWith(
+          breakEvenEndingCashMinor: b.fixedOnlyEndingCashMinor - breakEvenVariableCum,
+        ),
+      );
+    }
+
+    var trough = finalBuckets.first;
+    for (final b in finalBuckets) {
+      if (b.endingCashMinor < trough.endingCashMinor) {
+        trough = b;
+      }
+    }
+
+    return ForecastResult(
+      openingCashMinor: openingCashMinor,
+      isOpeningCashOverridden: isOpeningOverridden,
+      effectiveNetPayPerCutoffMinor: effectiveNetPayPerCutoff,
+      isNetPayOverridden: isNetPayOverridden,
+      effectiveBaseSalaryMonthlyMinor: effectiveBaseSalaryMonthly,
+      dailyRunRateMinor: dailyRunRateMinor,
+      runRateElapsedDays: input.runRate.elapsedDays,
+      buckets: finalBuckets,
+      troughBucket: trough,
+      horizonEndingCashMinor: finalBuckets.last.endingCashMinor,
+      breakEven: breakEven,
+      currencySpec: input.currencySpec,
+    );
+  }
+
+  static BreakEvenSolution _solveBreakEven({
+    required ProjectionScenario scenario,
+    required List<MonthlyForecastBucket> buckets,
+    required List<int> cumDays,
+    required List<int> cumHighDays,
+    required List<int> cumLowDays,
+  }) {
+    if (scenario.variableMode == VariableSpendMode.weekdaySplit) {
+      final lowCap = scenario.lowDayCapMinor;
+      int? minHighCap;
+      String? bottleneckKey;
+      for (var i = 0; i < buckets.length; i++) {
+        final avail = buckets[i].fixedOnlyEndingCashMinor - (lowCap * cumLowDays[i]);
+        if (avail < 0) {
+          return BreakEvenSolution(
+            isFeasible: false,
+            dailyCapMinor: 0,
+            isWeekdaySplitHighCap: true,
+            lowDayCapMinor: lowCap,
+            bottleneckMonthKey: buckets[i].monthKey,
+          );
+        }
+        if (cumHighDays[i] > 0) {
+          final cap = avail ~/ cumHighDays[i];
+          if (minHighCap == null || cap < minHighCap) {
+            minHighCap = cap;
+            bottleneckKey = buckets[i].monthKey;
+          }
+        }
+      }
+      return BreakEvenSolution(
+        isFeasible: true,
+        dailyCapMinor: minHighCap ?? 0,
+        isWeekdaySplitHighCap: true,
+        lowDayCapMinor: lowCap,
+        bottleneckMonthKey: bottleneckKey,
+      );
+    }
+
+    int? minDailyCap;
+    String? bottleneckKey;
+    for (var i = 0; i < buckets.length; i++) {
+      final fixedEnd = buckets[i].fixedOnlyEndingCashMinor;
+      if (fixedEnd < 0) {
+        return BreakEvenSolution(
+          isFeasible: false,
+          dailyCapMinor: 0,
+          isWeekdaySplitHighCap: false,
+          bottleneckMonthKey: buckets[i].monthKey,
+        );
+      }
+      if (cumDays[i] > 0) {
+        final cap = fixedEnd ~/ cumDays[i];
+        if (minDailyCap == null || cap < minDailyCap) {
+          minDailyCap = cap;
+          bottleneckKey = buckets[i].monthKey;
+        }
+      }
+    }
+    return BreakEvenSolution(
+      isFeasible: true,
+      dailyCapMinor: minDailyCap ?? 0,
+      isWeekdaySplitHighCap: false,
+      bottleneckMonthKey: bottleneckKey,
+    );
+  }
+
+  static int _estimateProfileNetMinor(PayrollProfile profile) {
+    var earningsPerCutoff = profile.basicPayPerCutoffMinor;
+    for (final allowance in profile.allowances) {
+      if (allowance.schedule == PayrollCutoffSchedule.everyCutoff) {
+        earningsPerCutoff += allowance.amountMinor;
+      } else if (allowance.schedule == PayrollCutoffSchedule.firstCutoffOnly ||
+          allowance.schedule == PayrollCutoffSchedule.secondCutoffOnly) {
+        earningsPerCutoff += (allowance.amountMinor / 2).round();
+      }
+    }
+    var deductionsPerCutoff = profile.standardWithholdingTaxMinor;
+    final monthlyStatutory = profile.autoCalcPhStatutory
+        ? PhStatutoryCalculator.calculateMonthly(profile.monthlyBasicPayMinor)
+            .totalMinor
+        : (profile.customStatutoryMinor ?? 0);
+    deductionsPerCutoff += (monthlyStatutory / 2).round();
+    final net = earningsPerCutoff - deductionsPerCutoff;
+    return net < 0 ? 0 : net;
+  }
+
+  static String _monthKey(int year, int month) =>
+      '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}';
+}

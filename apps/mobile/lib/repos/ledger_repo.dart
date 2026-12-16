@@ -1135,6 +1135,16 @@ class DriftLedgerRepository implements LedgerRepository {
   }) =>
       _queries.watchDailyRollups(range, currencyCode: currencyCode);
 
+  @override
+  Stream<VariableSpendRunRate> watchVariableSpendRunRate({
+    required int lookbackDays,
+    String? currencyCode,
+  }) =>
+      _queries.watchVariableSpendRunRate(
+        lookbackDays: lookbackDays,
+        currencyCode: currencyCode,
+      );
+
   // -------------------------------------------------------------------------
   // Internal Transactional Helpers
   // -------------------------------------------------------------------------

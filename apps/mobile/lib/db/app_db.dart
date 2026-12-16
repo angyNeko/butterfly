@@ -46,6 +46,8 @@ part 'app_db.g.dart';
     Payslips,
     PayrollProfiles,
     SalaryHistory,
+    ProjectionScenarios,
+    ProjectionAdjustments,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -56,7 +58,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -221,6 +223,23 @@ class AppDatabase extends _$AppDatabase {
                 }
               }
             }
+          }
+          if (from < 11) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (!existingTables.contains('projection_scenarios')) {
+              await m.createTable(projectionScenarios);
+            }
+            if (!existingTables.contains('projection_adjustments')) {
+              await m.createTable(projectionAdjustments);
+            }
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_projection_adj_scenario_date '
+              'ON projection_adjustments (scenario_uuid, target_date);',
+            );
           }
         },
       );

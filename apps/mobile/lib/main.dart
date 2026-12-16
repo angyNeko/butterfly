@@ -25,6 +25,7 @@ import 'native/saf_backup_service.dart';
 import 'native/widgets/home_widget_bridge.dart';
 import 'repos/ai_config_repo.dart';
 import 'repos/entity_repos.dart';
+import 'repos/forecast_repo.dart';
 import 'repos/ledger_repo.dart';
 import 'repos/payslip_repo.dart';
 import 'sync/mobile_lan_sync_service.dart';
@@ -114,6 +115,7 @@ List<Override> buildMobileRepositoryOverrides({
       ),
     ),
     aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
+    forecastRepositoryProvider.overrideWithValue(DriftForecastRepository(db)),
     backupBridgeProvider.overrideWithValue(backupService),
     ocrBridgeProvider.overrideWithValue(
       MobileGeminiOcrService(aiConfigRepo: aiConfigRepo),

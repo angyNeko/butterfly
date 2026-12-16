@@ -6,10 +6,12 @@
 library;
 
 export 'cards/credit_card_cycle_calculator.dart';
+export 'forecast/cash_flow_projector.dart';
 export 'models/ai_models.dart';
 export 'models/derived_models.dart';
 export 'models/entity_models.dart';
 export 'models/enums.dart';
+export 'models/forecast_models.dart';
 export 'models/ledger_exceptions.dart';
 export 'models/ledger_models.dart';
 export 'models/masterdata_models.dart';
@@ -33,6 +35,7 @@ export 'sync/sync_driver.dart';
 export 'usecases/account_actions.dart';
 export 'usecases/credit_card_actions.dart';
 export 'usecases/entry_actions.dart';
+export 'usecases/forecast_actions.dart';
 export 'usecases/master_data_actions.dart';
 export 'usecases/preferences_actions.dart';
 export 'usecases/receipt_actions.dart';

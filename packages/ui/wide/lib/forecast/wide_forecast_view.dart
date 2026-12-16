@@ -6,7 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Wide (>= 840dp) Desktop/Web Cash Flow Forecast workspace.
+/// Wide (>= 840dp) Desktop/Web Cash Forecast workspace.
 class WideForecastView extends ConsumerWidget {
   const WideForecastView({super.key});
 
@@ -29,6 +29,31 @@ class WideForecastView extends ConsumerWidget {
         ),
       ),
       data: (result) {
+        final verdict = ReportGlance.forForecast(result, scenario);
+        final hasCustomOverrides =
+            result.isOpeningCashOverridden || result.isNetPayOverridden;
+
+        Future<void> openOverrides() async {
+          final updated = await showForecastAssumptionsDialog(
+            context,
+            scenario: scenario,
+            result: result,
+          );
+          if (updated != null) {
+            await repo.saveScenario(updated);
+          }
+        }
+
+        Future<void> addExtra() async {
+          final created = await showWhatIfEditorDialog(
+            context,
+            spec: result.currencySpec,
+          );
+          if (created != null) {
+            await repo.upsertAdjustment(created);
+          }
+        }
+
         return LayoutBuilder(
           builder: (context, constraints) {
             final twoColumn = constraints.maxWidth >= 1060;
@@ -50,25 +75,18 @@ class WideForecastView extends ConsumerWidget {
                 }
               },
               onDeleteAdjustment: repo.deleteAdjustment,
-              onAddWhatIf: () async {
-                final created = await showWhatIfEditorDialog(
-                  context,
-                  spec: result.currencySpec,
-                );
-                if (created != null) {
-                  await repo.upsertAdjustment(created);
-                }
-              },
+              onAddWhatIf: addExtra,
+              onOpenOverrides: openOverrides,
             );
 
             final chartsColumn = Column(
               children: [
-                CashFlowComboChart(result: result),
-                const SizedBox(height: 16),
                 CashRunwayLineChart(
                   result: result,
                   showFixedOnly: scenario.showFixedOnlyCurve,
                 ),
+                const SizedBox(height: 16),
+                CashFlowComboChart(result: result),
               ],
             );
 
@@ -77,32 +95,16 @@ class WideForecastView extends ConsumerWidget {
               children: [
                 ForecastTopBar(
                   scenario: scenario,
+                  hasCustomOverrides: hasCustomOverrides,
                   onHorizonChanged: (h) => repo.saveScenario(
                     scenario.copyWith(horizonMonths: h.months),
                   ),
-                  onModeChanged: (m) =>
-                      repo.saveScenario(scenario.copyWith(variableMode: m)),
-                  onAddWhatIf: () async {
-                    final created = await showWhatIfEditorDialog(
-                      context,
-                      spec: result.currencySpec,
-                    );
-                    if (created != null) {
-                      await repo.upsertAdjustment(created);
-                    }
-                  },
-                  onOpenOverrides: () async {
-                    final updated = await showForecastAssumptionsDialog(
-                      context,
-                      scenario: scenario,
-                      result: result,
-                    );
-                    if (updated != null) {
-                      await repo.saveScenario(updated);
-                    }
-                  },
+                  onAddWhatIf: addExtra,
+                  onOpenOverrides: openOverrides,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                ForecastVerdictBanner(verdict: verdict, isWide: true),
+                const SizedBox(height: 14),
                 ForecastKpiStrip(result: result, isWide: true),
                 const SizedBox(height: 16),
                 if (twoColumn)
@@ -115,9 +117,14 @@ class WideForecastView extends ConsumerWidget {
                     ],
                   )
                 else ...[
-                  chartsColumn,
+                  CashRunwayLineChart(
+                    result: result,
+                    showFixedOnly: scenario.showFixedOnlyCurve,
+                  ),
                   const SizedBox(height: 16),
                   controls,
+                  const SizedBox(height: 16),
+                  CashFlowComboChart(result: result),
                 ],
                 const SizedBox(height: 16),
                 ForecastBreakdownTable(result: result),

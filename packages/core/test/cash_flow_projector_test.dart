@@ -294,4 +294,125 @@ void main() {
       expect(result.hasNegativeTrough, isTrue);
     });
   });
+
+  group('ReportGlance.forForecast', () {
+    final asOf = DateTime(2026, 12, 16);
+
+    const monthlyCadence = ScheduleCadence(
+      uuid: 'cad_monthly',
+      name: 'Monthly',
+      intervalUnit: CadenceIntervalUnit.month,
+      intervalCount: 1,
+    );
+
+    const profile = PayrollProfile(
+      uuid: 'prof_1',
+      employerName: 'Acme Corp',
+      firstPaydayDay: 10,
+      secondPaydayDay: 25,
+      basicPayPerCutoffMinor: 2500000,
+    );
+
+    test('returns onTrack verdict when balance stays comfortably positive', () {
+      const scenario = ProjectionScenario(
+        horizonMonths: 3,
+        variableMode: VariableSpendMode.flatDaily,
+        flatDailyCapMinor: 30000, // ₱300/day
+      );
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 5000000, // ₱50,000
+          latestCompletedPayslipNetMinor: 2500000, // ₱25,000/cutoff
+          payrollProfile: profile,
+          scenario: scenario,
+        ),
+      );
+
+      final verdict = ReportGlance.forForecast(result, scenario);
+      expect(verdict.status, ReportHealthStatus.onTrack);
+      expect(verdict.badge, 'On track');
+      expect(verdict.headline, contains('next 3 months'));
+      expect(verdict.detail, contains('/day without running short'));
+    });
+
+    test('returns watchOut verdict when buffer is tight above zero', () {
+      // Opening ₱20,000, no income, 3 months = 74 days at ₱250/day = ₱18,500 spend -> ₱1,500 left (< 25% of expenses & < 75% of opening)
+      const scenario = ProjectionScenario(
+        horizonMonths: 3,
+        variableMode: VariableSpendMode.flatDaily,
+        flatDailyCapMinor: 25000,
+      );
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 2000000,
+          scenario: scenario,
+        ),
+      );
+
+      final verdict = ReportGlance.forForecast(result, scenario);
+      expect(verdict.status, ReportHealthStatus.watchOut);
+      expect(verdict.badge, 'Tight month ahead');
+      expect(verdict.headline, contains('cash gets tight'));
+      expect(verdict.detail, contains('Safe daily limit'));
+    });
+
+    test('returns overBudget Balance runs short when feasible but overspending', () {
+      const scenario = ProjectionScenario(
+        horizonMonths: 3,
+        variableMode: VariableSpendMode.weekdaySplit,
+        highDayCapMinor: 100000, // ₱1,000/day
+        lowDayCapMinor: 5000, // ₱50/day
+      );
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 1000000, // ₱10,000
+          scenario: scenario,
+        ),
+      );
+
+      expect(result.breakEven.isFeasible, isTrue);
+      expect(result.hasNegativeTrough, isTrue);
+
+      final verdict = ReportGlance.forForecast(result, scenario);
+      expect(verdict.status, ReportHealthStatus.overBudget);
+      expect(verdict.badge, 'Balance runs short');
+      expect(verdict.headline, contains('dips to'));
+      expect(verdict.detail, contains('Keeping busy days under'));
+    });
+
+    test('returns overBudget Shortfall ahead when bills exceed cash and income', () {
+      const scenario = ProjectionScenario(horizonMonths: 3);
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 100000, // ₱1,000
+          activeSchedules: [
+            LedgerSchedule(
+              uuid: 'sched_big',
+              name: 'Rent',
+              kind: ScheduleKind.bill,
+              timingMode: ScheduleTimingMode.staticTiming,
+              cadenceUuid: 'cad_monthly',
+              nextRunDate: '2026-12-20',
+              templateJson:
+                  const ScheduleTemplate(amountMinor: 500000).toJsonString(),
+            ),
+          ],
+          cadences: const [monthlyCadence],
+          scenario: scenario,
+        ),
+      );
+
+      expect(result.breakEven.isFeasible, isFalse);
+
+      final verdict = ReportGlance.forForecast(result, scenario);
+      expect(verdict.status, ReportHealthStatus.overBudget);
+      expect(verdict.badge, 'Shortfall ahead');
+      expect(verdict.headline, contains('bills and loans exceed'));
+      expect(verdict.detail, contains('starting numbers'));
+    });
+  });
 }

@@ -143,14 +143,14 @@ class CashFlowComboChart extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Monthly Income vs. Projected Expenses',
+                      'Monthly Money In vs. Out',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Stacked outflows vs. projected inflows',
+                      'How each month\u2019s spending compares to income',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -165,11 +165,11 @@ class CashFlowComboChart extends StatelessWidget {
             spacing: 12,
             runSpacing: 6,
             children: [
-              _LegendDot(color: ft.inflowsColor, label: 'Inflows', isLine: true),
-              _LegendDot(color: ft.fixedBillsColor, label: 'Fixed Bills'),
+              _LegendDot(color: ft.inflowsColor, label: 'Money In', isLine: true),
+              _LegendDot(color: ft.fixedBillsColor, label: 'Bills'),
               _LegendDot(color: ft.loansColor, label: 'Loans'),
-              _LegendDot(color: ft.oneOffsColor, label: 'One-Offs'),
-              _LegendDot(color: ft.variableSpendColor, label: 'Variable'),
+              _LegendDot(color: ft.oneOffsColor, label: 'Extras'),
+              _LegendDot(color: ft.variableSpendColor, label: 'Daily Spend'),
             ],
           ),
           const SizedBox(height: 14),
@@ -263,12 +263,12 @@ class CashFlowComboChart extends StatelessWidget {
                           final netSign = b.netFlowMinor >= 0 ? '+' : '';
                           return LineTooltipItem(
                             '${b.label}\n'
-                            'Inflows: ${CashFlowForecastTheme.formatCompact(b.totalInflowsMinor, spec)}\n'
+                            'Money In: ${CashFlowForecastTheme.formatCompact(b.totalInflowsMinor, spec)}\n'
                             'Bills: ${CashFlowForecastTheme.formatCompact(b.fixedBillsMinor, spec)}\n'
                             'Loans: ${CashFlowForecastTheme.formatCompact(b.loansInstallmentsMinor, spec)}\n'
-                            'One-Offs: ${CashFlowForecastTheme.formatCompact(b.whatIfOutflowsMinor, spec)}\n'
-                            'Variable: ${CashFlowForecastTheme.formatCompact(b.variableSpendMinor, spec)}\n'
-                            'Net: $netSign${CashFlowForecastTheme.formatCompact(b.netFlowMinor, spec)}',
+                            'Extras: ${CashFlowForecastTheme.formatCompact(b.whatIfOutflowsMinor, spec)}\n'
+                            'Daily Spend: ${CashFlowForecastTheme.formatCompact(b.variableSpendMinor, spec)}\n'
+                            'Left Over: $netSign${CashFlowForecastTheme.formatCompact(b.netFlowMinor, spec)}',
                             theme.textTheme.labelSmall!.copyWith(
                               color: theme.colorScheme.onSurface,
                               fontWeight: FontWeight.w600,
@@ -439,14 +439,14 @@ class CashRunwayLineChart extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Projected Month-End Cash Runway',
+                      'Projected Balance',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Cumulative month-end balance vs. break-even cap',
+                      'Estimated cash left at the end of each month',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -462,7 +462,7 @@ class CashRunwayLineChart extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  'Trough (${troughBucket.shortLabel}): ${CashFlowForecastTheme.formatCompact(troughBucket.endingCashMinor, spec)}',
+                  'Lowest (${troughBucket.shortLabel}): ${CashFlowForecastTheme.formatCompact(troughBucket.endingCashMinor, spec)}',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: troughIsNeg ? ft.negativeTextColor : ft.activePlanColor,
                     fontWeight: FontWeight.w800,
@@ -476,12 +476,12 @@ class CashRunwayLineChart extends StatelessWidget {
             spacing: 12,
             runSpacing: 6,
             children: [
-              _LegendDot(color: ft.activePlanColor, label: 'Active Plan', isLine: true),
-              _LegendDot(color: ft.breakEvenColor, label: 'Break-Even Cap', isLine: true),
+              _LegendDot(color: ft.activePlanColor, label: 'Your Plan', isLine: true),
+              _LegendDot(color: ft.breakEvenColor, label: 'Safe Limit', isLine: true),
               if (showFixedOnly)
                 _LegendDot(
                   color: ft.fixedOnlyColor,
-                  label: 'Fixed + Loans Only',
+                  label: 'Bills Only',
                   isLine: true,
                 ),
             ],
@@ -586,9 +586,9 @@ class CashRunwayLineChart extends StatelessWidget {
                       return spots.map((s) {
                         final isFirst = s.barIndex == 0;
                         final label = switch (s.barIndex) {
-                          0 => 'Active',
-                          1 => 'Break-Even',
-                          _ => 'Fixed Only',
+                          0 => 'Your Plan',
+                          1 => 'Safe Limit',
+                          _ => 'Bills Only',
                         };
                         final minor = switch (s.barIndex) {
                           0 => b.endingCashMinor,

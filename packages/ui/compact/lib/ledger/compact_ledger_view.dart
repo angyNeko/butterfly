@@ -817,13 +817,13 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                 ],
                 const SizedBox(height: 22),
 
-                // 5a. Cash Flow Forecast
-                const HyperSectionLabel('CASH FLOW FORECAST'),
+                // 5a. Cash Forecast
+                const HyperSectionLabel('CASH FORECAST'),
                 _FinanceReportShortcutCard(
                   icon: Icons.show_chart_rounded,
                   color: const Color(0xFF2563EB),
-                  title: 'Cash Flow Forecast',
-                  subtitle: '3M / 6M / 12M runway, break-even & What-If sandbox',
+                  title: 'Cash Forecast',
+                  subtitle: '3–12 month balance outlook & spending planner',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const CompactForecastScreen(),

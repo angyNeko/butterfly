@@ -17,6 +17,8 @@ enum ForecastHorizon {
   final String label;
   const ForecastHorizon(this.months, this.label);
 
+  String get longLabel => '$months months';
+
   static ForecastHorizon fromMonths(int months) => switch (months) {
         3 => ForecastHorizon.m3,
         12 => ForecastHorizon.m12,
@@ -26,14 +28,31 @@ enum ForecastHorizon {
 
 /// Discretionary variable spend modeling mode for each projected month.
 enum VariableSpendMode {
-  historicalPace('historical_pace', 'Historical Pace'),
-  flatDaily('flat_daily', 'Flat Daily'),
-  weekdaySplit('weekday_split', 'Weekday Split'),
-  flatMonthly('flat_monthly', 'Flat Monthly');
+  historicalPace(
+    'historical_pace',
+    'Usual Pace',
+    'Uses your recent average daily spending.',
+  ),
+  flatDaily(
+    'flat_daily',
+    'Daily Budget',
+    'Same everyday spending budget every day.',
+  ),
+  weekdaySplit(
+    'weekday_split',
+    'Busy vs. Quiet Days',
+    'Higher budget on busy days, lower budget on quiet days.',
+  ),
+  flatMonthly(
+    'flat_monthly',
+    'Monthly Budget',
+    'One total everyday spending budget per month.',
+  );
 
   final String dbValue;
   final String label;
-  const VariableSpendMode(this.dbValue, this.label);
+  final String description;
+  const VariableSpendMode(this.dbValue, this.label, this.description);
 
   static VariableSpendMode fromDbValue(String? value) => switch (value) {
         'historical_pace' => VariableSpendMode.historicalPace,
@@ -46,8 +65,8 @@ enum VariableSpendMode {
 
 /// Direction of a What-If adjustment.
 enum AdjustmentDirection {
-  inflow('inflow', 'Inflow'),
-  outflow('outflow', 'Outflow');
+  inflow('inflow', 'Extra Income'),
+  outflow('outflow', 'One-Time Expense');
 
   final String dbValue;
   final String label;
@@ -62,7 +81,7 @@ enum AdjustmentDirection {
 /// How a What-If adjustment's amount is specified.
 enum AdjustmentAmountMode {
   fixed('fixed', 'Fixed Amount'),
-  percentOfBaseSalary('percent_of_base_salary', '% of Base Salary');
+  percentOfBaseSalary('percent_of_base_salary', '% of Monthly Salary');
 
   final String dbValue;
   final String label;
@@ -104,7 +123,7 @@ class ProjectionScenario {
 
   const ProjectionScenario({
     this.uuid = defaultUuid,
-    this.name = 'Primary Plan',
+    this.name = 'My Plan',
     this.horizonMonths = 6,
     this.variableMode = VariableSpendMode.weekdaySplit,
     this.openingCashOverrideMinor,

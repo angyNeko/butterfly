@@ -9,95 +9,207 @@ import 'package:flutter/material.dart';
 import 'forecast_theme.dart';
 import 'hyper_glass.dart';
 
-/// Top bar for Cash Flow Forecast: Horizon segmented control (`3M`/`6M`/`12M`),
-/// scenario mode chips, `+ What-If` button, and ledger/pay overrides button.
-class ForecastTopBar extends StatelessWidget {
-  final ProjectionScenario scenario;
-  final ValueChanged<ForecastHorizon> onHorizonChanged;
-  final ValueChanged<VariableSpendMode> onModeChanged;
-  final VoidCallback onAddWhatIf;
-  final VoidCallback onOpenOverrides;
+/// Traffic-light plain-English verdict banner for the Cash Forecast page,
+/// matching the visual style of Daily, Weekly, and Monthly report verdicts.
+class ForecastVerdictBanner extends StatelessWidget {
+  final ReportGlanceVerdict verdict;
+  final bool isWide;
 
-  const ForecastTopBar({
+  const ForecastVerdictBanner({
     super.key,
-    required this.scenario,
-    required this.onHorizonChanged,
-    required this.onModeChanged,
-    required this.onAddWhatIf,
-    required this.onOpenOverrides,
+    required this.verdict,
+    this.isWide = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
+    final visual = HyperVisualTheme.of(context);
+    final color = switch (verdict.status) {
+      ReportHealthStatus.onTrack => const Color(0xFF10B981),
+      ReportHealthStatus.watchOut => const Color(0xFFF59E0B),
+      ReportHealthStatus.overBudget => const Color(0xFFEF4444),
+    };
+    final icon = switch (verdict.status) {
+      ReportHealthStatus.onTrack => Icons.check_circle_rounded,
+      ReportHealthStatus.watchOut => Icons.warning_amber_rounded,
+      ReportHealthStatus.overBudget => Icons.error_rounded,
+    };
+
+    if (isWide) {
+      return HyperGlassCard(
+        tintColor: visual.isOled ? null : color,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
           children: [
-            SegmentedButton<ForecastHorizon>(
-              segments: [
-                for (final h in ForecastHorizon.values)
-                  ButtonSegment<ForecastHorizon>(
-                    value: h,
-                    label: Text(h.label),
-                  ),
-              ],
-              selected: {scenario.horizon},
-              onSelectionChanged: (set) {
-                if (set.isNotEmpty) onHorizonChanged(set.first);
-              },
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: color.withValues(alpha: 0.16),
+              foregroundColor: color,
+              child: Icon(icon, size: 19),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: onOpenOverrides,
-                  icon: const Icon(Icons.tune_rounded, size: 18),
-                  label: const Text('Assumptions'),
+            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                verdict.badge,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w800,
                 ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: onAddWhatIf,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('+ What-If'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                '${verdict.headline} ${verdict.detail}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
-              ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final mode in VariableSpendMode.values) ...[
-                ChoiceChip(
-                  label: Text(
-                    mode.label,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+      );
+    }
+
+    return HyperGlassCard(
+      tintColor: visual.isOled ? null : color,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.16),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 18, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    verdict.badge,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 10.5,
                     ),
                   ),
-                  selected: scenario.variableMode == mode,
-                  onSelected: (_) => onModeChanged(mode),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(height: 6),
+                Text(
+                  verdict.headline,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  verdict.detail,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.3,
+                  ),
+                ),
               ],
-            ],
+            ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Top bar for Cash Forecast: timeframe control (`3M`/`6M`/`12M`),
+/// Starting Numbers button, and Add Extra button.
+class ForecastTopBar extends StatelessWidget {
+  final ProjectionScenario scenario;
+  final ValueChanged<ForecastHorizon> onHorizonChanged;
+  final VoidCallback onAddWhatIf;
+  final VoidCallback onOpenOverrides;
+  final bool hasCustomOverrides;
+
+  const ForecastTopBar({
+    super.key,
+    required this.scenario,
+    required this.onHorizonChanged,
+    required this.onAddWhatIf,
+    required this.onOpenOverrides,
+    this.hasCustomOverrides = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.spaceBetween,
+      children: [
+        SegmentedButton<ForecastHorizon>(
+          segments: [
+            for (final h in ForecastHorizon.values)
+              ButtonSegment<ForecastHorizon>(
+                value: h,
+                label: Text(h.label),
+              ),
+          ],
+          selected: {scenario.horizon},
+          onSelectionChanged: (set) {
+            if (set.isNotEmpty) onHorizonChanged(set.first);
+          },
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onOpenOverrides,
+              style: hasCustomOverrides
+                  ? OutlinedButton.styleFrom(
+                      foregroundColor: theme.colorScheme.primary,
+                      side: BorderSide(color: theme.colorScheme.primary),
+                    )
+                  : null,
+              icon: const Icon(Icons.tune_rounded, size: 18),
+              label: const Text('Starting Numbers'),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: onAddWhatIf,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add Extra'),
+            ),
+          ],
         ),
       ],
     );
   }
 }
 
-/// 4-card KPI strip: Liquid Cash Today, Cash Trough, Horizon Ending Cash,
-/// and Break-Even Daily Cap. Adapts 2x2 on compact, 4-across on wide.
+/// 4-card summary strip: Cash on Hand, Lowest Balance, End Balance,
+/// and Safe Daily Limit. Adapts 2x2 on compact, 4-across on wide.
 class ForecastKpiStrip extends StatelessWidget {
   final ForecastResult result;
   final bool isWide;
@@ -119,47 +231,56 @@ class ForecastKpiStrip extends StatelessWidget {
 
     final cards = [
       _KpiCard(
-        title: 'Liquid Cash Today',
+        title: 'Cash on Hand',
         value: CashFlowForecastTheme.formatMoney(result.openingCashMinor, spec),
         subtitle: result.isOpeningCashOverridden
-            ? 'Manual override active'
-            : 'Cash, Bank & E-Wallets',
+            ? 'Custom amount set'
+            : 'Cash, bank & e-wallets',
+        tooltip:
+            'Total starting cash across your cash, bank, and e-wallet accounts.',
         icon: Icons.account_balance_wallet_rounded,
         accent: ft.activePlanColor,
       ),
       _KpiCard(
-        title: 'Cash Trough',
+        title: 'Lowest Balance',
         value: CashFlowForecastTheme.formatMoney(trough.endingCashMinor, spec),
         subtitle: troughNeg
-            ? 'Deficit in ${trough.label}'
-            : 'Lowest in ${trough.label}',
-        icon: troughNeg ? Icons.warning_amber_rounded : Icons.trending_down_rounded,
+            ? 'Runs short in ${trough.label}'
+            : 'Tightest in ${trough.label}',
+        tooltip: 'The lowest projected month-end balance in this timeframe.',
+        icon: troughNeg
+            ? Icons.warning_amber_rounded
+            : Icons.trending_down_rounded,
         accent: troughNeg ? ft.negativeTextColor : ft.breakEvenColor,
         highlightNegative: troughNeg,
       ),
       _KpiCard(
-        title: 'Horizon Ending Cash',
+        title: 'End Balance',
         value: CashFlowForecastTheme.formatMoney(
           result.horizonEndingCashMinor,
           spec,
         ),
-        subtitle: 'End of ${result.buckets.last.label}',
+        subtitle: 'By end of ${result.buckets.last.label}',
+        tooltip:
+            'Your projected cash balance at the end of ${result.buckets.last.label}.',
         icon: Icons.flag_rounded,
         accent: endNeg ? ft.negativeTextColor : ft.positiveTextColor,
         highlightNegative: endNeg,
       ),
       _KpiCard(
         title: be.isWeekdaySplitHighCap
-            ? 'Break-Even High-Day Cap'
-            : 'Break-Even Daily Cap',
+            ? 'Safe Busy-Day Limit'
+            : 'Safe Daily Limit',
         value: be.isFeasible
-            ? '${CashFlowForecastTheme.formatMoney(be.dailyCapMinor, spec)}/d'
-            : 'Infeasible',
+            ? '${CashFlowForecastTheme.formatMoney(be.dailyCapMinor, spec)}/day'
+            : 'Bills too high',
         subtitle: be.isFeasible
             ? (be.isWeekdaySplitHighCap
-                ? 'Low days held at ${CashFlowForecastTheme.formatCompact(be.lowDayCapMinor ?? 0, spec)}/d'
-                : 'Keeps runway >= 0')
-            : 'Fixed outflows exceed cash',
+                ? 'Quiet days at ${CashFlowForecastTheme.formatCompact(be.lowDayCapMinor ?? 0, spec)}/day'
+                : 'Max spend to stay above ${spec.symbol}0')
+            : 'Bills exceed cash & income',
+        tooltip:
+            'The most you can spend each day on everyday items without your balance dropping below ${spec.symbol}0.',
         icon: Icons.speed_rounded,
         accent: be.isFeasible ? ft.breakEvenColor : ft.negativeTextColor,
         highlightNegative: !be.isFeasible,
@@ -203,6 +324,7 @@ class _KpiCard extends StatelessWidget {
   final String title;
   final String value;
   final String subtitle;
+  final String tooltip;
   final IconData icon;
   final Color accent;
   final bool highlightNegative;
@@ -211,6 +333,7 @@ class _KpiCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.subtitle,
+    required this.tooltip,
     required this.icon,
     required this.accent,
     this.highlightNegative = false,
@@ -219,57 +342,68 @@ class _KpiCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return HyperGlassCard(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: accent),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
+    return Tooltip(
+      message: tooltip,
+      triggerMode: TooltipTriggerMode.tap,
+      child: HyperGlassCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 16, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 13,
+                  color:
+                      theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w900,
+                color: highlightNegative ? accent : theme.colorScheme.onSurface,
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w900,
-              color: highlightNegative ? accent : theme.colorScheme.onSurface,
             ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: highlightNegative
-                  ? accent
-                  : theme.colorScheme.onSurfaceVariant,
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: highlightNegative
+                    ? accent
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Scenario Controls Panel: variable spend mode, sliders, weekday chips,
-/// Fixed+Loans curve toggle, and toggleable What-If adjustment list.
+/// Daily Spending Plan panel: spending mode selector, sliders, busy-day chips,
+/// Planned Extras planner, and collapsible More Options section.
 class ForecastScenarioControlsPanel extends StatelessWidget {
   final ProjectionScenario scenario;
   final ForecastResult result;
@@ -279,6 +413,7 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
   final ValueChanged<ProjectionAdjustment> onEditAdjustment;
   final ValueChanged<String> onDeleteAdjustment;
   final VoidCallback onAddWhatIf;
+  final VoidCallback? onOpenOverrides;
 
   const ForecastScenarioControlsPanel({
     super.key,
@@ -290,16 +425,18 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
     required this.onEditAdjustment,
     required this.onDeleteAdjustment,
     required this.onAddWhatIf,
+    this.onOpenOverrides,
   });
 
-  static const List<({int weekday, String label})> _weekdayLabels = [
-    (weekday: DateTime.monday, label: 'M'),
-    (weekday: DateTime.tuesday, label: 'T'),
-    (weekday: DateTime.wednesday, label: 'W'),
-    (weekday: DateTime.thursday, label: 'T'),
-    (weekday: DateTime.friday, label: 'F'),
-    (weekday: DateTime.saturday, label: 'S'),
-    (weekday: DateTime.sunday, label: 'S'),
+  static const List<({int weekday, String label, String fullName})>
+      _weekdayLabels = [
+    (weekday: DateTime.monday, label: 'M', fullName: 'Monday'),
+    (weekday: DateTime.tuesday, label: 'T', fullName: 'Tuesday'),
+    (weekday: DateTime.wednesday, label: 'W', fullName: 'Wednesday'),
+    (weekday: DateTime.thursday, label: 'T', fullName: 'Thursday'),
+    (weekday: DateTime.friday, label: 'F', fullName: 'Friday'),
+    (weekday: DateTime.saturday, label: 'S', fullName: 'Saturday'),
+    (weekday: DateTime.sunday, label: 'S', fullName: 'Sunday'),
   ];
 
   @override
@@ -308,6 +445,9 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
     final ft = CashFlowForecastTheme.of(context);
     final spec = result.currencySpec;
     final factor = spec.minorUnitFactor;
+    final hasCustomMoreOptions = scenario.showFixedOnlyCurve ||
+        result.isOpeningCashOverridden ||
+        result.isNetPayOverridden;
 
     return HyperGlassCard(
       padding: const EdgeInsets.all(18),
@@ -315,32 +455,78 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Scenario Controls',
+            'Daily Spending Plan',
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
+          const SizedBox(height: 2),
+          Text(
+            'Estimate everyday non-bill spending (food, transport, shopping)',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final mode in VariableSpendMode.values)
+                ChoiceChip(
+                  label: Text(
+                    mode.label,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  selected: scenario.variableMode == mode,
+                  onSelected: (_) => onScenarioChanged(
+                    scenario.copyWith(variableMode: mode),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: ft.badgeSurface,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              scenario.variableMode.description,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           if (scenario.variableMode == VariableSpendMode.historicalPace) ...[
             _InfoRow(
-              label: 'Historical Daily Run-Rate',
+              label: 'Your Recent Average',
               value:
                   '${CashFlowForecastTheme.formatMoney(result.dailyRunRateMinor, spec)}/day',
-              helper:
-                  'Over ${result.runRateElapsedDays} elapsed days (${scenario.lookbackDays}d lookback)',
+              helper: result.runRateElapsedDays > 0
+                  ? 'Average over the last ${result.runRateElapsedDays} days (${scenario.lookbackDays}-day window)'
+                  : 'No recent everyday spending logged in the last ${scenario.lookbackDays} days',
             ),
           ] else if (scenario.variableMode == VariableSpendMode.flatDaily) ...[
             _CapSlider(
-              label: 'Flat Daily Cap',
+              label: 'Daily Budget',
               valueMinor: scenario.flatDailyCapMinor,
-              maxMajor: math.max(3000, (scenario.flatDailyCapMinor / factor).ceil() + 500),
+              maxMajor: math.max(
+                3000,
+                (scenario.flatDailyCapMinor / factor).ceil() + 500,
+              ),
               spec: spec,
               onChanged: (v) =>
                   onScenarioChanged(scenario.copyWith(flatDailyCapMinor: v)),
             ),
           ] else if (scenario.variableMode == VariableSpendMode.weekdaySplit) ...[
             Text(
-              'High-Spend Weekdays',
+              'Busy Days (Higher Spend)',
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -353,6 +539,7 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
                 for (final item in _weekdayLabels)
                   FilterChip(
                     label: Text(item.label),
+                    tooltip: item.fullName,
                     selected: scenario.highSpendWeekdays.contains(item.weekday),
                     onSelected: (selected) {
                       final next = Set<int>.from(scenario.highSpendWeekdays);
@@ -370,25 +557,31 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             _CapSlider(
-              label: 'High-Spend Day Cap',
+              label: 'Busy-Day Budget',
               valueMinor: scenario.highDayCapMinor,
-              maxMajor: math.max(3000, (scenario.highDayCapMinor / factor).ceil() + 500),
+              maxMajor: math.max(
+                3000,
+                (scenario.highDayCapMinor / factor).ceil() + 500,
+              ),
               spec: spec,
               onChanged: (v) =>
                   onScenarioChanged(scenario.copyWith(highDayCapMinor: v)),
             ),
             const SizedBox(height: 8),
             _CapSlider(
-              label: 'Low-Spend Day Cap',
+              label: 'Quiet-Day Budget',
               valueMinor: scenario.lowDayCapMinor,
-              maxMajor: math.max(2000, (scenario.lowDayCapMinor / factor).ceil() + 500),
+              maxMajor: math.max(
+                2000,
+                (scenario.lowDayCapMinor / factor).ceil() + 500,
+              ),
               spec: spec,
               onChanged: (v) =>
                   onScenarioChanged(scenario.copyWith(lowDayCapMinor: v)),
             ),
           ] else if (scenario.variableMode == VariableSpendMode.flatMonthly) ...[
             _CapSlider(
-              label: 'Flat Monthly Cap',
+              label: 'Monthly Budget',
               valueMinor: scenario.flatMonthlyCapMinor,
               stepMajor: 500,
               maxMajor: math.max(
@@ -401,25 +594,11 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
             ),
           ],
           const Divider(height: 24),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              'Show Fixed + Loans Only Curve',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            subtitle: const Text('Zero variable spend baseline on runway chart'),
-            value: scenario.showFixedOnlyCurve,
-            onChanged: (v) =>
-                onScenarioChanged(scenario.copyWith(showFixedOnlyCurve: v)),
-          ),
-          const Divider(height: 24),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'What-If Sandbox (${adjustments.length})',
+                  'Planned Extras (${adjustments.length})',
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -436,7 +615,7 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                'No What-If adjustments yet. Add bonuses, payoffs, or big purchases without touching your ledger.',
+                'Test bonuses, payoffs, or big purchases here — nothing changes in your real accounts.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -454,6 +633,63 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
                 onDelete: () => onDeleteAdjustment(adj.uuid),
               ),
             ],
+          const Divider(height: 24),
+          Theme(
+            data: theme.copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              initiallyExpanded: false,
+              title: Text(
+                'More options',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              subtitle: Text(
+                hasCustomMoreOptions
+                    ? 'Custom chart line or starting numbers active'
+                    : 'Extra chart lines & starting numbers',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              children: [
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Show "Bills Only" line',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'See your balance if you spent ${spec.symbol}0 on everyday extras',
+                  ),
+                  value: scenario.showFixedOnlyCurve,
+                  onChanged: (v) => onScenarioChanged(
+                    scenario.copyWith(showFixedOnlyCurve: v),
+                  ),
+                ),
+                if (onOpenOverrides != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.tune_rounded),
+                    title: Text(
+                      'Edit Starting Numbers',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Adjust starting cash, take-home pay, or pace window',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: onOpenOverrides,
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -527,7 +763,8 @@ class _CapSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final major = (valueMinor / spec.minorUnitFactor).clamp(0, maxMajor).toDouble();
+    final major =
+        (valueMinor / spec.minorUnitFactor).clamp(0, maxMajor).toDouble();
     final divisions = math.max(1, maxMajor ~/ stepMajor);
 
     return Column(
@@ -592,9 +829,10 @@ class _WhatIfTile extends StatelessWidget {
     final isInflow = adjustment.direction == AdjustmentDirection.inflow;
     final sign = isInflow ? '+' : '-';
     final color = isInflow ? ft.positiveTextColor : ft.negativeTextColor;
-    final pctLabel = adjustment.amountMode == AdjustmentAmountMode.percentOfBaseSalary
-        ? ' (${((adjustment.percentBps ?? 0) / 100).toStringAsFixed(0)}% base)'
-        : '';
+    final pctLabel =
+        adjustment.amountMode == AdjustmentAmountMode.percentOfBaseSalary
+            ? ' (${((adjustment.percentBps ?? 0) / 100).toStringAsFixed(0)}% of salary)'
+            : '';
 
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -618,7 +856,8 @@ class _WhatIfTile extends StatelessWidget {
           Text(
             '$sign${CashFlowForecastTheme.formatCompact(resolved, spec)}',
             style: theme.textTheme.labelLarge?.copyWith(
-              color: adjustment.enabled ? color : theme.colorScheme.onSurfaceVariant,
+              color:
+                  adjustment.enabled ? color : theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -638,8 +877,8 @@ class _WhatIfTile extends StatelessWidget {
   }
 }
 
-/// Expandable Monthly Breakdown Table listing Month, Inflows, Fixed+Loans,
-/// Variable, Net Flow, Ending Cash, and expandable itemized due dates.
+/// Expandable Month-by-Month Breakdown Table listing Money In, Bills & Loans,
+/// Daily Spend, Left Over, Balance, and expandable itemized due dates.
 class ForecastBreakdownTable extends StatefulWidget {
   final ForecastResult result;
 
@@ -664,14 +903,14 @@ class _ForecastBreakdownTableState extends State<ForecastBreakdownTable> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Monthly Cash Flow Breakdown',
+            'Month-by-Month Breakdown',
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            'Tap any month to inspect projected paydays, recurring bills, loan due dates, and What-If items',
+            'Tap any month to see expected paydays, bills, loans, and planned extras',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -721,6 +960,8 @@ class _MonthBreakdownTile extends StatelessWidget {
     final theme = Theme.of(context);
     final isNegEnd = bucket.endingCashMinor < 0;
     final isNegNet = bucket.netFlowMinor < 0;
+    final netText =
+        '${bucket.netFlowMinor >= 0 ? '+' : ''}${CashFlowForecastTheme.formatCompact(bucket.netFlowMinor, spec)}';
 
     return Column(
       children: [
@@ -729,76 +970,161 @@ class _MonthBreakdownTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-            child: Row(
-              children: [
-                Icon(
-                  expanded
-                      ? Icons.keyboard_arrow_down_rounded
-                      : Icons.keyboard_arrow_right_rounded,
-                  size: 20,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  flex: 2,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 560) {
+                  return Row(
                     children: [
-                      Text(
-                        bucket.label,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
+                      Icon(
+                        expanded
+                            ? Icons.keyboard_arrow_down_rounded
+                            : Icons.keyboard_arrow_right_rounded,
+                        size: 20,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              bucket.label,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (bucket.isPartialFirstMonth)
+                              Text(
+                                '${bucket.totalDays} days left',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      if (bucket.isPartialFirstMonth)
-                        Text(
-                          'Remaining ${bucket.totalDays}d',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w700,
+                      _ColCell(
+                        label: 'Money In',
+                        value: CashFlowForecastTheme.formatCompact(
+                          bucket.totalInflowsMinor,
+                          spec,
+                        ),
+                        color: ft.positiveTextColor,
+                      ),
+                      _ColCell(
+                        label: 'Bills & Loans',
+                        value: CashFlowForecastTheme.formatCompact(
+                          bucket.fixedAndLoansMinor,
+                          spec,
+                        ),
+                      ),
+                      _ColCell(
+                        label: 'Daily Spend',
+                        value: CashFlowForecastTheme.formatCompact(
+                          bucket.variableSpendMinor,
+                          spec,
+                        ),
+                      ),
+                      _ColCell(
+                        label: 'Left Over',
+                        value: netText,
+                        color: isNegNet
+                            ? ft.negativeTextColor
+                            : ft.positiveTextColor,
+                      ),
+                      _ColCell(
+                        label: 'Balance',
+                        value: CashFlowForecastTheme.formatCompact(
+                          bucket.endingCashMinor,
+                          spec,
+                        ),
+                        color: isNegEnd
+                            ? ft.negativeTextColor
+                            : theme.colorScheme.onSurface,
+                        bold: true,
+                      ),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          expanded
+                              ? Icons.keyboard_arrow_down_rounded
+                              : Icons.keyboard_arrow_right_rounded,
+                          size: 20,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                bucket.label,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (bucket.isPartialFirstMonth)
+                                Text(
+                                  '${bucket.totalDays} days left',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                    ],
-                  ),
-                ),
-                _ColCell(
-                  label: 'Inflows',
-                  value: CashFlowForecastTheme.formatCompact(
-                    bucket.totalInflowsMinor,
-                    spec,
-                  ),
-                  color: ft.positiveTextColor,
-                ),
-                _ColCell(
-                  label: 'Fixed+Loans',
-                  value: CashFlowForecastTheme.formatCompact(
-                    bucket.fixedAndLoansMinor,
-                    spec,
-                  ),
-                ),
-                _ColCell(
-                  label: 'Variable',
-                  value: CashFlowForecastTheme.formatCompact(
-                    bucket.variableSpendMinor,
-                    spec,
-                  ),
-                ),
-                _ColCell(
-                  label: 'Net',
-                  value:
-                      '${bucket.netFlowMinor >= 0 ? '+' : ''}${CashFlowForecastTheme.formatCompact(bucket.netFlowMinor, spec)}',
-                  color: isNegNet ? ft.negativeTextColor : ft.positiveTextColor,
-                ),
-                _ColCell(
-                  label: 'Ending',
-                  value: CashFlowForecastTheme.formatCompact(
-                    bucket.endingCashMinor,
-                    spec,
-                  ),
-                  color: isNegEnd ? ft.negativeTextColor : theme.colorScheme.onSurface,
-                  bold: true,
-                ),
-              ],
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CashFlowForecastTheme.formatCompact(
+                                bucket.endingCashMinor,
+                                spec,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                color: isNegEnd
+                                    ? ft.negativeTextColor
+                                    : theme.colorScheme.onSurface,
+                              ),
+                            ),
+                            Text(
+                              netText,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: isNegNet
+                                    ? ft.negativeTextColor
+                                    : ft.positiveTextColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 26),
+                      child: Text(
+                        'In ${CashFlowForecastTheme.formatCompact(bucket.totalInflowsMinor, spec)} · Bills ${CashFlowForecastTheme.formatCompact(bucket.fixedAndLoansMinor, spec)} · Daily ${CashFlowForecastTheme.formatCompact(bucket.variableSpendMinor, spec)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -811,9 +1137,9 @@ class _MonthBreakdownTile extends StatelessWidget {
               color: ft.badgeSurface,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: bucket.lineItems.isEmpty
+            child: bucket.lineItems.isEmpty && bucket.variableSpendMinor == 0
                 ? Text(
-                    'No scheduled bills, loans, paydays, or What-If events in ${bucket.label}.',
+                    'No paydays, bills, loans, or planned extras in ${bucket.label}.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -883,6 +1209,33 @@ class _MonthBreakdownTile extends StatelessWidget {
                             ],
                           ),
                         ),
+                      if (bucket.variableSpendMinor > 0) ...[
+                        if (bucket.lineItems.isNotEmpty)
+                          const Divider(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Everyday spending (${bucket.totalDays} days)',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '-${CashFlowForecastTheme.formatMoney(bucket.variableSpendMinor, spec)}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: ft.negativeTextColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
           ),
@@ -913,6 +1266,8 @@ class _ColCell extends StatelessWidget {
         children: [
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontSize: 10,
@@ -934,7 +1289,7 @@ class _ColCell extends StatelessWidget {
   }
 }
 
-/// Modal dialog for creating or editing a What-If adjustment.
+/// Modal dialog for creating or editing a Planned Extra item.
 Future<ProjectionAdjustment?> showWhatIfEditorDialog(
   BuildContext context, {
   ProjectionAdjustment? existing,
@@ -963,7 +1318,9 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
       return StatefulBuilder(
         builder: (ctx, setState) {
           return AlertDialog(
-            title: Text(existing == null ? 'Add What-If Item' : 'Edit What-If Item'),
+            title: Text(
+              existing == null ? 'Add Planned Extra' : 'Edit Planned Extra',
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -972,7 +1329,8 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
                   TextField(
                     controller: titleCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Title (e.g. 13th Month Bonus, Car Repair)',
+                      labelText:
+                          'What is it? (e.g. 13th Month Bonus, Car Repair)',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -980,11 +1338,11 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
                     segments: const [
                       ButtonSegment(
                         value: AdjustmentDirection.inflow,
-                        label: Text('Inflow (+)'),
+                        label: Text('Extra Income (+)'),
                       ),
                       ButtonSegment(
                         value: AdjustmentDirection.outflow,
-                        label: Text('Outflow (-)'),
+                        label: Text('Expense (-)'),
                       ),
                     ],
                     selected: {direction},
@@ -996,11 +1354,11 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
                     segments: const [
                       ButtonSegment(
                         value: AdjustmentAmountMode.fixed,
-                        label: Text('Fixed'),
+                        label: Text('Fixed Amount'),
                       ),
                       ButtonSegment(
                         value: AdjustmentAmountMode.percentOfBaseSalary,
-                        label: Text('% Base Salary'),
+                        label: Text('% of Salary'),
                       ),
                     ],
                     selected: {amountMode},
@@ -1022,14 +1380,14 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
                       controller: pctCtrl,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
-                        labelText: 'Percent of Monthly Base Salary',
+                        labelText: 'Percent of Monthly Salary',
                         suffixText: '%',
                       ),
                     ),
                   const SizedBox(height: 12),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Target Date'),
+                    title: const Text('Expected Date'),
                     subtitle: Text(targetDate),
                     trailing: const Icon(Icons.calendar_today_rounded, size: 18),
                     onTap: () async {
@@ -1074,9 +1432,10 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
                       targetDate: targetDate,
                       amountMode: amountMode,
                       amountMinor: (amountMajor * spec.minorUnitFactor).round(),
-                      percentBps: amountMode == AdjustmentAmountMode.percentOfBaseSalary
-                          ? (pct * 100).round()
-                          : null,
+                      percentBps:
+                          amountMode == AdjustmentAmountMode.percentOfBaseSalary
+                              ? (pct * 100).round()
+                              : null,
                       enabled: existing?.enabled ?? true,
                       notes: notesCtrl.text.trim().isEmpty
                           ? null
@@ -1095,8 +1454,8 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
   );
 }
 
-/// Modal dialog for editing Opening Cash override, Net Pay per cutoff override,
-/// Base Monthly Salary, and Lookback Days (14–30).
+/// Modal dialog for editing Starting Cash override, Take-Home Pay per payday
+/// override, Monthly Salary, and Usual Pace Window (14–30 days).
 Future<ProjectionScenario?> showForecastAssumptionsDialog(
   BuildContext context, {
   required ProjectionScenario scenario,
@@ -1126,20 +1485,28 @@ Future<ProjectionScenario?> showForecastAssumptionsDialog(
     builder: (ctx) {
       return StatefulBuilder(
         builder: (ctx, setState) {
+          final theme = Theme.of(ctx);
           return AlertDialog(
-            title: const Text('Forecast Assumptions'),
+            title: const Text('Starting Numbers'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    'Leave blank to automatically use your real accounts and payslips.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: openingCtrl,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: 'Opening Liquid Cash Override (${spec.code})',
+                      labelText: 'Starting Cash (optional)',
                       hintText:
-                          'Ledger: ${CashFlowForecastTheme.formatMoney(result.openingCashMinor, spec)}',
+                          'Using accounts: ${CashFlowForecastTheme.formatMoney(result.openingCashMinor, spec)}',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1147,9 +1514,9 @@ Future<ProjectionScenario?> showForecastAssumptionsDialog(
                     controller: netPayCtrl,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: 'Net Pay per Cutoff Override (${spec.code})',
+                      labelText: 'Take-Home Pay per Payday (optional)',
                       hintText:
-                          'Auto: ${CashFlowForecastTheme.formatMoney(result.effectiveNetPayPerCutoffMinor, spec)}',
+                          'From payslips: ${CashFlowForecastTheme.formatMoney(result.effectiveNetPayPerCutoffMinor, spec)}',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1157,7 +1524,7 @@ Future<ProjectionScenario?> showForecastAssumptionsDialog(
                     controller: baseSalaryCtrl,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: 'Base Monthly Salary (for % bonuses)',
+                      labelText: 'Monthly Salary (for % bonuses)',
                       prefixText: spec.symbol,
                     ),
                   ),
@@ -1165,14 +1532,21 @@ Future<ProjectionScenario?> showForecastAssumptionsDialog(
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Historical Lookback Window'),
+                      const Text('Usual Pace Window'),
                       Text(
                         '$lookback days',
-                        style: Theme.of(ctx).textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'How many recent days to average in "Usual Pace" mode',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                   Slider(
                     value: lookback.toDouble(),

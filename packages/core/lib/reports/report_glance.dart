@@ -3,6 +3,7 @@
 
 import '../models/derived_models.dart';
 import '../models/enums.dart';
+import '../models/forecast_models.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../models/report_models.dart';
@@ -654,6 +655,83 @@ abstract final class ReportGlance {
       );
     }
     return List.unmodifiable(result);
+  }
+
+  /// Plain-English traffic-light verdict summarizing a multi-month cash flow
+  /// forecast for [ForecastVerdictBanner].
+  static ReportGlanceVerdict forForecast(
+    ForecastResult result,
+    ProjectionScenario scenario,
+  ) {
+    String fmt(int minor) =>
+        Money(minor, result.currencySpec.code).format(result.currencySpec);
+
+    if (result.buckets.isEmpty) {
+      return const ReportGlanceVerdict(
+        status: ReportHealthStatus.onTrack,
+        badge: 'Forecast',
+        headline: 'Add accounts or bills to see your balance outlook.',
+        detail: 'Your projected monthly balance will appear here.',
+      );
+    }
+
+    final trough = result.troughBucket;
+    final endBucket = result.buckets.last;
+    final be = result.breakEven;
+    final months = result.buckets.length;
+    final zero = fmt(0);
+
+    if (!be.isFeasible) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Shortfall ahead',
+        headline:
+            'Your bills and loans exceed your expected cash in ${trough.label}.',
+        detail:
+            'Balance drops to ${fmt(trough.endingCashMinor)} even before everyday spending. Review upcoming bills or check your starting numbers.',
+      );
+    }
+
+    if (trough.endingCashMinor < 0) {
+      final capDetail = be.isWeekdaySplitHighCap
+          ? 'Keeping busy days under ${fmt(be.dailyCapMinor)}/day (with quiet days at ${fmt(be.lowDayCapMinor ?? 0)}/day) keeps you above $zero.'
+          : 'Keeping everyday spending under ${fmt(be.dailyCapMinor)}/day keeps your balance above $zero.';
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Balance runs short',
+        headline:
+            'Your balance dips to ${fmt(trough.endingCashMinor)} in ${trough.label} at this pace.',
+        detail: capDetail,
+      );
+    }
+
+    final isTightBuffer = trough.endingCashMinor == 0 ||
+        (trough.totalExpensesMinor > 0 &&
+            trough.endingCashMinor < trough.totalExpensesMinor * 0.25) ||
+        (result.openingCashMinor > 0 &&
+            result.horizonEndingCashMinor < result.openingCashMinor * 0.75);
+
+    if (isTightBuffer) {
+      final busySuffix = be.isWeekdaySplitHighCap ? ' on busy days' : '';
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.watchOut,
+        badge: 'Tight month ahead',
+        headline:
+            'You stay above $zero, but cash gets tight in ${trough.label} (${fmt(trough.endingCashMinor)}).',
+        detail:
+            'Projected balance by ${endBucket.label}: ${fmt(result.horizonEndingCashMinor)}. Safe daily limit: ${fmt(be.dailyCapMinor)}/day$busySuffix.',
+      );
+    }
+
+    final busySuffix = be.isWeekdaySplitHighCap ? ' on busy days' : '';
+    return ReportGlanceVerdict(
+      status: ReportHealthStatus.onTrack,
+      badge: 'On track',
+      headline:
+          'You stay above $zero for the next $months months, ending at ${fmt(result.horizonEndingCashMinor)}.',
+      detail:
+          'Lowest point is ${fmt(trough.endingCashMinor)} in ${trough.label}. You can spend up to ${fmt(be.dailyCapMinor)}/day$busySuffix without running short.',
+    );
   }
 }
 

@@ -183,7 +183,7 @@ abstract final class CashFlowProjector {
                 date: formatIsoDate(pd),
                 title: profile?.employerName.isNotEmpty == true
                     ? '${profile!.employerName} Payday'
-                    : 'Regular Net Pay',
+                    : 'Expected Payday',
                 amountMinor: effectiveNetPayPerCutoff,
                 kind: ForecastLineItemKind.income,
                 sourceCurrencyCode: input.currencySpec.code,

@@ -149,11 +149,17 @@ enum ScheduleTimingMode {
   /// Repeats automatically from a [ScheduleCadence] (e.g. 1x or 2x a month).
   staticTiming('static'),
 
+  /// Single planned due date (`ScheduleOccurrence`) for one-off bills and planning.
+  oneTime('one_time'),
+
   /// Explicit child due lines (`ScheduleOccurrence`) for irregular/BNPL dates.
   manual('manual');
 
   final String dbValue;
   const ScheduleTimingMode(this.dbValue);
+
+  bool get usesExplicitOccurrences =>
+      this == ScheduleTimingMode.manual || this == ScheduleTimingMode.oneTime;
 
   static ScheduleTimingMode fromDbValue(String value) {
     return ScheduleTimingMode.values.firstWhere(

@@ -122,10 +122,10 @@ String wideEntryLabel(EntryKind kind) => switch (kind) {
     };
 
 String wideScheduleKindLabel(ScheduleKind kind) => switch (kind) {
-      ScheduleKind.bill => 'Recurring Bill',
+      ScheduleKind.bill => 'Bill',
       ScheduleKind.installment => 'Installment / Loan',
       ScheduleKind.cardPayment => 'Card Payment',
-      ScheduleKind.income => 'Recurring Income',
+      ScheduleKind.income => 'Income',
     };
 
 Color wideScheduleKindColor(ScheduleKind kind) => switch (kind) {

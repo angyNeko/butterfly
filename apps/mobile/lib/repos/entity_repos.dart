@@ -1327,7 +1327,7 @@ class DriftScheduleRepository
         });
 
       var header = schedule;
-      if (schedule.timingMode == ScheduleTimingMode.manual) {
+      if (schedule.timingMode.usesExplicitOccurrences) {
         final unpaid = sorted
             .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
             .toList(growable: false);
@@ -1402,8 +1402,8 @@ class DriftScheduleRepository
         .getSingleOrNull();
     if (sched == null) return;
 
-    if (ScheduleTimingMode.fromDbValue(sched.timingMode) ==
-        ScheduleTimingMode.manual) {
+    if (ScheduleTimingMode.fromDbValue(sched.timingMode)
+        .usesExplicitOccurrences) {
       final unpaid = await (db.select(db.scheduleOccurrences)
             ..where(
               (t) =>

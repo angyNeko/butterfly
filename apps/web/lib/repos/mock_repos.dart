@@ -1506,7 +1506,7 @@ class _MockScheduleRepo implements ScheduleRepository {
       });
 
     var header = schedule;
-    if (schedule.timingMode == ScheduleTimingMode.manual) {
+    if (schedule.timingMode.usesExplicitOccurrences) {
       final unpaid = sorted
           .where((o) => o.status == ScheduleOccurrenceStatus.unpaid)
           .toList(growable: false);
@@ -1544,7 +1544,7 @@ class _MockScheduleRepo implements ScheduleRepository {
 
   void _syncManualHeader(String scheduleUuid) {
     final sched = _db.schedules[scheduleUuid];
-    if (sched == null || sched.timingMode != ScheduleTimingMode.manual) return;
+    if (sched == null || !sched.timingMode.usesExplicitOccurrences) return;
     final unpaid = _db.scheduleOccurrences.values
         .where(
           (o) =>

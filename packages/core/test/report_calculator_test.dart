@@ -1057,5 +1057,73 @@ void main() {
       expect(series[2].firstHalfMinor, 150000);
       expect(series[2].secondHalfMinor, 350000);
     });
+
+    test('oneTime schedule projects in its due month only and clears when paid', () {
+      final oneTimeSched = LedgerSchedule(
+        uuid: 's-onetime',
+        name: 'Car Registration',
+        kind: ScheduleKind.bill,
+        timingMode: ScheduleTimingMode.oneTime,
+        nextRunDate: '2026-12-20',
+        remainingCycles: 1,
+        templateJson: const ScheduleTemplate(
+          amountMinor: 250000,
+          currencyCode: 'PHP',
+        ).toJsonString(),
+      );
+
+      const unpaidOcc = ScheduleOccurrence(
+        uuid: 'o-onetime',
+        scheduleUuid: 's-onetime',
+        sequence: 1,
+        dueDate: '2026-12-20',
+        amountMinor: 250000,
+        currencyCode: 'PHP',
+        status: ScheduleOccurrenceStatus.unpaid,
+      );
+
+      final unpaidSeries = ReportGlance.buildCutoffDuesSeries(
+        startYear: 2026,
+        startMonth: 12,
+        monthCount: 2,
+        schedules: [oneTimeSched],
+        occurrences: const [unpaidOcc],
+        cadences: const [],
+        currencyCode: 'PHP',
+      );
+
+      expect(unpaidSeries, hasLength(2));
+      expect(unpaidSeries[0].secondHalfMinor, 250000);
+      expect(unpaidSeries[0].secondHalfPaidMinor, 0);
+      expect(unpaidSeries[0].secondHalfCount, 1);
+      expect(unpaidSeries[1].firstHalfMinor, 0);
+      expect(unpaidSeries[1].secondHalfMinor, 0);
+
+      final paidSched = oneTimeSched.copyWith(remainingCycles: 0, active: false);
+      const paidOcc = ScheduleOccurrence(
+        uuid: 'o-onetime',
+        scheduleUuid: 's-onetime',
+        sequence: 1,
+        dueDate: '2026-12-20',
+        amountMinor: 250000,
+        currencyCode: 'PHP',
+        status: ScheduleOccurrenceStatus.paid,
+        paidDate: '2026-12-20',
+      );
+
+      final paidSeries = ReportGlance.buildCutoffDuesSeries(
+        startYear: 2026,
+        startMonth: 12,
+        monthCount: 2,
+        schedules: [paidSched],
+        occurrences: const [paidOcc],
+        cadences: const [],
+        currencyCode: 'PHP',
+      );
+
+      expect(paidSeries[0].secondHalfMinor, 250000);
+      expect(paidSeries[0].secondHalfPaidMinor, 250000);
+      expect(paidSeries[1].secondHalfMinor, 0);
+    });
   });
 }

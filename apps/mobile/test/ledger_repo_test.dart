@@ -769,6 +769,68 @@ void main() {
       );
     });
 
+    test('One-time bill schedule syncs header and marks inactive once paid', () async {
+      final schedId = newUuidV7();
+      await scheduleRepo.upsertWithOccurrences(
+        LedgerSchedule(
+          uuid: schedId,
+          name: 'Annual Insurance',
+          kind: ScheduleKind.bill,
+          timingMode: ScheduleTimingMode.oneTime,
+          cadenceUuid: null,
+          nextRunDate: '2026-07-15',
+          remainingCycles: 1,
+          templateJson: ScheduleTemplate(
+            amountMinor: 450000,
+            currencyCode: 'PHP',
+            expenseOrIncomeAccountUuid: billsAccount.uuid,
+            paymentOrDepositAccountUuid: mayaWallet.uuid,
+          ).toJsonString(),
+        ),
+        const [
+          ScheduleOccurrenceDraft(
+            sequence: 1,
+            dueDate: '2026-07-15',
+            amountMinor: 450000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+
+      final before = await scheduleRepo.getByUuid(schedId);
+      expect(before, isNotNull);
+      expect(before!.timingMode, ScheduleTimingMode.oneTime);
+      expect(before.cadenceUuid, isNull);
+      expect(before.remainingCycles, 1);
+      expect(before.active, isTrue);
+
+      final julyDues = await ledger.watchMonthlyDues(2026, 7).first;
+      final oneTimeDue = julyDues.where((d) => d.scheduleUuid == schedId).toList();
+      expect(oneTimeDue, hasLength(1));
+      expect(oneTimeDue.first.timingMode, ScheduleTimingMode.oneTime);
+      expect(oneTimeDue.first.isPaid, isFalse);
+
+      final entryUuid = await ledger.postExpense(
+        date: '2026-07-15',
+        expenseAccountUuid: billsAccount.uuid,
+        paymentAccountUuid: mayaWallet.uuid,
+        amountMinor: 450000,
+        currencyCode: 'PHP',
+        memo: 'Annual Insurance',
+      );
+      await scheduleRepo.markOccurrencePaid(
+        oneTimeDue.first.occurrenceUuid!,
+        paidDate: '2026-07-15',
+        linkedEntryUuid: entryUuid,
+        paidAmountMinor: 450000,
+      );
+
+      final after = await scheduleRepo.getByUuid(schedId);
+      expect(after, isNotNull);
+      expect(after!.remainingCycles, 0);
+      expect(after.active, isFalse);
+    });
+
     test('Manual BillEase schedule stores child occurrences with 0 ledger entries until paid', () async {
       final schedId = newUuidV7();
       await scheduleRepo.upsertWithOccurrences(

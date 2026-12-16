@@ -603,13 +603,14 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
                             ScheduleTemplate.fromJsonString(s.templateJson);
                         final spec =
                             resolveCurrencySpec(currencies, tpl.currencyCode);
-                        final timingLabel =
-                            s.timingMode == ScheduleTimingMode.manual
-                                ? 'Custom dates'
-                                : (s.cadenceUuid == null
-                                    ? 'Fixed'
-                                    : (cadenceById[s.cadenceUuid]?.name ??
-                                        'Fixed'));
+                        final timingLabel = switch (s.timingMode) {
+                          ScheduleTimingMode.oneTime => 'One-time',
+                          ScheduleTimingMode.manual => 'Custom dates',
+                          ScheduleTimingMode.staticTiming =>
+                            s.cadenceUuid == null
+                                ? 'Fixed'
+                                : (cadenceById[s.cadenceUuid]?.name ?? 'Fixed'),
+                        };
                         final provName = s.providerUuid == null
                             ? null
                             : providerById[s.providerUuid]?.name;
@@ -1246,7 +1247,8 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
             Text(
               [
                 widget.due.title,
-                if (widget.due.sequence != null)
+                if (widget.due.sequence != null &&
+                    widget.due.timingMode != ScheduleTimingMode.oneTime)
                   'Payment #${widget.due.sequence}',
                 'Due ${widget.due.dueDate}',
               ].join(' · '),
@@ -1548,7 +1550,9 @@ class _PayDueSheetState extends ConsumerState<_PayDueSheet> {
                             }
                             setState(() => _saving = true);
                             final ledger = ref.read(ledgerRepositoryProvider);
-                            final memo = widget.due.sequence != null
+                            final memo = (widget.due.sequence != null &&
+                                    widget.due.timingMode !=
+                                        ScheduleTimingMode.oneTime)
                                 ? '${widget.due.title} (#${widget.due.sequence})'
                                 : widget.due.title;
                             final entryUuid = isIncome
@@ -1951,12 +1955,17 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                 ButtonSegment(
                   value: ScheduleTimingMode.staticTiming,
                   icon: Icon(Icons.event_repeat_rounded, size: 17),
-                  label: Text('Fixed schedule'),
+                  label: Text('Fixed'),
+                ),
+                ButtonSegment(
+                  value: ScheduleTimingMode.oneTime,
+                  icon: Icon(Icons.event_rounded, size: 17),
+                  label: Text('One-time'),
                 ),
                 ButtonSegment(
                   value: ScheduleTimingMode.manual,
                   icon: Icon(Icons.edit_calendar_rounded, size: 17),
-                  label: Text('Custom dates'),
+                  label: Text('Custom'),
                 ),
               ],
               selected: {_timingMode},
@@ -2012,6 +2021,38 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                   ),
                 ),
               ],
+            ] else if (_timingMode == ScheduleTimingMode.oneTime) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Amount (${spec.code})',
+                        prefixText: '${spec.symbol} ',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await pickIsoDate(context, _nextRunDate);
+                      if (picked != null) setState(() => _nextRunDate = picked);
+                    },
+                    icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                    label: Text(_nextRunDate),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Planned for a single due date — included in reports & dues until paid or skipped.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ] else ...[
               HyperGlassCard(
                 tintColor: const Color(0xFF0EA5E9),
@@ -2407,6 +2448,59 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                                   templateJson: tpl.toJsonString(),
                                 ),
                                 drafts,
+                              );
+                            } else if (_timingMode ==
+                                ScheduleTimingMode.oneTime) {
+                              final minor =
+                                  parseMinorInput(_amountCtrl.text, spec);
+                              if (minor == null || minor <= 0) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Enter a valid amount.'),
+                                  ),
+                                );
+                                return;
+                              }
+                              setState(() => _saving = true);
+                              final existingLine = _lines.firstOrNull;
+                              final draft = ScheduleOccurrenceDraft(
+                                uuid: existingLine?.uuid,
+                                sequence: 1,
+                                dueDate: _nextRunDate,
+                                amountMinor: minor,
+                                currencyCode: spec.code,
+                                status: existingLine?.status ??
+                                    ScheduleOccurrenceStatus.unpaid,
+                                paidDate: existingLine?.paidDate,
+                                linkedEntryUuid: existingLine?.linkedEntryUuid,
+                                memo: existingLine?.memo,
+                              );
+                              final tpl = ScheduleTemplate(
+                                amountMinor: minor,
+                                currencyCode: spec.code,
+                                expenseOrIncomeAccountUuid:
+                                    _categoryAccountUuid,
+                                paymentOrDepositAccountUuid:
+                                    _paymentAccountUuid,
+                                tagUuids: _tagUuids.toList(),
+                                memo: name,
+                              );
+                              await schedRepo.upsertWithOccurrences(
+                                LedgerSchedule(
+                                  uuid: scheduleUuid,
+                                  name: name,
+                                  kind: _kind,
+                                  timingMode: ScheduleTimingMode.oneTime,
+                                  cadenceUuid: null,
+                                  providerUuid: _providerUuid,
+                                  merchantUuid: _merchantUuid,
+                                  accountUuid: _paymentAccountUuid,
+                                  nextRunDate: _nextRunDate,
+                                  remainingCycles:
+                                      existingLine?.isPaid == true ? 0 : 1,
+                                  templateJson: tpl.toJsonString(),
+                                ),
+                                [draft],
                               );
                             } else {
                               final minor =

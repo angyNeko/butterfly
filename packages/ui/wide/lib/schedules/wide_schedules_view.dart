@@ -298,7 +298,9 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                       subtitle: Text(
                                         [
                                           d.dueDate,
-                                          if (d.sequence != null)
+                                          if (d.sequence != null &&
+                                              d.timingMode !=
+                                                  ScheduleTimingMode.oneTime)
                                             '#${d.sequence}',
                                           if (d.remainingCycles != null &&
                                               !d.isPaid)
@@ -474,14 +476,17 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                                       tpl.currencyCode,
                                     );
                                     final color = wideScheduleKindColor(s.kind);
-                                    final timingLabel = s.timingMode ==
-                                            ScheduleTimingMode.manual
-                                        ? 'Custom dates'
-                                        : (s.cadenceUuid == null
+                                    final timingLabel = switch (s.timingMode) {
+                                      ScheduleTimingMode.oneTime => 'One-time',
+                                      ScheduleTimingMode.manual =>
+                                        'Custom dates',
+                                      ScheduleTimingMode.staticTiming =>
+                                        s.cadenceUuid == null
                                             ? 'Fixed'
                                             : (cadenceById[s.cadenceUuid]
                                                     ?.name ??
-                                                'Fixed'));
+                                                'Fixed'),
+                                    };
                                     final occs =
                                         occsBySchedule[s.uuid] ?? const [];
                                     final paidCount = occs
@@ -977,7 +982,9 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
           Text(
             [
               widget.due.title,
-              if (widget.due.sequence != null) 'Payment #${widget.due.sequence}',
+              if (widget.due.sequence != null &&
+                  widget.due.timingMode != ScheduleTimingMode.oneTime)
+                'Payment #${widget.due.sequence}',
               'Due ${widget.due.dueDate}',
             ].join(' · '),
           ),
@@ -1272,7 +1279,9 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                         }
                         setState(() => _saving = true);
                         final ledger = ref.read(ledgerRepositoryProvider);
-                        final memo = widget.due.sequence != null
+                        final memo = (widget.due.sequence != null &&
+                                widget.due.timingMode !=
+                                    ScheduleTimingMode.oneTime)
                             ? '${widget.due.title} (#${widget.due.sequence})'
                             : widget.due.title;
                         final entryUuid = isIncome
@@ -1647,12 +1656,17 @@ class _WideScheduleEditorBodyState
                     ButtonSegment(
                       value: ScheduleTimingMode.staticTiming,
                       icon: Icon(Icons.event_repeat_rounded, size: 17),
-                      label: Text('Fixed schedule'),
+                      label: Text('Fixed'),
+                    ),
+                    ButtonSegment(
+                      value: ScheduleTimingMode.oneTime,
+                      icon: Icon(Icons.event_rounded, size: 17),
+                      label: Text('One-time'),
                     ),
                     ButtonSegment(
                       value: ScheduleTimingMode.manual,
                       icon: Icon(Icons.edit_calendar_rounded, size: 17),
-                      label: Text('Custom dates'),
+                      label: Text('Custom'),
                     ),
                   ],
                   selected: {_timingMode},
@@ -1709,6 +1723,43 @@ class _WideScheduleEditorBodyState
                       ),
                     ),
                   ],
+                ] else if (_timingMode == ScheduleTimingMode.oneTime) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _amountCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Amount (${spec.code})',
+                            prefixText: '${spec.symbol} ',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked =
+                              await widePickDate(context, _nextRunDate);
+                          if (picked != null) {
+                            setState(() => _nextRunDate = picked);
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.calendar_today_rounded, size: 15),
+                        label: Text(_nextRunDate),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Planned for a single due date — included in reports & dues until paid or skipped.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
                 ] else ...[
                   HyperGlassCard(
                     tintColor: const Color(0xFF0EA5E9),
@@ -2121,6 +2172,48 @@ class _WideScheduleEditorBodyState
                               templateJson: tpl.toJsonString(),
                             ),
                             drafts,
+                          );
+                        } else if (_timingMode == ScheduleTimingMode.oneTime) {
+                          final minor = wideParseMinor(_amountCtrl.text, spec);
+                          if (minor == null || minor <= 0) return;
+                          setState(() => _saving = true);
+                          final existingLine = _lines.firstOrNull;
+                          final draft = ScheduleOccurrenceDraft(
+                            uuid: existingLine?.uuid,
+                            sequence: 1,
+                            dueDate: _nextRunDate,
+                            amountMinor: minor,
+                            currencyCode: spec.code,
+                            status: existingLine?.status ??
+                                ScheduleOccurrenceStatus.unpaid,
+                            paidDate: existingLine?.paidDate,
+                            linkedEntryUuid: existingLine?.linkedEntryUuid,
+                            memo: existingLine?.memo,
+                          );
+                          final tpl = ScheduleTemplate(
+                            amountMinor: minor,
+                            currencyCode: spec.code,
+                            expenseOrIncomeAccountUuid: _catAccountUuid,
+                            paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            tagUuids: _tagUuids.toList(),
+                            memo: name,
+                          );
+                          await schedRepo.upsertWithOccurrences(
+                            LedgerSchedule(
+                              uuid: scheduleUuid,
+                              name: name,
+                              kind: _kind,
+                              timingMode: ScheduleTimingMode.oneTime,
+                              cadenceUuid: null,
+                              providerUuid: _providerUuid,
+                              merchantUuid: _merchantUuid,
+                              accountUuid: _paymentAccountUuid,
+                              nextRunDate: _nextRunDate,
+                              remainingCycles:
+                                  existingLine?.isPaid == true ? 0 : 1,
+                              templateJson: tpl.toJsonString(),
+                            ),
+                            [draft],
                           );
                         } else {
                           final minor = wideParseMinor(_amountCtrl.text, spec);

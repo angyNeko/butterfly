@@ -236,9 +236,172 @@ void main() {
       expect(call.name, #postPayslip);
       expect(call.named[#netDepositMinor], 4500000);
       expect(call.named[#memo], 'Payslip');
+      expect(call.named[#deductionTagUuids],
+          containsAll(['tag-custom', 'tag-stat']));
+    });
+
+    test('posts simple Cash In income, supports FX note, and replaces via voidAndRepost',
+        () async {
+      final missingCategory = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.income,
+          date: '2026-12-17',
+          paymentAccountUuid: 'wallet-1',
+          amountText: '500',
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(missingCategory.isSuccess, isFalse);
+
+      final created = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.income,
+          date: '2026-12-17',
+          paymentAccountUuid: 'wallet-1',
+          incomeAccountUuid: 'inc-salary',
+          amountText: '5,000.00',
+          memo: 'Christmas Raffle Prize',
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(created.isSuccess, isTrue, reason: created.error);
+      expect(ledger.calls.single.name, #postEntry);
+      final draft = ledger.calls.single.positional.single as EntryDraft;
+      expect(draft.kind, EntryKind.income);
+      expect(draft.memo, 'Christmas Raffle Prize');
+      expect(draft.postings, hasLength(2));
+      expect(draft.postings[0].accountUuid, 'wallet-1');
+      expect(draft.postings[0].debitMinor, 500000);
+      expect(draft.postings[1].accountUuid, 'inc-salary');
+      expect(draft.postings[1].creditMinor, 500000);
+
+      ledger.calls.clear();
+      final replaced = await actions.submitManualEntry(
+        const ManualEntrySubmission(
+          kind: ManualEntryKind.income,
+          date: '2026-12-17',
+          replaceEntryUuid: 'inc-old',
+          preservedExternalRef: 'notif:ev-9',
+          paymentAccountUuid: 'wallet-2',
+          incomeAccountUuid: 'inc-salary',
+          amountText: '2800.00',
+          foreignCurrency: ForeignCurrencyNoteInput(
+            foreignCurrencyCode: 'USD',
+            foreignAmountText: '50.00',
+            fxRateText: '56',
+          ),
+        ),
+        accounts: accounts,
+        currencies: currencies,
+        tags: tags,
+        defaultCurrency: 'PHP',
+      );
+      expect(replaced.isSuccess, isTrue, reason: replaced.error);
+      expect(ledger.calls.single.name, #voidAndRepost);
+      final repDraft = ledger.calls.single.named[#replacement] as EntryDraft;
+      expect(repDraft.kind, EntryKind.income);
+      expect(repDraft.externalRef, 'notif:ev-9');
       expect(
-        call.named[#deductionTagUuids],
-        containsAll(['tag-custom', 'tag-stat']),
+        repDraft.memo,
+        allOf(contains('Cash In'), contains(r'$50.00')),
+      );
+    });
+
+    test('isMultiLineIncomeEntry distinguishes simple Cash In from multi-line Payslip',
+        () {
+      final accById = {for (final a in accounts) a.uuid: a};
+      final simple = EntryWithDetails(
+        entry: const LedgerEntry(
+          uuid: 'e-simple',
+          date: '2026-12-17',
+          kind: EntryKind.income,
+          status: EntryStatus.posted,
+        ),
+        postings: const [
+          LedgerPosting(
+            uuid: 'p1',
+            entryUuid: 'e-simple',
+            accountUuid: 'wallet-1',
+            debitMinor: 100000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p2',
+            entryUuid: 'e-simple',
+            accountUuid: 'inc-salary',
+            creditMinor: 100000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+      expect(EntryActions.isMultiLineIncomeEntry(simple, accById), isFalse);
+
+      final withDeduction = EntryWithDetails(
+        entry: simple.entry,
+        postings: const [
+          LedgerPosting(
+            uuid: 'p1',
+            entryUuid: 'e-simple',
+            accountUuid: 'wallet-1',
+            debitMinor: 90000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p2',
+            entryUuid: 'e-simple',
+            accountUuid: 'ded-tax',
+            debitMinor: 10000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p3',
+            entryUuid: 'e-simple',
+            accountUuid: 'inc-salary',
+            creditMinor: 100000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+      expect(
+        EntryActions.isMultiLineIncomeEntry(withDeduction, accById),
+        isTrue,
+      );
+
+      final multiIncome = EntryWithDetails(
+        entry: simple.entry,
+        postings: const [
+          LedgerPosting(
+            uuid: 'p1',
+            entryUuid: 'e-simple',
+            accountUuid: 'wallet-1',
+            debitMinor: 150000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p2',
+            entryUuid: 'e-simple',
+            accountUuid: 'inc-salary',
+            creditMinor: 100000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p3',
+            entryUuid: 'e-simple',
+            accountUuid: 'inc-salary',
+            creditMinor: 50000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+      expect(
+        EntryActions.isMultiLineIncomeEntry(multiIncome, accById),
+        isTrue,
       );
     });
 

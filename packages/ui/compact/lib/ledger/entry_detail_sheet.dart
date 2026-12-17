@@ -875,12 +875,18 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                         ],
                         if (entry.kind == EntryKind.expense ||
                             entry.kind == EntryKind.transfer ||
-                            entry.kind == EntryKind.refund) ...[
+                            entry.kind == EntryKind.refund ||
+                            (entry.kind == EntryKind.income &&
+                                !EntryActions.isMultiLineIncomeEntry(
+                                  details,
+                                  accById,
+                                ))) ...[
                           FilledButton.tonalIcon(
                             icon: const Icon(Icons.replay_rounded, size: 18),
                             label: const Text('Log Again (Today)'),
                             onPressed: () {
                               final mode = switch (entry.kind) {
+                                EntryKind.income => ManualEntryMode.income,
                                 EntryKind.transfer => ManualEntryMode.transfer,
                                 EntryKind.refund => ManualEntryMode.refund,
                                 _ => ManualEntryMode.expense,
@@ -969,7 +975,12 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                   } else {
                                     final mode = switch (entry.kind) {
                                       EntryKind.income =>
-                                        ManualEntryMode.payslip,
+                                        EntryActions.isMultiLineIncomeEntry(
+                                          details,
+                                          accById,
+                                        )
+                                            ? ManualEntryMode.payslip
+                                            : ManualEntryMode.income,
                                       EntryKind.transfer =>
                                         ManualEntryMode.transfer,
                                       EntryKind.refund =>

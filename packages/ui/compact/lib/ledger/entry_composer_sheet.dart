@@ -8,10 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/ui_helpers.dart';
 
-enum ManualEntryMode { expense, payslip, transfer, refund, opening }
+enum ManualEntryMode { expense, income, payslip, transfer, refund, opening }
 
-/// Full Manual Entry composer supporting Expense (with tags), Multi-line PH
-/// Payslip / Income, Transfer / CC Payment, Refund, and Opening Balance.
+/// Full Manual Entry composer supporting Expense (with tags), Cash In / Income,
+/// Multi-line PH Payslip, Transfer / CC Payment, Refund, and Opening Balance.
 ///
 /// When [replaceEntryUuid] is supplied, submitting atomically executes
 /// `LedgerRepository.voidAndRepost` instead of creating an orphan entry.
@@ -81,8 +81,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   final TextEditingController _fxRateCtrl = TextEditingController();
 
   String? _paymentAccountUuid;
+  String? _depositAccountUuid;
   String? _expenseAccountUuid;
   String? _feeAccountUuid;
+  String? _incomeAccountUuid;
   String? _fromAccountUuid;
   String? _toAccountUuid;
   String? _openingAccountUuid;
@@ -204,6 +206,8 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               a.nature == AccountNature.liability,
         )
         .toList();
+    final assets =
+        userAccounts.where((a) => a.nature == AccountNature.asset).toList();
     final expenses = userAccounts
         .where(
           (a) =>
@@ -226,11 +230,26 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               liquid.any((a) => a.uuid == savedLastWallet)
           ? savedLastWallet
           : null;
+      final preselectedAsset = widget.preselectedAccountUuid != null &&
+              assets.any((a) => a.uuid == widget.preselectedAccountUuid)
+          ? widget.preselectedAccountUuid
+          : null;
+      final rememberedAsset = savedLastWallet != null &&
+              assets.any((a) => a.uuid == savedLastWallet)
+          ? savedLastWallet
+          : null;
       _paymentAccountUuid = widget.preselectedAccountUuid ??
           rememberedWallet ??
           liquid.firstOrNull?.uuid;
+      _depositAccountUuid =
+          preselectedAsset ?? rememberedAsset ?? assets.firstOrNull?.uuid;
       _expenseAccountUuid = expenses.firstOrNull?.uuid;
       _feeAccountUuid = EntryActions.pickDefaultFeeExpenseUuid(expenses);
+      _incomeAccountUuid = incomes
+              .where((a) => a.taxTag == TaxTag.none)
+              .firstOrNull
+              ?.uuid ??
+          incomes.firstOrNull?.uuid;
       _fromAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
       _toAccountUuid =
@@ -351,6 +370,40 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           }
           maybeHydrateForeignMismatch(existingMinor, _paymentAccountUuid);
 
+        case ManualEntryMode.income:
+          final depositPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        byId[p.accountUuid]?.nature == AccountNature.asset,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final incPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.creditMinor > 0 &&
+                        byId[p.accountUuid]?.nature == AccountNature.income,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          var existingMinor = 0;
+          if (depositPosting != null) {
+            _depositAccountUuid = depositPosting.accountUuid;
+            existingMinor = depositPosting.debitMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          } else if (incPosting != null) {
+            existingMinor = incPosting.creditMinor;
+            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+          }
+          if (incPosting != null) {
+            _incomeAccountUuid = incPosting.accountUuid;
+          }
+          for (final p in existing.postings) {
+            _selectedTagUuids.addAll(p.tagUuids);
+          }
+          maybeHydrateForeignMismatch(existingMinor, _depositAccountUuid);
+
         case ManualEntryMode.refund:
           final payPosting = existing.postings
                   .where(
@@ -451,7 +504,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
               )
               .firstOrNull;
           if (depositPosting != null) {
-            _paymentAccountUuid = depositPosting.accountUuid;
+            _depositAccountUuid = depositPosting.accountUuid;
           }
           final incomePostings = existing.postings
               .where(
@@ -526,11 +579,17 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
     final kind = switch (_mode) {
       ManualEntryMode.expense => ManualEntryKind.expense,
+      ManualEntryMode.income => ManualEntryKind.income,
       ManualEntryMode.payslip => ManualEntryKind.payslip,
       ManualEntryMode.transfer => ManualEntryKind.transfer,
       ManualEntryMode.refund => ManualEntryKind.refund,
       ManualEntryMode.opening => ManualEntryKind.opening,
     };
+
+    final effectivePaymentAccountUuid =
+        (_mode == ManualEntryMode.income || _mode == ManualEntryMode.payslip)
+            ? _depositAccountUuid
+            : _paymentAccountUuid;
 
     final result = await ref.read(entryActionsProvider).submitManualEntry(
           ManualEntrySubmission(
@@ -546,8 +605,9 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ? _feeCtrl.text
                 : null,
             feeAccountUuid: _feeAccountUuid,
-            paymentAccountUuid: _paymentAccountUuid,
+            paymentAccountUuid: effectivePaymentAccountUuid,
             expenseAccountUuid: _expenseAccountUuid,
+            incomeAccountUuid: _incomeAccountUuid,
             fromAccountUuid: _fromAccountUuid,
             toAccountUuid: _toAccountUuid,
             openingAccountUuid: _openingAccountUuid,
@@ -642,6 +702,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
         userAccounts.where((a) => a.nature == AccountNature.income).toList();
 
     final activeCcyCode = switch (_mode) {
+      ManualEntryMode.income || ManualEntryMode.payslip => userAccounts
+              .where((a) => a.uuid == _depositAccountUuid)
+              .firstOrNull
+              ?.currencyCode ??
+          prefs.activeCurrencyCode,
       ManualEntryMode.transfer => userAccounts
               .where((a) => a.uuid == _fromAccountUuid)
               .firstOrNull
@@ -770,6 +835,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             if (_mode != ManualEntryMode.payslip) ...[
               () {
                 final supportsFx = _mode == ManualEntryMode.expense ||
+                    _mode == ManualEntryMode.income ||
                     _mode == ManualEntryMode.refund ||
                     _mode == ManualEntryMode.transfer;
                 final foreignOptions = CurrencyConverter.commonForeignCodes
@@ -1269,6 +1335,99 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 ],
               ),
             ],
+            if (_mode == ManualEntryMode.income) ...[
+              if (incomeAccounts.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final cat in incomeAccounts) ...[
+                          ChoiceChip(
+                            label: Text(cat.name),
+                            selected: _incomeAccountUuid == cat.uuid,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (sel) {
+                              if (sel) {
+                                setState(() => _incomeAccountUuid = cat.uuid);
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              DropdownButtonFormField<String>(
+                key: ValueKey('inc_${_hydratedEntryUuid}_$_incomeAccountUuid'),
+                isExpanded: true,
+                initialValue:
+                    incomeAccounts.any((a) => a.uuid == _incomeAccountUuid)
+                        ? _incomeAccountUuid
+                        : null,
+                decoration: const InputDecoration(
+                  labelText: 'Income Category',
+                ),
+                items: [
+                  for (final a in incomeAccounts)
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(a.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _incomeAccountUuid = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: ValueKey(
+                  'inc_dep_${_hydratedEntryUuid}_$_depositAccountUuid',
+                ),
+                isExpanded: true,
+                initialValue:
+                    assetAccounts.any((a) => a.uuid == _depositAccountUuid)
+                        ? _depositAccountUuid
+                        : assetAccounts.firstOrNull?.uuid,
+                decoration: const InputDecoration(
+                  labelText: 'Deposit To Wallet',
+                ),
+                items: [
+                  for (final a in assetAccounts)
+                    DropdownMenuItem(
+                      value: a.uuid,
+                      child: Text(
+                        '${a.name} (${a.currencyCode})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _depositAccountUuid = v),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String?>(
+                key: ValueKey('inc_mrc_$_hydratedEntryUuid'),
+                isExpanded: true,
+                initialValue: merchants.any((m) => m.uuid == _merchantUuid)
+                    ? _merchantUuid
+                    : null,
+                decoration: const InputDecoration(
+                  labelText: 'Source / Store (optional)',
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('None'),
+                  ),
+                  for (final m in merchants)
+                    DropdownMenuItem<String?>(
+                      value: m.uuid,
+                      child: Text(m.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _merchantUuid = v),
+              ),
+            ],
             if (_mode == ManualEntryMode.transfer) ...[
               DropdownButtonFormField<String>(
                 key: ValueKey('from_$_hydratedEntryUuid'),
@@ -1370,11 +1529,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             ],
             if (_mode == ManualEntryMode.payslip) ...[
               DropdownButtonFormField<String>(
-                key: ValueKey('dep_$_hydratedEntryUuid'),
+                key: ValueKey('dep_${_hydratedEntryUuid}_$_depositAccountUuid'),
                 isExpanded: true,
                 initialValue:
-                    assetAccounts.any((a) => a.uuid == _paymentAccountUuid)
-                        ? _paymentAccountUuid
+                    assetAccounts.any((a) => a.uuid == _depositAccountUuid)
+                        ? _depositAccountUuid
                         : assetAccounts.firstOrNull?.uuid,
                 decoration: const InputDecoration(
                   labelText: 'Deposit Bank / Wallet',
@@ -1386,7 +1545,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                       child: Text(a.name, overflow: TextOverflow.ellipsis),
                     ),
                 ],
-                onChanged: (v) => setState(() => _paymentAccountUuid = v),
+                onChanged: (v) => setState(() => _depositAccountUuid = v),
               ),
               const SizedBox(height: 14),
               Row(
@@ -1570,9 +1729,11 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             const SizedBox(height: 12),
             TextField(
               controller: _memoCtrl,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Memo / Description',
-                hintText: 'e.g. 7-Eleven Coffee, BPI Payroll Cutoff',
+                hintText: _mode == ManualEntryMode.income
+                    ? 'e.g. Christmas Raffle Prize, Cash Gift, Cashback'
+                    : 'e.g. 7-Eleven Coffee, BPI Payroll Cutoff',
               ),
             ),
             const SizedBox(height: 20),
@@ -1743,6 +1904,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
 
   String _modeLabel(ManualEntryMode m) => switch (m) {
         ManualEntryMode.expense => 'Expense',
+        ManualEntryMode.income => 'Cash In',
         ManualEntryMode.payslip => 'Payslip',
         ManualEntryMode.transfer => 'Transfer',
         ManualEntryMode.refund => 'Refund',

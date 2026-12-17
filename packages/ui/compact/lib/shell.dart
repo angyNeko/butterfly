@@ -114,6 +114,18 @@ class _CompactShellState extends ConsumerState<CompactShell> {
           ),
         ),
       );
+      final cashInOpt = _PageActionOption(
+        icon: Icons.south_west_rounded,
+        label: 'Cash In',
+        color: const Color(0xFF10B981),
+        onTap: () => runAfterClose(
+          () => showEntryComposerSheet(
+            context,
+            ref,
+            initialMode: ManualEntryMode.income,
+          ),
+        ),
+      );
       final splitReceiptOpt = _PageActionOption(
         icon: Icons.receipt_long_rounded,
         label: 'Split Receipt',
@@ -191,19 +203,19 @@ class _CompactShellState extends ConsumerState<CompactShell> {
       return switch (tabIndex) {
         CompactTabs.finance => [
           addWalletOpt,
+          cashInOpt,
           transferOpt,
           addBillOpt,
           payslipOpt,
           startingBalOpt,
-          expenseOpt,
         ],
         CompactTabs.transactions => [
           expenseOpt,
+          cashInOpt,
           splitReceiptOpt,
           if (capabilities.supportsGeminiOcr) scanReceiptOpt else addBillOpt,
-          payslipOpt,
           transferOpt,
-          startingBalOpt,
+          payslipOpt,
         ],
         CompactTabs.people => [
           addPersonOpt,
@@ -238,9 +250,9 @@ class _CompactShellState extends ConsumerState<CompactShell> {
         ],
         _ => [
           expenseOpt,
+          cashInOpt,
           splitReceiptOpt,
           if (capabilities.supportsGeminiOcr) scanReceiptOpt else addBillOpt,
-          payslipOpt,
           transferOpt,
           if (capabilities.supportsNotificationCapture)
             _PageActionOption(
@@ -250,7 +262,7 @@ class _CompactShellState extends ConsumerState<CompactShell> {
               onTap: () => runAfterClose(_scanStatusBarAlerts),
             )
           else
-            addBillOpt,
+            payslipOpt,
         ],
       };
     }

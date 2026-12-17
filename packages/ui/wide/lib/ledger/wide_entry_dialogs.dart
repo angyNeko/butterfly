@@ -8,10 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/wide_helpers.dart';
 
-enum WideEntryMode { expense, payslip, transfer, refund, opening }
+enum WideEntryMode { expense, income, payslip, transfer, refund, opening }
 
-/// Centered HyperGlass modal dialog for posting Expense (with tags), multi-line
-/// PH Payslip, Transfer/CC Payment, Refund, or Opening Balance (and Void & Repost).
+/// Centered HyperGlass modal dialog for posting Expense (with tags), Cash In /
+/// Income, multi-line PH Payslip, Transfer/CC Payment, Refund, or Opening
+/// Balance (and Void & Repost).
 Future<String?> showWideEntryDialog(
   BuildContext context,
   WidgetRef ref, {
@@ -83,8 +84,10 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
       TextEditingController(text: widget.initialMemo ?? '');
 
   String? _paymentAccountUuid;
+  String? _depositAccountUuid;
   String? _expenseAccountUuid;
   String? _feeAccountUuid;
+  String? _incomeAccountUuid;
   String? _fromAccountUuid;
   String? _toAccountUuid;
   String? _openingAccountUuid;
@@ -127,6 +130,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
               a.nature == AccountNature.liability,
         )
         .toList();
+    final assets = user.where((a) => a.nature == AccountNature.asset).toList();
     final expenses = user
         .where(
           (a) => a.nature == AccountNature.expense && a.taxTag == TaxTag.none,
@@ -143,10 +147,20 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
 
     if (!_init) {
       _init = true;
+      final preselectedAsset = widget.preselectedAccountUuid != null &&
+              assets.any((a) => a.uuid == widget.preselectedAccountUuid)
+          ? widget.preselectedAccountUuid
+          : null;
       _paymentAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
+      _depositAccountUuid = preselectedAsset ?? assets.firstOrNull?.uuid;
       _expenseAccountUuid = expenses.firstOrNull?.uuid;
       _feeAccountUuid = EntryActions.pickDefaultFeeExpenseUuid(expenses);
+      _incomeAccountUuid = incomes
+              .where((a) => a.taxTag == TaxTag.none)
+              .firstOrNull
+              ?.uuid ??
+          incomes.firstOrNull?.uuid;
       _fromAccountUuid =
           widget.preselectedAccountUuid ?? liquid.firstOrNull?.uuid;
       _toAccountUuid =
@@ -213,6 +227,35 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
           }
           if (payPosting != null) {
             _paymentAccountUuid = payPosting.accountUuid;
+          }
+
+        case WideEntryMode.income:
+          final depositPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.debitMinor > 0 &&
+                        accById[p.accountUuid]?.nature == AccountNature.asset,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+          final incPosting = existing.postings
+                  .where(
+                    (p) =>
+                        p.creditMinor > 0 &&
+                        accById[p.accountUuid]?.nature == AccountNature.income,
+                  )
+                  .firstOrNull ??
+              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+          if (depositPosting != null) {
+            _depositAccountUuid = depositPosting.accountUuid;
+            _amountCtrl.text =
+                wideEditableMajor(depositPosting.debitMinor, spec);
+          } else if (incPosting != null) {
+            _amountCtrl.text =
+                wideEditableMajor(incPosting.creditMinor, spec);
+          }
+          if (incPosting != null) {
+            _incomeAccountUuid = incPosting.accountUuid;
           }
 
         case WideEntryMode.refund:
@@ -292,7 +335,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
               )
               .firstOrNull;
           if (depositPosting != null) {
-            _paymentAccountUuid = depositPosting.accountUuid;
+            _depositAccountUuid = depositPosting.accountUuid;
           }
           final existingIncomes = existing.postings
               .where(
@@ -364,11 +407,17 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
 
     final kind = switch (_mode) {
       WideEntryMode.expense => ManualEntryKind.expense,
+      WideEntryMode.income => ManualEntryKind.income,
       WideEntryMode.payslip => ManualEntryKind.payslip,
       WideEntryMode.transfer => ManualEntryKind.transfer,
       WideEntryMode.refund => ManualEntryKind.refund,
       WideEntryMode.opening => ManualEntryKind.opening,
     };
+
+    final effectivePaymentAccountUuid =
+        (_mode == WideEntryMode.income || _mode == WideEntryMode.payslip)
+            ? _depositAccountUuid
+            : _paymentAccountUuid;
 
     final result = await ref.read(entryActionsProvider).submitManualEntry(
           ManualEntrySubmission(
@@ -384,8 +433,9 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                 ? _feeCtrl.text
                 : null,
             feeAccountUuid: _feeAccountUuid,
-            paymentAccountUuid: _paymentAccountUuid,
+            paymentAccountUuid: effectivePaymentAccountUuid,
             expenseAccountUuid: _expenseAccountUuid,
+            incomeAccountUuid: _incomeAccountUuid,
             fromAccountUuid: _fromAccountUuid,
             toAccountUuid: _toAccountUuid,
             openingAccountUuid: _openingAccountUuid,
@@ -503,6 +553,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                   label: Text(
                     switch (m) {
                       WideEntryMode.expense => 'Expense',
+                      WideEntryMode.income => 'Cash In',
                       WideEntryMode.payslip => 'PH Payslip',
                       WideEntryMode.transfer => 'Transfer / CC',
                       WideEntryMode.refund => 'Refund',
@@ -652,6 +703,81 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                     ],
                   ),
                 ],
+                if (_mode == WideEntryMode.income) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            'wide_inc_${_hydratedEntryUuid}_$_incomeAccountUuid',
+                          ),
+                          isExpanded: true,
+                          initialValue: incomes
+                                  .any((a) => a.uuid == _incomeAccountUuid)
+                              ? _incomeAccountUuid
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText: 'Income Category',
+                          ),
+                          items: [
+                            for (final a in incomes)
+                              DropdownMenuItem(
+                                value: a.uuid,
+                                child: Text(a.name),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _incomeAccountUuid = v),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(
+                            'wide_inc_dep_${_hydratedEntryUuid}_$_depositAccountUuid',
+                          ),
+                          isExpanded: true,
+                          initialValue: assets
+                                  .any((a) => a.uuid == _depositAccountUuid)
+                              ? _depositAccountUuid
+                              : assets.firstOrNull?.uuid,
+                          decoration: const InputDecoration(
+                            labelText: 'Deposit To Wallet',
+                          ),
+                          items: [
+                            for (final a in assets)
+                              DropdownMenuItem(
+                                value: a.uuid,
+                                child: Text(a.name),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _depositAccountUuid = v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    key: ValueKey('wide_inc_merch_$_hydratedEntryUuid'),
+                    initialValue: _merchantUuid,
+                    decoration: const InputDecoration(
+                      labelText: 'Source / Store (optional)',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final m in merchants)
+                        DropdownMenuItem<String?>(
+                          value: m.uuid,
+                          child: Text(m.name),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _merchantUuid = v),
+                  ),
+                ],
                 if (_mode == WideEntryMode.transfer) ...[
                   Row(
                     children: [
@@ -724,10 +850,12 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                   ),
                 if (_mode == WideEntryMode.payslip) ...[
                   DropdownButtonFormField<String>(
-                    key: ValueKey('wide_dep_$_hydratedEntryUuid'),
+                    key: ValueKey(
+                      'wide_dep_${_hydratedEntryUuid}_$_depositAccountUuid',
+                    ),
                     initialValue:
-                        assets.any((a) => a.uuid == _paymentAccountUuid)
-                            ? _paymentAccountUuid
+                        assets.any((a) => a.uuid == _depositAccountUuid)
+                            ? _depositAccountUuid
                             : assets.firstOrNull?.uuid,
                     decoration: const InputDecoration(
                       labelText: 'Deposit Bank / Wallet',
@@ -736,7 +864,7 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                       for (final a in assets)
                         DropdownMenuItem(value: a.uuid, child: Text(a.name)),
                     ],
-                    onChanged: (v) => setState(() => _paymentAccountUuid = v),
+                    onChanged: (v) => setState(() => _depositAccountUuid = v),
                   ),
                   const SizedBox(height: 12),
                   Row(
@@ -890,8 +1018,11 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _memoCtrl,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Memo / Description',
+                    hintText: _mode == WideEntryMode.income
+                        ? 'e.g. Christmas Raffle Prize, Cash Gift, Cashback'
+                        : null,
                   ),
                 ),
               ],
@@ -1846,7 +1977,13 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                       onPressed: () {
                         Navigator.pop(context);
                         final mode = switch (entry.kind) {
-                          EntryKind.income => WideEntryMode.payslip,
+                          EntryKind.income =>
+                            EntryActions.isMultiLineIncomeEntry(
+                              details,
+                              accById,
+                            )
+                                ? WideEntryMode.payslip
+                                : WideEntryMode.income,
                           EntryKind.transfer => WideEntryMode.transfer,
                           EntryKind.refund => WideEntryMode.refund,
                           EntryKind.opening => WideEntryMode.opening,

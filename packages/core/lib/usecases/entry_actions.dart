@@ -17,6 +17,7 @@ import '../repos/repositories.dart';
 /// Entry form modes shared by the compact entry composer and wide entry dialog.
 enum ManualEntryKind {
   expense,
+  income,
   payslip,
   transfer,
   refund,
@@ -60,6 +61,7 @@ class ManualEntrySubmission {
   final String? feeAccountUuid;
   final String? paymentAccountUuid;
   final String? expenseAccountUuid;
+  final String? incomeAccountUuid;
   final String? fromAccountUuid;
   final String? toAccountUuid;
   final String? openingAccountUuid;
@@ -80,6 +82,7 @@ class ManualEntrySubmission {
     this.feeAccountUuid,
     this.paymentAccountUuid,
     this.expenseAccountUuid,
+    this.incomeAccountUuid,
     this.fromAccountUuid,
     this.toAccountUuid,
     this.openingAccountUuid,
@@ -184,6 +187,27 @@ class EntryActions {
       );
     }
     return (feeMinor: parsed, feeAccountUuid: resolvedUuid, error: null);
+  }
+
+  /// Returns true when an [EntryKind.income] entry has multiple income lines or
+  /// any expense/deduction postings (i.e. an itemized payslip rather than a
+  /// simple single-line Cash In).
+  static bool isMultiLineIncomeEntry(
+    EntryWithDetails details,
+    Map<String, LedgerAccount> accountsById,
+  ) {
+    var incomeCount = 0;
+    for (final p in details.postings) {
+      final nature = accountsById[p.accountUuid]?.nature;
+      if (p.debitMinor > 0 && nature == AccountNature.expense) {
+        return true;
+      }
+      if (p.creditMinor > 0 && nature == AccountNature.income) {
+        incomeCount++;
+        if (incomeCount > 1) return true;
+      }
+    }
+    return false;
   }
 
   static String? _blankToNull(String? value) {
@@ -316,6 +340,57 @@ class EntryActions {
               tagUuids: submission.tagUuids,
             );
           }
+
+        case ManualEntryKind.income:
+          if (submission.paymentAccountUuid == null ||
+              submission.incomeAccountUuid == null) {
+            return const EntryActionResult.failure(
+              'Select both deposit wallet and income category.',
+            );
+          }
+          final ccy = byId[submission.paymentAccountUuid]?.currencyCode ??
+              defaultCurrency;
+          final spec = CurrencyConverter.specForCode(ccy, currencies);
+          final minor = parseMinor(submission.amountText ?? '', spec);
+          if (minor == null || minor <= 0) {
+            return const EntryActionResult.failure(
+              'Enter a valid amount greater than 0.',
+            );
+          }
+          final memo = _appendForeignNoteIfActive(
+            baseMemo: rawMemo ?? 'Cash In',
+            foreign: submission.foreignCurrency,
+            targetMinor: minor,
+            targetCcy: ccy,
+            targetSpec: spec,
+            currencies: currencies,
+          );
+          final draft = EntryDraft(
+            date: submission.date,
+            kind: EntryKind.income,
+            merchantUuid: submission.merchantUuid,
+            memo: memo,
+            externalRef: submission.preservedExternalRef,
+            postings: [
+              PostingDraft.debit(
+                accountUuid: submission.paymentAccountUuid!,
+                amountMinor: minor,
+                currencyCode: ccy,
+              ),
+              PostingDraft.credit(
+                accountUuid: submission.incomeAccountUuid!,
+                amountMinor: minor,
+                currencyCode: ccy,
+                tagUuids: submission.tagUuids,
+              ),
+            ],
+          );
+          resultUuid = submission.replaceEntryUuid != null
+              ? await ledger.voidAndRepost(
+                  submission.replaceEntryUuid!,
+                  replacement: draft,
+                )
+              : await ledger.postEntry(draft);
 
         case ManualEntryKind.payslip:
           if (submission.paymentAccountUuid == null) {

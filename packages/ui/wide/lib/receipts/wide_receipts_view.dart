@@ -419,6 +419,15 @@ class _WideReceiptsViewState extends ConsumerState<WideReceiptsView> {
                     label: const Text('Expense'),
                   ),
                   FilledButton.tonalIcon(
+                    onPressed: () => showWideEntryDialog(
+                      context,
+                      ref,
+                      initialMode: WideEntryMode.income,
+                    ),
+                    icon: const Icon(Icons.south_west_rounded, size: 18),
+                    label: const Text('Cash In'),
+                  ),
+                  FilledButton.tonalIcon(
                     onPressed: () => _startNew(people, accounts),
                     icon: const Icon(Icons.receipt_long_rounded, size: 18),
                     label: const Text('New Split Receipt'),

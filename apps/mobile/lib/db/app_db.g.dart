@@ -14656,6 +14656,39 @@ class $ScheduleOccurrencesTable extends ScheduleOccurrences
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _principalMinorMeta = const VerificationMeta(
+    'principalMinor',
+  );
+  @override
+  late final GeneratedColumn<int> principalMinor = GeneratedColumn<int>(
+    'principal_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _interestMinorMeta = const VerificationMeta(
+    'interestMinor',
+  );
+  @override
+  late final GeneratedColumn<int> interestMinor = GeneratedColumn<int>(
+    'interest_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _feeMinorMeta = const VerificationMeta(
+    'feeMinor',
+  );
+  @override
+  late final GeneratedColumn<int> feeMinor = GeneratedColumn<int>(
+    'fee_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
     'currencyCode',
   );
@@ -14726,6 +14759,9 @@ class $ScheduleOccurrencesTable extends ScheduleOccurrences
     sequence,
     dueDate,
     amountMinor,
+    principalMinor,
+    interestMinor,
+    feeMinor,
     currencyCode,
     status,
     paidDate,
@@ -14820,6 +14856,30 @@ class $ScheduleOccurrencesTable extends ScheduleOccurrences
     } else if (isInserting) {
       context.missing(_amountMinorMeta);
     }
+    if (data.containsKey('principal_minor')) {
+      context.handle(
+        _principalMinorMeta,
+        principalMinor.isAcceptableOrUnknown(
+          data['principal_minor']!,
+          _principalMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('interest_minor')) {
+      context.handle(
+        _interestMinorMeta,
+        interestMinor.isAcceptableOrUnknown(
+          data['interest_minor']!,
+          _interestMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('fee_minor')) {
+      context.handle(
+        _feeMinorMeta,
+        feeMinor.isAcceptableOrUnknown(data['fee_minor']!, _feeMinorMeta),
+      );
+    }
     if (data.containsKey('currency_code')) {
       context.handle(
         _currencyCodeMeta,
@@ -14907,6 +14967,18 @@ class $ScheduleOccurrencesTable extends ScheduleOccurrences
         DriftSqlType.int,
         data['${effectivePrefix}amount_minor'],
       )!,
+      principalMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}principal_minor'],
+      ),
+      interestMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}interest_minor'],
+      ),
+      feeMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fee_minor'],
+      ),
       currencyCode: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}currency_code'],
@@ -14959,6 +15031,9 @@ class ScheduleOccurrenceRow extends DataClass
   final int sequence;
   final String dueDate;
   final int amountMinor;
+  final int? principalMinor;
+  final int? interestMinor;
+  final int? feeMinor;
   final String currencyCode;
   final String status;
   final String? paidDate;
@@ -14975,6 +15050,9 @@ class ScheduleOccurrenceRow extends DataClass
     required this.sequence,
     required this.dueDate,
     required this.amountMinor,
+    this.principalMinor,
+    this.interestMinor,
+    this.feeMinor,
     required this.currencyCode,
     required this.status,
     this.paidDate,
@@ -14996,6 +15074,15 @@ class ScheduleOccurrenceRow extends DataClass
     map['sequence'] = Variable<int>(sequence);
     map['due_date'] = Variable<String>(dueDate);
     map['amount_minor'] = Variable<int>(amountMinor);
+    if (!nullToAbsent || principalMinor != null) {
+      map['principal_minor'] = Variable<int>(principalMinor);
+    }
+    if (!nullToAbsent || interestMinor != null) {
+      map['interest_minor'] = Variable<int>(interestMinor);
+    }
+    if (!nullToAbsent || feeMinor != null) {
+      map['fee_minor'] = Variable<int>(feeMinor);
+    }
     map['currency_code'] = Variable<String>(currencyCode);
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || paidDate != null) {
@@ -15024,6 +15111,15 @@ class ScheduleOccurrenceRow extends DataClass
       sequence: Value(sequence),
       dueDate: Value(dueDate),
       amountMinor: Value(amountMinor),
+      principalMinor: principalMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(principalMinor),
+      interestMinor: interestMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(interestMinor),
+      feeMinor: feeMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(feeMinor),
       currencyCode: Value(currencyCode),
       status: Value(status),
       paidDate: paidDate == null && nullToAbsent
@@ -15052,6 +15148,9 @@ class ScheduleOccurrenceRow extends DataClass
       sequence: serializer.fromJson<int>(json['sequence']),
       dueDate: serializer.fromJson<String>(json['dueDate']),
       amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      principalMinor: serializer.fromJson<int?>(json['principalMinor']),
+      interestMinor: serializer.fromJson<int?>(json['interestMinor']),
+      feeMinor: serializer.fromJson<int?>(json['feeMinor']),
       currencyCode: serializer.fromJson<String>(json['currencyCode']),
       status: serializer.fromJson<String>(json['status']),
       paidDate: serializer.fromJson<String?>(json['paidDate']),
@@ -15073,6 +15172,9 @@ class ScheduleOccurrenceRow extends DataClass
       'sequence': serializer.toJson<int>(sequence),
       'dueDate': serializer.toJson<String>(dueDate),
       'amountMinor': serializer.toJson<int>(amountMinor),
+      'principalMinor': serializer.toJson<int?>(principalMinor),
+      'interestMinor': serializer.toJson<int?>(interestMinor),
+      'feeMinor': serializer.toJson<int?>(feeMinor),
       'currencyCode': serializer.toJson<String>(currencyCode),
       'status': serializer.toJson<String>(status),
       'paidDate': serializer.toJson<String?>(paidDate),
@@ -15092,6 +15194,9 @@ class ScheduleOccurrenceRow extends DataClass
     int? sequence,
     String? dueDate,
     int? amountMinor,
+    Value<int?> principalMinor = const Value.absent(),
+    Value<int?> interestMinor = const Value.absent(),
+    Value<int?> feeMinor = const Value.absent(),
     String? currencyCode,
     String? status,
     Value<String?> paidDate = const Value.absent(),
@@ -15108,6 +15213,13 @@ class ScheduleOccurrenceRow extends DataClass
     sequence: sequence ?? this.sequence,
     dueDate: dueDate ?? this.dueDate,
     amountMinor: amountMinor ?? this.amountMinor,
+    principalMinor: principalMinor.present
+        ? principalMinor.value
+        : this.principalMinor,
+    interestMinor: interestMinor.present
+        ? interestMinor.value
+        : this.interestMinor,
+    feeMinor: feeMinor.present ? feeMinor.value : this.feeMinor,
     currencyCode: currencyCode ?? this.currencyCode,
     status: status ?? this.status,
     paidDate: paidDate.present ? paidDate.value : this.paidDate,
@@ -15132,6 +15244,13 @@ class ScheduleOccurrenceRow extends DataClass
       amountMinor: data.amountMinor.present
           ? data.amountMinor.value
           : this.amountMinor,
+      principalMinor: data.principalMinor.present
+          ? data.principalMinor.value
+          : this.principalMinor,
+      interestMinor: data.interestMinor.present
+          ? data.interestMinor.value
+          : this.interestMinor,
+      feeMinor: data.feeMinor.present ? data.feeMinor.value : this.feeMinor,
       currencyCode: data.currencyCode.present
           ? data.currencyCode.value
           : this.currencyCode,
@@ -15157,6 +15276,9 @@ class ScheduleOccurrenceRow extends DataClass
           ..write('sequence: $sequence, ')
           ..write('dueDate: $dueDate, ')
           ..write('amountMinor: $amountMinor, ')
+          ..write('principalMinor: $principalMinor, ')
+          ..write('interestMinor: $interestMinor, ')
+          ..write('feeMinor: $feeMinor, ')
           ..write('currencyCode: $currencyCode, ')
           ..write('status: $status, ')
           ..write('paidDate: $paidDate, ')
@@ -15178,6 +15300,9 @@ class ScheduleOccurrenceRow extends DataClass
     sequence,
     dueDate,
     amountMinor,
+    principalMinor,
+    interestMinor,
+    feeMinor,
     currencyCode,
     status,
     paidDate,
@@ -15198,6 +15323,9 @@ class ScheduleOccurrenceRow extends DataClass
           other.sequence == this.sequence &&
           other.dueDate == this.dueDate &&
           other.amountMinor == this.amountMinor &&
+          other.principalMinor == this.principalMinor &&
+          other.interestMinor == this.interestMinor &&
+          other.feeMinor == this.feeMinor &&
           other.currencyCode == this.currencyCode &&
           other.status == this.status &&
           other.paidDate == this.paidDate &&
@@ -15217,6 +15345,9 @@ class ScheduleOccurrencesCompanion
   final Value<int> sequence;
   final Value<String> dueDate;
   final Value<int> amountMinor;
+  final Value<int?> principalMinor;
+  final Value<int?> interestMinor;
+  final Value<int?> feeMinor;
   final Value<String> currencyCode;
   final Value<String> status;
   final Value<String?> paidDate;
@@ -15234,6 +15365,9 @@ class ScheduleOccurrencesCompanion
     this.sequence = const Value.absent(),
     this.dueDate = const Value.absent(),
     this.amountMinor = const Value.absent(),
+    this.principalMinor = const Value.absent(),
+    this.interestMinor = const Value.absent(),
+    this.feeMinor = const Value.absent(),
     this.currencyCode = const Value.absent(),
     this.status = const Value.absent(),
     this.paidDate = const Value.absent(),
@@ -15252,6 +15386,9 @@ class ScheduleOccurrencesCompanion
     this.sequence = const Value.absent(),
     required String dueDate,
     required int amountMinor,
+    this.principalMinor = const Value.absent(),
+    this.interestMinor = const Value.absent(),
+    this.feeMinor = const Value.absent(),
     required String currencyCode,
     this.status = const Value.absent(),
     this.paidDate = const Value.absent(),
@@ -15275,6 +15412,9 @@ class ScheduleOccurrencesCompanion
     Expression<int>? sequence,
     Expression<String>? dueDate,
     Expression<int>? amountMinor,
+    Expression<int>? principalMinor,
+    Expression<int>? interestMinor,
+    Expression<int>? feeMinor,
     Expression<String>? currencyCode,
     Expression<String>? status,
     Expression<String>? paidDate,
@@ -15293,6 +15433,9 @@ class ScheduleOccurrencesCompanion
       if (sequence != null) 'sequence': sequence,
       if (dueDate != null) 'due_date': dueDate,
       if (amountMinor != null) 'amount_minor': amountMinor,
+      if (principalMinor != null) 'principal_minor': principalMinor,
+      if (interestMinor != null) 'interest_minor': interestMinor,
+      if (feeMinor != null) 'fee_minor': feeMinor,
       if (currencyCode != null) 'currency_code': currencyCode,
       if (status != null) 'status': status,
       if (paidDate != null) 'paid_date': paidDate,
@@ -15313,6 +15456,9 @@ class ScheduleOccurrencesCompanion
     Value<int>? sequence,
     Value<String>? dueDate,
     Value<int>? amountMinor,
+    Value<int?>? principalMinor,
+    Value<int?>? interestMinor,
+    Value<int?>? feeMinor,
     Value<String>? currencyCode,
     Value<String>? status,
     Value<String?>? paidDate,
@@ -15331,6 +15477,9 @@ class ScheduleOccurrencesCompanion
       sequence: sequence ?? this.sequence,
       dueDate: dueDate ?? this.dueDate,
       amountMinor: amountMinor ?? this.amountMinor,
+      principalMinor: principalMinor ?? this.principalMinor,
+      interestMinor: interestMinor ?? this.interestMinor,
+      feeMinor: feeMinor ?? this.feeMinor,
       currencyCode: currencyCode ?? this.currencyCode,
       status: status ?? this.status,
       paidDate: paidDate ?? this.paidDate,
@@ -15373,6 +15522,15 @@ class ScheduleOccurrencesCompanion
     if (amountMinor.present) {
       map['amount_minor'] = Variable<int>(amountMinor.value);
     }
+    if (principalMinor.present) {
+      map['principal_minor'] = Variable<int>(principalMinor.value);
+    }
+    if (interestMinor.present) {
+      map['interest_minor'] = Variable<int>(interestMinor.value);
+    }
+    if (feeMinor.present) {
+      map['fee_minor'] = Variable<int>(feeMinor.value);
+    }
     if (currencyCode.present) {
       map['currency_code'] = Variable<String>(currencyCode.value);
     }
@@ -15407,6 +15565,9 @@ class ScheduleOccurrencesCompanion
           ..write('sequence: $sequence, ')
           ..write('dueDate: $dueDate, ')
           ..write('amountMinor: $amountMinor, ')
+          ..write('principalMinor: $principalMinor, ')
+          ..write('interestMinor: $interestMinor, ')
+          ..write('feeMinor: $feeMinor, ')
           ..write('currencyCode: $currencyCode, ')
           ..write('status: $status, ')
           ..write('paidDate: $paidDate, ')
@@ -38968,6 +39129,9 @@ typedef $$ScheduleOccurrencesTableCreateCompanionBuilder =
       Value<int> sequence,
       required String dueDate,
       required int amountMinor,
+      Value<int?> principalMinor,
+      Value<int?> interestMinor,
+      Value<int?> feeMinor,
       required String currencyCode,
       Value<String> status,
       Value<String?> paidDate,
@@ -38987,6 +39151,9 @@ typedef $$ScheduleOccurrencesTableUpdateCompanionBuilder =
       Value<int> sequence,
       Value<String> dueDate,
       Value<int> amountMinor,
+      Value<int?> principalMinor,
+      Value<int?> interestMinor,
+      Value<int?> feeMinor,
       Value<String> currencyCode,
       Value<String> status,
       Value<String?> paidDate,
@@ -39111,6 +39278,21 @@ class $$ScheduleOccurrencesTableFilterComposer
 
   ColumnFilters<int> get amountMinor => $composableBuilder(
     column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get feeMinor => $composableBuilder(
+    column: $table.feeMinor,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -39253,6 +39435,21 @@ class $$ScheduleOccurrencesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get feeMinor => $composableBuilder(
+    column: $table.feeMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get status => $composableBuilder(
     column: $table.status,
     builder: (column) => ColumnOrderings(column),
@@ -39375,6 +39572,19 @@ class $$ScheduleOccurrencesTableAnnotationComposer
     column: $table.amountMinor,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get feeMinor =>
+      $composableBuilder(column: $table.feeMinor, builder: (column) => column);
 
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -39505,6 +39715,9 @@ class $$ScheduleOccurrencesTableTableManager
                 Value<int> sequence = const Value.absent(),
                 Value<String> dueDate = const Value.absent(),
                 Value<int> amountMinor = const Value.absent(),
+                Value<int?> principalMinor = const Value.absent(),
+                Value<int?> interestMinor = const Value.absent(),
+                Value<int?> feeMinor = const Value.absent(),
                 Value<String> currencyCode = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> paidDate = const Value.absent(),
@@ -39522,6 +39735,9 @@ class $$ScheduleOccurrencesTableTableManager
                 sequence: sequence,
                 dueDate: dueDate,
                 amountMinor: amountMinor,
+                principalMinor: principalMinor,
+                interestMinor: interestMinor,
+                feeMinor: feeMinor,
                 currencyCode: currencyCode,
                 status: status,
                 paidDate: paidDate,
@@ -39541,6 +39757,9 @@ class $$ScheduleOccurrencesTableTableManager
                 Value<int> sequence = const Value.absent(),
                 required String dueDate,
                 required int amountMinor,
+                Value<int?> principalMinor = const Value.absent(),
+                Value<int?> interestMinor = const Value.absent(),
+                Value<int?> feeMinor = const Value.absent(),
                 required String currencyCode,
                 Value<String> status = const Value.absent(),
                 Value<String?> paidDate = const Value.absent(),
@@ -39558,6 +39777,9 @@ class $$ScheduleOccurrencesTableTableManager
                 sequence: sequence,
                 dueDate: dueDate,
                 amountMinor: amountMinor,
+                principalMinor: principalMinor,
+                interestMinor: interestMinor,
+                feeMinor: feeMinor,
                 currencyCode: currencyCode,
                 status: status,
                 paidDate: paidDate,

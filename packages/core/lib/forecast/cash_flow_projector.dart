@@ -106,13 +106,13 @@ abstract final class CashFlowProjector {
       );
     }
 
-    // Group active What-If adjustments by YYYY-MM within [today, horizonEnd].
+    // Group active What-If adjustments by YYYY-MM strictly after today through horizonEnd.
     final whatIfByMonth = <String, List<ProjectionAdjustment>>{};
     for (final adj in input.adjustments) {
       if (!adj.enabled) continue;
       final dt = parseIsoDate(adj.targetDate);
       if (dt == null) continue;
-      if (dt.isBefore(today) || dt.isAfter(horizonEnd)) continue;
+      if (!dt.isAfter(today) || dt.isAfter(horizonEnd)) continue;
       final key = _monthKey(dt.year, dt.month);
       whatIfByMonth.putIfAbsent(key, () => []).add(adj);
     }
@@ -289,6 +289,10 @@ abstract final class CashFlowProjector {
       }
 
       // 3. Loans & Installments (kind == 'installment', active == true).
+      // Recurring `ScheduleKind.cardPayment` schedules are intentionally
+      // excluded here: future credit-card discretionary swipes are already
+      // captured by `variableSpendMinor`, while existing posted card balances
+      // as of `today` are projected once below via `existingCardBalancesDue`.
       var loansInstallmentsMinor = 0;
       for (final sched in input.activeSchedules) {
         if (!sched.active || sched.kind != ScheduleKind.installment) continue;
@@ -320,6 +324,39 @@ abstract final class CashFlowProjector {
             ),
           );
         }
+      }
+
+      // 3b. Existing Unpaid Revolving Credit Card Balances (one-off as of today).
+      // Due dates on or before `today` are placed in Month 0 so unpaid
+      // statement balances due today/overdue are still reflected in cash flow.
+      var cardBalancesDueMinor = 0;
+      for (final due in input.existingCardBalancesDue) {
+        if (due.amountMinor <= 0) continue;
+        final dt = parseIsoDate(due.dueDate);
+        if (dt == null || dt.isAfter(horizonEnd)) continue;
+        final fallsInThisMonth = isFirst
+            ? (!dt.isAfter(windowEnd))
+            : (dt.year == year && dt.month == month && dt.isAfter(today));
+        if (!fallsInThisMonth) continue;
+        final converted = ForecastResult.convertToTargetMinor(
+          sourceMinor: due.amountMinor,
+          sourceCurrencyCode: due.currencyCode,
+          targetSpec: input.currencySpec,
+          currencies: input.currencies,
+          fxRates: input.fxRates,
+        );
+        cardBalancesDueMinor += converted;
+        items.add(
+          ForecastLineItem(
+            date: due.dueDate,
+            title: due.accountName,
+            amountMinor: converted,
+            kind: ForecastLineItemKind.cardBalanceDue,
+            sourceCurrencyCode: due.currencyCode,
+            originalAmountMinor: due.amountMinor,
+            subtitle: due.subtitle ?? 'Card balance due',
+          ),
+        );
       }
 
       // 4. What-If Adjustments.
@@ -374,9 +411,12 @@ abstract final class CashFlowProjector {
       };
 
       final totalInflows = regularIncomeMinor + whatIfInflowsMinor;
-      final fixedOutflows =
-          fixedBillsMinor + loansInstallmentsMinor + whatIfOutflowsMinor;
+      final fixedOutflows = fixedBillsMinor +
+          loansInstallmentsMinor +
+          cardBalancesDueMinor +
+          whatIfOutflowsMinor;
 
+      final monthStartingCash = runningActiveCash;
       runningFixedOnlyCash += totalInflows - fixedOutflows;
       runningActiveCash += totalInflows - fixedOutflows - variableSpendMinor;
 
@@ -397,8 +437,10 @@ abstract final class CashFlowProjector {
           whatIfInflowsMinor: whatIfInflowsMinor,
           fixedBillsMinor: fixedBillsMinor,
           loansInstallmentsMinor: loansInstallmentsMinor,
+          cardBalancesDueMinor: cardBalancesDueMinor,
           whatIfOutflowsMinor: whatIfOutflowsMinor,
           variableSpendMinor: variableSpendMinor,
+          startingCashMinor: monthStartingCash,
           endingCashMinor: runningActiveCash,
           fixedOnlyEndingCashMinor: runningFixedOnlyCash,
           breakEvenEndingCashMinor: runningFixedOnlyCash,
@@ -455,6 +497,7 @@ abstract final class CashFlowProjector {
       horizonEndingCashMinor: finalBuckets.last.endingCashMinor,
       breakEven: breakEven,
       currencySpec: input.currencySpec,
+      asOfDate: today,
     );
   }
 

@@ -31,6 +31,7 @@ class MobileNotificationCaptureService
   final AppPreferencesRepository preferencesRepo;
 
   bool _listenerAttached = false;
+  bool _genericAliasesPurged = false;
   Future<int>? _inFlightScan;
   Future<void> _ingestQueue = Future<void>.value();
 
@@ -241,13 +242,40 @@ class MobileNotificationCaptureService
     return run;
   }
 
+  Future<void> _ensureGenericAliasesPurged() async {
+    if (_genericAliasesPurged) return;
+    _genericAliasesPurged = true;
+    try {
+      final rows = await (db.select(db.merchantAliases)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final now = nowEpochMs();
+      for (final row in rows) {
+        if (NotificationParserV2.isGenericAliasPattern(row.rawPattern)) {
+          await (db.update(db.merchantAliases)
+                ..where((t) => t.uuid.equals(row.uuid)))
+              .write(
+            MerchantAliasesCompanion(
+              deletedAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // Best-effort cleanup; never block notification ingestion or review.
+    }
+  }
+
   Future<int> _ingestJsonLinesSerial(List<String> jsonLines) async {
+    await _ensureGenericAliasesPurged();
     final prefs = await preferencesRepo.load();
     final pkgRows = await providerRepo.watchPackages().first;
     final pkgByAndroidName = {
       for (final p in pkgRows)
         if (p.active) p.androidPackage: p,
     };
+    final allMerchants = await merchantRepo.watchAll().first;
 
     var insertedCount = 0;
     for (final line in jsonLines) {
@@ -293,9 +321,26 @@ class MobileNotificationCaptureService
       }
 
       // Read-only alias lookup (never writes to `merchant_aliases` until Confirm!).
-      final alias = await merchantRepo.resolveByRawPattern(
-        parsed.normalizedMerchant,
-      );
+      String? resolvedMerchantUuid;
+      if (!NotificationParserV2.isGenericAliasPattern(parsed.normalizedMerchant)) {
+        final alias = await merchantRepo.resolveByRawPattern(
+          parsed.normalizedMerchant,
+        );
+        resolvedMerchantUuid = alias?.merchantUuid;
+      }
+      if (resolvedMerchantUuid == null &&
+          !NotificationParserV2.isGenericAliasPattern(parsed.merchantLabel)) {
+        final normLabel =
+            NotificationParserV2.normalizeMerchant(parsed.merchantLabel);
+        final byName = allMerchants
+            .where(
+              (m) =>
+                  !m.archived &&
+                  NotificationParserV2.normalizeMerchant(m.name) == normLabel,
+            )
+            .firstOrNull;
+        resolvedMerchantUuid = byName?.uuid;
+      }
 
       final event = StagedEvent(
         uuid: newUuidV7(),
@@ -306,7 +351,7 @@ class MobileNotificationCaptureService
         parsedAmountMinor: parsed.amountMinor,
         parsedCurrency: parsed.currencyCode,
         resolvedProviderUuid: providerPkg?.providerUuid,
-        resolvedMerchantUuid: alias?.merchantUuid,
+        resolvedMerchantUuid: resolvedMerchantUuid,
         dedupeHash: parsed.dedupeHash,
         notificationKey: raw.notificationKey,
         status: StagedEventStatus.pending,
@@ -538,41 +583,138 @@ class MobileNotificationCaptureService
     return matches;
   }
 
+  /// Returns the expense category UUID from the most recent posted non-reversal
+  /// expense entry for [merchantUuid], so void-and-repost corrections take
+  /// precedence over a stale `defaultExpenseAccountUuid`.
+  Future<String?> _latestExpenseCategoryForMerchant(String merchantUuid) async {
+    final recentEntries = await (db.select(db.entries)
+          ..where(
+            (t) =>
+                t.merchantUuid.equals(merchantUuid) &
+                t.status.equals(EntryStatus.posted.dbValue) &
+                t.kind.equals(EntryKind.expense.dbValue) &
+                t.deletedAt.isNull(),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.date),
+            (t) => OrderingTerm.desc(t.updatedAt),
+          ])
+          ..limit(8))
+        .get();
+    for (final entry in recentEntries) {
+      if ((entry.memo ?? '').toLowerCase().startsWith('reversal')) continue;
+      final postings = await (db.select(db.postings)
+            ..where(
+              (t) =>
+                  t.entryUuid.equals(entry.uuid) &
+                  t.debitMinor.isBiggerThanValue(0) &
+                  t.deletedAt.isNull(),
+            ))
+          .get();
+      for (final p in postings) {
+        final acc = await (db.select(db.accounts)
+              ..where(
+                (t) =>
+                    t.uuid.equals(p.accountUuid) &
+                    t.nature.equals(AccountNature.expense.dbValue) &
+                    t.archived.equals(false) &
+                    t.deletedAt.isNull(),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+        if (acc != null) return acc.uuid;
+      }
+    }
+    return null;
+  }
+
   @override
   Future<StagedEventReviewSuggestion> prepareStagedEventReview(
     StagedEvent event,
   ) async {
+    await _ensureGenericAliasesPurged();
     final amount = event.parsedAmountMinor ?? 0;
     final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
     final parsed = _parseStagedEvent(event);
-    final rawHaystack = '${event.rawTitle} ${event.rawBody}'.toLowerCase();
+    final rawText = '${event.rawTitle} ${event.rawBody}';
+    final rawHaystack = rawText.toLowerCase();
 
     final accounts = await DriftAccountRepository(db).watchAll().first;
+    final expenseCategories = accounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.expense,
+        )
+        .toList();
     final matchedWallet = parsed == null
         ? null
         : NotificationParserV2.matchAccount(
             parsed: parsed,
-            rawText: '${event.rawTitle} ${event.rawBody}',
+            rawText: rawText,
             accounts: accounts,
             resolvedProviderUuid: event.resolvedProviderUuid,
           );
 
-    // Resolve default category from merchant if available.
-    String? suggestedCategoryUuid;
+    // Resolve merchant (explicit resolvedMerchantUuid -> normalized merchant name).
+    Merchant? resolvedMerchant;
     String? suggestedMerchantName = parsed?.merchantLabel;
     if (event.resolvedMerchantUuid != null) {
-      final m = await merchantRepo.getByUuid(event.resolvedMerchantUuid!);
-      if (m != null) {
-        suggestedCategoryUuid = m.defaultExpenseAccountUuid;
-        suggestedMerchantName = m.name;
+      resolvedMerchant = await merchantRepo.getByUuid(event.resolvedMerchantUuid!);
+    }
+    if (resolvedMerchant == null &&
+        parsed != null &&
+        !NotificationParserV2.isGenericAliasPattern(parsed.merchantLabel)) {
+      final allMerchants = await merchantRepo.watchAll().first;
+      final normLabel =
+          NotificationParserV2.normalizeMerchant(parsed.merchantLabel);
+      resolvedMerchant = allMerchants
+          .where(
+            (m) =>
+                !m.archived &&
+                NotificationParserV2.normalizeMerchant(m.name) == normLabel,
+          )
+          .firstOrNull;
+    }
+
+    String? suggestedCategoryUuid;
+    if (resolvedMerchant != null) {
+      suggestedMerchantName = resolvedMerchant.name;
+      // Prefer the most recently posted category (captures manual corrections)
+      // before falling back to `defaultExpenseAccountUuid`.
+      final latestCat =
+          await _latestExpenseCategoryForMerchant(resolvedMerchant.uuid);
+      suggestedCategoryUuid =
+          latestCat ?? resolvedMerchant.defaultExpenseAccountUuid;
+    }
+
+    // Multi-category override: GrabFood alerts should suggest Food & Dining
+    // even when generic "Grab" defaults to Transport.
+    if (rawHaystack.contains('grabfood')) {
+      final foodCat = expenseCategories
+          .where((c) => c.name.toLowerCase().contains('food'))
+          .firstOrNull;
+      if (foodCat != null) {
+        suggestedCategoryUuid = foodCat.uuid;
       }
+    }
+
+    // Fallback for unseen merchants: PH keyword category classifier.
+    if (suggestedCategoryUuid == null && !(parsed?.isIncome ?? false)) {
+      final guessedCat = NotificationParserV2.suggestExpenseCategory(
+        merchantLabel: suggestedMerchantName ?? '',
+        rawText: rawText,
+        expenseCategories: expenseCategories,
+      );
+      suggestedCategoryUuid = guessedCat?.uuid;
     }
 
     final existingMatches = await findReceiptMatches(event);
 
     // Score non-self people for a Collection suggestion using:
     // 1. Saved `person_channels` (senderAlias / accountNumber)
-    // 2. Person name match in notification text
+    // 2. Person name (or initialed name like "L. G") match in notification text
     // 3. Open AR/AP balance closeness within rounding tolerance
     final personRepo = DriftPersonRepository(db);
     final peopleBalances =
@@ -634,10 +776,13 @@ class MobileNotificationCaptureService
           (alertIsIncome && bal > 0) || (!alertIsIncome && bal < 0);
       if (amount > 0 && directionMatches) {
         final diff = (bal.abs() - amount).abs();
+        var balanceMatched = false;
         if (diff == 0) {
           score += 50;
+          balanceMatched = true;
         } else if (diff <= tolerance) {
           score += 40;
+          balanceMatched = true;
         } else {
           // Also check individual open split postings for this person.
           final openItems =
@@ -647,7 +792,21 @@ class MobileNotificationCaptureService
                 o.isReceivable == alertIsIncome &&
                 (o.remainingMinor - amount).abs() <= tolerance,
           );
-          if (matchingOpen) score += 38;
+          if (matchingOpen) {
+            score += 38;
+            balanceMatched = true;
+          }
+        }
+        // Initialed sender cue (e.g. "L. G" for "Lance") when open balance matches.
+        if (balanceMatched && nameLower.isNotEmpty) {
+          final firstInitial = nameLower[0];
+          final initialPattern = RegExp(
+            '\\b${RegExp.escape(firstInitial)}\\.?\\s+[a-z]\\.?\\b',
+            caseSensitive: false,
+          );
+          if (initialPattern.hasMatch(rawHaystack)) {
+            score += 25;
+          }
         }
       }
 
@@ -677,43 +836,71 @@ class MobileNotificationCaptureService
         assetWallets.isNotEmpty &&
         liabilityCards.isNotEmpty) {
       LedgerAccount? targetCard;
-      if (matchedWallet != null &&
-          matchedWallet.nature == AccountNature.liability) {
-        targetCard = matchedWallet;
-      } else {
+      if (rawHaystack.contains('easy credit')) {
         targetCard = liabilityCards
-                .where(
-                  (c) =>
-                      c.providerUuid != null &&
-                      c.providerUuid == event.resolvedProviderUuid,
-                )
-                .firstOrNull ??
-            liabilityCards.firstOrNull;
+            .where((c) => c.name.toLowerCase().contains('easy credit'))
+            .firstOrNull;
+      } else if (rawHaystack.contains('personal loan')) {
+        targetCard = liabilityCards
+            .where((c) => c.name.toLowerCase().contains('personal loan'))
+            .firstOrNull;
+      } else if (rawHaystack.contains('landers')) {
+        targetCard = liabilityCards
+            .where((c) => c.name.toLowerCase().contains('landers'))
+            .firstOrNull;
       }
+      targetCard ??= (matchedWallet != null &&
+              matchedWallet.nature == AccountNature.liability)
+          ? matchedWallet
+          : (liabilityCards
+                  .where(
+                    (c) =>
+                        c.providerUuid != null &&
+                        c.providerUuid == event.resolvedProviderUuid &&
+                        !c.name.toLowerCase().contains('easy credit') &&
+                        !c.name.toLowerCase().contains('personal loan'),
+                  )
+                  .firstOrNull ??
+              liabilityCards
+                  .where(
+                    (c) =>
+                        c.providerUuid != null &&
+                        c.providerUuid == event.resolvedProviderUuid,
+                  )
+                  .firstOrNull ??
+              liabilityCards.firstOrNull);
+
       LedgerAccount? fromWallet;
       if (matchedWallet != null &&
           matchedWallet.nature == AccountNature.asset) {
         fromWallet = matchedWallet;
       } else {
-        fromWallet = assetWallets
-                .where(
-                  (w) =>
-                      w.providerUuid != null &&
-                      (w.providerUuid == event.resolvedProviderUuid ||
-                          w.providerUuid == targetCard?.providerUuid),
-                )
+        final providerAssets = assetWallets
+            .where(
+              (w) =>
+                  w.providerUuid != null &&
+                  (w.providerUuid == event.resolvedProviderUuid ||
+                      w.providerUuid == targetCard?.providerUuid),
+            )
+            .toList();
+        fromWallet = providerAssets
+                .where((w) => w.name.toLowerCase().contains('wallet'))
                 .firstOrNull ??
+            providerAssets.firstOrNull ??
             assetWallets.firstOrNull;
       }
       suggestedWalletUuid = fromWallet?.uuid;
       suggestedToWalletUuid = targetCard?.uuid;
     } else if (parsed?.isTransfer == true && assetWallets.length >= 2) {
-      final others =
-          assetWallets.where((a) => a.uuid != matchedWallet?.uuid).toList();
-      final byText = others
-          .where((a) => rawHaystack.contains(a.name.trim().toLowerCase()))
-          .firstOrNull;
-      suggestedToWalletUuid = byText?.uuid ?? others.firstOrNull?.uuid;
+      final pair = NotificationParserV2.resolveTransferAccounts(
+        parsed: parsed!,
+        rawText: rawText,
+        matchedWallet: matchedWallet,
+        assetWallets: assetWallets,
+        resolvedProviderUuid: event.resolvedProviderUuid,
+      );
+      suggestedWalletUuid = pair.from?.uuid ?? suggestedWalletUuid;
+      suggestedToWalletUuid = pair.to?.uuid;
     }
 
     StagedEventActionKind suggestedAction;
@@ -1250,6 +1437,19 @@ class MobileNotificationCaptureService
           .firstOrNull;
       if (matchedMerchant != null) {
         merchantUuid = matchedMerchant.uuid;
+        // Keep the merchant's default expense category synced to the user's
+        // latest confirmed choice (so corrections stick on future alerts).
+        if (!isIncome &&
+            expenseOrIncomeAccountUuid != null &&
+            matchedMerchant.defaultExpenseAccountUuid !=
+                expenseOrIncomeAccountUuid) {
+          await merchantRepo.upsert(
+            matchedMerchant.copyWith(
+              defaultExpenseAccountUuid: expenseOrIncomeAccountUuid,
+              sync: matchedMerchant.sync.copyWith(updatedAt: nowEpochMs()),
+            ),
+          );
+        }
       } else {
         merchantUuid = newUuidV7();
         await merchantRepo.upsert(
@@ -1262,8 +1462,20 @@ class MobileNotificationCaptureService
           ),
         );
       }
-      final rawPattern = NotificationParserV2.normalizeMerchant(event.rawTitle);
-      if (rawPattern.length >= 3) {
+
+      // Learn from the parsed merchant label (or confirmed merchant name),
+      // NEVER from generic notification titles like "Maya" or "Transaction".
+      final parsedForLearn = _parseStagedEvent(event);
+      final candidatePatterns = <String>{
+        if (parsedForLearn != null &&
+            !NotificationParserV2.isGenericAliasPattern(
+              parsedForLearn.normalizedMerchant,
+            ))
+          parsedForLearn.normalizedMerchant,
+        if (!NotificationParserV2.isGenericAliasPattern(cleanMerchant))
+          NotificationParserV2.normalizeMerchant(cleanMerchant),
+      };
+      for (final rawPattern in candidatePatterns) {
         await merchantRepo.upsertAlias(
           MerchantAlias(
             uuid: newUuidV7(),

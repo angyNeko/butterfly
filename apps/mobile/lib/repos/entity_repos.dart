@@ -1154,11 +1154,22 @@ class DriftMerchantRepository
   @override
   Future<void> upsertAlias(MerchantAlias alias) async {
     final now = nowEpochMs();
+    final normalizedPattern = alias.rawPattern.trim().toLowerCase();
+    // Deduplicate by active rawPattern so repeated confirmations update the
+    // existing alias in place rather than inserting duplicate rows.
+    final existing = await (db.select(db.merchantAliases)
+          ..where(
+            (t) =>
+                t.rawPattern.equals(normalizedPattern) & t.deletedAt.isNull(),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    final targetUuid = existing?.uuid ?? alias.uuid;
     await db.into(db.merchantAliases).insertOnConflictUpdate(
           MerchantAliasesCompanion(
-            uuid: Value(alias.uuid),
+            uuid: Value(targetUuid),
             merchantUuid: Value(alias.merchantUuid),
-            rawPattern: Value(alias.rawPattern.trim().toLowerCase()),
+            rawPattern: Value(normalizedPattern),
             defaultAccountUuid: Value(alias.defaultAccountUuid),
             ownerId: Value(alias.sync.ownerId),
             syncSeq: Value(alias.sync.syncSeq),
@@ -1273,6 +1284,9 @@ class DriftScheduleRepository
         sequence: row.sequence,
         dueDate: row.dueDate,
         amountMinor: row.amountMinor,
+        principalMinor: row.principalMinor,
+        interestMinor: row.interestMinor,
+        feeMinor: row.feeMinor,
         currencyCode: row.currencyCode,
         status: ScheduleOccurrenceStatus.fromDbValue(row.status),
         paidDate: row.paidDate,
@@ -1373,6 +1387,7 @@ class DriftScheduleRepository
 
       for (var i = 0; i < sorted.length; i++) {
         final occ = sorted[i];
+        occ.validateSplit();
         await db.into(db.scheduleOccurrences).insertOnConflictUpdate(
               ScheduleOccurrencesCompanion(
                 uuid: Value(occ.uuid ?? newUuidV7()),
@@ -1380,6 +1395,9 @@ class DriftScheduleRepository
                 sequence: Value(i + 1),
                 dueDate: Value(occ.dueDate),
                 amountMinor: Value(occ.amountMinor),
+                principalMinor: Value(occ.principalMinor),
+                interestMinor: Value(occ.interestMinor),
+                feeMinor: Value(occ.feeMinor),
                 currencyCode: Value(occ.currencyCode),
                 status: Value(occ.status.dbValue),
                 paidDate: Value(occ.paidDate),

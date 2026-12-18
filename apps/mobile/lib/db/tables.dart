@@ -381,6 +381,9 @@ class ScheduleOccurrences extends Table with SyncableTable {
   IntColumn get sequence => integer().withDefault(const Constant(1))();
   TextColumn get dueDate => text()();
   IntColumn get amountMinor => integer()();
+  IntColumn get principalMinor => integer().nullable()();
+  IntColumn get interestMinor => integer().nullable()();
+  IntColumn get feeMinor => integer().nullable()();
   TextColumn get currencyCode => text()
       .references(Currencies, #code, onDelete: KeyAction.restrict)();
   TextColumn get status => text().withDefault(const Constant('unpaid'))();

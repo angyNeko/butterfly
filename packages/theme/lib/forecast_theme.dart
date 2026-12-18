@@ -4,10 +4,12 @@
 import 'package:butterfly_core/core.dart';
 import 'package:flutter/material.dart';
 
-/// Dedicated visual tokens for the Cash Flow Forecast page, keeping all
-/// semantic chart colors, negative-zone fills, spacing, and typography
+/// Dedicated visual tokens for the Cash Forecast page, keeping all semantic
+/// chart colors, negative-zone fills, spacing, chip contrast, and typography
 /// separated from widget and calculation logic.
 class CashFlowForecastTheme {
+  // Semantic series colors
+  final Color startBalanceColor;
   final Color fixedBillsColor;
   final Color loansColor;
   final Color oneOffsColor;
@@ -16,6 +18,8 @@ class CashFlowForecastTheme {
   final Color activePlanColor;
   final Color breakEvenColor;
   final Color fixedOnlyColor;
+
+  // Surfaces, lines & selection highlights
   final Color negativeZoneFill;
   final Color negativeTextColor;
   final Color positiveTextColor;
@@ -24,10 +28,46 @@ class CashFlowForecastTheme {
   final Color tooltipBackground;
   final Color tooltipBorder;
   final Color badgeSurface;
+  final Color selectedColumnHighlight;
+  final Color selectedColumnBorder;
+  final Color summaryCardBackground;
+  final Color summaryCardBorder;
+
+  // Chip & past-item visual tokens
+  final Color selectedChipBackground;
+  final Color selectedChipForeground;
+  final Color unselectedChipForeground;
+  final Color pastBadgeBackground;
+  final Color pastBadgeForeground;
+  final double mutedRowOpacity;
+
+  // Spacing & chart geometry tokens
   final double chartHeight;
+  final double topPanelHeight;
+  final double bottomPanelHeight;
+  final double leftAxisReservedSize;
+  final double rightAxisReservedSize;
+  final double bottomAxisReservedSize;
   final double cardRadius;
+  final double cardPadding;
+  final double panelGap;
+  final double sectionGap;
+
+  // Typography tokens
+  final TextStyle panelTitleStyle;
+  final TextStyle panelSubtitleStyle;
+  final TextStyle axisLabelStyle;
+  final TextStyle axisBottomLabelStyle;
+  final TextStyle legendLabelStyle;
+  final TextStyle summaryMonthStyle;
+  final TextStyle summaryMetricLabelStyle;
+  final TextStyle summaryMetricValueStyle;
+  final TextStyle selectedChipLabelStyle;
+  final TextStyle unselectedChipLabelStyle;
+  final TextStyle pastBadgeTextStyle;
 
   const CashFlowForecastTheme({
+    required this.startBalanceColor,
     required this.fixedBillsColor,
     required this.loansColor,
     required this.oneOffsColor,
@@ -44,16 +84,51 @@ class CashFlowForecastTheme {
     required this.tooltipBackground,
     required this.tooltipBorder,
     required this.badgeSurface,
+    required this.selectedColumnHighlight,
+    required this.selectedColumnBorder,
+    required this.summaryCardBackground,
+    required this.summaryCardBorder,
+    required this.selectedChipBackground,
+    required this.selectedChipForeground,
+    required this.unselectedChipForeground,
+    required this.pastBadgeBackground,
+    required this.pastBadgeForeground,
+    required this.panelTitleStyle,
+    required this.panelSubtitleStyle,
+    required this.axisLabelStyle,
+    required this.axisBottomLabelStyle,
+    required this.legendLabelStyle,
+    required this.summaryMonthStyle,
+    required this.summaryMetricLabelStyle,
+    required this.summaryMetricValueStyle,
+    required this.selectedChipLabelStyle,
+    required this.unselectedChipLabelStyle,
+    required this.pastBadgeTextStyle,
+    this.mutedRowOpacity = 0.56,
     this.chartHeight = 240,
+    this.topPanelHeight = 190,
+    this.bottomPanelHeight = 166,
+    this.leftAxisReservedSize = 56,
+    this.rightAxisReservedSize = 12,
+    this.bottomAxisReservedSize = 28,
     this.cardRadius = 22,
+    this.cardPadding = 18,
+    this.panelGap = 12,
+    this.sectionGap = 16,
   });
 
   factory CashFlowForecastTheme.of(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
+    final tt = theme.textTheme;
+
+    final selectedChipBg = isDark ? Colors.white : cs.primary;
+    final selectedChipFg = isDark ? const Color(0xFF0B0E14) : Colors.white;
 
     return CashFlowForecastTheme(
+      startBalanceColor:
+          isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
       fixedBillsColor: const Color(0xFF3B82F6),
       loansColor: const Color(0xFFF97316),
       oneOffsColor: const Color(0xFF8B5CF6),
@@ -76,6 +151,66 @@ class CashFlowForecastTheme {
           : Colors.white.withValues(alpha: 0.97),
       tooltipBorder: cs.outlineVariant,
       badgeSurface: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+      selectedColumnHighlight:
+          cs.primary.withValues(alpha: isDark ? 0.14 : 0.08),
+      selectedColumnBorder: cs.primary.withValues(alpha: isDark ? 0.45 : 0.32),
+      summaryCardBackground: isDark
+          ? cs.surfaceContainerHigh.withValues(alpha: 0.78)
+          : cs.surfaceContainerLowest.withValues(alpha: 0.94),
+      summaryCardBorder:
+          cs.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.78),
+      selectedChipBackground: selectedChipBg,
+      selectedChipForeground: selectedChipFg,
+      unselectedChipForeground: cs.onSurface,
+      pastBadgeBackground:
+          cs.outlineVariant.withValues(alpha: isDark ? 0.36 : 0.50),
+      pastBadgeForeground: cs.onSurfaceVariant,
+      panelTitleStyle: (tt.titleSmall ?? const TextStyle(fontSize: 14))
+          .copyWith(fontWeight: FontWeight.w800, color: cs.onSurface),
+      panelSubtitleStyle: (tt.bodySmall ?? const TextStyle(fontSize: 12))
+          .copyWith(color: cs.onSurfaceVariant),
+      axisLabelStyle: (tt.labelSmall ?? const TextStyle(fontSize: 10)).copyWith(
+        color: cs.onSurfaceVariant,
+        fontSize: 10,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      axisBottomLabelStyle:
+          (tt.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+        color: cs.onSurfaceVariant,
+        fontWeight: FontWeight.w600,
+      ),
+      legendLabelStyle:
+          (tt.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+        fontWeight: FontWeight.w600,
+        color: cs.onSurface,
+      ),
+      summaryMonthStyle: (tt.labelLarge ?? const TextStyle(fontSize: 13))
+          .copyWith(fontWeight: FontWeight.w800, color: cs.onSurface),
+      summaryMetricLabelStyle: (tt.labelSmall ?? const TextStyle(fontSize: 10))
+          .copyWith(
+        color: cs.onSurfaceVariant,
+        fontWeight: FontWeight.w600,
+        fontSize: 10,
+      ),
+      summaryMetricValueStyle: (tt.labelMedium ?? const TextStyle(fontSize: 12))
+          .copyWith(
+        fontWeight: FontWeight.w800,
+        color: cs.onSurface,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      selectedChipLabelStyle: (tt.labelMedium ?? const TextStyle(fontSize: 12))
+          .copyWith(fontWeight: FontWeight.w700, color: selectedChipFg),
+      unselectedChipLabelStyle:
+          (tt.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(
+        fontWeight: FontWeight.w700,
+        color: cs.onSurface,
+      ),
+      pastBadgeTextStyle: (tt.labelSmall ?? const TextStyle(fontSize: 10))
+          .copyWith(
+        color: cs.onSurfaceVariant,
+        fontWeight: FontWeight.w700,
+        fontSize: 10,
+      ),
     );
   }
 
@@ -88,11 +223,17 @@ class CashFlowForecastTheme {
       return '$sign${spec.symbol}${(absVal / 1000000).toStringAsFixed(1)}M';
     }
     if (absVal >= 1000) {
-      return '$sign${spec.symbol}${(absVal / 1000).toStringAsFixed(1)}k';
+      final k = absVal / 1000;
+      final isWhole = (k - k.round()).abs() < 0.05;
+      return '$sign${spec.symbol}${isWhole ? k.round().toString() : k.toStringAsFixed(1)}k';
     }
     return '$sign${spec.symbol}${absVal.round()}';
   }
 
-  static String formatMoney(int minor, CurrencySpec spec, {bool showSign = false}) =>
+  static String formatMoney(
+    int minor,
+    CurrencySpec spec, {
+    bool showSign = false,
+  }) =>
       Money(minor, spec.code).format(spec, showSign: showSign);
 }

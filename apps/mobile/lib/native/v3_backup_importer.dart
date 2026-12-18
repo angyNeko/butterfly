@@ -1444,7 +1444,15 @@ class V3BackupImporter {
             final targetUuid = (!isPreAnchor && driftAccUuid != null)
                 ? driftAccUuid
                 : sysEquity.uuid;
-            final counterUuid = isOpening ? sysEquity.uuid : sysRounding.uuid;
+            final targetAcc = allAccounts
+                .where((a) => a.uuid == targetUuid)
+                .firstOrNull;
+            final isLiabilityTarget = targetAcc != null &&
+                AccountNature.fromDbValue(targetAcc.nature) ==
+                    AccountNature.liability;
+            final counterUuid = (isOpening || isLiabilityTarget)
+                ? sysEquity.uuid
+                : sysRounding.uuid;
             if (targetUuid == counterUuid) continue;
             final absAmt = amountMinor.abs();
             await _insertBalancedEntry(

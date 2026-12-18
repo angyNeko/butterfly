@@ -16,6 +16,15 @@ class ScheduleTemplate {
   final String currencyCode;
   final String? expenseOrIncomeAccountUuid;
   final String? paymentOrDepositAccountUuid;
+
+  /// Optional linked Loan / BNPL / Credit Card liability account UUID for
+  /// `ScheduleKind.installment` schedules.
+  final String? liabilityAccountUuid;
+
+  /// Optional default Interest / Finance Charges expense account UUID for
+  /// installment settlements with interest or fees.
+  final String? interestExpenseAccountUuid;
+
   final List<String> tagUuids;
   final String? memo;
 
@@ -24,6 +33,8 @@ class ScheduleTemplate {
     this.currencyCode = 'PHP',
     this.expenseOrIncomeAccountUuid,
     this.paymentOrDepositAccountUuid,
+    this.liabilityAccountUuid,
+    this.interestExpenseAccountUuid,
     this.tagUuids = const [],
     this.memo,
   });
@@ -53,6 +64,12 @@ class ScheduleTemplate {
               (decoded['paymentOrDepositAccountUuid'] ??
                       decoded['paymentAccountUuid'])
                   ?.toString(),
+          liabilityAccountUuid: (decoded['liabilityAccountUuid'] ??
+                  decoded['liability_account_uuid'])
+              ?.toString(),
+          interestExpenseAccountUuid: (decoded['interestExpenseAccountUuid'] ??
+                  decoded['interest_expense_account_uuid'])
+              ?.toString(),
           tagUuids: tags,
           memo: decoded['memo']?.toString(),
         );
@@ -68,6 +85,10 @@ class ScheduleTemplate {
           'expenseOrIncomeAccountUuid': expenseOrIncomeAccountUuid,
         if (paymentOrDepositAccountUuid != null)
           'paymentOrDepositAccountUuid': paymentOrDepositAccountUuid,
+        if (liabilityAccountUuid != null)
+          'liabilityAccountUuid': liabilityAccountUuid,
+        if (interestExpenseAccountUuid != null)
+          'interestExpenseAccountUuid': interestExpenseAccountUuid,
         if (tagUuids.isNotEmpty) 'tagUuids': tagUuids,
         if (memo != null && memo!.trim().isNotEmpty) 'memo': memo!.trim(),
       });

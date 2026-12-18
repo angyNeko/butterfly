@@ -945,11 +945,21 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                 ?.value ??
             const <EntryWithDetails>[])
         : const <EntryWithDetails>[];
+    final allSchedules = isLiabilityCard
+        ? (ref.watch(schedulesProvider).asData?.value ??
+            const <LedgerSchedule>[])
+        : const <LedgerSchedule>[];
+    final allOccurrences = isLiabilityCard
+        ? (ref.watch(allScheduleOccurrencesProvider).asData?.value ??
+            const <ScheduleOccurrence>[])
+        : const <ScheduleOccurrence>[];
     final cardSummary = isLiabilityCard
         ? CreditCardCycleCalculator.compute(
             account: selectedBalance!.account,
             currentBalanceMinor: selectedBalance.balanceMinor,
             entries: cardFullFeed,
+            schedules: allSchedules,
+            occurrences: allOccurrences,
           )
         : null;
     final cardSpec = isLiabilityCard

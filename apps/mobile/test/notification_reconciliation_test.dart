@@ -949,4 +949,279 @@ void main() {
       expect(pending.first.parsedAmountMinor, 1000);
     },
   );
+
+  test(
+    'Alias learning never stores generic rawTitle "maya", purges poisoned aliases, deduplicates, and updates merchant default category',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final merchantRepo = DriftMerchantRepository(env.db);
+      final allAccs = await env.accounts.watchAll().first;
+      final shopping = allAccs.firstWhere((a) => a.name == 'Shopping');
+      final coffee = allAccs.firstWhere(
+        (a) => a.name.toLowerCase().contains('coffee') || a.name == 'Food & Dining',
+      );
+
+      // Seed a legacy poisoned alias ("maya" -> unrelated merchant).
+      final oldMerchant = Merchant(
+        uuid: newUuidV7(),
+        name: 'Old Merchant',
+        defaultExpenseAccountUuid: coffee.uuid,
+      );
+      await merchantRepo.upsert(oldMerchant);
+      await merchantRepo.upsertAlias(
+        MerchantAlias(
+          uuid: newUuidV7(),
+          merchantUuid: oldMerchant.uuid,
+          rawPattern: 'maya',
+          defaultAccountUuid: env.maya.uuid,
+        ),
+      );
+
+      const line1 =
+          '{"packageName":"com.paymaya",'
+          '"title":"Maya",'
+          '"text":"You paid PHP 499.00 at SM STORE-MEGAMALL using card ending in 5018.",'
+          '"postTime":1797400000000}';
+      expect(await env.service.ingestJsonLines([line1]), 1);
+
+      // Poisoned "maya" alias should be purged automatically.
+      expect(await merchantRepo.resolveByRawPattern('maya'), isNull);
+
+      final ev1 = (await env.staged.watchAll(status: StagedEventStatus.pending).first).first;
+      // Unseen SM STORE-MEGAMALL should be guessed as Shopping, not Coffee!
+      final suggestion1 = await env.service.prepareStagedEventReview(ev1);
+      expect(suggestion1.suggestedCategoryUuid, shopping.uuid);
+
+      // Confirm once as coffee, then confirm a second alert as Shopping -> default updates!
+      await env.service.confirmStagedEvent(
+        event: ev1,
+        isIncome: false,
+        paymentAccountUuid: env.maya.uuid,
+        expenseOrIncomeAccountUuid: coffee.uuid,
+        merchantName: 'SM STORE-MEGAMALL',
+        memo: 'SM STORE-MEGAMALL',
+      );
+
+      const line2 =
+          '{"packageName":"com.paymaya",'
+          '"title":"Maya",'
+          '"text":"You paid PHP 599.00 at SM STORE-MEGAMALL using card ending in 5018.",'
+          '"postTime":1797400300000}';
+      expect(await env.service.ingestJsonLines([line2]), 1);
+      final ev2 = (await env.staged.watchAll(status: StagedEventStatus.pending).first).first;
+      await env.service.confirmStagedEvent(
+        event: ev2,
+        isIncome: false,
+        paymentAccountUuid: env.maya.uuid,
+        expenseOrIncomeAccountUuid: shopping.uuid,
+        merchantName: 'SM STORE-MEGAMALL',
+        memo: 'SM STORE-MEGAMALL',
+      );
+
+      // Verify no "maya" alias was created, alias is deduplicated, and default category updated.
+      expect(await merchantRepo.resolveByRawPattern('maya'), isNull);
+      final activeAliases = await (env.db.select(env.db.merchantAliases)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      expect(
+        activeAliases.where((a) => a.rawPattern == 'sm store megamall').length,
+        1,
+      );
+      final smMerch = (await merchantRepo.watchAll().first)
+          .firstWhere((m) => m.name == 'SM STORE-MEGAMALL');
+      expect(smMerch.defaultExpenseAccountUuid, shopping.uuid);
+    },
+  );
+
+  test(
+    'PH category classifier and GrabFood override suggest accurate categories for first-time merchants',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final allAccs = await env.accounts.watchAll().first;
+      final expenseCats = allAccs
+          .where((a) => !a.isSystem && !a.archived && a.nature == AccountNature.expense)
+          .toList();
+
+      expect(
+        NotificationParserV2.suggestExpenseCategory(
+          merchantLabel: 'THE LANDMARK DEPARTMENT S',
+          rawText: 'You paid PHP 519.00 at THE LANDMARK DEPARTMENT S',
+          expenseCategories: expenseCats,
+        )?.name,
+        'Shopping',
+      );
+      expect(
+        NotificationParserV2.suggestExpenseCategory(
+          merchantLabel: 'TRINOMA CINEMAS-QC',
+          rawText: 'You paid PHP 440.00 at TRINOMA CINEMAS-QC',
+          expenseCategories: expenseCats,
+        )?.name,
+        'Entertainment',
+      );
+      expect(
+        NotificationParserV2.suggestExpenseCategory(
+          merchantLabel: 'DOTr MRT-3',
+          rawText: 'You paid PHP 10.00 at DOTr MRT-3',
+          expenseCategories: expenseCats,
+        )?.name,
+        'Transport',
+      );
+      expect(
+        NotificationParserV2.suggestExpenseCategory(
+          merchantLabel: 'Google Cloud',
+          rawText: 'You paid USD 5.00 at Google CLOUD JMVBSD',
+          expenseCategories: expenseCats,
+        )?.name,
+        'Bills & Utilities',
+      );
+      expect(
+        NotificationParserV2.suggestExpenseCategory(
+          merchantLabel: 'GrabFood',
+          rawText: 'You paid PHP 189.68 at GrabFood',
+          expenseCategories: expenseCats,
+        )?.name,
+        'Food & Dining',
+      );
+    },
+  );
+
+  test(
+    'Transfer direction and Pay Card auto-fill handle Maya Savings/Wallet, GoalSave, ATM, and Maya Credit Cards',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final groups = await DriftAccountGroupRepository(env.db).watchAll().first;
+      final ewalletGroup = groups.firstWhere((g) => g.name == 'E-Wallet');
+      final bankGroup = groups.firstWhere((g) => g.name == 'Bank');
+      final ccGroup = groups.firstWhere((g) => g.name == 'Credit Card');
+      final providers = await DriftProviderRepository(env.db).watchAll().first;
+      final mayaProv = providers.firstWhere((p) => p.name == 'Maya');
+      final goTymeProv = providers.firstWhere((p) => p.name.contains('GoTyme'));
+
+      // Attach Maya provider to Maya Wallet and add Maya Savings, Maya Landers, Maya Easy Credit, GoTyme, Goal Save.
+      await env.accounts.upsert(env.maya.copyWith(providerUuid: mayaProv.uuid));
+      final mayaSavings = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: bankGroup.uuid,
+        providerUuid: mayaProv.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Savings',
+        nature: AccountNature.asset,
+      );
+      final mayaLanders = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ccGroup.uuid,
+        providerUuid: mayaProv.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Landers',
+        nature: AccountNature.liability,
+        lastFourDigits: '5018',
+      );
+      final mayaEasyCredit = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ccGroup.uuid,
+        providerUuid: mayaProv.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Easy Credit',
+        nature: AccountNature.liability,
+      );
+      final goTyme = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: bankGroup.uuid,
+        providerUuid: goTymeProv.uuid,
+        currencyCode: 'PHP',
+        name: 'GoTyme',
+        nature: AccountNature.asset,
+      );
+      final goalSave = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ewalletGroup.uuid,
+        providerUuid: goTymeProv.uuid,
+        currencyCode: 'PHP',
+        name: 'Goal Save',
+        nature: AccountNature.asset,
+      );
+      final cashGroup = groups.firstWhere((g) => g.name == 'Cash');
+      final cash = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: cashGroup.uuid,
+        currencyCode: 'PHP',
+        name: 'Cash',
+        nature: AccountNature.asset,
+      );
+      for (final a in [mayaSavings, mayaLanders, mayaEasyCredit, goTyme, goalSave, cash]) {
+        await env.accounts.upsert(a);
+      }
+
+      // 1. Maya Wallet Cash In -> Maya Savings -> Maya Wallet
+      await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Wallet · Cash in successful 👍","text":"PHP 500.00 added to your Maya Wallet.","postTime":1797410000000}',
+      ]);
+      final ev1 = (await env.staged.watchAll(status: StagedEventStatus.pending).first).last;
+      final s1 = await env.service.prepareStagedEventReview(ev1);
+      expect(s1.suggestedAction, StagedEventActionKind.transfer);
+      expect(s1.suggestedWalletUuid, mayaSavings.uuid);
+      expect(s1.suggestedToWalletUuid, env.maya.uuid);
+
+      // 2. Maya Savings Money Deposited -> Maya Wallet -> Maya Savings
+      await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Savings · Money deposited 👍","text":"PHP 25,000.00 deposited to Maya Savings.","postTime":1797410600000}',
+      ]);
+      final ev2 = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 2500000);
+      final s2 = await env.service.prepareStagedEventReview(ev2);
+      expect(s2.suggestedAction, StagedEventActionKind.transfer);
+      expect(s2.suggestedWalletUuid, env.maya.uuid);
+      expect(s2.suggestedToWalletUuid, mayaSavings.uuid);
+
+      // 3. GoTyme GoalSave -> GoTyme -> Goal Save
+      await env.service.ingestJsonLines([
+        '{"packageName":"ph.com.gotyme","title":"GoalSave: Account opened and funds deposited","text":"PHP 1,000.00 deposited to GoalSave.","postTime":1797411200000}',
+      ]);
+      final ev3 = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 100000);
+      final s3 = await env.service.prepareStagedEventReview(ev3);
+      expect(s3.suggestedAction, StagedEventActionKind.transfer);
+      expect(s3.suggestedWalletUuid, goTyme.uuid);
+      expect(s3.suggestedToWalletUuid, goalSave.uuid);
+
+      // 4. BANCNET ATM -> Maya Wallet -> Cash
+      await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Maya","text":"You withdrew PHP 1,918.00 at BANCNET ATM from your Maya Wallet.","postTime":1797411800000}',
+      ]);
+      final ev4 = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 191800);
+      final s4 = await env.service.prepareStagedEventReview(ev4);
+      expect(s4.suggestedAction, StagedEventActionKind.transfer);
+      expect(s4.suggestedWalletUuid, env.maya.uuid);
+      expect(s4.suggestedToWalletUuid, cash.uuid);
+
+      // 5. Maya Credit Cards bill payment -> Pay Card (Maya Wallet -> Maya Landers)
+      await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Bill payment processing","text":"Your payment of PHP 3,728.08 to Maya Credit Cards is complete.","postTime":1797412400000}',
+      ]);
+      final ev5 = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 372808);
+      final s5 = await env.service.prepareStagedEventReview(ev5);
+      expect(s5.suggestedAction, StagedEventActionKind.cardPayment);
+      expect(s5.suggestedWalletUuid, env.maya.uuid);
+      expect(s5.suggestedToWalletUuid, mayaLanders.uuid);
+
+      // 6. Maya Easy Credit payment -> Pay Card (Maya Wallet -> Maya Easy Credit)
+      await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Maya","text":"Payment of PHP 5,529.81 to Maya Easy Credit is complete.","postTime":1797413000000}',
+      ]);
+      final ev6 = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 552981);
+      final s6 = await env.service.prepareStagedEventReview(ev6);
+      expect(s6.suggestedAction, StagedEventActionKind.cardPayment);
+      expect(s6.suggestedWalletUuid, env.maya.uuid);
+      expect(s6.suggestedToWalletUuid, mayaEasyCredit.uuid);
+    },
+  );
 }

@@ -359,6 +359,9 @@ class WebRowCodec {
         'sequence': o.sequence,
         'due_date': o.dueDate,
         'amount_minor': o.amountMinor,
+        'principal_minor': o.principalMinor,
+        'interest_minor': o.interestMinor,
+        'fee_minor': o.feeMinor,
         'currency_code': o.currencyCode,
         'status': o.status.dbValue,
         'paid_date': o.paidDate,
@@ -860,6 +863,9 @@ class WebRowCodec {
               sequence: _asInt(d['sequence'], fallback: 1),
               dueDate: d['due_date']?.toString() ?? '',
               amountMinor: _asInt(d['amount_minor']),
+              principalMinor: _asIntOrNull(d['principal_minor']),
+              interestMinor: _asIntOrNull(d['interest_minor']),
+              feeMinor: _asIntOrNull(d['fee_minor']),
               currencyCode: d['currency_code']?.toString() ?? 'PHP',
               status: ScheduleOccurrenceStatus.fromDbValue(
                 d['status']?.toString() ??

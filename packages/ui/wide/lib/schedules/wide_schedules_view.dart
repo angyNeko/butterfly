@@ -1307,19 +1307,68 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                                     currencyCode: spec.code,
                                     memo: memo,
                                   )
-                                : await ledger.postExpense(
-                                    date: _date,
-                                    expenseAccountUuid: _catAccountUuid!,
-                                    paymentAccountUuid: _paymentAccountUuid!,
-                                    amountMinor: minor,
-                                    feeMinor: fee,
-                                    feeExpenseAccountUuid:
-                                        fee > 0 ? _interestExpenseUuid : null,
-                                    currencyCode: spec.code,
-                                    merchantUuid: widget.due.merchantUuid,
-                                    memo: memo,
-                                    tagUuids: tpl?.tagUuids ?? const [],
-                                  );
+                                : (widget.schedule?.kind ==
+                                            ScheduleKind.installment &&
+                                        tpl?.liabilityAccountUuid != null &&
+                                        accById.containsKey(
+                                          tpl!.liabilityAccountUuid,
+                                        ))
+                                    ? await () {
+                                        final groups = ref
+                                                .read(accountGroupsProvider)
+                                                .asData
+                                                ?.value ??
+                                            const <AccountGroup>[];
+                                        final groupById = {
+                                          for (final g in groups) g.uuid: g,
+                                        };
+                                        final liabAcc = accById[
+                                            tpl.liabilityAccountUuid!]!;
+                                        final isCcInstallment =
+                                            isRevolvingCreditCardAccount(
+                                          liabAcc,
+                                          groupById,
+                                        );
+                                        return ledger.postInstallmentSettlement(
+                                          date: _date,
+                                          paymentAccountUuid:
+                                              _paymentAccountUuid!,
+                                          principalMinor: minor,
+                                          interestMinor: 0,
+                                          feeMinor: fee,
+                                          currencyCode: spec.code,
+                                          isCreditCardInstallment:
+                                              isCcInstallment,
+                                          loanLiabilityAccountUuid:
+                                              isCcInstallment
+                                                  ? null
+                                                  : liabAcc.uuid,
+                                          expenseAccountUuid: isCcInstallment
+                                              ? _catAccountUuid
+                                              : null,
+                                          interestExpenseAccountUuid: fee > 0
+                                              ? _interestExpenseUuid
+                                              : null,
+                                          merchantUuid: widget.due.merchantUuid,
+                                          memo: memo,
+                                          tagUuids: tpl.tagUuids,
+                                        );
+                                      }()
+                                    : await ledger.postExpense(
+                                        date: _date,
+                                        expenseAccountUuid: _catAccountUuid!,
+                                        paymentAccountUuid:
+                                            _paymentAccountUuid!,
+                                        amountMinor: minor,
+                                        feeMinor: fee,
+                                        feeExpenseAccountUuid: fee > 0
+                                            ? _interestExpenseUuid
+                                            : null,
+                                        currencyCode: spec.code,
+                                        merchantUuid: widget.due.merchantUuid,
+                                        memo: memo,
+                                        tagUuids: tpl?.tagUuids ?? const [],
+                                      );
 
                         if (rateChangedFromCard && _updateCardDefaultRate) {
                           await ref.read(accountRepositoryProvider).upsert(

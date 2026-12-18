@@ -108,6 +108,16 @@ class AccountGroup {
         lower == 'banks';
   }
 
+  /// Whether this group holds revolving credit cards (as opposed to standalone
+  /// BNPL / Loans or Payables).
+  bool get isCreditCardGroup {
+    if (nature != AccountNature.liability) return false;
+    final lower = name.trim().toLowerCase();
+    return lower == 'credit card' ||
+        lower == 'credit cards' ||
+        lower.contains('credit card');
+  }
+
   AccountGroup copyWith({
     String? uuid,
     String? name,
@@ -514,4 +524,17 @@ bool isLiquidMoneyAccount(
   if (groupById.isEmpty) return true;
   final group = groupById[account.accountGroupUuid];
   return group != null && group.isLiquidMoneyGroup;
+}
+
+/// Returns `true` if [account] is an active revolving Credit Card liability
+/// (strictly excluding standalone BNPL / Loan and Payable liabilities).
+bool isRevolvingCreditCardAccount(
+  LedgerAccount account,
+  Map<String, AccountGroup> groupById,
+) {
+  if (account.isSystem || account.archived) return false;
+  if (account.nature != AccountNature.liability) return false;
+  final group = groupById[account.accountGroupUuid];
+  if (group == null) return false;
+  return group.isCreditCardGroup;
 }

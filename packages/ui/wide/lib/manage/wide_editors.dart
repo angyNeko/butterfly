@@ -767,8 +767,10 @@ class _WideReconcileBalanceDialogBodyState
     final isInflow = (!isLiability && (deltaMinor ?? 0) >= 0) ||
         (isLiability && (deltaMinor ?? 0) < 0);
 
-    if (!_reasonPickedManually && isLiability && (deltaMinor ?? 0) < 0) {
-      _reason = BalanceReconciliationReason.transfer;
+    if (!_reasonPickedManually && isLiability) {
+      _reason = (deltaMinor ?? 0) < 0
+          ? BalanceReconciliationReason.transfer
+          : BalanceReconciliationReason.startingBalance;
     }
 
     final walletAssetAccounts = balances

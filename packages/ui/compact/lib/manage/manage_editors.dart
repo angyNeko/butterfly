@@ -797,10 +797,13 @@ class _ReconcileBalanceSheetState
     final isInflow = (!isLiability && (deltaMinor ?? 0) >= 0) ||
         (isLiability && (deltaMinor ?? 0) < 0);
 
-    // Smart default: if a Credit Card's balance owed decreased, default to
-    // "Paid from wallet(s)/bank(s)" automatically unless the user chose otherwise.
-    if (!_reasonPickedManually && isLiability && (deltaMinor ?? 0) < 0) {
-      _reason = BalanceReconciliationReason.transfer;
+    // Smart default for liabilities: balance decrease defaults to "Paid from
+    // wallet(s)/bank(s)"; initial setup / balance increase defaults to
+    // "Starting Balance" (SYS_OPENING_EQUITY, never SYS_ROUNDING).
+    if (!_reasonPickedManually && isLiability) {
+      _reason = (deltaMinor ?? 0) < 0
+          ? BalanceReconciliationReason.transfer
+          : BalanceReconciliationReason.startingBalance;
     }
 
     final walletAssetAccounts = balances

@@ -47,6 +47,7 @@ void main() {
       expect(dec.totalDays, 15);
       expect(dec.regularIncomeMinor, 2200000);
       expect(dec.variableSpendMinor, 15 * 50000);
+      expect(dec.startingCashMinor, 5000000);
       expect(dec.endingCashMinor, 5000000 + 2200000 - (15 * 50000));
 
       // Jan 2027: 31 days, both 10th and 25th paydays.
@@ -56,6 +57,53 @@ void main() {
       expect(jan.totalDays, 31);
       expect(jan.regularIncomeMinor, 4400000);
       expect(jan.variableSpendMinor, 31 * 50000);
+      expect(jan.startingCashMinor, dec.endingCashMinor);
+
+      final feb = result.buckets[2];
+      expect(feb.startingCashMinor, jan.endingCashMinor);
+      expect(result.asOfDate, asOf);
+    });
+
+    test('excludes What-If adjustments dated on or before today', () {
+      final pastAdj = ProjectionAdjustment(
+        uuid: 'adj_past',
+        title: 'Yesterday Bonus',
+        direction: AdjustmentDirection.inflow,
+        targetDate: '2026-12-15',
+        amountMinor: 500000,
+      );
+      final todayAdj = ProjectionAdjustment(
+        uuid: 'adj_today',
+        title: 'Today Expense',
+        direction: AdjustmentDirection.outflow,
+        targetDate: '2026-12-16',
+        amountMinor: 300000,
+      );
+      final futureAdj = ProjectionAdjustment(
+        uuid: 'adj_future',
+        title: 'Tomorrow Bonus',
+        direction: AdjustmentDirection.inflow,
+        targetDate: '2026-12-17',
+        amountMinor: 700000,
+      );
+
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 1000000,
+          adjustments: [pastAdj, todayAdj, futureAdj],
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.flatDaily,
+            flatDailyCapMinor: 0,
+          ),
+        ),
+      );
+
+      final dec = result.buckets[0];
+      expect(dec.whatIfInflowsMinor, 700000);
+      expect(dec.whatIfOutflowsMinor, 0);
+      expect(dec.lineItems.map((i) => i.adjustmentUuid), ['adj_future']);
     });
 
     test('weekdaySplit counts exact high/low weekdays per month', () {
@@ -413,6 +461,101 @@ void main() {
       expect(verdict.badge, 'Shortfall ahead');
       expect(verdict.headline, contains('bills and loans exceed'));
       expect(verdict.detail, contains('starting numbers'));
+    });
+
+    test('excludes recurring card_payment schedules & projects existing card balances once without double-counting', () {
+      // As of 2026-12-18:
+      // - Opening liquid cash: ₱50,000
+      // - Recurring card_payment schedule (₱12,000/mo): MUST be excluded
+      // - Existing revolving card balances due:
+      //     * Current statement due ₱8,000 on 2026-12-28 (Month 0)
+      //     * Unbilled posted charges ₱4,000 on 2027-01-28 (Month 1)
+      // - Active CC installment occurrence: ₱2,500 (₱2,200 principal + ₱300 interest) on 2027-01-15 (Month 1)
+      //   Projected at full cash payment ₱2,500 under loansInstallmentsMinor.
+      const scenario = ProjectionScenario(
+        horizonMonths: 3,
+        variableMode: VariableSpendMode.flatDaily,
+        flatDailyCapMinor: 0,
+      );
+
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 5000000, // ₱50,000
+          activeSchedules: [
+            LedgerSchedule(
+              uuid: 'sched_card_pay',
+              name: 'Monthly Card Auto-Pay',
+              kind: ScheduleKind.cardPayment,
+              timingMode: ScheduleTimingMode.staticTiming,
+              cadenceUuid: 'cad_monthly',
+              nextRunDate: '2026-12-25',
+              templateJson:
+                  const ScheduleTemplate(amountMinor: 1200000).toJsonString(),
+            ),
+            LedgerSchedule(
+              uuid: 'sched_cc_inst',
+              name: 'CC Gadget Installment',
+              kind: ScheduleKind.installment,
+              timingMode: ScheduleTimingMode.manual,
+              nextRunDate: '2027-01-15',
+              templateJson: const ScheduleTemplate(
+                amountMinor: 250000,
+                liabilityAccountUuid: 'cc-bpi',
+              ).toJsonString(),
+            ),
+          ],
+          cadences: const [monthlyCadence],
+          occurrences: const [
+            ScheduleOccurrence(
+              uuid: 'occ-cc-1',
+              scheduleUuid: 'sched_cc_inst',
+              sequence: 1,
+              dueDate: '2027-01-15',
+              amountMinor: 250000, // ₱2,500 full cash outflow
+              principalMinor: 220000,
+              interestMinor: 30000,
+              currencyCode: 'PHP',
+            ),
+          ],
+          existingCardBalancesDue: const [
+            ExistingCardBalanceDue(
+              accountUuid: 'cc-bpi',
+              accountName: 'BPI Visa',
+              dueDate: '2026-12-28',
+              amountMinor: 800000, // ₱8,000 statement due
+              subtitle: 'Current statement due',
+            ),
+            ExistingCardBalanceDue(
+              accountUuid: 'cc-bpi',
+              accountName: 'BPI Visa',
+              dueDate: '2027-01-28',
+              amountMinor: 400000, // ₱4,000 unbilled posted charges
+              subtitle: 'Unbilled charges (next cycle)',
+            ),
+          ],
+          scenario: scenario,
+        ),
+      );
+
+      // Month 0 (Dec 2026): ONLY the ₱8,000 existing statement due (NOT ₱12,000 card_payment!)
+      final m0 = result.buckets[0];
+      expect(m0.cardBalancesDueMinor, 800000);
+      expect(m0.loansInstallmentsMinor, 0);
+      expect(m0.fixedBillsMinor, 0);
+      expect(m0.endingCashMinor, 5000000 - 800000);
+
+      // Month 1 (Jan 2027): ₱4,000 unbilled card balance + ₱2,500 installment cash outflow
+      final m1 = result.buckets[1];
+      expect(m1.cardBalancesDueMinor, 400000);
+      expect(m1.loansInstallmentsMinor, 250000);
+      expect(m1.endingCashMinor, 5000000 - 800000 - 400000 - 250000);
+
+      // Month 2 (Feb 2027): zero card balances due (one-off only!)
+      final m2 = result.buckets[2];
+      expect(m2.cardBalancesDueMinor, 0);
+      expect(m2.loansInstallmentsMinor, 0);
+      expect(m2.endingCashMinor, m1.endingCashMinor);
     });
   });
 }

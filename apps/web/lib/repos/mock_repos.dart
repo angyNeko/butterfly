@@ -1530,6 +1530,7 @@ class _MockScheduleRepo implements ScheduleRepository {
         .removeWhere((_, o) => o.scheduleUuid == header.uuid);
     for (var i = 0; i < sorted.length; i++) {
       final d = sorted[i];
+      d.validateSplit();
       final id = d.uuid ?? newUuidV7();
       _db.scheduleOccurrences[id] = ScheduleOccurrence(
         uuid: id,
@@ -1537,6 +1538,9 @@ class _MockScheduleRepo implements ScheduleRepository {
         sequence: i + 1,
         dueDate: d.dueDate,
         amountMinor: d.amountMinor,
+        principalMinor: d.principalMinor,
+        interestMinor: d.interestMinor,
+        feeMinor: d.feeMinor,
         currencyCode: d.currencyCode,
         status: d.status,
         paidDate: d.paidDate,
@@ -2517,6 +2521,10 @@ class _MockLedgerRepo implements LedgerRepository {
             );
           }
           resolvedCounterUuid = counterAccountUuid;
+        } else if (acc.nature == AccountNature.liability) {
+          throw const InvalidPostingException(
+            'Select an expense or income category for liability interest/fee reconciliation (SYS_ROUNDING cannot be used for liabilities).',
+          );
         } else {
           resolvedCounterUuid =
               _sysAccount(SystemAccountCodes.roundingVariance).uuid;
@@ -2551,6 +2559,10 @@ class _MockLedgerRepo implements LedgerRepository {
           kind = debitTarget
               ? (acc.nature.isDebitNormal ? EntryKind.income : EntryKind.refund)
               : EntryKind.expense;
+        } else if (acc.nature == AccountNature.liability) {
+          throw const InvalidPostingException(
+            'Select an expense or income category for unlogged liability items, or choose Starting Balance (SYS_ROUNDING cannot be used for liabilities).',
+          );
         } else {
           resolvedCounterUuid =
               _sysAccount(SystemAccountCodes.roundingVariance).uuid;
@@ -2734,6 +2746,344 @@ class _MockLedgerRepo implements LedgerRepository {
           ),
         ],
       ),
+    );
+  }
+
+  @override
+  Future<String> postLoanOpeningBalance({
+    required String date,
+    required String loanLiabilityAccountUuid,
+    required int unpaidPrincipalMinor,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  }) async {
+    if (unpaidPrincipalMinor <= 0) {
+      throw const InvalidPostingException(
+        'Unpaid loan principal must be positive.',
+      );
+    }
+    final loanAcc = _db.accounts[loanLiabilityAccountUuid];
+    if (loanAcc == null || loanAcc.nature != AccountNature.liability) {
+      throw const InvalidPostingException(
+        'Loan opening balance target must be a liability account.',
+      );
+    }
+    final equity = _sysAccount(SystemAccountCodes.openingBalanceEquity);
+    final currency = currencyCode.toUpperCase();
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: EntryKind.opening,
+        memo: (memo != null && memo.trim().isNotEmpty)
+            ? memo.trim()
+            : 'Loan Opening Principal (${loanAcc.name})',
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: equity.uuid,
+            amountMinor: unpaidPrincipalMinor,
+            currencyCode: currency,
+          ),
+          PostingDraft.credit(
+            accountUuid: loanLiabilityAccountUuid,
+            amountMinor: unpaidPrincipalMinor,
+            currencyCode: currency,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<String> postLoanPurchase({
+    required String date,
+    required String loanLiabilityAccountUuid,
+    required String counterAccountUuid,
+    required int principalMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  }) async {
+    if (principalMinor <= 0) {
+      throw const InvalidPostingException(
+        'Loan purchase principal must be positive.',
+      );
+    }
+    if (loanLiabilityAccountUuid == counterAccountUuid) {
+      throw const InvalidPostingException(
+        'Loan liability and purchase counter-account must differ.',
+      );
+    }
+    final loanAcc = _db.accounts[loanLiabilityAccountUuid];
+    if (loanAcc == null || loanAcc.nature != AccountNature.liability) {
+      throw const InvalidPostingException(
+        'Loan purchase target must be a liability account.',
+      );
+    }
+    final counterAcc = _db.accounts[counterAccountUuid];
+    if (counterAcc == null ||
+        (counterAcc.nature != AccountNature.expense &&
+            counterAcc.nature != AccountNature.asset)) {
+      throw const InvalidPostingException(
+        'Loan purchase counter-account must be an expense or asset account.',
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: counterAcc.nature == AccountNature.expense
+            ? EntryKind.expense
+            : EntryKind.transfer,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        postings: [
+          PostingDraft.debit(
+            accountUuid: counterAccountUuid,
+            amountMinor: principalMinor,
+            currencyCode: currency,
+            tagUuids: tagUuids,
+          ),
+          PostingDraft.credit(
+            accountUuid: loanLiabilityAccountUuid,
+            amountMinor: principalMinor,
+            currencyCode: currency,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<String> postInstallmentSettlement({
+    required String date,
+    required String paymentAccountUuid,
+    required int principalMinor,
+    int interestMinor = 0,
+    int feeMinor = 0,
+    required String currencyCode,
+    required bool isCreditCardInstallment,
+    String? loanLiabilityAccountUuid,
+    String? expenseAccountUuid,
+    String? interestExpenseAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  }) async {
+    final totalMinor = principalMinor + interestMinor + feeMinor;
+    validateOccurrenceSplit(
+      amountMinor: totalMinor,
+      principalMinor: principalMinor,
+      interestMinor: interestMinor,
+      feeMinor: feeMinor,
+    );
+    final financeChargeMinor = interestMinor + feeMinor;
+    if (financeChargeMinor > 0 &&
+        (interestExpenseAccountUuid == null ||
+            interestExpenseAccountUuid.isEmpty)) {
+      throw const InvalidPostingException(
+        'Select an Interest / Finance Charges expense category for the interest/fee portion.',
+      );
+    }
+    final currency = currencyCode.toUpperCase();
+    final postings = <PostingDraft>[];
+    final EntryKind kind;
+    if (isCreditCardInstallment) {
+      if (principalMinor > 0 &&
+          (expenseAccountUuid == null || expenseAccountUuid.isEmpty)) {
+        throw const InvalidPostingException(
+          'Select an expense category for the credit-card installment slice.',
+        );
+      }
+      kind = EntryKind.expense;
+      if (principalMinor > 0) {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: expenseAccountUuid!,
+            amountMinor: principalMinor,
+            currencyCode: currency,
+            tagUuids: tagUuids,
+          ),
+        );
+      }
+      if (financeChargeMinor > 0) {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: interestExpenseAccountUuid!,
+            amountMinor: financeChargeMinor,
+            currencyCode: currency,
+          ),
+        );
+      }
+      postings.add(
+        PostingDraft.credit(
+          accountUuid: paymentAccountUuid,
+          amountMinor: totalMinor,
+          currencyCode: currency,
+        ),
+      );
+    } else {
+      if (principalMinor > 0 &&
+          (loanLiabilityAccountUuid == null ||
+              loanLiabilityAccountUuid.isEmpty)) {
+        throw const InvalidPostingException(
+          'Select a Loan / BNPL liability account for standalone loan settlement.',
+        );
+      }
+      if (loanLiabilityAccountUuid != null &&
+          loanLiabilityAccountUuid.isNotEmpty) {
+        final loanAcc = _db.accounts[loanLiabilityAccountUuid];
+        if (loanAcc == null || loanAcc.nature != AccountNature.liability) {
+          throw const InvalidPostingException(
+            'Standalone installment settlement target must be a liability account.',
+          );
+        }
+      }
+      kind = EntryKind.transfer;
+      if (principalMinor > 0) {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: loanLiabilityAccountUuid!,
+            amountMinor: principalMinor,
+            currencyCode: currency,
+            tagUuids: tagUuids,
+          ),
+        );
+      }
+      if (financeChargeMinor > 0) {
+        postings.add(
+          PostingDraft.debit(
+            accountUuid: interestExpenseAccountUuid!,
+            amountMinor: financeChargeMinor,
+            currencyCode: currency,
+          ),
+        );
+      }
+      postings.add(
+        PostingDraft.credit(
+          accountUuid: paymentAccountUuid,
+          amountMinor: totalMinor,
+          currencyCode: currency,
+        ),
+      );
+    }
+    return _postSync(
+      EntryDraft(
+        date: date,
+        kind: kind,
+        merchantUuid: merchantUuid,
+        memo: memo,
+        externalRef: externalRef,
+        postings: postings,
+      ),
+    );
+  }
+
+  @override
+  Future<SysRoundingLoanRepairResult> repairSysRoundingLoanEntries({
+    bool dryRun = true,
+    String? overrideCounterAccountUuid,
+    int minAmountMinor = 101,
+  }) async {
+    final sysRounding = _sysAccount(SystemAccountCodes.roundingVariance);
+    final targetCounter = (overrideCounterAccountUuid != null &&
+            overrideCounterAccountUuid.isNotEmpty)
+        ? _db.accounts[overrideCounterAccountUuid]
+        : _sysAccount(SystemAccountCodes.openingBalanceEquity);
+    if (targetCounter == null) {
+      throw InvalidPostingException(
+        'Account $overrideCounterAccountUuid does not exist.',
+      );
+    }
+
+    final candidates = <SysRoundingLoanRepairCandidate>[];
+    final items = <({LedgerEntry entry, List<LedgerPosting> postings})>[];
+    for (final entry in _db.entries.values) {
+      if (entry.status != EntryStatus.posted ||
+          entry.reversedEntryUuid != null) {
+        continue;
+      }
+      final pRows = _db.postings.values
+          .where((p) => p.entryUuid == entry.uuid)
+          .toList();
+      final roundingPosting =
+          pRows.where((p) => p.accountUuid == sysRounding.uuid).firstOrNull;
+      if (roundingPosting == null) continue;
+      final amt = roundingPosting.debitMinor > 0
+          ? roundingPosting.debitMinor
+          : roundingPosting.creditMinor;
+      if (amt < minAmountMinor) continue;
+
+      final liabPosting = pRows.where((p) {
+        final a = _db.accounts[p.accountUuid];
+        return a != null && a.nature == AccountNature.liability;
+      }).firstOrNull;
+      if (liabPosting == null) continue;
+      final liabAcc = _db.accounts[liabPosting.accountUuid]!;
+      candidates.add(
+        SysRoundingLoanRepairCandidate(
+          entryUuid: entry.uuid,
+          date: entry.date,
+          liabilityAccountUuid: liabAcc.uuid,
+          liabilityAccountName: liabAcc.name,
+          amountMinor: amt,
+          currencyCode: roundingPosting.currencyCode,
+          memo: entry.memo,
+        ),
+      );
+      items.add((entry: entry, postings: pRows));
+    }
+
+    if (dryRun || items.isEmpty) {
+      return SysRoundingLoanRepairResult(
+        dryRun: dryRun,
+        candidates: candidates,
+      );
+    }
+
+    final repaired = <String>[];
+    final replacements = <String>[];
+    final replacementKind = targetCounter.nature == AccountNature.equity
+        ? EntryKind.opening
+        : (targetCounter.nature == AccountNature.expense
+            ? EntryKind.expense
+            : EntryKind.transfer);
+    for (final item in items) {
+      final newUuid = await voidAndRepost(
+        item.entry.uuid,
+        replacement: EntryDraft(
+          date: item.entry.date,
+          kind: replacementKind,
+          merchantUuid: item.entry.merchantUuid,
+          memo: item.entry.memo,
+          externalRef: item.entry.externalRef,
+          postings: [
+            for (final p in item.postings)
+              PostingDraft(
+                accountUuid: p.accountUuid == sysRounding.uuid
+                    ? targetCounter.uuid
+                    : p.accountUuid,
+                personUuid: p.personUuid,
+                debitMinor: p.debitMinor,
+                creditMinor: p.creditMinor,
+                currencyCode: p.currencyCode,
+              ),
+          ],
+        ),
+      );
+      repaired.add(item.entry.uuid);
+      replacements.add(newUuid);
+    }
+    return SysRoundingLoanRepairResult(
+      dryRun: false,
+      candidates: candidates,
+      repairedEntryUuids: repaired,
+      replacementEntryUuids: replacements,
     );
   }
 

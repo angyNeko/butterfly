@@ -306,6 +306,15 @@ class AccountActions {
       }
     }
 
+    if (account.nature == AccountNature.liability &&
+        (reason == BalanceReconciliationReason.unloggedItems ||
+            reason == BalanceReconciliationReason.interest) &&
+        (resolvedCounterUuid == null || resolvedCounterUuid.isEmpty)) {
+      return const ReconcileOutcome.failure(
+        'Select an expense or income category for this liability adjustment, or choose Starting Balance.',
+      );
+    }
+
     try {
       await ledger.reconcileAccountBalance(
         accountUuid: account.uuid,

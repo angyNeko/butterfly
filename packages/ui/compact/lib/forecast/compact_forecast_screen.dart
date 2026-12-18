@@ -76,7 +76,7 @@ class CompactForecastScreen extends ConsumerWidget {
                 const SizedBox(height: 14),
                 ForecastKpiStrip(result: result, isWide: false),
                 const SizedBox(height: 16),
-                CashRunwayLineChart(
+                UnifiedCashForecastChart(
                   result: result,
                   showFixedOnly: scenario.showFixedOnlyCurve,
                 ),
@@ -101,8 +101,6 @@ class CompactForecastScreen extends ConsumerWidget {
                   onAddWhatIf: addExtra,
                   onOpenOverrides: openOverrides,
                 ),
-                const SizedBox(height: 16),
-                CashFlowComboChart(result: result),
                 const SizedBox(height: 16),
                 ForecastBreakdownTable(result: result),
               ],

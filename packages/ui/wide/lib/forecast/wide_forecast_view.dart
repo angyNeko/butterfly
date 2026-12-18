@@ -79,15 +79,9 @@ class WideForecastView extends ConsumerWidget {
               onOpenOverrides: openOverrides,
             );
 
-            final chartsColumn = Column(
-              children: [
-                CashRunwayLineChart(
-                  result: result,
-                  showFixedOnly: scenario.showFixedOnlyCurve,
-                ),
-                const SizedBox(height: 16),
-                CashFlowComboChart(result: result),
-              ],
+            final unifiedChart = UnifiedCashForecastChart(
+              result: result,
+              showFixedOnly: scenario.showFixedOnlyCurve,
             );
 
             return ListView(
@@ -111,20 +105,15 @@ class WideForecastView extends ConsumerWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(flex: 3, child: chartsColumn),
+                      Expanded(flex: 3, child: unifiedChart),
                       const SizedBox(width: 16),
                       Expanded(flex: 2, child: controls),
                     ],
                   )
                 else ...[
-                  CashRunwayLineChart(
-                    result: result,
-                    showFixedOnly: scenario.showFixedOnlyCurve,
-                  ),
+                  unifiedChart,
                   const SizedBox(height: 16),
                   controls,
-                  const SizedBox(height: 16),
-                  CashFlowComboChart(result: result),
                 ],
                 const SizedBox(height: 16),
                 ForecastBreakdownTable(result: result),

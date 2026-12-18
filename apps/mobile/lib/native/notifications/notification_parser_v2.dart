@@ -267,10 +267,76 @@ class NotificationParserV2 {
     'moved to savings',
     'own account',
     'wallet transfer',
+    'cash in successful',
+    'money deposited',
+    'goalsave',
+    'goal save',
+    'bancnet atm',
+    'atm withdrawal',
+    'cash withdrawal',
   ];
 
+  static const Set<String> _genericAliasPatterns = {
+    'maya',
+    'paymaya',
+    'maya bank',
+    'maya wallet',
+    'maya savings',
+    'gcash',
+    'gotyme',
+    'gotyme bank',
+    'bpi',
+    'bdo',
+    'bdo pay',
+    'unionbank',
+    'seabank',
+    'maribank',
+    'security bank',
+    'atome',
+    'luvit',
+    'billease',
+    'home credit',
+    'google wallet',
+    'paypal',
+    'shopee',
+    'lazada',
+    'grabpay',
+    'transaction',
+    'payment',
+    'purchase',
+    'transfer',
+    'cash in',
+    'cash in successful',
+    'money deposited',
+    'deposit',
+    'withdrawal',
+    'passenger',
+    'bill payment',
+    'bill payment processing',
+    'account',
+    'your account',
+    'wallet',
+    'savings',
+    'alert',
+    'notification',
+    'messages',
+    'sms',
+    'debit',
+    'credit',
+    'online',
+  };
+
+  /// Returns `true` if [raw] is too short or is a generic app/provider/status
+  /// title (e.g., `'maya'`, `'transaction'`, `'passenger'`) that must never be
+  /// stored or matched as a merchant alias.
+  static bool isGenericAliasPattern(String raw) {
+    final norm = normalizeMerchant(raw);
+    if (norm.length < 3) return true;
+    return _genericAliasPatterns.contains(norm);
+  }
+
   static final RegExp _trailingBoilerplateRegex = RegExp(
-    r'(?:\s+(?:is\s+complete|complete|completed|successful|successfully|yours|confirmed|approved|processed))+$',
+    r'(?:\s+(?:is\s+complete|was\s+successful|complete|completed|successful|successfully|yours|confirmed|approved|processed))+$',
     caseSensitive: false,
   );
 
@@ -301,6 +367,18 @@ class NotificationParserV2 {
     'puregold': 'Puregold',
     'grab': 'Grab',
     'angkas': 'Angkas',
+    'dotr mrt 3': 'DOTr MRT-3',
+    'dotr mrt3': 'DOTr MRT-3',
+    'dotr mrt': 'DOTr MRT-3',
+    'google one': 'Google One',
+    'google cloud': 'Google Cloud',
+    'google youtube': 'YouTube',
+    'lazada': 'Lazada',
+    'shopee': 'Shopee',
+    'timezone': 'Timezone',
+    'mercury drug': 'Mercury Drug',
+    'lawson': 'Lawson',
+    'gomo': 'GOMO',
   };
 
   static bool isNoise(String text) {
@@ -378,13 +456,26 @@ class NotificationParserV2 {
     final isIncome = !isCardPayment && _incomeKeywords.any(lower.contains);
     final mentionsCreditCard = lower.contains('credit card');
     // Wallet-to-wallet transfers only — credit card payments use `isCardPayment`.
+    final isAtmWithdrawal = lower.contains('bancnet atm') ||
+        lower.contains('atm withdrawal') ||
+        lower.contains('cash withdrawal');
+    final isGoalSave =
+        lower.contains('goalsave') || lower.contains('goal save');
+    final isWalletCashIn = lower.contains('cash in successful') ||
+        (lower.contains('wallet') && lower.contains('cash in'));
+    final isSavingsDeposit =
+        lower.contains('savings') && lower.contains('money deposited');
     final isTransfer = !isCardPayment &&
         !mentionsCreditCard &&
-        _transferKeywords.any(lower.contains) &&
-        (lower.contains('savings') ||
-            lower.contains('to your') ||
-            lower.contains('own account') ||
-            lower.contains('wallet transfer'));
+        (isAtmWithdrawal ||
+            isGoalSave ||
+            isWalletCashIn ||
+            isSavingsDeposit ||
+            (_transferKeywords.any(lower.contains) &&
+                (lower.contains('savings') ||
+                    lower.contains('to your') ||
+                    lower.contains('own account') ||
+                    lower.contains('wallet transfer'))));
 
     final merchantLabel = _extractMerchant(raw, effectivePkg);
     final normMerchant = normalizeMerchant(merchantLabel);
@@ -422,9 +513,12 @@ class NotificationParserV2 {
     r'\b(?:'
     r'(?:credit\s*)?card\s+(?:bill\s+)?payment'
     r'|paid\s+(?:your\s+)?(?:[\w-]+\s+){0,4}(?:credit\s*card|card\s+bill)'
-    r'|payment\s+(?:of\s+[^\n]{1,28}?\s+)?(?:to|for)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}credit\s*card'
-    r'|payment\s+(?:has\s+been\s+)?(?:posted|received|credited)\s+(?:to|for|on)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}credit\s*card'
+    r'|payment\s+(?:of\s+[^\n]{1,28}?\s+)?(?:to|for)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}(?:credit\s*card|maya\s+credit\s+cards?|maya\s+easy\s+credit|easy\s+credit)'
+    r'|payment\s+(?:has\s+been\s+)?(?:posted|received|credited)\s+(?:to|for|on)\s+(?:your\s+)?(?:[\w-]+\s+){0,4}(?:credit\s*card|maya\s+credit\s+cards?|maya\s+easy\s+credit)'
     r'|thank\s+you\s+for\s+(?:your\s+)?(?:[\w-]+\s+){0,3}(?:credit\s*)?card\s+payment'
+    r'|bill\s+payment[^\n]{0,40}?(?:maya\s+credit\s+cards?|maya\s+easy\s+credit|easy\s+credit)'
+    r'|maya\s+credit\s+cards?'
+    r'|maya\s+easy\s+credit'
     r')\b',
     caseSensitive: false,
   );
@@ -506,17 +600,66 @@ class NotificationParserV2 {
     }
     if (bestName != null) return bestName;
 
-    // 4. Matched provider UUID fallback (prefer credit card if alert mentions card).
+    // 4. Matched provider UUID fallback with sub-product disambiguation
+    // (e.g. Maya Wallet vs Savings vs Landers vs Easy Credit vs Personal Loan,
+    // or GoTyme vs Goal Save).
     if (resolvedProviderUuid != null) {
       final byProvider =
           active.where((a) => a.providerUuid == resolvedProviderUuid).toList();
       if (byProvider.isNotEmpty) {
+        if (haystack.contains('goalsave') || haystack.contains('goal save')) {
+          final goal = byProvider
+              .where((a) => a.name.toLowerCase().contains('goal'))
+              .firstOrNull;
+          if (goal != null) return goal;
+        }
+        if (haystack.contains('easy credit')) {
+          final ec = byProvider
+              .where((a) => a.name.toLowerCase().contains('easy credit'))
+              .firstOrNull;
+          if (ec != null) return ec;
+        }
+        if (haystack.contains('personal loan')) {
+          final loan = byProvider
+              .where((a) => a.name.toLowerCase().contains('personal loan'))
+              .firstOrNull;
+          if (loan != null) return loan;
+        }
         final mentionsCard = parsed.cardNetwork != null ||
-            RegExp(r'\b(?:credit\s*card|card|visa|mastercard)\b', caseSensitive: false)
-                .hasMatch(haystack);
+            RegExp(
+              r'\b(?:credit\s*cards?|landers|cards?|visa|mastercard)\b',
+              caseSensitive: false,
+            ).hasMatch(haystack);
         if (mentionsCard) {
-          final cc = byProvider.where((a) => a.nature == AccountNature.liability);
-          if (cc.isNotEmpty) return cc.first;
+          final cc = byProvider
+              .where((a) => a.nature == AccountNature.liability)
+              .toList();
+          if (cc.isNotEmpty) {
+            final nonLoanCard = cc
+                .where(
+                  (a) =>
+                      !a.name.toLowerCase().contains('easy credit') &&
+                      !a.name.toLowerCase().contains('personal loan'),
+                )
+                .firstOrNull;
+            return nonLoanCard ?? cc.first;
+          }
+        }
+        if (haystack.contains('savings')) {
+          final sav = byProvider
+              .where((a) => a.name.toLowerCase().contains('savings'))
+              .firstOrNull;
+          if (sav != null) return sav;
+        }
+        if (haystack.contains('wallet')) {
+          final wal = byProvider
+              .where(
+                (a) =>
+                    a.nature == AccountNature.asset &&
+                    a.name.toLowerCase().contains('wallet'),
+              )
+              .firstOrNull;
+          if (wal != null) return wal;
         }
         return byProvider.first;
       }
@@ -524,6 +667,369 @@ class NotificationParserV2 {
 
     return null;
   }
+
+  /// Resolves the `(from, to)` asset wallet pair for internal transfers,
+  /// ATM withdrawals (`Wallet → Cash`), Maya Savings ↔ Wallet movements,
+  /// GoTyme ↔ Goal Save deposits/withdrawals, and incoming bank transfers.
+  static ({LedgerAccount? from, LedgerAccount? to}) resolveTransferAccounts({
+    required ParsedNotificationV2 parsed,
+    required String rawText,
+    required LedgerAccount? matchedWallet,
+    required List<LedgerAccount> assetWallets,
+    String? resolvedProviderUuid,
+  }) {
+    if (assetWallets.length < 2) {
+      return (from: matchedWallet ?? assetWallets.firstOrNull, to: null);
+    }
+    final lower = rawText.toLowerCase();
+
+    LedgerAccount? findByName(Iterable<LedgerAccount> pool, String needle) =>
+        pool
+            .where((a) => a.name.toLowerCase().contains(needle))
+            .firstOrNull;
+
+    final providerAssets = resolvedProviderUuid == null
+        ? const <LedgerAccount>[]
+        : assetWallets
+            .where((a) => a.providerUuid == resolvedProviderUuid)
+            .toList();
+
+    // 1. ATM Withdrawal (e.g. "BANCNET ATM", "ATM withdrawal") -> Wallet -> Cash
+    if (lower.contains('bancnet atm') ||
+        lower.contains('atm withdrawal') ||
+        lower.contains('cash withdrawal')) {
+      final cash = findByName(assetWallets, 'cash');
+      final from = (matchedWallet != null &&
+              matchedWallet.nature == AccountNature.asset &&
+              matchedWallet.uuid != cash?.uuid)
+          ? matchedWallet
+          : (findByName(providerAssets, 'wallet') ??
+              providerAssets.where((a) => a.uuid != cash?.uuid).firstOrNull ??
+              assetWallets.where((a) => a.uuid != cash?.uuid).firstOrNull);
+      if (from != null && cash != null && from.uuid != cash.uuid) {
+        return (from: from, to: cash);
+      }
+    }
+
+    // 2. GoalSave (GoTyme <-> Goal Save)
+    if (lower.contains('goalsave') || lower.contains('goal save')) {
+      final goalAcc = findByName(assetWallets, 'goal');
+      final mainGoTyme = assetWallets
+          .where(
+            (a) =>
+                a.uuid != goalAcc?.uuid &&
+                (a.name.toLowerCase().contains('gotyme') ||
+                    (resolvedProviderUuid != null &&
+                        a.providerUuid == resolvedProviderUuid)),
+          )
+          .firstOrNull;
+      if (goalAcc != null && mainGoTyme != null) {
+        final isWithdrawal = lower.contains('withdraw') ||
+            lower.contains('from goalsave') ||
+            lower.contains('from goal save');
+        return isWithdrawal
+            ? (from: goalAcc, to: mainGoTyme)
+            : (from: mainGoTyme, to: goalAcc);
+      }
+    }
+
+    // 3. Maya Wallet <-> Maya Savings
+    final walletAcc = findByName(
+      providerAssets.isNotEmpty ? providerAssets : assetWallets,
+      'wallet',
+    );
+    final savingsAcc = findByName(
+      providerAssets.isNotEmpty ? providerAssets : assetWallets,
+      'savings',
+    );
+    if (walletAcc != null && savingsAcc != null && walletAcc.uuid != savingsAcc.uuid) {
+      final isWalletCashIn = lower.contains('cash in successful') ||
+          (lower.contains('wallet') && lower.contains('cash in')) ||
+          lower.contains('from maya savings') ||
+          lower.contains('to maya wallet');
+      final isSavingsDeposit =
+          (lower.contains('savings') && lower.contains('money deposited')) ||
+              lower.contains('to maya savings') ||
+              lower.contains('moved to savings') ||
+              lower.contains('from maya wallet');
+      if (isWalletCashIn && !isSavingsDeposit) {
+        // Check if text explicitly names an external bank as source (e.g. Security Bank),
+        // excluding "Cash" so "Cash in" never matches the Cash wallet.
+        final externalBank = assetWallets
+            .where(
+              (a) {
+                final name = a.name.trim().toLowerCase();
+                if (a.uuid == walletAcc.uuid ||
+                    a.uuid == savingsAcc.uuid ||
+                    name.length < 3 ||
+                    name == 'cash') {
+                  return false;
+                }
+                return RegExp('\\b${RegExp.escape(name)}\\b').hasMatch(lower);
+              },
+            )
+            .firstOrNull;
+        return (from: externalBank ?? savingsAcc, to: walletAcc);
+      }
+      if (isSavingsDeposit) {
+        return (from: walletAcc, to: savingsAcc);
+      }
+    }
+
+    // 4. Generic "from <OtherWallet>" incoming transfer -> OtherWallet -> matchedWallet
+    if (matchedWallet != null && matchedWallet.nature == AccountNature.asset) {
+      final others =
+          assetWallets.where((a) => a.uuid != matchedWallet.uuid).toList();
+      final mentionedOther = others
+          .where(
+            (a) =>
+                a.name.trim().length >= 3 &&
+                lower.contains(a.name.trim().toLowerCase()),
+          )
+          .firstOrNull;
+      if (mentionedOther != null &&
+          lower.contains('from ${mentionedOther.name.trim().toLowerCase()}')) {
+        return (from: mentionedOther, to: matchedWallet);
+      }
+      return (from: matchedWallet, to: mentionedOther ?? others.firstOrNull);
+    }
+
+    return (from: assetWallets.first, to: assetWallets[1]);
+  }
+
+  /// Keyword-based PH-aware category fallback for first-time merchants when no
+  /// saved merchant default or historical entry category exists.
+  static LedgerAccount? suggestExpenseCategory({
+    required String merchantLabel,
+    required String rawText,
+    required List<LedgerAccount> expenseCategories,
+  }) {
+    if (expenseCategories.isEmpty) return null;
+    final haystack = '${normalizeMerchant(merchantLabel)} ${rawText.toLowerCase()}';
+
+    String? targetBucket;
+    // Check GrabFood / Food delivery BEFORE generic Grab (Transport).
+    if (_matchesAny(haystack, _foodKeywords)) {
+      targetBucket = 'food';
+    } else if (_matchesAny(haystack, _coffeeKeywords)) {
+      targetBucket = 'coffee';
+    } else if (_matchesAny(haystack, _transportKeywords)) {
+      targetBucket = 'transport';
+    } else if (_matchesAny(haystack, _personalCareKeywords)) {
+      targetBucket = 'personal_care';
+    } else if (_matchesAny(haystack, _entertainmentKeywords)) {
+      targetBucket = 'entertainment';
+    } else if (_matchesAny(haystack, _billsKeywords)) {
+      targetBucket = 'bills';
+    } else if (_matchesAny(haystack, _groceriesKeywords)) {
+      targetBucket = 'groceries';
+    } else if (_matchesAny(haystack, _shoppingKeywords)) {
+      targetBucket = 'shopping';
+    }
+
+    if (targetBucket == null) return null;
+
+    final nameNeedles = switch (targetBucket) {
+      'food' => const ['food', 'dining', 'meal'],
+      'coffee' => const ['coffee', 'snack', 'cafe', 'drink'],
+      'transport' => const ['transport', 'commute', 'travel', 'transit'],
+      'personal_care' => const ['personal care', 'grooming', 'health', 'beauty'],
+      'entertainment' => const ['entertainment', 'leisure', 'fun', 'gaming'],
+      'bills' => const ['bills', 'utilities', 'subscription', 'telecom'],
+      'groceries' => const ['groceries', 'grocery', 'market', 'supermarket'],
+      'shopping' => const ['shopping', 'retail', 'apparel'],
+      _ => const <String>[],
+    };
+
+    for (final needle in nameNeedles) {
+      final hit = expenseCategories
+          .where((c) => c.name.toLowerCase().contains(needle))
+          .firstOrNull;
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
+  static bool _matchesAny(String haystack, List<String> keywords) =>
+      keywords.any(haystack.contains);
+
+  static const List<String> _foodKeywords = [
+    'grabfood',
+    'foodpanda',
+    'pizza hut',
+    'ppi holdings',
+    'jollibee',
+    'mcdonald',
+    'mcdo',
+    'chowking',
+    'mang inasal',
+    'greenwich',
+    'kfc',
+    'burger king',
+    'tokyo tokyo',
+    'wendy',
+    'bonchon',
+    'shakey',
+    'yellow cab',
+    'army navy',
+    'restaurant',
+    'resto',
+    'kitchen',
+    'grill',
+    'bistro',
+    'makan',
+    'ramen',
+    'samgyup',
+  ];
+
+  static const List<String> _coffeeKeywords = [
+    'starbucks',
+    'cbtl',
+    'coffee bean',
+    'zus coffee',
+    'pickup coffee',
+    'tim hortons',
+    'dunkin',
+    'krispy kreme',
+    'cafe',
+    'coffee',
+    'bakery',
+    'bakeshop',
+    'donut',
+    'pastry',
+    'milk tea',
+    'milktea',
+    'canteen',
+    'berjaya paris',
+    'paris baguette',
+    'breadtalk',
+    'mary grace',
+  ];
+
+  static const List<String> _transportKeywords = [
+    'dotr mrt',
+    'mrt 3',
+    'mrt3',
+    'lrt',
+    'beep',
+    'angkas',
+    'joyride',
+    'move it',
+    'grabcar',
+    'grab car',
+    'grab',
+    'taxi',
+    'autosweep',
+    'easytrip',
+    'shell',
+    'petron',
+    'caltex',
+    'cleanfuel',
+    'parking',
+  ];
+
+  static const List<String> _personalCareKeywords = [
+    'salon',
+    'fix bench',
+    'bench fix',
+    'barber',
+    'spa',
+    'massage',
+    'derma',
+    'facial',
+    'haircut',
+    'watsons',
+  ];
+
+  static const List<String> _entertainmentKeywords = [
+    'cinema',
+    'cinemas',
+    'imax',
+    'timezone',
+    'arcade',
+    'steam',
+    'playstation',
+    'nintendo',
+    'spotify',
+    'netflix',
+    'disney',
+    'bowling',
+    'karaoke',
+    'sm tickets',
+    'ticketnet',
+  ];
+
+  static const List<String> _billsKeywords = [
+    'google cloud',
+    'google one',
+    'youtube',
+    'icloud',
+    'apple com bill',
+    'openai',
+    'chatgpt',
+    'anthropic',
+    'claude',
+    'github',
+    'gomo',
+    'globe telecom',
+    'smart communications',
+    'pldt',
+    'converge',
+    'meralco',
+    'maynilad',
+    'manila water',
+    'primewater',
+    'prepaid',
+    'postpaid',
+    'subscription',
+  ];
+
+  static const List<String> _groceriesKeywords = [
+    '7 eleven',
+    '7eleven',
+    'philippine seven',
+    'lawson',
+    'ministop',
+    'uncle john',
+    'alfamart',
+    'familymart',
+    'supermarket',
+    'hypermarket',
+    'puregold',
+    'landers',
+    'savemore',
+    'waltermart',
+    'ever plus',
+    'grabmart',
+    'mercury drug',
+  ];
+
+  static const List<String> _shoppingKeywords = [
+    'sm store',
+    'department s',
+    'department store',
+    'landmark',
+    'terranova',
+    'uniqlo',
+    'zara',
+    'penshoppe',
+    'cotton on',
+    'nike',
+    'adidas',
+    'decathlon',
+    'miniso',
+    'daiso',
+    'ikea',
+    'ace hardware',
+    'handyman',
+    'power mac',
+    'datablitz',
+    'lazada',
+    'shopee',
+    'nova square',
+    'national book',
+    'fully booked',
+  ];
 
   static ({int amountMinor, String currencyCode})? _extractAmount(
     String text,
@@ -577,17 +1083,20 @@ class NotificationParserV2 {
       caseSensitive: false,
     ).firstMatch(body);
     if (atMatch != null) {
-      final candidate = atMatch.group(1)?.trim() ?? '';
+      var candidate = (atMatch.group(1) ?? '').trim();
+      candidate = candidate.replaceFirst(_trailingBoilerplateRegex, '').trim();
+      final lowerCand = candidate.toLowerCase();
       if (candidate.length >= 2 &&
-          !candidate.toLowerCase().startsWith('your ')) {
+          !lowerCand.startsWith('your ') &&
+          !isGenericAliasPattern(candidate)) {
         return candidate;
       }
     }
-    final title = raw.title.trim();
-    if (title.isNotEmpty &&
-        title.toLowerCase() != 'maya' &&
-        title.toLowerCase() != 'gcash' &&
-        title.toLowerCase() != 'google wallet') {
+    final title = raw.title
+        .trim()
+        .replaceFirst(_trailingBoilerplateRegex, '')
+        .trim();
+    if (title.isNotEmpty && !isGenericAliasPattern(title)) {
       return title;
     }
     return pkg.split('.').last;

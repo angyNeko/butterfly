@@ -1283,6 +1283,13 @@ class _AccountLedgerSheet extends ConsumerWidget {
             .asData
             ?.value ??
         const [];
+    final schedules =
+        ref.watch(schedulesProvider).asData?.value ?? const <LedgerSchedule>[];
+    final occurrences = ref
+            .watch(allScheduleOccurrencesProvider)
+            .asData
+            ?.value ??
+        const <ScheduleOccurrence>[];
 
     if (bal == null) {
       return const SizedBox(
@@ -1300,6 +1307,8 @@ class _AccountLedgerSheet extends ConsumerWidget {
             account: acc,
             currentBalanceMinor: bal.balanceMinor,
             entries: feed,
+            schedules: schedules,
+            occurrences: occurrences,
           )
         : null;
 

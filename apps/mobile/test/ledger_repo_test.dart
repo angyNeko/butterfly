@@ -987,12 +987,27 @@ void main() {
       expect(await balanceOf(mayaLandersCc.uuid), 1025000);
       expect(await balanceOf(foodAccount.uuid), 25000);
 
+      // Omitting counterAccountUuid on a liability with unloggedItems must throw
+      // (SYS_ROUNDING is never allowed as a fallback for liabilities).
+      await expectLater(
+        () => ledger.reconcileAccountBalance(
+          accountUuid: mayaLandersCc.uuid,
+          targetBalanceMinor: 900000,
+          currencyCode: 'PHP',
+          date: '2026-04-16',
+        ),
+        throwsA(isA<InvalidPostingException>()),
+      );
+
       // Statement shows ₱9,000.00 owed (e.g. cashback credit) -> -₱1,250.00
+      // with explicit counter-account.
       await ledger.reconcileAccountBalance(
         accountUuid: mayaLandersCc.uuid,
         targetBalanceMinor: 900000,
         currencyCode: 'PHP',
         date: '2026-04-16',
+        counterAccountUuid: foodAccount.uuid,
+        memo: 'Cashback / refund credit',
       );
       expect(await balanceOf(mayaLandersCc.uuid), 900000);
 

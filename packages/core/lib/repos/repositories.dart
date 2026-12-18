@@ -223,8 +223,10 @@ abstract class LedgerRepository {
   ///   `SYS_OPENING_EQUITY` (`EntryKind.opening`).
   /// - [BalanceReconciliationReason.interest] and
   ///   [BalanceReconciliationReason.unloggedItems] post against
-  ///   [counterAccountUuid] when provided, or default to `SYS_ROUNDING`
-  ///   (`Rounding & Truth Variance`, excluded from spending & income charts).
+  ///   [counterAccountUuid] when provided. For **asset** accounts, omitting
+  ///   [counterAccountUuid] falls back to `SYS_ROUNDING`; for **liability**
+  ///   accounts (credit cards, loans, BNPL), `SYS_ROUNDING` is never used and
+  ///   an explicit [counterAccountUuid] is required.
   /// - [BalanceReconciliationReason.transfer] posts one `EntryKind.transfer`
   ///   per leg in [transferLegs] (whose amounts must sum to `deltaMinor.abs()`),
   ///   enabling multi-source credit card payments or wallet-to-wallet transfers.
@@ -238,6 +240,81 @@ abstract class LedgerRepository {
     String? counterAccountUuid,
     List<ReconciliationTransferLeg> transferLegs = const [],
     String? memo,
+  });
+
+  /// Books a **pre-existing** standalone Loan / BNPL unpaid principal balance:
+  /// `CR Loan Liability / DR SYS_OPENING_EQUITY` (`EntryKind.opening`).
+  ///
+  /// Never touches `SYS_ROUNDING` and never front-loads unearned future
+  /// interest into the liability. Do NOT call for credit-card-linked
+  /// installments (whose unbilled principal is tracked via schedule occurrences).
+  Future<String> postLoanOpeningBalance({
+    required String date,
+    required String loanLiabilityAccountUuid,
+    required int unpaidPrincipalMinor,
+    required String currencyCode,
+    String? memo,
+    String? externalRef,
+  });
+
+  /// Books a **new** standalone Loan / BNPL purchase (principal only):
+  /// `CR Loan Liability / DR Expense (or Asset)` (`EntryKind.expense` for an
+  /// expense counter-account, `EntryKind.transfer` for an asset counter-account).
+  ///
+  /// Never touches `SYS_ROUNDING` and never front-loads unearned future interest.
+  Future<String> postLoanPurchase({
+    required String date,
+    required String loanLiabilityAccountUuid,
+    required String counterAccountUuid,
+    required int principalMinor,
+    required String currencyCode,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  });
+
+  /// Settles a Loan, BNPL, or Credit-Card-linked installment occurrence with an
+  /// explicit principal vs. interest/fee split (`principal + interest + fee == total`).
+  ///
+  /// - **Standalone Loan/BNPL** (`isCreditCardInstallment == false`):
+  ///   `DR Loan Liability = principalMinor` (when `> 0`),
+  ///   `DR Interest/Fee Expense = interestMinor + feeMinor` (when `> 0`),
+  ///   `CR Payment Account = principalMinor + interestMinor + feeMinor`.
+  /// - **Credit Card-linked installment** (`isCreditCardInstallment == true`):
+  ///   `DR Expense = principalMinor` (when `> 0`),
+  ///   `DR Interest/Fee Expense = interestMinor + feeMinor` (when `> 0`),
+  ///   `CR Credit Card Liability (or Payment Account) = total`.
+  ///   Never debits the credit card liability below zero.
+  Future<String> postInstallmentSettlement({
+    required String date,
+    required String paymentAccountUuid,
+    required int principalMinor,
+    int interestMinor = 0,
+    int feeMinor = 0,
+    required String currencyCode,
+    required bool isCreditCardInstallment,
+    String? loanLiabilityAccountUuid,
+    String? expenseAccountUuid,
+    String? interestExpenseAccountUuid,
+    String? merchantUuid,
+    String? memo,
+    String? externalRef,
+    List<String> tagUuids = const [],
+  });
+
+  /// Scans posted, non-voided, non-reversal entries that posted a liability
+  /// account against `SYS_ROUNDING` with `amountMinor >= minAmountMinor`
+  /// (default `101`, skipping `<= 100` minor-unit rounding adjustments).
+  ///
+  /// - When [dryRun] is `true`, returns the preview candidates without writing.
+  /// - When [dryRun] is `false`, repairs each candidate via `voidAndRepost`,
+  ///   replacing `SYS_ROUNDING` with `SYS_OPENING_EQUITY` (or
+  ///   [overrideCounterAccountUuid] if provided).
+  Future<SysRoundingLoanRepairResult> repairSysRoundingLoanEntries({
+    bool dryRun = true,
+    String? overrideCounterAccountUuid,
+    int minAmountMinor = 101,
   });
 
   /// Convenience builder: posts a direct `expense` entry (`DR` expense, `CR` source).

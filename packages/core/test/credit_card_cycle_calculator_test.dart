@@ -306,5 +306,152 @@ void main() {
       expect(summary.estimatedInterestMinor, 50000); // ₱500
       expect(summary.estimatedTotalPayoffMinor, 1050000); // ₱10,500
     });
+
+    test('unbilled CC installment principal locks credit limit without inflating statement due', () {
+      // BPI Card: ₱100,000 limit, statement day 15, due day 5.
+      // Posted statement balance as of Dec 15 = ₱10,000 (billed).
+      // Plus an active 0%/interest CC installment schedule with 3 occurrences:
+      //   #1 paid (₱5,000 principal) — must NOT be counted as unbilled
+      //   #2 unpaid (₱5,000 principal + ₱500 interest = ₱5,500) — only ₱5,000 principal locked
+      //   #3 unpaid (₱5,000 principal + ₱500 interest = ₱5,500) — only ₱5,000 principal locked
+      //   #4 skipped (₱5,000) — must NOT be counted
+      const bpiCard = LedgerAccount(
+        uuid: 'cc-bpi',
+        accountGroupUuid: 'grp-cc',
+        currencyCode: 'PHP',
+        name: 'BPI Visa',
+        nature: AccountNature.liability,
+        creditLimitMinor: 10000000, // ₱100,000
+        statementDay: 15,
+        dueDay: 5,
+      );
+
+      final stmtCharge = EntryWithDetails(
+        entry: const LedgerEntry(
+          uuid: 'e-stmt-1',
+          date: '2026-12-10',
+          kind: EntryKind.expense,
+          status: EntryStatus.posted,
+        ),
+        postings: const [
+          LedgerPosting(
+            uuid: 'p-1',
+            entryUuid: 'e-stmt-1',
+            accountUuid: 'exp-food',
+            debitMinor: 1000000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p-2',
+            entryUuid: 'e-stmt-1',
+            accountUuid: 'cc-bpi',
+            creditMinor: 1000000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+
+      final ccInstallment = LedgerSchedule(
+        uuid: 'sched-cc-inst',
+        name: 'Phone 0% Installment',
+        kind: ScheduleKind.installment,
+        timingMode: ScheduleTimingMode.manual,
+        nextRunDate: '2027-01-15',
+        templateJson: const ScheduleTemplate(
+          amountMinor: 550000,
+          currencyCode: 'PHP',
+          liabilityAccountUuid: 'cc-bpi',
+        ).toJsonString(),
+      );
+
+      final otherLoan = LedgerSchedule(
+        uuid: 'sched-other-loan',
+        name: 'BillEase Loan',
+        kind: ScheduleKind.installment,
+        timingMode: ScheduleTimingMode.manual,
+        nextRunDate: '2027-01-15',
+        templateJson: const ScheduleTemplate(
+          amountMinor: 300000,
+          currencyCode: 'PHP',
+          liabilityAccountUuid: 'loan-billease',
+        ).toJsonString(),
+      );
+
+      final occurrences = const [
+        ScheduleOccurrence(
+          uuid: 'occ-1',
+          scheduleUuid: 'sched-cc-inst',
+          sequence: 1,
+          dueDate: '2026-12-15',
+          amountMinor: 550000,
+          principalMinor: 500000,
+          interestMinor: 50000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          linkedEntryUuid: 'e-paid-1',
+        ),
+        ScheduleOccurrence(
+          uuid: 'occ-2',
+          scheduleUuid: 'sched-cc-inst',
+          sequence: 2,
+          dueDate: '2027-01-15',
+          amountMinor: 550000,
+          principalMinor: 500000,
+          interestMinor: 50000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.unpaid,
+        ),
+        ScheduleOccurrence(
+          uuid: 'occ-3',
+          scheduleUuid: 'sched-cc-inst',
+          sequence: 3,
+          dueDate: '2027-02-15',
+          amountMinor: 550000,
+          principalMinor: 500000,
+          interestMinor: 50000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.unpaid,
+        ),
+        ScheduleOccurrence(
+          uuid: 'occ-4',
+          scheduleUuid: 'sched-cc-inst',
+          sequence: 4,
+          dueDate: '2027-03-15',
+          amountMinor: 500000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.skipped,
+        ),
+        ScheduleOccurrence(
+          uuid: 'occ-other',
+          scheduleUuid: 'sched-other-loan',
+          sequence: 1,
+          dueDate: '2027-01-15',
+          amountMinor: 300000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.unpaid,
+        ),
+      ];
+
+      final summary = CreditCardCycleCalculator.compute(
+        account: bpiCard,
+        currentBalanceMinor: 1000000, // ₱10,000 posted
+        entries: [stmtCharge],
+        schedules: [ccInstallment, otherLoan],
+        occurrences: occurrences,
+        today: DateTime(2026, 12, 20),
+      );
+
+      // Statement balance & remaining due stay strictly on billed/posted ₱10,000!
+      expect(summary.statementBalanceMinor, 1000000);
+      expect(summary.remainingStatementDueMinor, 1000000);
+      // Unbilled installment principal = ₱5,000 + ₱5,000 = ₱10,000 (not ₱11,000 with interest!)
+      expect(summary.unbilledInstallmentPrincipalMinor, 1000000);
+      // Total credit locked = ₱10,000 posted + ₱10,000 unbilled principal = ₱20,000
+      expect(summary.totalCreditLockedMinor, 2000000);
+      expect(summary.availableCreditMinor, 8000000); // ₱80,000
+      expect(summary.utilizationPercent, 20);
+      expect(summary.dueDate, '2027-01-05');
+      expect(summary.nextCycleDueDate, '2027-02-05');
+    });
   });
 }

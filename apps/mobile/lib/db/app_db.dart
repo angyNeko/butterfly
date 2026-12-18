@@ -58,7 +58,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -240,6 +240,31 @@ class AppDatabase extends _$AppDatabase {
               'CREATE INDEX IF NOT EXISTS idx_projection_adj_scenario_date '
               'ON projection_adjustments (scenario_uuid, target_date);',
             );
+          }
+          if (from < 12) {
+            final occCols = (await customSelect(
+              'PRAGMA table_info(schedule_occurrences)',
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (!occCols.contains('principal_minor')) {
+              await m.addColumn(
+                scheduleOccurrences,
+                scheduleOccurrences.principalMinor,
+              );
+            }
+            if (!occCols.contains('interest_minor')) {
+              await m.addColumn(
+                scheduleOccurrences,
+                scheduleOccurrences.interestMinor,
+              );
+            }
+            if (!occCols.contains('fee_minor')) {
+              await m.addColumn(
+                scheduleOccurrences,
+                scheduleOccurrences.feeMinor,
+              );
+            }
           }
         },
       );

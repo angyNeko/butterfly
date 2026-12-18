@@ -3,6 +3,7 @@
 
 import '../models/derived_models.dart';
 import '../models/enums.dart';
+import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../utils/schedule_template.dart';
 
@@ -10,8 +11,17 @@ import '../utils/schedule_template.dart';
 class CreditCardStatementSummary {
   final LedgerAccount account;
 
-  /// Current total owed (`> 0` owed, `< 0` overpaid credit).
+  /// Current total posted balance owed (`> 0` owed, `< 0` overpaid credit).
   final int currentBalanceMinor;
+
+  /// Sum of unpaid principal across active `ScheduleKind.installment`
+  /// occurrences linked to this credit card that are not yet billed/posted.
+  final int unbilledInstallmentPrincipalMinor;
+
+  /// Total credit line locked by posted balance + unbilled installment principal
+  /// (`currentBalanceMinor + unbilledInstallmentPrincipalMinor`).
+  final int totalCreditLockedMinor;
+
   final int? creditLimitMinor;
   final int? availableCreditMinor;
 
@@ -24,17 +34,21 @@ class CreditCardStatementSummary {
   /// Active due date for the last closed statement (or next upcoming `dueDay`).
   final String? dueDate;
 
+  /// Following cycle's due date (corresponding to [nextStatementDate]), used to
+  /// project [unbilledChargesMinor] separately from [remainingStatementDueMinor].
+  final String? nextCycleDueDate;
+
   /// Calendar days from `today` to [dueDate] (`< 0` means overdue).
   final int? daysUntilDue;
 
-  /// Net balance owed on [lastStatementDate] (`>= 0`).
+  /// Net balance owed on [lastStatementDate] (`>= 0`, billed/posted only).
   final int statementBalanceMinor;
 
   /// Payments/refunds applied to this card strictly after [lastStatementDate].
   final int paymentsSinceStatementMinor;
 
   /// Remaining unpaid portion of [statementBalanceMinor], clamped to current
-  /// total balance owed (`>= 0`).
+  /// total posted balance owed (`>= 0`). Never inflated by unbilled installments.
   final int remainingStatementDueMinor;
 
   /// New charges/fees posted strictly after [lastStatementDate] (`>= 0`).
@@ -43,17 +57,21 @@ class CreditCardStatementSummary {
   const CreditCardStatementSummary({
     required this.account,
     required this.currentBalanceMinor,
+    this.unbilledInstallmentPrincipalMinor = 0,
+    int? totalCreditLockedMinor,
     required this.creditLimitMinor,
     required this.availableCreditMinor,
     required this.lastStatementDate,
     required this.nextStatementDate,
     required this.dueDate,
+    this.nextCycleDueDate,
     required this.daysUntilDue,
     required this.statementBalanceMinor,
     required this.paymentsSinceStatementMinor,
     required this.remainingStatementDueMinor,
     required this.unbilledChargesMinor,
-  });
+  }) : totalCreditLockedMinor = totalCreditLockedMinor ??
+            (currentBalanceMinor + unbilledInstallmentPrincipalMinor);
 
   bool get hasCreditLimit => creditLimitMinor != null && creditLimitMinor! > 0;
 
@@ -61,19 +79,23 @@ class CreditCardStatementSummary {
 
   bool get hasDueDate => dueDate != null;
 
+  bool get hasUnbilledInstallments => unbilledInstallmentPrincipalMinor > 0;
+
   bool get isOverpaid => currentBalanceMinor < 0;
 
   int get overpaidCreditMinor =>
       currentBalanceMinor < 0 ? -currentBalanceMinor : 0;
 
   double get utilizationRatio {
-    if (!hasCreditLimit || currentBalanceMinor <= 0) return 0.0;
-    return (currentBalanceMinor / creditLimitMinor!).clamp(0.0, 1.0);
+    if (!hasCreditLimit || totalCreditLockedMinor <= 0) return 0.0;
+    return (totalCreditLockedMinor / creditLimitMinor!).clamp(0.0, 1.0);
   }
 
   int get utilizationPercent {
-    if (!hasCreditLimit || currentBalanceMinor <= 0) return 0;
-    return ((currentBalanceMinor / creditLimitMinor!) * 100).clamp(0, 999).round();
+    if (!hasCreditLimit || totalCreditLockedMinor <= 0) return 0;
+    return ((totalCreditLockedMinor / creditLimitMinor!) * 100)
+        .clamp(0, 999)
+        .round();
   }
 
   /// True when a statement closed with a positive balance and has since been
@@ -173,17 +195,30 @@ abstract final class CreditCardCycleCalculator {
     );
   }
 
+  /// Computes the statement summary for [account] given its current posted
+  /// [currentBalanceMinor], posted [entries], optional active [schedules] &
+  /// [occurrences] (for unbilled card-linked installment principal), and [today].
   static CreditCardStatementSummary compute({
     required LedgerAccount account,
     required int currentBalanceMinor,
     required List<EntryWithDetails> entries,
+    List<LedgerSchedule> schedules = const [],
+    List<ScheduleOccurrence> occurrences = const [],
     DateTime? today,
   }) {
     final now = today ?? DateTime.now();
     final todayMidnight = DateTime(now.year, now.month, now.day);
     final limit = account.creditLimitMinor;
+    final unbilledInstallmentPrincipal = computeUnbilledInstallmentPrincipal(
+      cardAccountUuid: account.uuid,
+      currencyCode: account.currencyCode,
+      schedules: schedules,
+      occurrences: occurrences,
+    );
+    final totalCreditLocked =
+        currentBalanceMinor + unbilledInstallmentPrincipal;
     final avail = (limit != null && account.nature == AccountNature.liability)
-        ? limit - currentBalanceMinor
+        ? limit - totalCreditLocked
         : null;
 
     final stmtDay = _validDay(account.statementDay);
@@ -208,11 +243,14 @@ abstract final class CreditCardCycleCalculator {
       return CreditCardStatementSummary(
         account: account,
         currentBalanceMinor: currentBalanceMinor,
+        unbilledInstallmentPrincipalMinor: unbilledInstallmentPrincipal,
+        totalCreditLockedMinor: totalCreditLocked,
         creditLimitMinor: limit,
         availableCreditMinor: avail,
         lastStatementDate: null,
         nextStatementDate: null,
         dueDate: dueIso,
+        nextCycleDueDate: null,
         daysUntilDue: daysUntilDue,
         statementBalanceMinor: 0,
         paymentsSinceStatementMinor: 0,
@@ -245,15 +283,21 @@ abstract final class CreditCardCycleCalculator {
     final lastStmtIso = formatIsoDate(lastStmtDt);
     final nextStmtIso = formatIsoDate(nextStmtDt);
 
-    // Determine the due date corresponding to [lastStmtDt].
-    // If dueDay > statementDay, it falls in the same calendar month as lastStmtDt;
-    // otherwise (e.g. statement day 15, due day 5), it falls in the next month.
+    // Determine the due date corresponding to [lastStmtDt] and [nextStmtDt].
+    // If dueDay > statementDay, it falls in the same calendar month as the
+    // statement; otherwise (e.g. statement day 15, due day 5), next month.
     DateTime? dueDt;
+    DateTime? nextCycleDueDt;
     if (dueDay != null) {
       final sameMonth = dueDay > stmtDay;
       dueDt = clampCalendarDate(
         lastStmtDt.year,
         sameMonth ? lastStmtDt.month : lastStmtDt.month + 1,
+        dueDay,
+      );
+      nextCycleDueDt = clampCalendarDate(
+        nextStmtDt.year,
+        sameMonth ? nextStmtDt.month : nextStmtDt.month + 1,
         dueDay,
       );
     }
@@ -293,29 +337,67 @@ abstract final class CreditCardCycleCalculator {
     if (dueDt != null &&
         remainingDue == 0 &&
         dueDt.isBefore(todayMidnight) &&
-        dueDay != null) {
-      final sameMonth = dueDay > stmtDay;
-      dueDt = clampCalendarDate(
-        nextStmtDt.year,
-        sameMonth ? nextStmtDt.month : nextStmtDt.month + 1,
-        dueDay,
-      );
+        dueDay != null &&
+        nextCycleDueDt != null) {
+      dueDt = nextCycleDueDt;
     }
 
     return CreditCardStatementSummary(
       account: account,
       currentBalanceMinor: currentBalanceMinor,
+      unbilledInstallmentPrincipalMinor: unbilledInstallmentPrincipal,
+      totalCreditLockedMinor: totalCreditLocked,
       creditLimitMinor: limit,
       availableCreditMinor: avail,
       lastStatementDate: lastStmtIso,
       nextStatementDate: nextStmtIso,
       dueDate: dueDt != null ? formatIsoDate(dueDt) : null,
+      nextCycleDueDate:
+          nextCycleDueDt != null ? formatIsoDate(nextCycleDueDt) : null,
       daysUntilDue: dueDt?.difference(todayMidnight).inDays,
       statementBalanceMinor: stmtBalPositive,
       paymentsSinceStatementMinor: paymentsSinceStmt,
       remainingStatementDueMinor: remainingDue,
       unbilledChargesMinor: unbilledCharges,
     );
+  }
+
+  /// Sums unpaid installment **principal** locked against [cardAccountUuid]
+  /// across active `ScheduleKind.installment` schedules whose template or
+  /// account link targets [cardAccountUuid].
+  static int computeUnbilledInstallmentPrincipal({
+    required String cardAccountUuid,
+    required String currencyCode,
+    required List<LedgerSchedule> schedules,
+    required List<ScheduleOccurrence> occurrences,
+  }) {
+    if (schedules.isEmpty || occurrences.isEmpty) return 0;
+    final upperCcy = currencyCode.toUpperCase();
+    final linkedScheduleUuids = <String>{};
+    for (final sched in schedules) {
+      if (!sched.active || sched.kind != ScheduleKind.installment) continue;
+      final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
+      final matchesCard = tmpl.liabilityAccountUuid == cardAccountUuid ||
+          tmpl.paymentOrDepositAccountUuid == cardAccountUuid ||
+          sched.accountUuid == cardAccountUuid;
+      if (matchesCard) {
+        linkedScheduleUuids.add(sched.uuid);
+      }
+    }
+    if (linkedScheduleUuids.isEmpty) return 0;
+
+    var total = 0;
+    for (final occ in occurrences) {
+      if (!linkedScheduleUuids.contains(occ.scheduleUuid)) continue;
+      if (occ.status != ScheduleOccurrenceStatus.unpaid ||
+          occ.linkedEntryUuid != null) {
+        continue;
+      }
+      if (occ.currencyCode.toUpperCase() != upperCcy) continue;
+      final principal = occ.effectivePrincipalMinor;
+      if (principal > 0) total += principal;
+    }
+    return total;
   }
 
   static int? _validDay(int? d) => (d != null && d >= 1 && d <= 31) ? d : null;

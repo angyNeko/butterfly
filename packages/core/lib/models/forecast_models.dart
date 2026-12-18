@@ -304,8 +304,32 @@ enum ForecastLineItemKind {
   income,
   fixedBill,
   loanInstallment,
+  cardBalanceDue,
   whatIfInflow,
   whatIfOutflow,
+}
+
+/// One-off existing unpaid revolving credit card balance as of `today`
+/// (statement due or unbilled posted charges), never duplicating future
+/// discretionary swipes or unbilled installment schedules.
+class ExistingCardBalanceDue {
+  final String accountUuid;
+  final String accountName;
+
+  /// ISO `YYYY-MM-DD` due date.
+  final String dueDate;
+  final int amountMinor;
+  final String currencyCode;
+  final String? subtitle;
+
+  const ExistingCardBalanceDue({
+    required this.accountUuid,
+    required this.accountName,
+    required this.dueDate,
+    required this.amountMinor,
+    this.currencyCode = 'PHP',
+    this.subtitle,
+  });
 }
 
 /// Single dated cash-flow event inside a [MonthlyForecastBucket].
@@ -356,8 +380,10 @@ class MonthlyForecastBucket {
   final int whatIfInflowsMinor;
   final int fixedBillsMinor;
   final int loansInstallmentsMinor;
+  final int cardBalancesDueMinor;
   final int whatIfOutflowsMinor;
   final int variableSpendMinor;
+  final int startingCashMinor;
   final int endingCashMinor;
   final int fixedOnlyEndingCashMinor;
   final int breakEvenEndingCashMinor;
@@ -377,8 +403,10 @@ class MonthlyForecastBucket {
     required this.whatIfInflowsMinor,
     required this.fixedBillsMinor,
     required this.loansInstallmentsMinor,
+    this.cardBalancesDueMinor = 0,
     required this.whatIfOutflowsMinor,
     required this.variableSpendMinor,
+    required this.startingCashMinor,
     required this.endingCashMinor,
     required this.fixedOnlyEndingCashMinor,
     required this.breakEvenEndingCashMinor,
@@ -387,11 +415,13 @@ class MonthlyForecastBucket {
 
   int get totalInflowsMinor => regularIncomeMinor + whatIfInflowsMinor;
 
-  int get fixedAndLoansMinor => fixedBillsMinor + loansInstallmentsMinor;
+  int get fixedAndLoansMinor =>
+      fixedBillsMinor + loansInstallmentsMinor + cardBalancesDueMinor;
 
   int get totalExpensesMinor =>
       fixedBillsMinor +
       loansInstallmentsMinor +
+      cardBalancesDueMinor +
       whatIfOutflowsMinor +
       variableSpendMinor;
 
@@ -414,8 +444,10 @@ class MonthlyForecastBucket {
         whatIfInflowsMinor: whatIfInflowsMinor,
         fixedBillsMinor: fixedBillsMinor,
         loansInstallmentsMinor: loansInstallmentsMinor,
+        cardBalancesDueMinor: cardBalancesDueMinor,
         whatIfOutflowsMinor: whatIfOutflowsMinor,
         variableSpendMinor: variableSpendMinor,
+        startingCashMinor: startingCashMinor,
         endingCashMinor: endingCashMinor,
         fixedOnlyEndingCashMinor: fixedOnlyEndingCashMinor,
         breakEvenEndingCashMinor:
@@ -453,6 +485,7 @@ class ForecastInputSnapshot {
   final List<LedgerSchedule> activeSchedules;
   final List<ScheduleCadence> cadences;
   final List<ScheduleOccurrence> occurrences;
+  final List<ExistingCardBalanceDue> existingCardBalancesDue;
   final VariableSpendRunRate runRate;
   final ProjectionScenario scenario;
   final List<ProjectionAdjustment> adjustments;
@@ -468,6 +501,7 @@ class ForecastInputSnapshot {
     this.activeSchedules = const [],
     this.cadences = const [],
     this.occurrences = const [],
+    this.existingCardBalancesDue = const [],
     this.runRate = VariableSpendRunRate.empty,
     this.scenario = const ProjectionScenario(),
     this.adjustments = const [],
@@ -488,6 +522,7 @@ class ForecastResult {
   final int horizonEndingCashMinor;
   final BreakEvenSolution breakEven;
   final CurrencySpec currencySpec;
+  final DateTime? asOfDate;
 
   const ForecastResult({
     required this.openingCashMinor,
@@ -502,6 +537,7 @@ class ForecastResult {
     required this.horizonEndingCashMinor,
     required this.breakEven,
     required this.currencySpec,
+    this.asOfDate,
   });
 
   bool get hasNegativeTrough => troughBucket.endingCashMinor < 0;

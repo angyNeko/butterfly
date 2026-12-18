@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'enums.dart';
+import 'ledger_exceptions.dart';
 import 'sync_meta.dart';
 
 bool _listEquals<T>(List<T> a, List<T> b) {
@@ -426,6 +427,16 @@ class ScheduleOccurrence {
   /// ISO `YYYY-MM-DD`.
   final String dueDate;
   final int amountMinor;
+
+  /// Optional integer principal slice of [amountMinor]. When `null`, defaults
+  /// to `amountMinor - effectiveInterestMinor - effectiveFeeMinor` (0% loan).
+  final int? principalMinor;
+
+  /// Optional integer interest slice of [amountMinor]. Defaults to `0`.
+  final int? interestMinor;
+
+  /// Optional integer service/processing fee slice of [amountMinor]. Defaults to `0`.
+  final int? feeMinor;
   final String currencyCode;
   final ScheduleOccurrenceStatus status;
 
@@ -441,6 +452,9 @@ class ScheduleOccurrence {
     required this.sequence,
     required this.dueDate,
     required this.amountMinor,
+    this.principalMinor,
+    this.interestMinor,
+    this.feeMinor,
     required this.currencyCode,
     this.status = ScheduleOccurrenceStatus.unpaid,
     this.paidDate,
@@ -452,12 +466,43 @@ class ScheduleOccurrence {
   bool get isPaid => status == ScheduleOccurrenceStatus.paid;
   bool get isSkipped => status == ScheduleOccurrenceStatus.skipped;
 
+  /// Effective interest portion in minor units (`0` when unspecified).
+  int get effectiveInterestMinor => interestMinor ?? 0;
+
+  /// Effective fee portion in minor units (`0` when unspecified).
+  int get effectiveFeeMinor => feeMinor ?? 0;
+
+  /// Effective principal portion in minor units (`amountMinor` when 0% / unspecified).
+  int get effectivePrincipalMinor =>
+      principalMinor ??
+      (amountMinor - effectiveInterestMinor - effectiveFeeMinor);
+
+  /// Combined interest + fee finance charge portion in minor units.
+  int get effectiveFinanceChargeMinor =>
+      effectiveInterestMinor + effectiveFeeMinor;
+
+  /// Validates that all split components are non-negative and sum to [amountMinor].
+  void validateSplit() {
+    validateOccurrenceSplit(
+      amountMinor: amountMinor,
+      principalMinor: principalMinor,
+      interestMinor: interestMinor,
+      feeMinor: feeMinor,
+    );
+  }
+
   ScheduleOccurrence copyWith({
     String? uuid,
     String? scheduleUuid,
     int? sequence,
     String? dueDate,
     int? amountMinor,
+    int? principalMinor,
+    bool clearPrincipalMinor = false,
+    int? interestMinor,
+    bool clearInterestMinor = false,
+    int? feeMinor,
+    bool clearFeeMinor = false,
     String? currencyCode,
     ScheduleOccurrenceStatus? status,
     String? paidDate,
@@ -474,6 +519,12 @@ class ScheduleOccurrence {
       sequence: sequence ?? this.sequence,
       dueDate: dueDate ?? this.dueDate,
       amountMinor: amountMinor ?? this.amountMinor,
+      principalMinor: clearPrincipalMinor
+          ? null
+          : (principalMinor ?? this.principalMinor),
+      interestMinor:
+          clearInterestMinor ? null : (interestMinor ?? this.interestMinor),
+      feeMinor: clearFeeMinor ? null : (feeMinor ?? this.feeMinor),
       currencyCode: currencyCode ?? this.currencyCode,
       status: status ?? this.status,
       paidDate: clearPaidDate ? null : (paidDate ?? this.paidDate),
@@ -494,6 +545,9 @@ class ScheduleOccurrence {
           sequence == other.sequence &&
           dueDate == other.dueDate &&
           amountMinor == other.amountMinor &&
+          principalMinor == other.principalMinor &&
+          interestMinor == other.interestMinor &&
+          feeMinor == other.feeMinor &&
           currencyCode == other.currencyCode &&
           status == other.status &&
           paidDate == other.paidDate &&
@@ -508,6 +562,9 @@ class ScheduleOccurrence {
         sequence,
         dueDate,
         amountMinor,
+        principalMinor,
+        interestMinor,
+        feeMinor,
         currencyCode,
         status,
         paidDate,
@@ -517,12 +574,44 @@ class ScheduleOccurrence {
       );
 }
 
+/// Validates principal/interest/fee split invariants for a [ScheduleOccurrence]
+/// or [ScheduleOccurrenceDraft].
+void validateOccurrenceSplit({
+  required int amountMinor,
+  int? principalMinor,
+  int? interestMinor,
+  int? feeMinor,
+}) {
+  if (amountMinor <= 0) {
+    throw const InvalidPostingException(
+      'Occurrence amount must be positive.',
+    );
+  }
+  final interest = interestMinor ?? 0;
+  final fee = feeMinor ?? 0;
+  final principal = principalMinor ?? (amountMinor - interest - fee);
+  if (principal < 0 || interest < 0 || fee < 0) {
+    throw const InvalidPostingException(
+      'Principal, interest, and fee amounts must be non-negative.',
+    );
+  }
+  if (principal + interest + fee != amountMinor) {
+    throw InvalidPostingException(
+      'Installment split mismatch: principal ($principal) + interest ($interest) '
+      '+ fee ($fee) must equal amount ($amountMinor).',
+    );
+  }
+}
+
 /// Unpersisted child occurrence line submitted via `ScheduleRepository.upsertWithOccurrences`.
 class ScheduleOccurrenceDraft {
   final String? uuid;
   final int sequence;
   final String dueDate;
   final int amountMinor;
+  final int? principalMinor;
+  final int? interestMinor;
+  final int? feeMinor;
   final String currencyCode;
   final ScheduleOccurrenceStatus status;
   final String? paidDate;
@@ -534,6 +623,9 @@ class ScheduleOccurrenceDraft {
     required this.sequence,
     required this.dueDate,
     required this.amountMinor,
+    this.principalMinor,
+    this.interestMinor,
+    this.feeMinor,
     required this.currencyCode,
     this.status = ScheduleOccurrenceStatus.unpaid,
     this.paidDate,
@@ -541,12 +633,32 @@ class ScheduleOccurrenceDraft {
     this.memo,
   });
 
+  int get effectiveInterestMinor => interestMinor ?? 0;
+  int get effectiveFeeMinor => feeMinor ?? 0;
+  int get effectivePrincipalMinor =>
+      principalMinor ??
+      (amountMinor - effectiveInterestMinor - effectiveFeeMinor);
+  int get effectiveFinanceChargeMinor =>
+      effectiveInterestMinor + effectiveFeeMinor;
+
+  void validateSplit() {
+    validateOccurrenceSplit(
+      amountMinor: amountMinor,
+      principalMinor: principalMinor,
+      interestMinor: interestMinor,
+      feeMinor: feeMinor,
+    );
+  }
+
   factory ScheduleOccurrenceDraft.fromOccurrence(ScheduleOccurrence occ) =>
       ScheduleOccurrenceDraft(
         uuid: occ.uuid,
         sequence: occ.sequence,
         dueDate: occ.dueDate,
         amountMinor: occ.amountMinor,
+        principalMinor: occ.principalMinor,
+        interestMinor: occ.interestMinor,
+        feeMinor: occ.feeMinor,
         currencyCode: occ.currencyCode,
         status: occ.status,
         paidDate: occ.paidDate,
@@ -559,6 +671,12 @@ class ScheduleOccurrenceDraft {
     int? sequence,
     String? dueDate,
     int? amountMinor,
+    int? principalMinor,
+    bool clearPrincipalMinor = false,
+    int? interestMinor,
+    bool clearInterestMinor = false,
+    int? feeMinor,
+    bool clearFeeMinor = false,
     String? currencyCode,
     ScheduleOccurrenceStatus? status,
     String? paidDate,
@@ -570,6 +688,12 @@ class ScheduleOccurrenceDraft {
       sequence: sequence ?? this.sequence,
       dueDate: dueDate ?? this.dueDate,
       amountMinor: amountMinor ?? this.amountMinor,
+      principalMinor: clearPrincipalMinor
+          ? null
+          : (principalMinor ?? this.principalMinor),
+      interestMinor:
+          clearInterestMinor ? null : (interestMinor ?? this.interestMinor),
+      feeMinor: clearFeeMinor ? null : (feeMinor ?? this.feeMinor),
       currencyCode: currencyCode ?? this.currencyCode,
       status: status ?? this.status,
       paidDate: paidDate ?? this.paidDate,
@@ -577,6 +701,46 @@ class ScheduleOccurrenceDraft {
       memo: memo ?? this.memo,
     );
   }
+}
+
+/// Candidate legacy entry where a liability balance was posted against
+/// `SYS_ROUNDING` instead of `SYS_OPENING_EQUITY` (or an expense/asset).
+class SysRoundingLoanRepairCandidate {
+  final String entryUuid;
+  final String date;
+  final String liabilityAccountUuid;
+  final String liabilityAccountName;
+  final int amountMinor;
+  final String currencyCode;
+  final String? memo;
+
+  const SysRoundingLoanRepairCandidate({
+    required this.entryUuid,
+    required this.date,
+    required this.liabilityAccountUuid,
+    required this.liabilityAccountName,
+    required this.amountMinor,
+    required this.currencyCode,
+    this.memo,
+  });
+}
+
+/// Result of inspecting or executing `LedgerRepository.repairSysRoundingLoanEntries`.
+class SysRoundingLoanRepairResult {
+  final bool dryRun;
+  final List<SysRoundingLoanRepairCandidate> candidates;
+  final List<String> repairedEntryUuids;
+  final List<String> replacementEntryUuids;
+
+  const SysRoundingLoanRepairResult({
+    required this.dryRun,
+    required this.candidates,
+    this.repairedEntryUuids = const [],
+    this.replacementEntryUuids = const [],
+  });
+
+  int get candidateCount => candidates.length;
+  int get repairedCount => repairedEntryUuids.length;
 }
 
 /// Table 20: `staged_events` (local-only Android notification inbox).

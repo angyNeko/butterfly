@@ -3,6 +3,7 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../cards/credit_card_cycle_calculator.dart';
 import '../forecast/cash_flow_projector.dart';
 import '../models/ai_models.dart';
 import '../models/derived_models.dart';
@@ -449,6 +450,82 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
 
   final asOfDate = parseIsoDate(todayIso) ?? DateTime.now();
 
+  // Build one-off existing posted balance obligations strictly for revolving
+  // credit cards (never standalone BNPL/loans, and never unbilled installment
+  // principal already projected under `loansInstallmentsMinor`).
+  final existingCardBalancesDue = <ExistingCardBalanceDue>[];
+  final currentMonthEndIso = formatIsoDate(
+    DateTime(asOfDate.year, asOfDate.month + 1, 0),
+  );
+  for (final bal in balances) {
+    if (!isRevolvingCreditCardAccount(bal.account, groupById)) continue;
+    if (bal.balanceMinor <= 0) continue;
+    final cardEntries = ref
+            .watch(
+              activityFeedProvider(
+                ActivityFilter(accountUuid: bal.account.uuid),
+              ),
+            )
+            .asData
+            ?.value ??
+        const <EntryWithDetails>[];
+    final summary = CreditCardCycleCalculator.compute(
+      account: bal.account,
+      currentBalanceMinor: bal.balanceMinor,
+      entries: cardEntries,
+      schedules: schedules,
+      occurrences: occurrences,
+      today: asOfDate,
+    );
+    if (summary.hasStatementCycle && summary.hasDueDate) {
+      final stmtDue = summary.remainingStatementDueMinor;
+      if (stmtDue > 0) {
+        existingCardBalancesDue.add(
+          ExistingCardBalanceDue(
+            accountUuid: bal.account.uuid,
+            accountName: bal.account.name,
+            dueDate: summary.dueDate!,
+            amountMinor: stmtDue,
+            currencyCode: bal.account.currencyCode,
+            subtitle: 'Current statement due',
+          ),
+        );
+      }
+      final remainingPosted = bal.balanceMinor - stmtDue;
+      final unbilledPortion = remainingPosted <= 0
+          ? 0
+          : (summary.unbilledChargesMinor > 0 &&
+                  summary.unbilledChargesMinor < remainingPosted
+              ? summary.unbilledChargesMinor
+              : remainingPosted);
+      if (unbilledPortion > 0) {
+        existingCardBalancesDue.add(
+          ExistingCardBalanceDue(
+            accountUuid: bal.account.uuid,
+            accountName: bal.account.name,
+            dueDate: summary.nextCycleDueDate ??
+                summary.dueDate ??
+                currentMonthEndIso,
+            amountMinor: unbilledPortion,
+            currencyCode: bal.account.currencyCode,
+            subtitle: 'Unbilled charges (next cycle)',
+          ),
+        );
+      }
+    } else {
+      existingCardBalancesDue.add(
+        ExistingCardBalanceDue(
+          accountUuid: bal.account.uuid,
+          accountName: bal.account.name,
+          dueDate: summary.dueDate ?? currentMonthEndIso,
+          amountMinor: bal.balanceMinor,
+          currencyCode: bal.account.currencyCode,
+          subtitle: 'Existing card balance',
+        ),
+      );
+    }
+  }
+
   final result = CashFlowProjector.project(
     ForecastInputSnapshot(
       asOfDate: asOfDate,
@@ -461,6 +538,7 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
       activeSchedules: schedules,
       cadences: cadences,
       occurrences: occurrences,
+      existingCardBalancesDue: existingCardBalancesDue,
       runRate: runRate,
       scenario: scenario,
       adjustments: adjustments,

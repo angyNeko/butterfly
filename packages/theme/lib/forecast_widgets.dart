@@ -269,7 +269,7 @@ class ForecastKpiStrip extends StatelessWidget {
       ),
       _KpiCard(
         title: be.isWeekdaySplitHighCap
-            ? 'Safe Busy-Day Limit'
+            ? 'Safe Busy Cap'
             : 'Safe Daily Limit',
         value: be.isFeasible
             ? '${CashFlowForecastTheme.formatMoney(be.dailyCapMinor, spec)}/day'
@@ -474,13 +474,13 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
             children: [
               for (final mode in VariableSpendMode.values)
                 ChoiceChip(
-                  label: Text(
-                    mode.label,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                  label: Text(mode.label),
                   selected: scenario.variableMode == mode,
+                  selectedColor: ft.selectedChipBackground,
+                  checkmarkColor: ft.selectedChipForeground,
+                  labelStyle: scenario.variableMode == mode
+                      ? ft.selectedChipLabelStyle
+                      : ft.unselectedChipLabelStyle,
                   onSelected: (_) => onScenarioChanged(
                     scenario.copyWith(variableMode: mode),
                   ),
@@ -541,6 +541,12 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
                     label: Text(item.label),
                     tooltip: item.fullName,
                     selected: scenario.highSpendWeekdays.contains(item.weekday),
+                    selectedColor: ft.selectedChipBackground,
+                    checkmarkColor: ft.selectedChipForeground,
+                    labelStyle:
+                        scenario.highSpendWeekdays.contains(item.weekday)
+                            ? ft.selectedChipLabelStyle
+                            : ft.unselectedChipLabelStyle,
                     onSelected: (selected) {
                       final next = Set<int>.from(scenario.highSpendWeekdays);
                       if (selected) {
@@ -623,14 +629,26 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
             )
           else
             for (final adj in adjustments) ...[
-              _WhatIfTile(
-                adjustment: adj,
-                baseSalaryMonthlyMinor: result.effectiveBaseSalaryMonthlyMinor,
-                spec: spec,
-                ft: ft,
-                onToggle: (v) => onToggleAdjustment(adj.uuid, v),
-                onEdit: () => onEditAdjustment(adj),
-                onDelete: () => onDeleteAdjustment(adj.uuid),
+              Builder(
+                builder: (context) {
+                  final refDate = result.asOfDate ?? DateTime.now();
+                  final today =
+                      DateTime(refDate.year, refDate.month, refDate.day);
+                  final targetDt = parseIsoDate(adj.targetDate);
+                  final isPastExcluded =
+                      targetDt != null && !targetDt.isAfter(today);
+                  return _WhatIfTile(
+                    adjustment: adj,
+                    baseSalaryMonthlyMinor:
+                        result.effectiveBaseSalaryMonthlyMinor,
+                    spec: spec,
+                    ft: ft,
+                    isPastExcluded: isPastExcluded,
+                    onToggle: (v) => onToggleAdjustment(adj.uuid, v),
+                    onEdit: () => onEditAdjustment(adj),
+                    onDelete: () => onDeleteAdjustment(adj.uuid),
+                  );
+                },
               ),
             ],
           const Divider(height: 24),
@@ -808,6 +826,7 @@ class _WhatIfTile extends StatelessWidget {
   final int baseSalaryMonthlyMinor;
   final CurrencySpec spec;
   final CashFlowForecastTheme ft;
+  final bool isPastExcluded;
   final ValueChanged<bool> onToggle;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -817,6 +836,7 @@ class _WhatIfTile extends StatelessWidget {
     required this.baseSalaryMonthlyMinor,
     required this.spec,
     required this.ft,
+    this.isPastExcluded = false,
     required this.onToggle,
     required this.onEdit,
     required this.onDelete,
@@ -833,45 +853,68 @@ class _WhatIfTile extends StatelessWidget {
         adjustment.amountMode == AdjustmentAmountMode.percentOfBaseSalary
             ? ' (${((adjustment.percentBps ?? 0) / 100).toStringAsFixed(0)}% of salary)'
             : '';
+    final isMuted = !adjustment.enabled || isPastExcluded;
 
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      leading: Switch.adaptive(
-        value: adjustment.enabled,
-        onChanged: onToggle,
-      ),
-      title: Text(
-        adjustment.title,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          fontWeight: FontWeight.w700,
-          decoration:
-              adjustment.enabled ? null : TextDecoration.lineThrough,
+    return Opacity(
+      opacity: isPastExcluded ? ft.mutedRowOpacity : 1.0,
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        leading: Switch.adaptive(
+          value: adjustment.enabled,
+          onChanged: onToggle,
         ),
-      ),
-      subtitle: Text('${adjustment.targetDate}$pctLabel'),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$sign${CashFlowForecastTheme.formatCompact(resolved, spec)}',
-            style: theme.textTheme.labelLarge?.copyWith(
-              color:
-                  adjustment.enabled ? color : theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w800,
+        title: Text(
+          adjustment.title,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            decoration:
+                adjustment.enabled ? null : TextDecoration.lineThrough,
+          ),
+        ),
+        subtitle: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('${adjustment.targetDate}$pctLabel'),
+            if (isPastExcluded)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: ft.pastBadgeBackground,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'Past · excluded',
+                  style: ft.pastBadgeTextStyle,
+                ),
+              ),
+          ],
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$sign${CashFlowForecastTheme.formatCompact(resolved, spec)}',
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: isMuted ? theme.colorScheme.onSurfaceVariant : color,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            onPressed: onEdit,
-            tooltip: 'Edit',
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline_rounded, size: 18),
-            onPressed: onDelete,
-            tooltip: 'Delete',
-          ),
-        ],
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              onPressed: onEdit,
+              tooltip: 'Edit',
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              onPressed: onDelete,
+              tooltip: 'Delete',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1310,7 +1353,8 @@ Future<ProjectionAdjustment?> showWhatIfEditorDialog(
 
   var direction = existing?.direction ?? AdjustmentDirection.outflow;
   var amountMode = existing?.amountMode ?? AdjustmentAmountMode.fixed;
-  var targetDate = existing?.targetDate ?? formatIsoDate(DateTime.now());
+  var targetDate = existing?.targetDate ??
+      formatIsoDate(DateTime.now().add(const Duration(days: 1)));
 
   return showDialog<ProjectionAdjustment>(
     context: context,

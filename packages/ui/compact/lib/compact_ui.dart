@@ -7,6 +7,8 @@ export 'ledger/compact_ledger_view.dart';
 export 'ledger/entry_composer_sheet.dart';
 export 'ledger/entry_detail_sheet.dart';
 export 'ledger/pay_credit_card_sheet.dart';
+export 'manage/compact_hyper_island_screen.dart';
+export 'manage/compact_lan_sync_screen.dart';
 export 'manage/compact_notifications_screen.dart';
 export 'manage/compact_settings_screens.dart';
 export 'manage/compact_wallet_qr_screen.dart';

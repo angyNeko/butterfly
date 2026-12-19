@@ -27,6 +27,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
 
   final bool preferAutoFlavor;
   final BackupBridge? backupBridge;
+  final HyperIslandBridgeContract? hyperIslandBridge;
   final String apiLatestUrl;
   final String webBaseUrl;
   final String? currentVersionOverride;
@@ -38,6 +39,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
   const MobileOtaUpdateService({
     this.preferAutoFlavor = true,
     this.backupBridge,
+    this.hyperIslandBridge,
     @visibleForTesting this.apiLatestUrl = _defaultApiLatestUrl,
     @visibleForTesting this.webBaseUrl = _defaultWebBaseUrl,
     @visibleForTesting this.currentVersionOverride,
@@ -323,12 +325,50 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     IOSink? sink;
+    final island = hyperIslandBridge;
+    final versionLabel = (summary.latestVersion?.isNotEmpty == true)
+        ? 'v${summary.latestVersion}'
+        : 'update';
+    var lastIslandPct = -1;
+    var lastIslandMs = 0;
+
+    Future<void> pushIsland({
+      required String title,
+      required String subtitle,
+      int? percent,
+      bool isCompleted = false,
+      bool isError = false,
+    }) async {
+      if (island == null || !island.isSupported) return;
+      await island.showTaskProgress(
+        taskKey: 'ota',
+        title: title,
+        subtitle: subtitle,
+        progressPercent: percent,
+        isCompleted: isCompleted,
+        isError: isError,
+        openAction: 'open_updates',
+      );
+    }
+
     try {
       onStatus?.call('Downloading update…');
+      await pushIsland(
+        title: 'Downloading $versionLabel',
+        subtitle: 'Connecting to GitHub Releases…',
+        percent: 0,
+      );
       final req = await client.getUrl(Uri.parse(summary.downloadUrl!));
       req.headers.set(HttpHeaders.userAgentHeader, 'Butterfly-Android');
       final resp = await req.close();
-      if (resp.statusCode != HttpStatus.ok) return false;
+      if (resp.statusCode != HttpStatus.ok) {
+        await pushIsland(
+          title: 'Update Download Failed',
+          subtitle: 'HTTP ${resp.statusCode}',
+          isError: true,
+        );
+        return false;
+      }
 
       final total = resp.contentLength > 0
           ? resp.contentLength
@@ -339,7 +379,21 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
         sink.add(chunk);
         received += chunk.length;
         if (total > 0) {
-          onProgress?.call((received / total).clamp(0.0, 1.0));
+          final frac = (received / total).clamp(0.0, 1.0);
+          onProgress?.call(frac);
+          final pct = (frac * 100).round().clamp(0, 99);
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (pct >= lastIslandPct + 3 || nowMs - lastIslandMs >= 300) {
+            lastIslandPct = pct;
+            lastIslandMs = nowMs;
+            final mbRec = (received / (1024 * 1024)).toStringAsFixed(1);
+            final mbTot = (total / (1024 * 1024)).toStringAsFixed(1);
+            await pushIsland(
+              title: 'Downloading $versionLabel',
+              subtitle: '$mbRec / $mbTot MB · $pct%',
+              percent: pct,
+            );
+          }
         }
       }
       await sink.flush();
@@ -350,6 +404,11 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       // handing the APK to the Android package installer.
       if (backupBridge != null) {
         onStatus?.call('Creating pre-update backup…');
+        await pushIsland(
+          title: 'Preparing $versionLabel',
+          subtitle: 'Creating pre-update backup…',
+          percent: 98,
+        );
         final backupInfo = await backupBridge!.createPreUpdateAutoBackup(
           currentVersion: summary.currentVersion,
           targetVersion: summary.latestVersion,
@@ -364,6 +423,12 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       }
 
       onStatus?.call('Opening Android installer…');
+      await pushIsland(
+        title: '$versionLabel Ready',
+        subtitle: 'Opening Android installer…',
+        percent: 100,
+        isCompleted: true,
+      );
       if (installApkOverride != null) {
         return await installApkOverride!(target.path);
       }
@@ -372,6 +437,13 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
             {'path': target.path},
           ) ??
           false;
+    } catch (e) {
+      await pushIsland(
+        title: 'Update Failed',
+        subtitle: 'Could not finish downloading $versionLabel',
+        isError: true,
+      );
+      rethrow;
     } finally {
       await sink?.close();
       client.close(force: true);

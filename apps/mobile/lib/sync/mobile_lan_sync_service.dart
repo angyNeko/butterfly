@@ -124,6 +124,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   final AppPreferencesRepository preferencesRepo;
   final FlutterSecureStorage secureStorage;
   final Future<void> Function()? onRemotePackagesUpdated;
+  final HyperIslandBridgeContract? hyperIslandBridge;
   late final DriftSyncSerializer _serializer = DriftSyncSerializer(db);
 
   final _lanStateCtrl = StreamController<LanSyncUiState>.broadcast();
@@ -158,6 +159,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     required this.preferencesRepo,
     FlutterSecureStorage? secureStorage,
     this.onRemotePackagesUpdated,
+    this.hyperIslandBridge,
   }) : secureStorage = secureStorage ?? const FlutterSecureStorage() {
     _bootstrapFuture = _bootstrap();
     unawaited(_bootstrapFuture);
@@ -710,6 +712,28 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
     final httpClient = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);
+    final island = hyperIslandBridge;
+    var showedIsland = false;
+    Future<void> pushSyncIsland({
+      required String title,
+      required String subtitle,
+      int? progressPercent,
+      bool isCompleted = false,
+      bool isError = false,
+    }) async {
+      if (island == null || !island.isSupported) return;
+      showedIsland = true;
+      await island.showTaskProgress(
+        taskKey: 'lan_sync',
+        title: title,
+        subtitle: subtitle,
+        progressPercent: progressPercent,
+        isCompleted: isCompleted,
+        isError: isError,
+        openAction: 'open_lan_sync',
+      );
+    }
+
     try {
       final syncStartMs = DateTime.now().millisecondsSinceEpoch;
       final sinceUpdated = creds.lastPushedUpdatedAtMs <= 0
@@ -718,6 +742,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
       final dirtyRows = await _serializer.collectDirtyRows(
         sinceUpdatedAtMs: sinceUpdated,
       );
+      if (dirtyRows.isNotEmpty || creds.lastCursor == 0) {
+        await pushSyncIsland(
+          title: 'LAN Sync',
+          subtitle: 'Syncing with ${creds.hostName}…',
+          progressPercent: 30,
+        );
+      }
       final prefs = await preferencesRepo.load();
 
       final deltaReq = LanSyncDeltaRequest(
@@ -758,6 +789,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
             errorMessage: msg,
           ),
         );
+        if (showedIsland) {
+          await pushSyncIsland(
+            title: 'LAN Sync Revoked',
+            subtitle: msg,
+            isError: true,
+          );
+        }
         return;
       }
       if (res.status != HttpStatus.ok) {
@@ -773,6 +811,14 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         expectedDirection: 'res',
       );
       final deltaRes = LanSyncDeltaResponse.fromJson(clear);
+
+      if (deltaRes.rows.isNotEmpty) {
+        await pushSyncIsland(
+          title: 'LAN Sync',
+          subtitle: 'Applying ${deltaRes.rows.length} remote change(s)…',
+          progressPercent: 75,
+        );
+      }
 
       _applyingRemote = true;
       int appliedRemote = 0;
@@ -814,6 +860,17 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
           clearErrorMessage: true,
         ),
       );
+
+      if (dirtyRows.isNotEmpty || appliedRemote > 0) {
+        await pushSyncIsland(
+          title: 'LAN Sync Complete',
+          subtitle: 'Pushed ${dirtyRows.length} · Pulled $appliedRemote',
+          progressPercent: 100,
+          isCompleted: true,
+        );
+      } else if (showedIsland) {
+        await island?.dismissTaskProgress();
+      }
     } catch (e) {
       _emitState(
         _state.copyWith(
@@ -822,6 +879,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
               'Could not reach ${creds.hostName} (${creds.hostIp}:${creds.port}). Make sure both devices are on the same Wi-Fi.',
         ),
       );
+      if (showedIsland) {
+        await pushSyncIsland(
+          title: 'LAN Sync Offline',
+          subtitle: 'Could not reach ${creds.hostName}',
+          isError: true,
+        );
+      }
     } finally {
       httpClient.close(force: true);
       _syncInFlight = false;

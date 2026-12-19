@@ -453,6 +453,87 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 aiBridge.handleMethodCall(call, result)
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HYPER_ISLAND_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getStatus" -> result.success(HyperIslandManager.getStatus(this))
+                    "setConfig" -> {
+                        HyperIslandManager.saveConfig(
+                            context = this,
+                            enabled = call.argument<Boolean>("enabled"),
+                            capturedPaymentEnabled = call.argument<Boolean>("capturedPaymentEnabled"),
+                            progressTasksEnabled = call.argument<Boolean>("progressTasksEnabled"),
+                            dailySpendMode = call.argument<String>("dailySpendMode"),
+                        )
+                        result.success(HyperIslandManager.getStatus(this))
+                    }
+                    "openSettings" -> {
+                        HyperIslandManager.openHyperIslandSettings(this)
+                        result.success(true)
+                    }
+                    "requestPostNotificationPermission" -> {
+                        requestPostNotificationPermission(result)
+                    }
+                    "showCapturedPayment" -> {
+                        val title = call.argument<String>("title").orEmpty()
+                        val subtitle = call.argument<String>("subtitle").orEmpty()
+                        val chipText = call.argument<String>("chipText").orEmpty()
+                        val pendingCount = call.argument<Int>("pendingCount") ?: 1
+                        val isInflow = call.argument<Boolean>("isInflow") ?: false
+                        val onlyAlertOnce = call.argument<Boolean>("onlyAlertOnce") ?: true
+                        result.success(
+                            HyperIslandManager.showCapturedPaymentIsland(
+                                context = this,
+                                title = title,
+                                subtitle = subtitle,
+                                chipText = chipText,
+                                pendingCount = pendingCount,
+                                isInflow = isInflow,
+                                onlyAlertOnce = onlyAlertOnce,
+                            ),
+                        )
+                    }
+                    "dismissCapturedPayment" -> {
+                        HyperIslandManager.dismissCapturedPayment(this)
+                        result.success(true)
+                    }
+                    "showTaskProgress" -> {
+                        val taskKey = call.argument<String>("taskKey") ?: "task"
+                        val title = call.argument<String>("title").orEmpty()
+                        val subtitle = call.argument<String>("subtitle").orEmpty()
+                        val progressPercent = call.argument<Int>("progressPercent")
+                        val isCompleted = call.argument<Boolean>("isCompleted") ?: false
+                        val isError = call.argument<Boolean>("isError") ?: false
+                        val openAction = call.argument<String>("openAction")
+                            ?: WidgetDataStore.ACTION_OPEN_HOME
+                        result.success(
+                            HyperIslandManager.showTaskProgressIsland(
+                                context = this,
+                                taskKey = taskKey,
+                                title = title,
+                                subtitle = subtitle,
+                                progressPercent = progressPercent,
+                                isCompleted = isCompleted,
+                                isError = isError,
+                                openAction = openAction,
+                            ),
+                        )
+                    }
+                    "dismissTaskProgress" -> {
+                        HyperIslandManager.dismissTaskProgress(this)
+                        result.success(true)
+                    }
+                    "showTestPreview" -> {
+                        result.success(HyperIslandManager.showTestPreview(this))
+                    }
+                    "cancelAll" -> {
+                        HyperIslandManager.cancelAll(this)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     // -------------------------------------------------------------------------
@@ -1444,6 +1525,7 @@ class MainActivity : FlutterActivity() {
         private const val WIDGETS_CHANNEL = "com.angyorg.butterfly/widgets"
         private const val AICORE_CHANNEL = "com.angyorg.butterfly/aicore"
         private const val LAN_SYNC_CHANNEL = "com.angyorg.butterfly/lan_sync"
+        private const val HYPER_ISLAND_CHANNEL = "com.angyorg.butterfly/hyper_island"
         private const val REQUEST_INSTALL_PACKAGES = 4103
         private const val REQUEST_POST_NOTIFICATIONS = 4104
         private const val REQUEST_SAF_PICK_FILE = 4105

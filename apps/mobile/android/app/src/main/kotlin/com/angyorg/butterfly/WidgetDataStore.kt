@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -17,15 +18,18 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SweepGradient
-import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Log
 import android.widget.RemoteViews
+import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
@@ -55,6 +59,12 @@ object WidgetDataStore {
     const val ACTION_OPEN_PEOPLE = "open_people"
     const val ACTION_SCAN_RECEIPT = "scan_receipt"
     const val ACTION_ADD_TRANSACTION = "add_transaction"
+    const val ACTION_OPEN_NOTIFICATIONS = "open_notifications"
+    const val ACTION_OPEN_UPDATES = "open_updates"
+    const val ACTION_OPEN_LAN_SYNC = "open_lan_sync"
+
+    private const val WIDGET_IMAGE_DIR = "widget_images"
+    private val imageSeq = AtomicLong(0L)
 
     @Volatile
     private var lastRenderedDate: String? = null
@@ -76,6 +86,7 @@ object WidgetDataStore {
             .putLong(KEY_SAVED_AT_MS, nowMs)
             .apply()
         updateAllWidgets(context)
+        HyperIslandManager.onWidgetSnapshotUpdated(context, json)
     }
 
     fun updateAllWidgets(context: Context) {
@@ -355,26 +366,28 @@ object WidgetDataStore {
     }
 
     /**
-     * Resolves the daily spending ratio defensively from `dailyRatio`, falling
-     * back to `todayAmount / dailyLimit` so the gauge arc & percentage never
-     * stick at 0% when spending > 0.
+     * Resolves the uncapped daily spending ratio from `todayAmount / dailyLimit`
+     * when available (self-healing older snapshots that previously clamped
+     * `dailyRatio` at `2.0`), falling back to `dailyRatio`.
      */
     fun resolveDailyRatio(snapshot: JSONObject?): Double {
         if (snapshot == null) return 0.0
         val today = snapshot.optDouble("todayAmount", Double.NaN)
         val limit = snapshot.optDouble("dailyLimit", Double.NaN)
+        if (!today.isNaN() && !limit.isNaN() && today >= 0.0 && limit > 0.0) {
+            return (today / limit).coerceAtLeast(0.0)
+        }
         val raw = snapshot.optDouble("dailyRatio", Double.NaN)
-        if (!raw.isNaN() && raw > 0.0) {
-            return raw.coerceIn(0.0, 2.0)
-        }
-        if (!today.isNaN() && !limit.isNaN() && today > 0.0 && limit > 0.0) {
-            return (today / limit).coerceIn(0.0, 2.0)
-        }
-        return if (!raw.isNaN()) raw.coerceIn(0.0, 2.0) else 0.0
+        return if (!raw.isNaN()) raw.coerceAtLeast(0.0) else 0.0
     }
 
     fun resolveDailyPercent(snapshot: JSONObject?, ratio: Double): Int {
         val fromRatio = (ratio * 100.0).roundToInt().coerceAtLeast(0)
+        val today = snapshot?.optDouble("todayAmount", Double.NaN) ?: Double.NaN
+        val limit = snapshot?.optDouble("dailyLimit", Double.NaN) ?: Double.NaN
+        if (!today.isNaN() && !limit.isNaN() && today >= 0.0 && limit > 0.0) {
+            return fromRatio
+        }
         if (snapshot != null && snapshot.has("dailyPercent")) {
             val pct = snapshot.optInt("dailyPercent", -1)
             if (pct >= 0 && (pct > 0 || fromRatio == 0)) return pct
@@ -383,16 +396,106 @@ object WidgetDataStore {
     }
 
     /**
-     * Applies a freshly rendered gauge [Bitmap] using `Icon.createWithBitmap`
-     * on API 23+ so MIUI / HyperOS launchers never serve a stale cached bitmap
-     * when reapplying widget updates.
+     * Applies a freshly rendered gauge or badge [Bitmap] via a uniquely named
+     * `FileProvider` `content://` URI so HyperOS 3 / MIUI Flutter RemoteViews
+     * launchers always invalidate their image texture cache on every update
+     * while keeping IPC `RemoteViews` bitmap memory at zero on Android 17+.
      */
-    fun setGaugeBitmap(views: RemoteViews, viewId: Int, bitmap: Bitmap) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            views.setImageViewIcon(viewId, Icon.createWithBitmap(bitmap))
-        } else {
+    fun setGaugeBitmap(
+        context: Context,
+        appWidgetId: Int,
+        views: RemoteViews,
+        viewId: Int,
+        bitmap: Bitmap,
+    ) {
+        try {
+            val dir = File(context.cacheDir, WIDGET_IMAGE_DIR)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            val prefix = "w${appWidgetId}_v${viewId}_"
+            val seq = imageSeq.incrementAndGet()
+            val outFile = File(dir, "${prefix}${System.currentTimeMillis()}_${seq}.png")
+            FileOutputStream(outFile).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw IllegalStateException("PNG compression failed")
+                }
+            }
+            val authority = "${context.packageName}.fileprovider"
+            val uri = FileProvider.getUriForFile(context, authority, outFile)
+            grantWidgetUriPermissions(context, uri)
+            views.setImageViewUri(viewId, uri)
+            pruneOldWidgetImages(dir, prefix, keepLatest = 2)
+        } catch (e: Exception) {
+            Log.w(TAG, "FileProvider widget image fallback to inline bitmap", e)
             views.setImageViewBitmap(viewId, bitmap)
         }
+    }
+
+    fun cleanupWidgetImages(context: Context, appWidgetIds: IntArray) {
+        val dir = File(context.cacheDir, WIDGET_IMAGE_DIR)
+        if (!dir.exists()) return
+        val prefixes = appWidgetIds.map { "w${it}_" }
+        dir.listFiles()?.forEach { file ->
+            if (prefixes.any { file.name.startsWith(it) }) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun grantWidgetUriPermissions(context: Context, uri: android.net.Uri) {
+        val packages = linkedSetOf(
+            "com.miui.home",
+            "com.mi.globalminusscreen",
+            "com.android.systemui",
+        )
+        try {
+            val pm = context.packageManager
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(homeIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(homeIntent, 0)
+            }
+            for (info in resolved) {
+                val pkg = info.activityInfo?.packageName
+                if (!pkg.isNullOrBlank()) {
+                    packages.add(pkg)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to query HOME launcher packages for URI grant", e)
+        }
+        for (pkg in packages) {
+            try {
+                context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+                // Target package not installed or cannot receive grant; ignore.
+            }
+        }
+    }
+
+    private fun pruneOldWidgetImages(dir: File, prefix: String, keepLatest: Int) {
+        val matching = dir.listFiles { file -> file.name.startsWith(prefix) } ?: return
+        if (matching.size <= keepLatest) return
+        matching.sortByDescending { it.lastModified() }
+        for (i in keepLatest until matching.size) {
+            matching[i].delete()
+        }
+    }
+
+    private fun fitTextSize(
+        paint: Paint,
+        text: String,
+        maxWidth: Float,
+        preferredSize: Float,
+        minSize: Float,
+    ): Float {
+        paint.textSize = preferredSize
+        val measured = paint.measureText(text)
+        if (measured <= maxWidth || measured <= 0f) return preferredSize
+        return (preferredSize * (maxWidth / measured)).coerceAtLeast(minSize)
     }
 
     fun buildLaunchIntent(
@@ -557,17 +660,25 @@ object WidgetDataStore {
         )
 
         if (!centerAmount.isNullOrEmpty()) {
+            val innerWidth = (radius - strokeWidth * 0.65f) * 1.78f
             val amountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 isFakeBoldText = true
                 textAlign = Paint.Align.CENTER
-                textSize = when {
-                    centerAmount.length <= 4 -> width * 0.175f
-                    centerAmount.length <= 6 -> width * 0.155f
-                    centerAmount.length <= 8 -> width * 0.135f
-                    else -> width * 0.112f
-                }
             }
+            val preferredAmountSize = when {
+                centerAmount.length <= 4 -> width * 0.175f
+                centerAmount.length <= 6 -> width * 0.155f
+                centerAmount.length <= 8 -> width * 0.135f
+                else -> width * 0.112f
+            }
+            amountPaint.textSize = fitTextSize(
+                paint = amountPaint,
+                text = centerAmount,
+                maxWidth = innerWidth * 0.88f,
+                preferredSize = preferredAmountSize,
+                minSize = width * 0.085f
+            )
             val amountY = if (!centerSub.isNullOrEmpty()) {
                 cy - radius * 0.25f
             } else {
@@ -579,8 +690,14 @@ object WidgetDataStore {
                 val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#C7FFFFFF")
                     textAlign = Paint.Align.CENTER
-                    textSize = width * 0.078f
                 }
+                subPaint.textSize = fitTextSize(
+                    paint = subPaint,
+                    text = centerSub,
+                    maxWidth = innerWidth,
+                    preferredSize = width * 0.078f,
+                    minSize = width * 0.052f
+                )
                 canvas.drawText(centerSub, cx, cy - 2f, subPaint)
             }
         }
@@ -740,17 +857,25 @@ object WidgetDataStore {
         }
 
         if (!centerAmount.isNullOrEmpty()) {
+            val innerWidth = (radius - strokeWidth * 0.85f) * 1.65f
             val amountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
                 isFakeBoldText = true
                 textAlign = Paint.Align.CENTER
-                textSize = when {
-                    centerAmount.length <= 4 -> width * 0.21f
-                    centerAmount.length <= 6 -> width * 0.165f
-                    centerAmount.length <= 8 -> width * 0.135f
-                    else -> width * 0.11f
-                }
             }
+            val preferredAmountSize = when {
+                centerAmount.length <= 4 -> width * 0.21f
+                centerAmount.length <= 6 -> width * 0.165f
+                centerAmount.length <= 8 -> width * 0.135f
+                else -> width * 0.11f
+            }
+            amountPaint.textSize = fitTextSize(
+                paint = amountPaint,
+                text = centerAmount,
+                maxWidth = innerWidth,
+                preferredSize = preferredAmountSize,
+                minSize = width * 0.085f
+            )
             val amountY = if (showNeedle) {
                 cy + radius * 0.54f
             } else if (!centerSub.isNullOrEmpty()) {
@@ -764,8 +889,14 @@ object WidgetDataStore {
                 val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#B8FFFFFF")
                     textAlign = Paint.Align.CENTER
-                    textSize = width * 0.086f
                 }
+                subPaint.textSize = fitTextSize(
+                    paint = subPaint,
+                    text = centerSub,
+                    maxWidth = innerWidth,
+                    preferredSize = width * 0.086f,
+                    minSize = width * 0.056f
+                )
                 val subY = if (showNeedle) amountY + width * 0.095f else amountY + width * 0.12f
                 canvas.drawText(centerSub, cx, subY, subPaint)
             }
@@ -834,12 +965,20 @@ object WidgetDataStore {
         }
 
         val pctText = "$pct%"
+        val innerWidth = (radius - strokeWidth * 0.65f) * 1.72f
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
-            textSize = if (pctText.length >= 4) size * 0.23f else size * 0.28f
         }
+        val preferredPctSize = if (pctText.length >= 4) size * 0.23f else size * 0.28f
+        textPaint.textSize = fitTextSize(
+            paint = textPaint,
+            text = pctText,
+            maxWidth = innerWidth,
+            preferredSize = preferredPctSize,
+            minSize = size * 0.14f
+        )
         val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(pctText, cx, textY, textPaint)
 

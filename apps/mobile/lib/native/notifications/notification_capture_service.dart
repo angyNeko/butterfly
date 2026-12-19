@@ -29,6 +29,7 @@ class MobileNotificationCaptureService
   final MerchantRepository merchantRepo;
   final StagedEventRepository stagedEventRepo;
   final AppPreferencesRepository preferencesRepo;
+  final HyperIslandBridgeContract? hyperIslandBridge;
 
   bool _listenerAttached = false;
   bool _genericAliasesPurged = false;
@@ -42,6 +43,7 @@ class MobileNotificationCaptureService
     required this.merchantRepo,
     required this.stagedEventRepo,
     required this.preferencesRepo,
+    this.hyperIslandBridge,
   });
 
   bool get _isAndroid => Platform.isAndroid;
@@ -358,7 +360,43 @@ class MobileNotificationCaptureService
       );
 
       final inserted = await stagedEventRepo.insertIfNew(event);
-      if (inserted) insertedCount++;
+      if (inserted) {
+        insertedCount++;
+        final island = hyperIslandBridge;
+        if (island != null && island.isSupported) {
+          final pendingList =
+              await stagedEventRepo.watchAll(status: StagedEventStatus.pending).first;
+          final upperCode = parsed.currencyCode.toUpperCase();
+          final ccySpec = switch (upperCode) {
+            'PHP' => CurrencySpec.php,
+            'USD' => CurrencySpec.usd,
+            'JPY' => CurrencySpec.jpy,
+            _ => CurrencySpec(code: upperCode, symbol: '$upperCode '),
+          };
+          final amountText = parsed.amountMinor > 0
+              ? Money(parsed.amountMinor, ccySpec.code).format(ccySpec)
+              : '';
+          final isInflow = parsed.isIncome;
+          final signedChip = amountText.isEmpty
+              ? parsed.merchantLabel
+              : '${isInflow ? '+' : '-'}$amountText';
+          final merchantTitle = parsed.merchantLabel.isNotEmpty
+              ? parsed.merchantLabel
+              : (raw.title.isNotEmpty ? raw.title : 'Captured Payment');
+          await island.showCapturedPayment(
+            title: amountText.isEmpty
+                ? merchantTitle
+                : '$merchantTitle · $signedChip',
+            subtitle: raw.primaryBody.isNotEmpty
+                ? raw.primaryBody
+                : 'Tap Review to confirm or categorize',
+            chipText: signedChip,
+            pendingCount: pendingList.length,
+            isInflow: isInflow,
+            onlyAlertOnce: true,
+          );
+        }
+      }
     }
     return insertedCount;
   }
@@ -1539,6 +1577,7 @@ class MobileNotificationCaptureService
       StagedEventStatus.confirmed,
       linkedEntryUuid: entryUuid,
     );
+    await _syncCapturedPaymentIslandAfterReview();
     return entryUuid;
   }
 
@@ -1546,6 +1585,17 @@ class MobileNotificationCaptureService
   Future<void> ignoreStagedEvent(String uuid) async {
     // Strictly never writes to `merchant_aliases` on Ignore.
     await stagedEventRepo.updateStatus(uuid, StagedEventStatus.ignored);
+    await _syncCapturedPaymentIslandAfterReview();
+  }
+
+  Future<void> _syncCapturedPaymentIslandAfterReview() async {
+    final island = hyperIslandBridge;
+    if (island == null || !island.isSupported) return;
+    final remaining =
+        await stagedEventRepo.watchAll(status: StagedEventStatus.pending).first;
+    if (remaining.isEmpty) {
+      await island.dismissCapturedPayment();
+    }
   }
 }
 

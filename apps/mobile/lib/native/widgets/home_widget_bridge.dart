@@ -16,6 +16,9 @@ abstract final class MobileHomeWidgetActions {
   static const String openPeople = 'open_people';
   static const String scanReceipt = 'scan_receipt';
   static const String addTransaction = 'add_transaction';
+  static const String openNotifications = 'open_notifications';
+  static const String openUpdates = 'open_updates';
+  static const String openLanSync = 'open_lan_sync';
 }
 
 /// Bridges Butterfly's reactive Drift ledger streams to Android's
@@ -81,7 +84,7 @@ class MobileHomeWidgetBridge {
     final safeLimitMinor =
         prefs.dailySpendLimitMinor > 0 ? prefs.dailySpendLimitMinor : 50000;
     final safeLimit = safeLimitMinor / currencySpec.minorUnitFactor;
-    final ratio = (todayAmount / safeLimit).clamp(0.0, 2.0);
+    final ratio = todayMinor <= 0 ? 0.0 : todayMinor / safeLimitMinor;
     final dailyPercent = (ratio * 100).round();
     final isOver = todayMinor > safeLimitMinor;
     final delta = (safeLimit - todayAmount).abs();
@@ -137,24 +140,36 @@ class MobileHomeWidgetBridge {
 
     final totalOwedMinor = ccOwedMinor + youOweMinor;
     final monthlyDueMinor = monthlyDues
-        .where((item) => !item.isPaid && !item.isSkipped)
+        .where(
+          (item) =>
+              !item.isPaid &&
+              !item.isSkipped &&
+              item.currencyCode.toUpperCase() == targetCcy,
+        )
         .fold<int>(
           0,
           (sum, item) => sum + item.amountMinor,
         );
 
-    // Unpaid, unskipped bills due within the next 5 days (matching Finance).
+    // Unpaid, unskipped bills overdue this month or due within the next 5 days
+    // (matching Finance's upcoming dues summary).
+    final thisMonthDueIds = {for (final item in monthlyDues) item.id};
     final seenDueIds = <String>{};
     var dueSoonMinor = 0;
     var dueSoonCount = 0;
     for (final item in [...monthlyDues, ...nextMonthDues]) {
       if (item.isPaid || item.isSkipped) continue;
+      if (item.currencyCode.toUpperCase() != targetCcy) continue;
+      final isOverdueThisMonth =
+          item.dueDate.compareTo(todayIso) < 0 &&
+          thisMonthDueIds.contains(item.id);
+      final isUpcoming =
+          item.dueDate.compareTo(todayIso) >= 0 &&
+          item.dueDate.compareTo(dueWindowEndIso) <= 0;
+      if (!isOverdueThisMonth && !isUpcoming) continue;
       if (!seenDueIds.add(item.id)) continue;
-      if (item.dueDate.compareTo(todayIso) >= 0 &&
-          item.dueDate.compareTo(dueWindowEndIso) <= 0) {
-        dueSoonMinor += item.amountMinor;
-        dueSoonCount++;
-      }
+      dueSoonMinor += item.amountMinor;
+      dueSoonCount++;
     }
 
     final ccUtilPct = ccLimitMinor > 0

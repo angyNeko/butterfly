@@ -350,6 +350,7 @@ class TransactionNotificationListener : NotificationListenerService() {
         val payloads = extractPayloadsIfRelevant(sbn, allowTestTriggers = true)
         for (payload in payloads) {
             NotificationCaptureBridge.appendEvent(applicationContext, payload)
+            HyperIslandManager.onBackgroundPaymentCaptured(applicationContext, payload)
         }
     }
 
@@ -385,7 +386,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return emptyList()
 
         val channelId = notification.channelId ?: ""
-        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID) return emptyList()
+        if (channelId == NotificationCaptureBridge.KEEP_ALIVE_CHANNEL_ID ||
+            channelId == HyperIslandManager.CHANNEL_LIVE ||
+            channelId == HyperIslandManager.CHANNEL_QUIET
+        ) return emptyList()
 
         val isTestTrigger = isTrustedDevTestTrigger(sbn, channelId)
         if (isTestTrigger && !allowTestTriggers) return emptyList()

@@ -960,3 +960,182 @@ class UnsupportedMediaShareBridge implements MediaShareBridge {
 final mediaShareBridgeProvider = Provider<MediaShareBridge>(
   (ref) => const UnsupportedMediaShareBridge(),
 );
+
+// ---------------------------------------------------------------------------
+// Xiaomi HyperIsland & Android 16/17 Live Updates Bridge
+// ---------------------------------------------------------------------------
+
+enum HyperIslandDailySpendMode {
+  off('off'),
+  flash('flash'),
+  persistent('persistent');
+
+  final String wireValue;
+  const HyperIslandDailySpendMode(this.wireValue);
+
+  static HyperIslandDailySpendMode fromWire(String? raw) {
+    return switch (raw) {
+      'off' => HyperIslandDailySpendMode.off,
+      'persistent' => HyperIslandDailySpendMode.persistent,
+      _ => HyperIslandDailySpendMode.flash,
+    };
+  }
+}
+
+class HyperIslandStatus {
+  final bool enabled;
+  final bool capturedPaymentEnabled;
+  final bool progressTasksEnabled;
+  final HyperIslandDailySpendMode dailySpendMode;
+  final bool hasPostNotificationPermission;
+  final bool canPostPromotedNotifications;
+  final bool isHyperOsIslandDevice;
+  final String hyperOsVersion;
+  final int focusProtocol;
+  final bool? xiaomiFocusAllowed;
+  final int androidSdkInt;
+
+  const HyperIslandStatus({
+    this.enabled = false,
+    this.capturedPaymentEnabled = true,
+    this.progressTasksEnabled = true,
+    this.dailySpendMode = HyperIslandDailySpendMode.flash,
+    this.hasPostNotificationPermission = false,
+    this.canPostPromotedNotifications = false,
+    this.isHyperOsIslandDevice = false,
+    this.hyperOsVersion = '',
+    this.focusProtocol = 0,
+    this.xiaomiFocusAllowed,
+    this.androidSdkInt = 0,
+  });
+
+  bool get isLivePromotionActive =>
+      canPostPromotedNotifications || xiaomiFocusAllowed == true;
+}
+
+class HyperIslandTestResult {
+  final bool posted;
+  final bool canPostPromotedNotifications;
+  final bool? xiaomiFocusAllowed;
+  final String? reason;
+
+  const HyperIslandTestResult({
+    required this.posted,
+    this.canPostPromotedNotifications = false,
+    this.xiaomiFocusAllowed,
+    this.reason,
+  });
+}
+
+abstract class HyperIslandBridgeContract {
+  bool get isSupported;
+
+  Future<HyperIslandStatus> getStatus();
+
+  Future<HyperIslandStatus> updateConfig({
+    bool? enabled,
+    bool? capturedPaymentEnabled,
+    bool? progressTasksEnabled,
+    HyperIslandDailySpendMode? dailySpendMode,
+  });
+
+  Future<void> openSystemSettings();
+
+  Future<bool> requestNotificationPermission();
+
+  Future<bool> showCapturedPayment({
+    required String title,
+    required String subtitle,
+    required String chipText,
+    int pendingCount = 1,
+    bool isInflow = false,
+    bool onlyAlertOnce = true,
+  });
+
+  Future<void> dismissCapturedPayment();
+
+  Future<bool> showTaskProgress({
+    required String taskKey,
+    required String title,
+    required String subtitle,
+    int? progressPercent,
+    bool isCompleted = false,
+    bool isError = false,
+    String openAction = 'open_home',
+  });
+
+  Future<void> dismissTaskProgress();
+
+  Future<HyperIslandTestResult> showTestPreview();
+
+  Future<void> cancelAll();
+}
+
+class UnsupportedHyperIslandBridge implements HyperIslandBridgeContract {
+  const UnsupportedHyperIslandBridge();
+
+  @override
+  bool get isSupported => false;
+
+  @override
+  Future<HyperIslandStatus> getStatus() async => const HyperIslandStatus();
+
+  @override
+  Future<HyperIslandStatus> updateConfig({
+    bool? enabled,
+    bool? capturedPaymentEnabled,
+    bool? progressTasksEnabled,
+    HyperIslandDailySpendMode? dailySpendMode,
+  }) async =>
+      const HyperIslandStatus();
+
+  @override
+  Future<void> openSystemSettings() async {}
+
+  @override
+  Future<bool> requestNotificationPermission() async => false;
+
+  @override
+  Future<bool> showCapturedPayment({
+    required String title,
+    required String subtitle,
+    required String chipText,
+    int pendingCount = 1,
+    bool isInflow = false,
+    bool onlyAlertOnce = true,
+  }) async =>
+      false;
+
+  @override
+  Future<void> dismissCapturedPayment() async {}
+
+  @override
+  Future<bool> showTaskProgress({
+    required String taskKey,
+    required String title,
+    required String subtitle,
+    int? progressPercent,
+    bool isCompleted = false,
+    bool isError = false,
+    String openAction = 'open_home',
+  }) async =>
+      false;
+
+  @override
+  Future<void> dismissTaskProgress() async {}
+
+  @override
+  Future<HyperIslandTestResult> showTestPreview() async =>
+      const HyperIslandTestResult(
+        posted: false,
+        reason: 'HyperIsland is only available on Android.',
+      );
+
+  @override
+  Future<void> cancelAll() async {}
+}
+
+final hyperIslandBridgeProvider = Provider<HyperIslandBridgeContract>(
+  (ref) => const UnsupportedHyperIslandBridge(),
+);
+

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/ui_helpers.dart';
+import 'compact_hyper_island_screen.dart';
 import 'compact_lan_sync_screen.dart';
 import 'compact_notifications_screen.dart';
 
@@ -85,6 +86,7 @@ class CompactSettingsScreen extends ConsumerWidget {
                     ),
                   ),
                   if (capabilities.supportsNotificationCapture ||
+                      ref.watch(hyperIslandBridgeProvider).isSupported ||
                       capabilities.supportsGeminiOcr) ...[
                     const SizedBox(height: 22),
                     const HyperSectionLabel('AUTOMATION & AI'),
@@ -115,6 +117,21 @@ class CompactSettingsScreen extends ConsumerWidget {
                               },
                             ),
                           if (capabilities.supportsNotificationCapture &&
+                              (ref.watch(hyperIslandBridgeProvider).isSupported ||
+                                  capabilities.supportsGeminiOcr))
+                            const _InsetDivider(),
+                          if (ref.watch(hyperIslandBridgeProvider).isSupported)
+                            _SettingsCategoryTile(
+                              icon: Icons.blur_on_rounded,
+                              color: const Color(0xFF38BDF8),
+                              title: 'HyperIsland & Live Updates',
+                              subtitle:
+                                  'Payment alerts, spend pill & transfer progress',
+                              onTap: () => open(
+                                const CompactHyperIslandSettingsScreen(),
+                              ),
+                            ),
+                          if (ref.watch(hyperIslandBridgeProvider).isSupported &&
                               capabilities.supportsGeminiOcr)
                             const _InsetDivider(),
                           if (capabilities.supportsGeminiOcr)

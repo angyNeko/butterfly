@@ -170,7 +170,7 @@ class DailySpendGaugeChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final safeLimit = dailyLimitMinor > 0 ? dailyLimitMinor : 50000;
-    final ratio = (spentTodayMinor / safeLimit).clamp(0.0, 2.0);
+    final ratio = spentTodayMinor <= 0 ? 0.0 : spentTodayMinor / safeLimit;
     final sweepFraction = ratio.clamp(0.0, 1.0);
     final isOver = spentTodayMinor > safeLimit;
     final deltaMinor = (safeLimit - spentTodayMinor).abs();

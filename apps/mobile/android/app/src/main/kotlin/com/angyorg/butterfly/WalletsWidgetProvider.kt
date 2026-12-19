@@ -36,6 +36,11 @@ class WalletsWidgetProvider : AppWidgetProvider() {
         WidgetDataStore.scheduleMidnightRefresh(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetDataStore.cleanupWidgetImages(context, appWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
@@ -87,8 +92,8 @@ class WalletsWidgetProvider : AppWidgetProvider() {
             val snapshot = WidgetDataStore.loadSnapshot(context)
 
             val liquidFormatted = snapshot?.optString("liquidTotalFormatted", "₱0.00") ?: "₱0.00"
-            val toCollectMinor = snapshot?.optInt("toCollectMinor", 0) ?: 0
-            val youOweMinor = snapshot?.optInt("youOweMinor", 0) ?: 0
+            val toCollectMinor = snapshot?.optLong("toCollectMinor", 0L) ?: 0L
+            val youOweMinor = snapshot?.optLong("youOweMinor", 0L) ?: 0L
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
             val youOweCompact = snapshot?.optString("youOweCompact", "₱0") ?: "₱0"
             val walletCount = (snapshot?.optInt("assetWalletCount", 0) ?: 0) +
@@ -160,9 +165,11 @@ class WalletsWidgetProvider : AppWidgetProvider() {
 
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
-                        views,
-                        dotIds[i],
-                        WidgetDataStore.renderColorDotBitmap(colorVal)
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        views = views,
+                        viewId = dotIds[i],
+                        bitmap = WidgetDataStore.renderColorDotBitmap(colorVal)
                     )
                     views.setTextViewText(nameIds[i], name)
                     views.setTextViewText(amountIds[i], amountText)
@@ -175,9 +182,11 @@ class WalletsWidgetProvider : AppWidgetProvider() {
                 } else if (i == 0 && count == 0) {
                     views.setViewVisibility(rowIds[0], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
-                        views,
-                        dotIds[0],
-                        WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        views = views,
+                        viewId = dotIds[0],
+                        bitmap = WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
                     )
                     views.setTextViewText(nameIds[0], "Open app to sync")
                     views.setTextViewText(amountIds[0], "")

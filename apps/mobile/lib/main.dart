@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'db/app_db.dart';
 import 'db/seeder.dart';
 import 'native/fx/fx_rate_service.dart';
+import 'native/hyper_island/hyper_island_service.dart';
 import 'native/media_share_service.dart';
 import 'native/notifications/notification_capture_service.dart';
 import 'native/ocr/gemini_ocr_service.dart';
@@ -59,6 +60,7 @@ List<Override> buildMobileRepositoryOverrides({
   PlatformCapabilities capabilities = PlatformCapabilities.mobileStandard,
   MobileNotificationCaptureService? notificationService,
   MobileLanSyncService? lanSyncService,
+  HyperIslandBridgeContract? hyperIslandService,
 }) {
   final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
   final ledgerRepo = DriftLedgerRepository(db);
@@ -66,6 +68,7 @@ List<Override> buildMobileRepositoryOverrides({
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
   final aiConfigRepo = DriftAiConfigRepository(db);
+  final islandBridge = hyperIslandService ?? const MobileHyperIslandService();
 
   final notifBridge = notificationService ??
       MobileNotificationCaptureService(
@@ -75,6 +78,7 @@ List<Override> buildMobileRepositoryOverrides({
         merchantRepo: merchantRepo,
         stagedEventRepo: stagedRepo,
         preferencesRepo: prefsRepo,
+        hyperIslandBridge: islandBridge,
       );
 
   final backupService = SafBackupService(
@@ -117,8 +121,12 @@ List<Override> buildMobileRepositoryOverrides({
     aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
     forecastRepositoryProvider.overrideWithValue(DriftForecastRepository(db)),
     backupBridgeProvider.overrideWithValue(backupService),
+    hyperIslandBridgeProvider.overrideWithValue(islandBridge),
     ocrBridgeProvider.overrideWithValue(
-      MobileGeminiOcrService(aiConfigRepo: aiConfigRepo),
+      MobileGeminiOcrService(
+        aiConfigRepo: aiConfigRepo,
+        hyperIslandBridge: islandBridge,
+      ),
     ),
     notificationCaptureBridgeProvider.overrideWithValue(
       capabilities.supportsNotificationCapture
@@ -129,6 +137,7 @@ List<Override> buildMobileRepositoryOverrides({
       MobileOtaUpdateService(
         preferAutoFlavor: capabilities.supportsNotificationCapture,
         backupBridge: backupService,
+        hyperIslandBridge: islandBridge,
       ),
     ),
     fxRateBridgeProvider.overrideWithValue(
@@ -155,6 +164,7 @@ Future<void> main() async {
   final providerRepo = DriftProviderRepository(db);
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
+  const hyperIslandService = MobileHyperIslandService();
 
   // Ensure default currencies (e.g. PHP) remain active on startup even on
   // standard builds without notification capture.
@@ -173,6 +183,7 @@ Future<void> main() async {
       merchantRepo: merchantRepo,
       stagedEventRepo: stagedRepo,
       preferencesRepo: prefsRepo,
+      hyperIslandBridge: hyperIslandService,
     );
     unawaited(notifService.initializeLiveCapture());
   }
@@ -181,6 +192,7 @@ Future<void> main() async {
     db: db,
     preferencesRepo: prefsRepo,
     onRemotePackagesUpdated: notifService?.syncMonitoredPackagesFromDb,
+    hyperIslandBridge: hyperIslandService,
   );
 
   runApp(
@@ -191,6 +203,7 @@ Future<void> main() async {
         capabilities: capabilities,
         notificationService: notifService,
         lanSyncService: lanSyncService,
+        hyperIslandService: hyperIslandService,
       ),
       child: const ButterflyMobileApp(),
     ),
@@ -333,6 +346,40 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
         ref.read(compactTabProvider.notifier).selectTab(CompactTabs.home);
         if (nav != null) {
           unawaited(showEntryComposerSheet(nav.context, ref));
+        }
+        break;
+      case MobileHomeWidgetActions.openNotifications:
+        if (nav != null &&
+            ref.read(platformCapabilitiesProvider).supportsNotificationCapture) {
+          unawaited(
+            nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => const CompactNotificationsScreen(),
+              ),
+            ),
+          );
+        }
+        break;
+      case MobileHomeWidgetActions.openUpdates:
+        if (nav != null) {
+          unawaited(
+            nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => const CompactUpdatesSettingsScreen(),
+              ),
+            ),
+          );
+        }
+        break;
+      case MobileHomeWidgetActions.openLanSync:
+        if (nav != null) {
+          unawaited(
+            nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => const CompactLanSyncSettingsScreen(),
+              ),
+            ),
+          );
         }
         break;
     }

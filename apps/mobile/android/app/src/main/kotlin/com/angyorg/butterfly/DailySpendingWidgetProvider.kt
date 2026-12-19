@@ -35,6 +35,11 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
         WidgetDataStore.scheduleMidnightRefresh(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetDataStore.cleanupWidgetImages(context, appWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
@@ -86,7 +91,13 @@ class DailySpendingWidgetProvider : AppWidgetProvider() {
                 centerAmount = todayCompact,
                 centerSub = "of $limitCompact · $pct%"
             )
-            WidgetDataStore.setGaugeBitmap(views, R.id.widget_gauge_image, gaugeBitmap)
+            WidgetDataStore.setGaugeBitmap(
+                context = context,
+                appWidgetId = appWidgetId,
+                views = views,
+                viewId = R.id.widget_gauge_image,
+                bitmap = gaugeBitmap
+            )
 
             views.setTextViewText(R.id.widget_status_text, statusText)
             views.setInt(

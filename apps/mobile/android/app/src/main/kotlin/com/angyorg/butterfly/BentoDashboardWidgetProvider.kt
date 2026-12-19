@@ -35,6 +35,11 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
         WidgetDataStore.scheduleMidnightRefresh(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetDataStore.cleanupWidgetImages(context, appWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
@@ -84,8 +89,8 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
             val statusText = snapshot?.optString("dailyStatusText", "₱1k left") ?: "₱1k left"
             val liquidCompact = snapshot?.optString("liquidTotalCompact", "₱0") ?: "₱0"
 
-            val toCollectMinor = snapshot?.optInt("toCollectMinor", 0) ?: 0
-            val youOweMinor = snapshot?.optInt("youOweMinor", 0) ?: 0
+            val toCollectMinor = snapshot?.optLong("toCollectMinor", 0L) ?: 0L
+            val youOweMinor = snapshot?.optLong("youOweMinor", 0L) ?: 0L
             val toCollectCount = snapshot?.optInt("toCollectCount", 0) ?: 0
             val toRepayCount = snapshot?.optInt("toRepayCount", 0) ?: 0
             val toCollectCompact = snapshot?.optString("toCollectCompact", "₱0") ?: "₱0"
@@ -215,7 +220,13 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                 centerSub = "/ $limitCompact",
                 showNeedle = false
             )
-            WidgetDataStore.setGaugeBitmap(views, R.id.bento_gauge_image, gaugeBitmap)
+            WidgetDataStore.setGaugeBitmap(
+                context = context,
+                appWidgetId = appWidgetId,
+                views = views,
+                viewId = R.id.bento_gauge_image,
+                bitmap = gaugeBitmap
+            )
 
             // Right column: Liquid Total + Top 2 Wallets
             views.setTextViewText(R.id.bento_wallets_total, liquidCompact)
@@ -229,18 +240,22 @@ class BentoDashboardWidgetProvider : AppWidgetProvider() {
                     val colorVal = acc?.optInt("colorValue", 0xFF4C9AFF.toInt()) ?: 0xFF4C9AFF.toInt()
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
-                        views,
-                        dotIds[i],
-                        WidgetDataStore.renderColorDotBitmap(colorVal)
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        views = views,
+                        viewId = dotIds[i],
+                        bitmap = WidgetDataStore.renderColorDotBitmap(colorVal)
                     )
                     views.setTextViewText(nameIds[i], name)
                     views.setTextViewText(amountIds[i], amountText)
                 } else if (i == 0 && count == 0) {
                     views.setViewVisibility(rowIds[0], View.VISIBLE)
                     WidgetDataStore.setGaugeBitmap(
-                        views,
-                        dotIds[0],
-                        WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        views = views,
+                        viewId = dotIds[0],
+                        bitmap = WidgetDataStore.renderColorDotBitmap(0xFF4C9AFF.toInt())
                     )
                     views.setTextViewText(nameIds[0], "Open app")
                     views.setTextViewText(amountIds[0], "")

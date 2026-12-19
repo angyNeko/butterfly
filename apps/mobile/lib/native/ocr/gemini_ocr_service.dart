@@ -396,6 +396,7 @@ Respond ONLY with JSON:
   final CloudTextRunner _cloudTextRunner;
   final RemoteModelsFetcher _remoteModelsFetcher;
   final SupportDirectoryProvider _supportDirProvider;
+  final HyperIslandBridgeContract? _hyperIslandBridge;
 
   bool _syncInFlight = false;
 
@@ -409,6 +410,7 @@ Respond ONLY with JSON:
     CloudTextRunner? cloudTextRunner,
     RemoteModelsFetcher? remoteModelsFetcher,
     SupportDirectoryProvider? supportDirectoryProvider,
+    HyperIslandBridgeContract? hyperIslandBridge,
   })  : _secureStorage = secureStorage ?? const FlutterSecureStorage(),
         _picker = picker ?? ImagePicker(),
         _aiCore = aiCoreClient ?? const MethodChannelAiCoreClient(),
@@ -419,7 +421,9 @@ Respond ONLY with JSON:
         _cloudTextRunner = cloudTextRunner ?? _defaultCloudTextRunner,
         _remoteModelsFetcher = remoteModelsFetcher ?? _defaultFetchRemoteModels,
         _supportDirProvider =
-            supportDirectoryProvider ?? getApplicationSupportDirectory;
+            supportDirectoryProvider ?? getApplicationSupportDirectory,
+        // ignore: prefer_initializing_formals
+        _hyperIslandBridge = hyperIslandBridge;
 
   static Future<String?> _defaultCloudImageRunner({
     required String modelId,
@@ -1179,30 +1183,86 @@ Respond ONLY with JSON:
       throw FileSystemException('Receipt image not found', imagePath);
     }
 
-    final repo = _aiConfigRepo;
-    if (repo != null) {
-      final configured =
-          await repo.getPipeline(taskType: AiTaskType.receiptOcr);
-      final activeSteps = configured
-          .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
-          .toList();
-      if (activeSteps.isEmpty) {
-        throw StateError(
-          'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+    final island = _hyperIslandBridge;
+    void emitProgress(String status) {
+      onProgress?.call(status);
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Scanning Receipt',
+            subtitle: status,
+            progressPercent: null,
+          ),
         );
       }
-      return _executeConfiguredReceiptPipeline(
-        repo: repo,
-        steps: activeSteps,
-        sourceFile: sourceFile,
-        onProgress: onProgress,
+    }
+
+    if (island != null && island.isSupported) {
+      unawaited(
+        island.showTaskProgress(
+          taskKey: 'ocr',
+          title: 'Scanning Receipt',
+          subtitle: 'Analyzing receipt image…',
+          progressPercent: null,
+        ),
       );
     }
 
-    return _executeLegacyReceiptWaterfall(
-      sourceFile: sourceFile,
-      onProgress: onProgress,
-    );
+    try {
+      final repo = _aiConfigRepo;
+      final OcrReceiptResult parsed;
+      if (repo != null) {
+        final configured =
+            await repo.getPipeline(taskType: AiTaskType.receiptOcr);
+        final activeSteps = configured
+            .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
+            .toList();
+        if (activeSteps.isEmpty) {
+          throw StateError(
+            'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+          );
+        }
+        parsed = await _executeConfiguredReceiptPipeline(
+          repo: repo,
+          steps: activeSteps,
+          sourceFile: sourceFile,
+          onProgress: emitProgress,
+        );
+      } else {
+        parsed = await _executeLegacyReceiptWaterfall(
+          sourceFile: sourceFile,
+          onProgress: emitProgress,
+        );
+      }
+
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Receipt Ready',
+            subtitle: parsed.storeName?.isNotEmpty == true
+                ? '${parsed.storeName} · ${parsed.items.length} item(s)'
+                : '${parsed.items.length} item(s) extracted',
+            progressPercent: 100,
+            isCompleted: true,
+          ),
+        );
+      }
+      return parsed;
+    } catch (_) {
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Receipt Scan Failed',
+            subtitle: 'Tap to retry or enter manually',
+            isError: true,
+          ),
+        );
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -1229,30 +1289,86 @@ Respond ONLY with JSON:
       throw FileSystemException('Payslip image not found', imagePath);
     }
 
-    final repo = _aiConfigRepo;
-    if (repo != null) {
-      final configured =
-          await repo.getPipeline(taskType: AiTaskType.receiptOcr);
-      final activeSteps = configured
-          .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
-          .toList();
-      if (activeSteps.isEmpty) {
-        throw StateError(
-          'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+    final island = _hyperIslandBridge;
+    void emitProgress(String status) {
+      onProgress?.call(status);
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Scanning Payslip',
+            subtitle: status,
+            progressPercent: null,
+          ),
         );
       }
-      return _executeConfiguredPayslipPipeline(
-        repo: repo,
-        steps: activeSteps,
-        sourceFile: sourceFile,
-        onProgress: onProgress,
+    }
+
+    if (island != null && island.isSupported) {
+      unawaited(
+        island.showTaskProgress(
+          taskKey: 'ocr',
+          title: 'Scanning Payslip',
+          subtitle: 'Analyzing payslip image…',
+          progressPercent: null,
+        ),
       );
     }
 
-    return _executeLegacyPayslipWaterfall(
-      sourceFile: sourceFile,
-      onProgress: onProgress,
-    );
+    try {
+      final repo = _aiConfigRepo;
+      final OcrPayslipResult parsed;
+      if (repo != null) {
+        final configured =
+            await repo.getPipeline(taskType: AiTaskType.receiptOcr);
+        final activeSteps = configured
+            .where((s) => s.step.enabled && s.model.enabled && s.provider.enabled)
+            .toList();
+        if (activeSteps.isEmpty) {
+          throw StateError(
+            'No active AI models in your Scanning Order. Add or enable a model in Manage → Settings → AI Engine & Scanner.',
+          );
+        }
+        parsed = await _executeConfiguredPayslipPipeline(
+          repo: repo,
+          steps: activeSteps,
+          sourceFile: sourceFile,
+          onProgress: emitProgress,
+        );
+      } else {
+        parsed = await _executeLegacyPayslipWaterfall(
+          sourceFile: sourceFile,
+          onProgress: emitProgress,
+        );
+      }
+
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Payslip Ready',
+            subtitle: parsed.employerName?.isNotEmpty == true
+                ? parsed.employerName!
+                : 'Payslip fields extracted',
+            progressPercent: 100,
+            isCompleted: true,
+          ),
+        );
+      }
+      return parsed;
+    } catch (_) {
+      if (island != null && island.isSupported) {
+        unawaited(
+          island.showTaskProgress(
+            taskKey: 'ocr',
+            title: 'Payslip Scan Failed',
+            subtitle: 'Tap to retry or enter manually',
+            isError: true,
+          ),
+        );
+      }
+      rethrow;
+    }
   }
 
   static String _buildPayslipPrompt({required bool isOnDevice}) {

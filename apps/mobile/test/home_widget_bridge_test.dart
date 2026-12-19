@@ -5,6 +5,8 @@ import 'dart:convert';
 
 import 'package:butterfly_core/core.dart';
 import 'package:butterfly_mobile/native/widgets/home_widget_bridge.dart';
+import 'package:butterfly_theme/theme.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -245,6 +247,123 @@ void main() {
       final data = jsonDecode(raw) as Map<String, dynamic>;
       // Only ₱1,000 + ₱2,500 + ₱5,000 = ₱8,500
       expect(data['liquidTotal'], 8500.0);
+    },
+  );
+
+  test(
+    'buildSnapshotJson does not clamp dailyRatio or dailyPercent at 200%',
+    () {
+      const last7 = DailySpendSummary(
+        startDate: '2026-12-14',
+        endDate: '2026-12-20',
+        totalMinor: 245000,
+        byDateMinor: {'2026-12-20': 245000}, // ₱2,450 vs ₱700 limit = 350%
+        currencyCode: 'PHP',
+      );
+      const month = DailySpendSummary(
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        totalMinor: 245000,
+        currencyCode: 'PHP',
+      );
+
+      final raw = MobileHomeWidgetBridge.buildSnapshotJson(
+        accountBalances: const [],
+        last7DaysSummary: last7,
+        monthSummary: month,
+        peopleBalances: const [],
+        monthlyDues: const [],
+        prefs: const AppPreferences(dailySpendLimitMinor: 70000), // ₱700
+        currencySpec: CurrencySpec.php,
+        now: DateTime(2026, 12, 20, 10, 0),
+      );
+
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      expect(data['dailyRatio'], 3.5);
+      expect(data['dailyPercent'], 350);
+      expect(data['isOverLimit'], isTrue);
+      expect(data['dailyStatusText'], 'Over ₱1.8k');
+    },
+  );
+
+  test(
+    'buildSnapshotJson includes overdue unpaid bills this month and filters foreign currency dues',
+    () {
+      final decDues = [
+        const MonthlyDueItem(
+          id: 'overdue-php',
+          title: 'Overdue Water',
+          dueDate: '2026-12-15',
+          amountMinor: 50000, // ₱500
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+        ),
+        const MonthlyDueItem(
+          id: 'upcoming-php',
+          title: 'Upcoming Loan',
+          dueDate: '2026-12-24',
+          amountMinor: 150000, // ₱1,500
+          currencyCode: 'PHP',
+          source: MonthlyDueSource.schedule,
+        ),
+        const MonthlyDueItem(
+          id: 'upcoming-usd',
+          title: 'USD Sub',
+          dueDate: '2026-12-22',
+          amountMinor: 1000, // $10 — excluded from PHP total
+          currencyCode: 'USD',
+          source: MonthlyDueSource.schedule,
+        ),
+      ];
+
+      final raw = MobileHomeWidgetBridge.buildSnapshotJson(
+        accountBalances: const [],
+        last7DaysSummary: const DailySpendSummary(
+          startDate: '2026-12-14',
+          endDate: '2026-12-20',
+          totalMinor: 0,
+          currencyCode: 'PHP',
+        ),
+        monthSummary: const DailySpendSummary(
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+          totalMinor: 0,
+          currencyCode: 'PHP',
+        ),
+        peopleBalances: const [],
+        monthlyDues: decDues,
+        prefs: const AppPreferences(),
+        currencySpec: CurrencySpec.php,
+        now: DateTime(2026, 12, 20, 10, 0),
+      );
+
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      expect(data['dueSoonCount'], 2);
+      expect(data['dueSoonMinor'], 200000);
+      expect(data['dueSoonCompact'], '₱2k');
+    },
+  );
+
+  testWidgets(
+    'DailySpendGaugeChart displays true percentage above 200%',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: DailySpendGaugeChart(
+                spentTodayMinor: 245000, // ₱2,450.00
+                dailyLimitMinor: 70000, // ₱700.00 -> 350%
+                currency: CurrencySpec.php,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('₱2,450.00'), findsOneWidget);
+      expect(find.text('of ₱700.00 · 350%'), findsOneWidget);
+      expect(find.text('Over by ₱1,750.00'), findsOneWidget);
     },
   );
 }

@@ -34,6 +34,11 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
         WidgetDataStore.scheduleMidnightRefresh(context)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetDataStore.cleanupWidgetImages(context, appWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
@@ -68,7 +73,7 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
             val options = manager.getAppWidgetOptions(appWidgetId)
             val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 110)
             val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 40)
-            val isTall = minHeight > minWidth
+            val isTall = minWidth > 0 && minHeight > minWidth
 
             val layoutId = if (isTall) {
                 R.layout.widget_daily_mini_tall
@@ -103,7 +108,13 @@ class DailySpendMiniWidgetProvider : AppWidgetProvider() {
                 size = 180,
                 strokeWidth = 20f
             )
-            WidgetDataStore.setGaugeBitmap(views, R.id.widget_mini_gauge, gaugeBitmap)
+            WidgetDataStore.setGaugeBitmap(
+                context = context,
+                appWidgetId = appWidgetId,
+                views = views,
+                viewId = R.id.widget_mini_gauge,
+                bitmap = gaugeBitmap
+            )
             views.setTextViewText(R.id.widget_mini_today, todayCompact)
 
             val statusColor = WidgetDataStore.gaugeColorForRatio(ratio)

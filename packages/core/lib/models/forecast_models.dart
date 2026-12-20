@@ -1,8 +1,11 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:math' as math;
+
 import '../money/currency_converter.dart';
 import '../money/money.dart';
+import '../utils/schedule_template.dart';
 import 'ledger_models.dart';
 import 'masterdata_models.dart';
 import 'payslip_models.dart';
@@ -47,6 +50,11 @@ enum VariableSpendMode {
     'flat_monthly',
     'Monthly Budget',
     'One total everyday spending budget per month.',
+  ),
+  dayByDay(
+    'day_by_day',
+    'Day-by-Day',
+    'Uses a separate daily spending amount for each day of the week (Mon–Sun).',
   );
 
   final String dbValue;
@@ -59,6 +67,7 @@ enum VariableSpendMode {
         'flat_daily' => VariableSpendMode.flatDaily,
         'weekday_split' => VariableSpendMode.weekdaySplit,
         'flat_monthly' => VariableSpendMode.flatMonthly,
+        'day_by_day' => VariableSpendMode.dayByDay,
         _ => VariableSpendMode.weekdaySplit,
       };
 }
@@ -118,6 +127,12 @@ class ProjectionScenario {
   final int highDayCapMinor;
   final int lowDayCapMinor;
   final Set<int> highSpendWeekdays;
+
+  /// Optional custom per-ISO-weekday (`1 = Mon .. 7 = Sun`) daily spend caps in
+  /// minor units for [VariableSpendMode.dayByDay]. When `null`, live historical
+  /// per-weekday averages from [VariableSpendRunRate.weekdayAverageMinor] are
+  /// used automatically.
+  final Map<int, int>? weekdayCapsMinor;
   final bool showFixedOnlyCurve;
   final int updatedAt;
 
@@ -137,6 +152,7 @@ class ProjectionScenario {
     this.highDayCapMinor = 70000,
     this.lowDayCapMinor = 20000,
     this.highSpendWeekdays = defaultHighSpendWeekdays,
+    this.weekdayCapsMinor,
     this.showFixedOnlyCurve = false,
     this.updatedAt = 0,
   });
@@ -164,6 +180,8 @@ class ProjectionScenario {
     int? highDayCapMinor,
     int? lowDayCapMinor,
     Set<int>? highSpendWeekdays,
+    Map<int, int>? weekdayCapsMinor,
+    bool clearWeekdayCapsMinor = false,
     bool? showFixedOnlyCurve,
     int? updatedAt,
   }) =>
@@ -192,6 +210,9 @@ class ProjectionScenario {
         highDayCapMinor: highDayCapMinor ?? this.highDayCapMinor,
         lowDayCapMinor: lowDayCapMinor ?? this.lowDayCapMinor,
         highSpendWeekdays: highSpendWeekdays ?? this.highSpendWeekdays,
+        weekdayCapsMinor: clearWeekdayCapsMinor
+            ? null
+            : (weekdayCapsMinor ?? this.weekdayCapsMinor),
         showFixedOnlyCurve: showFixedOnlyCurve ?? this.showFixedOnlyCurve,
         updatedAt: updatedAt ?? this.updatedAt,
       );
@@ -281,12 +302,22 @@ class VariableSpendRunRate {
   final int lookbackDays;
   final String currencyCode;
 
+  /// Per-ISO-weekday (`1 = Mon .. 7 = Sun`) average discretionary spend in
+  /// minor units, clamped to `>= 0`.
+  final Map<int, int> weekdayAverageMinor;
+
+  /// Actual count of each ISO weekday (`1 = Mon .. 7 = Sun`) elapsed from the
+  /// earliest expense in the lookback window through `today`.
+  final Map<int, int> sampleCountsByWeekday;
+
   const VariableSpendRunRate({
     required this.totalExpenseMinor,
     required this.elapsedDays,
     this.earliestExpenseDate,
     required this.lookbackDays,
     this.currencyCode = 'PHP',
+    this.weekdayAverageMinor = const {},
+    this.sampleCountsByWeekday = const {},
   });
 
   static const empty = VariableSpendRunRate(
@@ -297,6 +328,80 @@ class VariableSpendRunRate {
 
   int get dailyRunRateMinor =>
       elapsedDays <= 0 ? 0 : (totalExpenseMinor / elapsedDays).round();
+
+  /// True when any weekday (`1..7`) has fewer than 4 elapsed samples in the
+  /// lookback window.
+  bool get hasLowSampleWeekday {
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      if ((sampleCountsByWeekday[d] ?? 0) < 4) return true;
+    }
+    return false;
+  }
+
+  /// Builds a [VariableSpendRunRate] including per-ISO-weekday averages (`1..7`)
+  /// and elapsed weekday sample counts from a map of `YYYY-MM-DD -> net minor`
+  /// discretionary spend within `[today - (lookbackDays - 1), today]`.
+  factory VariableSpendRunRate.fromDailySpend({
+    required Map<String, int> spendByIsoDate,
+    required DateTime today,
+    required int lookbackDays,
+    String currencyCode = 'PHP',
+  }) {
+    final clampedLookback = lookbackDays.clamp(14, 30);
+    final normalizedToday = DateTime(today.year, today.month, today.day);
+    final windowStart =
+        normalizedToday.subtract(Duration(days: clampedLookback - 1));
+
+    var totalMinor = 0;
+    String? earliestDate;
+    DateTime? earliestDt;
+    final sumByWeekday = <int, int>{
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++) d: 0,
+    };
+
+    for (final entry in spendByIsoDate.entries) {
+      final dt = parseIsoDate(entry.key);
+      if (dt == null) continue;
+      if (dt.isBefore(windowStart) || dt.isAfter(normalizedToday)) continue;
+      totalMinor += entry.value;
+      sumByWeekday[dt.weekday] = (sumByWeekday[dt.weekday] ?? 0) + entry.value;
+      if (earliestDt == null || dt.isBefore(earliestDt)) {
+        earliestDt = dt;
+        earliestDate = entry.key;
+      }
+    }
+
+    final sampleCounts = <int, int>{
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++) d: 0,
+    };
+    var elapsedDays = 1;
+    if (earliestDt != null) {
+      elapsedDays = (normalizedToday.difference(earliestDt).inDays + 1)
+          .clamp(1, clampedLookback);
+      var cursor = earliestDt;
+      while (!cursor.isAfter(normalizedToday)) {
+        sampleCounts[cursor.weekday] = (sampleCounts[cursor.weekday] ?? 0) + 1;
+        cursor = cursor.add(const Duration(days: 1));
+      }
+    }
+
+    final weekdayAverages = <int, int>{};
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      final denom = math.max(1, sampleCounts[d] ?? 0);
+      final avg = ((sumByWeekday[d] ?? 0) / denom).round();
+      weekdayAverages[d] = avg < 0 ? 0 : avg;
+    }
+
+    return VariableSpendRunRate(
+      totalExpenseMinor: totalMinor < 0 ? 0 : totalMinor,
+      elapsedDays: elapsedDays,
+      earliestExpenseDate: earliestDate,
+      lookbackDays: clampedLookback,
+      currencyCode: currencyCode,
+      weekdayAverageMinor: Map<int, int>.unmodifiable(weekdayAverages),
+      sampleCountsByWeekday: Map<int, int>.unmodifiable(sampleCounts),
+    );
+  }
 }
 
 /// Kind of itemized event inside a monthly forecast breakdown.
@@ -342,6 +447,8 @@ class ForecastLineItem {
   final int originalAmountMinor;
   final bool isFinalLoanPayment;
   final String? scheduleUuid;
+  final String? occurrenceUuid;
+  final String? accountUuid;
   final String? adjustmentUuid;
   final String? subtitle;
 
@@ -354,6 +461,8 @@ class ForecastLineItem {
     required this.originalAmountMinor,
     this.isFinalLoanPayment = false,
     this.scheduleUuid,
+    this.occurrenceUuid,
+    this.accountUuid,
     this.adjustmentUuid,
     this.subtitle,
   });
@@ -376,6 +485,11 @@ class MonthlyForecastBucket {
   final int totalDays;
   final int highDays;
   final int lowDays;
+
+  /// Exact count of each ISO weekday (`1 = Mon .. 7 = Sun`) inside this
+  /// bucket's projected window (strictly `today + 1` through month-end for
+  /// Month 0, full calendar month for later months).
+  final Map<int, int> weekdayCounts;
   final int regularIncomeMinor;
   final int whatIfInflowsMinor;
   final int fixedBillsMinor;
@@ -399,6 +513,7 @@ class MonthlyForecastBucket {
     required this.totalDays,
     required this.highDays,
     required this.lowDays,
+    this.weekdayCounts = const {},
     required this.regularIncomeMinor,
     required this.whatIfInflowsMinor,
     required this.fixedBillsMinor,
@@ -440,6 +555,7 @@ class MonthlyForecastBucket {
         totalDays: totalDays,
         highDays: highDays,
         lowDays: lowDays,
+        weekdayCounts: weekdayCounts,
         regularIncomeMinor: regularIncomeMinor,
         whatIfInflowsMinor: whatIfInflowsMinor,
         fixedBillsMinor: fixedBillsMinor,
@@ -462,6 +578,18 @@ class BreakEvenSolution {
   final int dailyCapMinor;
   final bool isWeekdaySplitHighCap;
   final int? lowDayCapMinor;
+
+  /// True when computed via uniform scaling of all 7 Mon–Sun weekday rates
+  /// under [VariableSpendMode.dayByDay].
+  final bool isDayByDayScaled;
+
+  /// Uniform scale factor `k >= 0` applied to all 7 weekday rates (`null` when
+  /// not in day-by-day mode or when all 7 source rates are 0).
+  final double? dayByDayScaleFactor;
+
+  /// Resulting integer minor-unit per-weekday caps `(rate[d] * k).round()` for
+  /// ISO weekdays `1..7`.
+  final Map<int, int>? scaledWeekdayCapsMinor;
   final String? bottleneckMonthKey;
 
   const BreakEvenSolution({
@@ -469,8 +597,22 @@ class BreakEvenSolution {
     required this.dailyCapMinor,
     this.isWeekdaySplitHighCap = false,
     this.lowDayCapMinor,
+    this.isDayByDayScaled = false,
+    this.dayByDayScaleFactor,
+    this.scaledWeekdayCapsMinor,
     this.bottleneckMonthKey,
   });
+
+  /// Total weekly break-even spend across Mon–Sun in minor units.
+  int get scaledWeeklyTotalMinor {
+    final caps = scaledWeekdayCapsMinor;
+    if (caps == null) return dailyCapMinor * 7;
+    var sum = 0;
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      sum += caps[d] ?? 0;
+    }
+    return sum;
+  }
 }
 
 /// Pure-Dart input bundle passed to [CashFlowProjector.project].
@@ -517,6 +659,16 @@ class ForecastResult {
   final int effectiveBaseSalaryMonthlyMinor;
   final int dailyRunRateMinor;
   final int runRateElapsedDays;
+
+  /// Effective Mon–Sun (`1..7`) daily spend rates used by [VariableSpendMode.dayByDay]
+  /// (either the scenario's custom overrides or the live historical averages).
+  final Map<int, int> effectiveWeekdayRatesMinor;
+
+  /// Live historical Mon–Sun (`1..7`) averages clamped to `>= 0`.
+  final Map<int, int> historicalWeekdayAveragesMinor;
+
+  /// Elapsed sample counts per ISO weekday (`1..7`) in the lookback window.
+  final Map<int, int> weekdaySampleCounts;
   final List<MonthlyForecastBucket> buckets;
   final MonthlyForecastBucket troughBucket;
   final int horizonEndingCashMinor;
@@ -532,6 +684,9 @@ class ForecastResult {
     required this.effectiveBaseSalaryMonthlyMinor,
     required this.dailyRunRateMinor,
     required this.runRateElapsedDays,
+    this.effectiveWeekdayRatesMinor = const {},
+    this.historicalWeekdayAveragesMinor = const {},
+    this.weekdaySampleCounts = const {},
     required this.buckets,
     required this.troughBucket,
     required this.horizonEndingCashMinor,
@@ -541,6 +696,13 @@ class ForecastResult {
   });
 
   bool get hasNegativeTrough => troughBucket.endingCashMinor < 0;
+
+  bool get hasLowSampleWeekday {
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      if ((weekdaySampleCounts[d] ?? 0) < 4) return true;
+    }
+    return false;
+  }
 
   /// Helper to convert a foreign minor amount to [currencySpec].
   static int convertToTargetMinor({

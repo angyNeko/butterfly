@@ -1535,10 +1535,10 @@ class DriftLedgerQueries {
         final startIso = formatIsoDate(start);
         final endIso = formatIsoDate(today);
 
-        final row = await db.customSelect(
+        final rows = await db.customSelect(
           '''
-          SELECT COALESCE(SUM(p.debit_minor - p.credit_minor), 0) AS total_minor,
-                 MIN(e.date) AS earliest_date
+          SELECT e.date AS entry_date,
+                 COALESCE(SUM(p.debit_minor - p.credit_minor), 0) AS day_minor
           FROM postings p
           INNER JOIN entries e
             ON e.uuid = p.entry_uuid
@@ -1570,6 +1570,7 @@ class DriftLedgerQueries {
               WHERE ps.linked_entry_uuid = e.uuid
                 AND ps.deleted_at IS NULL
             )
+          GROUP BY e.date
           ''',
           variables: [
             Variable.withString(targetCurrency),
@@ -1577,23 +1578,18 @@ class DriftLedgerQueries {
             Variable.withString(endIso),
             Variable.withString(SystemAccountCodes.roundingVariance),
           ],
-        ).getSingle();
+        ).get();
 
-        final totalMinor = row.read<int>('total_minor');
-        final earliestDate = row.readNullable<String>('earliest_date');
-        var elapsedDays = 1;
-        if (earliestDate != null) {
-          final earliest = parseIsoDate(earliestDate);
-          if (earliest != null) {
-            elapsedDays = (today.difference(earliest).inDays + 1)
-                .clamp(1, clampedLookback);
-          }
+        final spendByIsoDate = <String, int>{};
+        for (final row in rows) {
+          final isoDate = row.read<String>('entry_date');
+          final dayMinor = row.read<int>('day_minor');
+          spendByIsoDate[isoDate] = (spendByIsoDate[isoDate] ?? 0) + dayMinor;
         }
 
-        return VariableSpendRunRate(
-          totalExpenseMinor: totalMinor < 0 ? 0 : totalMinor,
-          elapsedDays: elapsedDays,
-          earliestExpenseDate: earliestDate,
+        return VariableSpendRunRate.fromDailySpend(
+          spendByIsoDate: spendByIsoDate,
+          today: today,
           lookbackDays: clampedLookback,
           currencyCode: targetCurrency,
         );

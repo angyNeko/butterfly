@@ -646,6 +646,31 @@ class SafBackupService implements BackupBridge {
     }
   }
 
+  @override
+  Future<String?> saveBinaryFile({
+    required Uint8List bytes,
+    required String suggestedName,
+    required String mimeType,
+  }) async {
+    final tempDir = await getTemporaryDirectory();
+    final safeTempName = p.basename(suggestedName);
+    final tempFile = File(p.join(tempDir.path, safeTempName));
+    try {
+      await tempFile.writeAsBytes(bytes, flush: true);
+      return await _saveFileViaSaf(
+        sourcePath: tempFile.path,
+        suggestedName: suggestedName,
+        mimeType: mimeType,
+      );
+    } finally {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Builds an RFC-4180 CSV of all posted double-entry ledger lines joined with
   /// accounts, groups, merchants, people, and tags.
   Future<String> buildDoubleEntryLedgerCsv() async {

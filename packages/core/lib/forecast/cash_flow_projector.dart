@@ -118,6 +118,20 @@ abstract final class CashFlowProjector {
     }
 
     final dailyRunRateMinor = input.runRate.dailyRunRateMinor;
+    final historicalWeekdayAveragesMinor = Map<int, int>.unmodifiable({
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+        d: math.max(0, input.runRate.weekdayAverageMinor[d] ?? 0),
+    });
+    final effectiveWeekdayRatesMinor = Map<int, int>.unmodifiable({
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+        d: scenario.weekdayCapsMinor != null
+            ? math.max(0, scenario.weekdayCapsMinor![d] ?? 0)
+            : historicalWeekdayAveragesMinor[d]!,
+    });
+    final weekdaySampleCounts = Map<int, int>.unmodifiable({
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+        d: math.max(0, input.runRate.sampleCountsByWeekday[d] ?? 0),
+    });
 
     var runningActiveCash = openingCashMinor;
     var runningFixedOnlyCash = openingCashMinor;
@@ -126,9 +140,13 @@ abstract final class CashFlowProjector {
     final cumDays = <int>[];
     final cumHighDays = <int>[];
     final cumLowDays = <int>[];
+    final cumWeekdayCounts = <Map<int, int>>[];
     var totalCumDays = 0;
     var totalCumHighDays = 0;
     var totalCumLowDays = 0;
+    final runningCumWeekdays = <int, int>{
+      for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
+    };
 
     for (var idx = 0; idx < horizonCount; idx++) {
       final monthDate = DateTime(today.year, today.month + idx, 1);
@@ -146,10 +164,14 @@ abstract final class CashFlowProjector {
 
       var totalDays = 0;
       var highDays = 0;
+      final weekdayCounts = <int, int>{
+        for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
+      };
       if (!windowStart.isAfter(windowEnd)) {
         var d = windowStart;
         while (!d.isAfter(windowEnd)) {
           totalDays++;
+          weekdayCounts[d.weekday] = (weekdayCounts[d.weekday] ?? 0) + 1;
           if (scenario.highSpendWeekdays.contains(d.weekday)) {
             highDays++;
           }
@@ -160,9 +182,14 @@ abstract final class CashFlowProjector {
       totalCumDays += totalDays;
       totalCumHighDays += highDays;
       totalCumLowDays += lowDays;
+      for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) {
+        runningCumWeekdays[wd] =
+            (runningCumWeekdays[wd] ?? 0) + (weekdayCounts[wd] ?? 0);
+      }
       cumDays.add(totalCumDays);
       cumHighDays.add(totalCumHighDays);
       cumLowDays.add(totalCumLowDays);
+      cumWeekdayCounts.add(Map<int, int>.unmodifiable(runningCumWeekdays));
 
       final items = <ForecastLineItem>[];
 
@@ -281,6 +308,7 @@ abstract final class CashFlowProjector {
                 sourceCurrencyCode: occ.currencyCode,
                 originalAmountMinor: occ.amountMinor,
                 scheduleUuid: sched.uuid,
+                occurrenceUuid: occ.uuid,
                 subtitle: occ.memo,
               ),
             );
@@ -320,6 +348,7 @@ abstract final class CashFlowProjector {
               originalAmountMinor: occ.amountMinor,
               isFinalLoanPayment: finalInstallmentOccUuid[sched.uuid] == occ.uuid,
               scheduleUuid: sched.uuid,
+              occurrenceUuid: occ.uuid,
               subtitle: occ.memo ?? 'Installment #${occ.sequence}',
             ),
           );
@@ -354,6 +383,7 @@ abstract final class CashFlowProjector {
             kind: ForecastLineItemKind.cardBalanceDue,
             sourceCurrencyCode: due.currencyCode,
             originalAmountMinor: due.amountMinor,
+            accountUuid: due.accountUuid,
             subtitle: due.subtitle ?? 'Card balance due',
           ),
         );
@@ -408,6 +438,10 @@ abstract final class CashFlowProjector {
                     .round()
                 : 0)
             : scenario.flatMonthlyCapMinor,
+        VariableSpendMode.dayByDay => _sumWeekdaySpend(
+            weekdayCounts,
+            effectiveWeekdayRatesMinor,
+          ),
       };
 
       final totalInflows = regularIncomeMinor + whatIfInflowsMinor;
@@ -433,6 +467,7 @@ abstract final class CashFlowProjector {
           totalDays: totalDays,
           highDays: highDays,
           lowDays: lowDays,
+          weekdayCounts: Map<int, int>.unmodifiable(weekdayCounts),
           regularIncomeMinor: regularIncomeMinor,
           whatIfInflowsMinor: whatIfInflowsMinor,
           fixedBillsMinor: fixedBillsMinor,
@@ -456,6 +491,8 @@ abstract final class CashFlowProjector {
       cumDays: cumDays,
       cumHighDays: cumHighDays,
       cumLowDays: cumLowDays,
+      cumWeekdayCounts: cumWeekdayCounts,
+      effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
     );
 
     final finalBuckets = <MonthlyForecastBucket>[];
@@ -467,6 +504,12 @@ abstract final class CashFlowProjector {
       } else if (breakEven.isWeekdaySplitHighCap) {
         breakEvenVariableCum = (breakEven.dailyCapMinor * cumHighDays[i]) +
             ((breakEven.lowDayCapMinor ?? 0) * cumLowDays[i]);
+      } else if (breakEven.isDayByDayScaled &&
+          breakEven.scaledWeekdayCapsMinor != null) {
+        breakEvenVariableCum = _sumWeekdaySpend(
+          cumWeekdayCounts[i],
+          breakEven.scaledWeekdayCapsMinor!,
+        );
       } else {
         breakEvenVariableCum = breakEven.dailyCapMinor * cumDays[i];
       }
@@ -492,6 +535,9 @@ abstract final class CashFlowProjector {
       effectiveBaseSalaryMonthlyMinor: effectiveBaseSalaryMonthly,
       dailyRunRateMinor: dailyRunRateMinor,
       runRateElapsedDays: input.runRate.elapsedDays,
+      effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
+      historicalWeekdayAveragesMinor: historicalWeekdayAveragesMinor,
+      weekdaySampleCounts: weekdaySampleCounts,
       buckets: finalBuckets,
       troughBucket: trough,
       horizonEndingCashMinor: finalBuckets.last.endingCashMinor,
@@ -507,7 +553,18 @@ abstract final class CashFlowProjector {
     required List<int> cumDays,
     required List<int> cumHighDays,
     required List<int> cumLowDays,
+    required List<Map<int, int>> cumWeekdayCounts,
+    required Map<int, int> effectiveWeekdayRatesMinor,
   }) {
+    if (scenario.variableMode == VariableSpendMode.dayByDay) {
+      return _solveDayByDayBreakEven(
+        buckets: buckets,
+        cumDays: cumDays,
+        cumWeekdayCounts: cumWeekdayCounts,
+        effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
+      );
+    }
+
     if (scenario.variableMode == VariableSpendMode.weekdaySplit) {
       final lowCap = scenario.lowDayCapMinor;
       int? minHighCap;
@@ -566,6 +623,131 @@ abstract final class CashFlowProjector {
       isWeekdaySplitHighCap: false,
       bottleneckMonthKey: bottleneckKey,
     );
+  }
+
+  static BreakEvenSolution _solveDayByDayBreakEven({
+    required List<MonthlyForecastBucket> buckets,
+    required List<int> cumDays,
+    required List<Map<int, int>> cumWeekdayCounts,
+    required Map<int, int> effectiveWeekdayRatesMinor,
+  }) {
+    const zeroCaps = <int, int>{1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0};
+
+    double? minK;
+    String? bottleneckKey;
+    int? fallbackFlatCap;
+    String? fallbackBottleneckKey;
+
+    for (var i = 0; i < buckets.length; i++) {
+      final fixedEnd = buckets[i].fixedOnlyEndingCashMinor;
+      if (fixedEnd < 0) {
+        return BreakEvenSolution(
+          isFeasible: false,
+          dailyCapMinor: 0,
+          isDayByDayScaled: true,
+          dayByDayScaleFactor: 0.0,
+          scaledWeekdayCapsMinor: zeroCaps,
+          bottleneckMonthKey: buckets[i].monthKey,
+        );
+      }
+      if (cumDays[i] > 0) {
+        final flatCap = fixedEnd ~/ cumDays[i];
+        if (fallbackFlatCap == null || flatCap < fallbackFlatCap) {
+          fallbackFlatCap = flatCap;
+          fallbackBottleneckKey = buckets[i].monthKey;
+        }
+      }
+      final baseCumSpend = _sumWeekdaySpend(
+        cumWeekdayCounts[i],
+        effectiveWeekdayRatesMinor,
+      );
+      if (baseCumSpend > 0) {
+        final k = fixedEnd / baseCumSpend;
+        if (minK == null || k < minK) {
+          minK = k;
+          bottleneckKey = buckets[i].monthKey;
+        }
+      }
+    }
+
+    // Degenerate case: all 7 weekday rates (or all occurring weekdays) are 0.
+    // Fall back to a uniform daily cap so the KPI card still reports safe headroom.
+    if (minK == null) {
+      final cap = fallbackFlatCap ?? 0;
+      return BreakEvenSolution(
+        isFeasible: true,
+        dailyCapMinor: cap,
+        isDayByDayScaled: true,
+        dayByDayScaleFactor: null,
+        scaledWeekdayCapsMinor: Map<int, int>.unmodifiable({
+          for (var d = DateTime.monday; d <= DateTime.sunday; d++) d: cap,
+        }),
+        bottleneckMonthKey: fallbackBottleneckKey,
+      );
+    }
+
+    bool fits(double k) {
+      final scaled = _scaleWeekdayRates(effectiveWeekdayRatesMinor, k);
+      for (var i = 0; i < buckets.length; i++) {
+        if (_sumWeekdaySpend(cumWeekdayCounts[i], scaled) >
+            buckets[i].fixedOnlyEndingCashMinor) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    var resolvedK = minK;
+    if (!fits(resolvedK)) {
+      var lo = 0.0;
+      var hi = resolvedK;
+      for (var iter = 0; iter < 48; iter++) {
+        final mid = (lo + hi) * 0.5;
+        if (fits(mid)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      resolvedK = lo;
+    }
+
+    final scaledCaps = _scaleWeekdayRates(effectiveWeekdayRatesMinor, resolvedK);
+    var weeklyTotal = 0;
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      weeklyTotal += scaledCaps[d] ?? 0;
+    }
+
+    return BreakEvenSolution(
+      isFeasible: true,
+      dailyCapMinor: (weeklyTotal / 7).round(),
+      isDayByDayScaled: true,
+      dayByDayScaleFactor: resolvedK,
+      scaledWeekdayCapsMinor: Map<int, int>.unmodifiable(scaledCaps),
+      bottleneckMonthKey: bottleneckKey,
+    );
+  }
+
+  static Map<int, int> _scaleWeekdayRates(
+    Map<int, int> rates,
+    double scaleFactor,
+  ) {
+    final k = scaleFactor < 0 ? 0.0 : scaleFactor;
+    return <int, int>{
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+        d: ((rates[d] ?? 0) * k).round(),
+    };
+  }
+
+  static int _sumWeekdaySpend(
+    Map<int, int> weekdayCounts,
+    Map<int, int> weekdayRates,
+  ) {
+    var total = 0;
+    for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+      total += (weekdayCounts[d] ?? 0) * (weekdayRates[d] ?? 0);
+    }
+    return total;
   }
 
   static int _estimateProfileNetMinor(PayrollProfile profile) {

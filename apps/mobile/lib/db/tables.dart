@@ -674,6 +674,7 @@ class ProjectionScenarios extends Table {
       integer().withDefault(const Constant(20000))();
   TextColumn get highSpendWeekdaysJson =>
       text().withDefault(const Constant('[2,3,4,5]'))();
+  TextColumn get weekdayCapsMinorJson => text().nullable()();
   BoolColumn get showFixedOnlyCurve =>
       boolean().withDefault(const Constant(false))();
   IntColumn get updatedAt => integer().withDefault(const Constant(0))();

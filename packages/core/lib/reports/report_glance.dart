@@ -695,7 +695,9 @@ abstract final class ReportGlance {
     if (trough.endingCashMinor < 0) {
       final capDetail = be.isWeekdaySplitHighCap
           ? 'Keeping busy days under ${fmt(be.dailyCapMinor)}/day (with quiet days at ${fmt(be.lowDayCapMinor ?? 0)}/day) keeps you above $zero.'
-          : 'Keeping everyday spending under ${fmt(be.dailyCapMinor)}/day keeps your balance above $zero.';
+          : be.isDayByDayScaled
+              ? 'Scaling your day-by-day plan to avg ${fmt(be.dailyCapMinor)}/day (${fmt(be.scaledWeeklyTotalMinor)}/wk) keeps your balance above $zero.'
+              : 'Keeping everyday spending under ${fmt(be.dailyCapMinor)}/day keeps your balance above $zero.';
       return ReportGlanceVerdict(
         status: ReportHealthStatus.overBudget,
         badge: 'Balance runs short',
@@ -711,26 +713,30 @@ abstract final class ReportGlance {
         (result.openingCashMinor > 0 &&
             result.horizonEndingCashMinor < result.openingCashMinor * 0.75);
 
+    final capSuffix = be.isWeekdaySplitHighCap
+        ? ' on busy days'
+        : be.isDayByDayScaled
+            ? ' avg (${fmt(be.scaledWeeklyTotalMinor)}/wk)'
+            : '';
+
     if (isTightBuffer) {
-      final busySuffix = be.isWeekdaySplitHighCap ? ' on busy days' : '';
       return ReportGlanceVerdict(
         status: ReportHealthStatus.watchOut,
         badge: 'Tight month ahead',
         headline:
             'You stay above $zero, but cash gets tight in ${trough.label} (${fmt(trough.endingCashMinor)}).',
         detail:
-            'Projected balance by ${endBucket.label}: ${fmt(result.horizonEndingCashMinor)}. Safe daily limit: ${fmt(be.dailyCapMinor)}/day$busySuffix.',
+            'Projected balance by ${endBucket.label}: ${fmt(result.horizonEndingCashMinor)}. Safe daily limit: ${fmt(be.dailyCapMinor)}/day$capSuffix.',
       );
     }
 
-    final busySuffix = be.isWeekdaySplitHighCap ? ' on busy days' : '';
     return ReportGlanceVerdict(
       status: ReportHealthStatus.onTrack,
       badge: 'On track',
       headline:
           'You stay above $zero for the next $months months, ending at ${fmt(result.horizonEndingCashMinor)}.',
       detail:
-          'Lowest point is ${fmt(trough.endingCashMinor)} in ${trough.label}. You can spend up to ${fmt(be.dailyCapMinor)}/day$busySuffix without running short.',
+          'Lowest point is ${fmt(trough.endingCashMinor)} in ${trough.label}. You can spend up to ${fmt(be.dailyCapMinor)}/day$capSuffix without running short.',
     );
   }
 }

@@ -32,6 +32,12 @@ class DriftForecastRepository implements ForecastRepository {
   Future<void> saveScenario(ProjectionScenario scenario) async {
     final now = nowEpochMs();
     final weekdaysList = scenario.highSpendWeekdays.toList()..sort();
+    final String? weekdayCapsJson = scenario.weekdayCapsMinor == null
+        ? null
+        : jsonEncode({
+            for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+              '$d': (scenario.weekdayCapsMinor![d] ?? 0).clamp(0, 999999999999),
+          });
     await db.into(db.projectionScenarios).insertOnConflictUpdate(
           ProjectionScenariosCompanion.insert(
             uuid: scenario.uuid,
@@ -50,6 +56,7 @@ class DriftForecastRepository implements ForecastRepository {
             highDayCapMinor: Value(scenario.highDayCapMinor),
             lowDayCapMinor: Value(scenario.lowDayCapMinor),
             highSpendWeekdaysJson: Value(jsonEncode(weekdaysList)),
+            weekdayCapsMinorJson: Value(weekdayCapsJson),
             showFixedOnlyCurve: Value(scenario.showFixedOnlyCurve),
             updatedAt: Value(now),
           ),
@@ -137,6 +144,31 @@ class DriftForecastRepository implements ForecastRepository {
       }
     } catch (_) {}
 
+    Map<int, int>? weekdayCapsMinor;
+    final rawWeekdayCaps = row.weekdayCapsMinorJson;
+    if (rawWeekdayCaps != null && rawWeekdayCaps.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawWeekdayCaps);
+        if (decoded is Map) {
+          final parsed = <int, int>{};
+          for (final entry in decoded.entries) {
+            final day = int.tryParse(entry.key.toString());
+            final value = entry.value;
+            if (day != null && day >= 1 && day <= 7 && value is num) {
+              final minor = value.toInt();
+              parsed[day] = minor < 0 ? 0 : minor;
+            }
+          }
+          if (parsed.isNotEmpty) {
+            weekdayCapsMinor = Map<int, int>.unmodifiable({
+              for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+                d: parsed[d] ?? 0,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
     return ProjectionScenario(
       uuid: row.uuid,
       name: row.name,
@@ -153,6 +185,7 @@ class DriftForecastRepository implements ForecastRepository {
       highDayCapMinor: row.highDayCapMinor,
       lowDayCapMinor: row.lowDayCapMinor,
       highSpendWeekdays: weekdays,
+      weekdayCapsMinor: weekdayCapsMinor,
       showFixedOnlyCurve: row.showFixedOnlyCurve,
       updatedAt: row.updatedAt,
     );

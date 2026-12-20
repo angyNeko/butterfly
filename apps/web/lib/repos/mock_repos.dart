@@ -3721,8 +3721,7 @@ class _MockLedgerRepo implements LedgerRepository {
             .map((p) => p.linkedEntryUuid!)
             .toSet();
 
-        var totalMinor = 0;
-        String? earliestDate;
+        final spendByIsoDate = <String, int>{};
 
         for (final p in _db.postings.values) {
           if (p.sync.deletedAt != null ||
@@ -3757,25 +3756,13 @@ class _MockLedgerRepo implements LedgerRepository {
               grpName == 'bills & utilities') {
             continue;
           }
-          totalMinor += p.debitMinor - p.creditMinor;
-          if (earliestDate == null || e.date.compareTo(earliestDate) < 0) {
-            earliestDate = e.date;
-          }
+          spendByIsoDate[e.date] =
+              (spendByIsoDate[e.date] ?? 0) + (p.debitMinor - p.creditMinor);
         }
 
-        var elapsedDays = 1;
-        if (earliestDate != null) {
-          final earliest = parseIsoDate(earliestDate);
-          if (earliest != null) {
-            elapsedDays = (today.difference(earliest).inDays + 1)
-                .clamp(1, clampedLookback);
-          }
-        }
-
-        return VariableSpendRunRate(
-          totalExpenseMinor: totalMinor < 0 ? 0 : totalMinor,
-          elapsedDays: elapsedDays,
-          earliestExpenseDate: earliestDate,
+        return VariableSpendRunRate.fromDailySpend(
+          spendByIsoDate: spendByIsoDate,
+          today: today,
           lookbackDays: clampedLookback,
           currencyCode: targetCcy,
         );

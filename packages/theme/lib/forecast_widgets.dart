@@ -142,12 +142,15 @@ class ForecastVerdictBanner extends StatelessWidget {
 }
 
 /// Top bar for Cash Forecast: timeframe control (`3M`/`6M`/`12M`),
-/// Starting Numbers button, and Add Extra button.
+/// Export Excel button (optional, used in wide header), Starting Numbers
+/// button, and Add Extra button.
 class ForecastTopBar extends StatelessWidget {
   final ProjectionScenario scenario;
   final ValueChanged<ForecastHorizon> onHorizonChanged;
   final VoidCallback onAddWhatIf;
   final VoidCallback onOpenOverrides;
+  final VoidCallback? onExportExcel;
+  final bool exportingExcel;
   final bool hasCustomOverrides;
 
   const ForecastTopBar({
@@ -156,6 +159,8 @@ class ForecastTopBar extends StatelessWidget {
     required this.onHorizonChanged,
     required this.onAddWhatIf,
     required this.onOpenOverrides,
+    this.onExportExcel,
+    this.exportingExcel = false,
     this.hasCustomOverrides = false,
   });
 
@@ -181,9 +186,26 @@ class ForecastTopBar extends StatelessWidget {
             if (set.isNotEmpty) onHorizonChanged(set.first);
           },
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (onExportExcel != null)
+              Tooltip(
+                message: 'Export Cash Forecast audit workbook (.xlsx)',
+                child: OutlinedButton.icon(
+                  onPressed: exportingExcel ? null : onExportExcel,
+                  icon: exportingExcel
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.table_view_rounded, size: 18),
+                  label: Text(exportingExcel ? 'Exporting...' : 'Export Excel'),
+                ),
+              ),
             OutlinedButton.icon(
               onPressed: onOpenOverrides,
               style: hasCustomOverrides
@@ -195,7 +217,6 @@ class ForecastTopBar extends StatelessWidget {
               icon: const Icon(Icons.tune_rounded, size: 18),
               label: const Text('Starting Numbers'),
             ),
-            const SizedBox(width: 8),
             FilledButton.icon(
               onPressed: onAddWhatIf,
               icon: const Icon(Icons.add_rounded, size: 18),
@@ -270,17 +291,24 @@ class ForecastKpiStrip extends StatelessWidget {
       _KpiCard(
         title: be.isWeekdaySplitHighCap
             ? 'Safe Busy Cap'
-            : 'Safe Daily Limit',
+            : be.isDayByDayScaled
+                ? 'Safe Daily Avg'
+                : 'Safe Daily Limit',
         value: be.isFeasible
             ? '${CashFlowForecastTheme.formatMoney(be.dailyCapMinor, spec)}/day'
             : 'Bills too high',
-        subtitle: be.isFeasible
-            ? (be.isWeekdaySplitHighCap
+        subtitle: !be.isFeasible
+            ? 'Bills exceed cash & income'
+            : be.isWeekdaySplitHighCap
                 ? 'Quiet days at ${CashFlowForecastTheme.formatCompact(be.lowDayCapMinor ?? 0, spec)}/day'
-                : 'Max spend to stay above ${spec.symbol}0')
-            : 'Bills exceed cash & income',
-        tooltip:
-            'The most you can spend each day on everyday items without your balance dropping below ${spec.symbol}0.',
+                : be.isDayByDayScaled
+                    ? (be.dayByDayScaleFactor != null
+                        ? '${CashFlowForecastTheme.formatCompact(be.scaledWeeklyTotalMinor, spec)}/wk · ${(be.dayByDayScaleFactor! * 100).round()}% of plan'
+                        : '${CashFlowForecastTheme.formatCompact(be.scaledWeeklyTotalMinor, spec)}/wk max')
+                    : 'Max spend to stay above ${spec.symbol}0',
+        tooltip: be.isDayByDayScaled
+            ? 'Uniformly scaled Mon–Sun spending equivalent (${CashFlowForecastTheme.formatMoney(be.scaledWeeklyTotalMinor, spec)}/week) that keeps your balance at or above ${spec.symbol}0.'
+            : 'The most you can spend each day on everyday items without your balance dropping below ${spec.symbol}0.',
         icon: Icons.speed_rounded,
         accent: be.isFeasible ? ft.breakEvenColor : ft.negativeTextColor,
         highlightNegative: !be.isFeasible,
@@ -598,6 +626,14 @@ class ForecastScenarioControlsPanel extends StatelessWidget {
               onChanged: (v) =>
                   onScenarioChanged(scenario.copyWith(flatMonthlyCapMinor: v)),
             ),
+          ] else if (scenario.variableMode == VariableSpendMode.dayByDay) ...[
+            _DayByDayWeekdayEditor(
+              scenario: scenario,
+              result: result,
+              spec: spec,
+              ft: ft,
+              onScenarioChanged: onScenarioChanged,
+            ),
           ],
           const Divider(height: 24),
           Row(
@@ -755,6 +791,284 @@ class _InfoRow extends StatelessWidget {
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DayByDayWeekdayEditor extends StatelessWidget {
+  final ProjectionScenario scenario;
+  final ForecastResult result;
+  final CurrencySpec spec;
+  final CashFlowForecastTheme ft;
+  final ValueChanged<ProjectionScenario> onScenarioChanged;
+
+  const _DayByDayWeekdayEditor({
+    required this.scenario,
+    required this.result,
+    required this.spec,
+    required this.ft,
+    required this.onScenarioChanged,
+  });
+
+  static const List<({int weekday, String shortName, String fullName})> _days = [
+    (weekday: DateTime.monday, shortName: 'Mon', fullName: 'Monday'),
+    (weekday: DateTime.tuesday, shortName: 'Tue', fullName: 'Tuesday'),
+    (weekday: DateTime.wednesday, shortName: 'Wed', fullName: 'Wednesday'),
+    (weekday: DateTime.thursday, shortName: 'Thu', fullName: 'Thursday'),
+    (weekday: DateTime.friday, shortName: 'Fri', fullName: 'Friday'),
+    (weekday: DateTime.saturday, shortName: 'Sat', fullName: 'Saturday'),
+    (weekday: DateTime.sunday, shortName: 'Sun', fullName: 'Sunday'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final isCustom = scenario.weekdayCapsMinor != null;
+    final effectiveRates = result.effectiveWeekdayRatesMinor;
+    final sampleCounts = result.weekdaySampleCounts;
+
+    var weeklyTotalMinor = 0;
+    for (final d in _days) {
+      weeklyTotalMinor += effectiveRates[d.weekday] ?? 0;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Mon–Sun Daily Spend',
+                    style: ft.panelTitleStyle,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${isCustom ? "Custom" : "Historical actuals"} · ${CashFlowForecastTheme.formatMoney(weeklyTotalMinor, spec)}/wk',
+                    style: ft.weekdayMetaStyle,
+                  ),
+                ],
+              ),
+            ),
+            TextButton.icon(
+              onPressed: isCustom
+                  ? () => onScenarioChanged(
+                        scenario.copyWith(clearWeekdayCapsMinor: true),
+                      )
+                  : null,
+              icon: const Icon(Icons.restart_alt_rounded, size: 16),
+              label: const Text('Reset to actuals'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _days.length; i++) ...[
+          _buildWeekdayRow(
+            context: context,
+            day: _days[i],
+            rateMinor: effectiveRates[_days[i].weekday] ?? 0,
+            sampleCount: sampleCounts[_days[i].weekday] ?? 0,
+            isCustom: isCustom,
+          ),
+          if (i < _days.length - 1) const SizedBox(height: 6),
+        ],
+        if (result.hasLowSampleWeekday) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: ft.lowSampleNoticeBackground,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 16,
+                  color: ft.lowSampleNoticeForeground,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Limited history — averages may swing with one-off spend',
+                    style: ft.lowSampleNoticeTextStyle,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildWeekdayRow({
+    required BuildContext context,
+    required ({int weekday, String shortName, String fullName}) day,
+    required int rateMinor,
+    required int sampleCount,
+    required bool isCustom,
+  }) {
+    final metaLabel = isCustom
+        ? 'Custom'
+        : sampleCount == 0
+            ? 'No history'
+            : '$sampleCount-day avg';
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey<String>('forecast_weekday_row_${day.weekday}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _editWeekday(context, day, rateMinor),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: ft.weekdayTileBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isCustom ? ft.weekdayTileCustomBorder : ft.weekdayTileBorder,
+            ),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 42,
+                child: Text(day.shortName, style: ft.weekdayShortLabelStyle),
+              ),
+              Expanded(
+                child: Text(
+                  metaLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ft.weekdayMetaStyle,
+                ),
+              ),
+              Text(
+                CashFlowForecastTheme.formatMoney(rateMinor, spec),
+                style: ft.weekdayAmountStyle,
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.edit_outlined,
+                size: 14,
+                color: ft.weekdayMetaStyle.color,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editWeekday(
+    BuildContext context,
+    ({int weekday, String shortName, String fullName}) day,
+    int currentMinor,
+  ) async {
+    final nextMinor = await showDialog<int>(
+      context: context,
+      builder: (_) => _WeekdayAmountDialog(
+        title: '${day.fullName} Daily Spend',
+        currentMinor: currentMinor,
+        spec: spec,
+      ),
+    );
+
+    if (nextMinor == null) return;
+    final nextMap = <int, int>{
+      for (final d in _days)
+        d.weekday: result.effectiveWeekdayRatesMinor[d.weekday] ?? 0,
+    };
+    nextMap[day.weekday] = nextMinor;
+    onScenarioChanged(
+      scenario.copyWith(
+        weekdayCapsMinor: Map<int, int>.unmodifiable(nextMap),
+      ),
+    );
+  }
+}
+
+class _WeekdayAmountDialog extends StatefulWidget {
+  final String title;
+  final int currentMinor;
+  final CurrencySpec spec;
+
+  const _WeekdayAmountDialog({
+    required this.title,
+    required this.currentMinor,
+    required this.spec,
+  });
+
+  @override
+  State<_WeekdayAmountDialog> createState() => _WeekdayAmountDialogState();
+}
+
+class _WeekdayAmountDialogState extends State<_WeekdayAmountDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final factor = widget.spec.minorUnitFactor;
+    final initialMajor = factor > 1
+        ? (widget.currentMinor / factor).toStringAsFixed(
+            widget.currentMinor % factor == 0 ? 0 : 2,
+          )
+        : widget.currentMinor.toString();
+    _ctrl = TextEditingController(text: initialMajor);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final parsed = _parseMinor(_ctrl.text, widget.spec.minorUnitFactor);
+    if (parsed != null) {
+      Navigator.of(context).pop(parsed);
+    }
+  }
+
+  static int? _parseMinor(String raw, int factor) {
+    final cleaned = raw.trim().replaceAll(',', '');
+    if (cleaned.isEmpty) return 0;
+    final value = double.tryParse(cleaned);
+    if (value == null || !value.isFinite || value < 0) return null;
+    return (value * factor).round();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          prefixText: '${widget.spec.symbol} ',
+          labelText: 'Daily amount',
+          hintText: '0',
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Save'),
         ),
       ],
     );

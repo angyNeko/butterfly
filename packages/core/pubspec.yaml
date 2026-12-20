@@ -1,7 +1,7 @@
 name: butterfly_core
 description: "Pure-Dart domain models, integer minor-unit Money math, repository contracts, and sync abstractions for Butterfly."
 publish_to: 'none'
-version: 1.0.7
+version: 1.0.8
 resolution: workspace
 
 environment:
@@ -12,6 +12,9 @@ dependencies:
   uuid: ^4.6.0
   intl: ^0.20.3
   cryptography: ^2.7.0
+  excel: ^4.0.6
+  archive: ^3.6.1
+  xml: ^6.6.1
 
 dev_dependencies:
   lints: ^6.0.0

@@ -7,11 +7,43 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Mobile (< 840dp) Cash Forecast screen.
-class CompactForecastScreen extends ConsumerWidget {
+class CompactForecastScreen extends ConsumerStatefulWidget {
   const CompactForecastScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CompactForecastScreen> createState() =>
+      _CompactForecastScreenState();
+}
+
+class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
+  bool _exportingExcel = false;
+
+  Future<void> _exportExcel() async {
+    if (_exportingExcel) return;
+    setState(() => _exportingExcel = true);
+    try {
+      final saved =
+          await ref.read(forecastActionsProvider).exportForecastExcel();
+      if (!mounted) return;
+      if (saved != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported Excel forecast: $saved')),
+        );
+      }
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Excel export failed: $err')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _exportingExcel = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final forecastAsync = ref.watch(cashFlowForecastProvider);
     final scenario =
         ref.watch(projectionScenarioProvider).asData?.value ??
@@ -23,6 +55,25 @@ class CompactForecastScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Cash Forecast'),
+        actions: [
+          Tooltip(
+            message: 'Export to Excel (.xlsx)',
+            child: TextButton.icon(
+              onPressed: forecastAsync.hasValue && !_exportingExcel
+                  ? _exportExcel
+                  : null,
+              icon: _exportingExcel
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.table_view_rounded, size: 18),
+              label: Text(_exportingExcel ? 'Exporting' : 'Export Excel'),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: HyperAmbientCanvas(
         child: forecastAsync.when(

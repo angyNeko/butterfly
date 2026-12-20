@@ -22997,6 +22997,17 @@ class $ProjectionScenariosTable extends ProjectionScenarios
         requiredDuringInsert: false,
         defaultValue: const Constant('[2,3,4,5]'),
       );
+  static const VerificationMeta _weekdayCapsMinorJsonMeta =
+      const VerificationMeta('weekdayCapsMinorJson');
+  @override
+  late final GeneratedColumn<String> weekdayCapsMinorJson =
+      GeneratedColumn<String>(
+        'weekday_caps_minor_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _showFixedOnlyCurveMeta =
       const VerificationMeta('showFixedOnlyCurve');
   @override
@@ -23040,6 +23051,7 @@ class $ProjectionScenariosTable extends ProjectionScenarios
     highDayCapMinor,
     lowDayCapMinor,
     highSpendWeekdaysJson,
+    weekdayCapsMinorJson,
     showFixedOnlyCurve,
     updatedAt,
   ];
@@ -23186,6 +23198,15 @@ class $ProjectionScenariosTable extends ProjectionScenarios
         ),
       );
     }
+    if (data.containsKey('weekday_caps_minor_json')) {
+      context.handle(
+        _weekdayCapsMinorJsonMeta,
+        weekdayCapsMinorJson.isAcceptableOrUnknown(
+          data['weekday_caps_minor_json']!,
+          _weekdayCapsMinorJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('show_fixed_only_curve')) {
       context.handle(
         _showFixedOnlyCurveMeta,
@@ -23270,6 +23291,10 @@ class $ProjectionScenariosTable extends ProjectionScenarios
         DriftSqlType.string,
         data['${effectivePrefix}high_spend_weekdays_json'],
       )!,
+      weekdayCapsMinorJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}weekday_caps_minor_json'],
+      ),
       showFixedOnlyCurve: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}show_fixed_only_curve'],
@@ -23304,6 +23329,7 @@ class ProjectionScenarioRow extends DataClass
   final int highDayCapMinor;
   final int lowDayCapMinor;
   final String highSpendWeekdaysJson;
+  final String? weekdayCapsMinorJson;
   final bool showFixedOnlyCurve;
   final int updatedAt;
   const ProjectionScenarioRow({
@@ -23322,6 +23348,7 @@ class ProjectionScenarioRow extends DataClass
     required this.highDayCapMinor,
     required this.lowDayCapMinor,
     required this.highSpendWeekdaysJson,
+    this.weekdayCapsMinorJson,
     required this.showFixedOnlyCurve,
     required this.updatedAt,
   });
@@ -23357,6 +23384,9 @@ class ProjectionScenarioRow extends DataClass
     map['high_day_cap_minor'] = Variable<int>(highDayCapMinor);
     map['low_day_cap_minor'] = Variable<int>(lowDayCapMinor);
     map['high_spend_weekdays_json'] = Variable<String>(highSpendWeekdaysJson);
+    if (!nullToAbsent || weekdayCapsMinorJson != null) {
+      map['weekday_caps_minor_json'] = Variable<String>(weekdayCapsMinorJson);
+    }
     map['show_fixed_only_curve'] = Variable<bool>(showFixedOnlyCurve);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -23390,6 +23420,9 @@ class ProjectionScenarioRow extends DataClass
       highDayCapMinor: Value(highDayCapMinor),
       lowDayCapMinor: Value(lowDayCapMinor),
       highSpendWeekdaysJson: Value(highSpendWeekdaysJson),
+      weekdayCapsMinorJson: weekdayCapsMinorJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(weekdayCapsMinorJson),
       showFixedOnlyCurve: Value(showFixedOnlyCurve),
       updatedAt: Value(updatedAt),
     );
@@ -23426,6 +23459,9 @@ class ProjectionScenarioRow extends DataClass
       highSpendWeekdaysJson: serializer.fromJson<String>(
         json['highSpendWeekdaysJson'],
       ),
+      weekdayCapsMinorJson: serializer.fromJson<String?>(
+        json['weekdayCapsMinorJson'],
+      ),
       showFixedOnlyCurve: serializer.fromJson<bool>(json['showFixedOnlyCurve']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
@@ -23453,6 +23489,7 @@ class ProjectionScenarioRow extends DataClass
       'highDayCapMinor': serializer.toJson<int>(highDayCapMinor),
       'lowDayCapMinor': serializer.toJson<int>(lowDayCapMinor),
       'highSpendWeekdaysJson': serializer.toJson<String>(highSpendWeekdaysJson),
+      'weekdayCapsMinorJson': serializer.toJson<String?>(weekdayCapsMinorJson),
       'showFixedOnlyCurve': serializer.toJson<bool>(showFixedOnlyCurve),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
@@ -23474,6 +23511,7 @@ class ProjectionScenarioRow extends DataClass
     int? highDayCapMinor,
     int? lowDayCapMinor,
     String? highSpendWeekdaysJson,
+    Value<String?> weekdayCapsMinorJson = const Value.absent(),
     bool? showFixedOnlyCurve,
     int? updatedAt,
   }) => ProjectionScenarioRow(
@@ -23502,6 +23540,9 @@ class ProjectionScenarioRow extends DataClass
     highDayCapMinor: highDayCapMinor ?? this.highDayCapMinor,
     lowDayCapMinor: lowDayCapMinor ?? this.lowDayCapMinor,
     highSpendWeekdaysJson: highSpendWeekdaysJson ?? this.highSpendWeekdaysJson,
+    weekdayCapsMinorJson: weekdayCapsMinorJson.present
+        ? weekdayCapsMinorJson.value
+        : this.weekdayCapsMinorJson,
     showFixedOnlyCurve: showFixedOnlyCurve ?? this.showFixedOnlyCurve,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -23548,6 +23589,9 @@ class ProjectionScenarioRow extends DataClass
       highSpendWeekdaysJson: data.highSpendWeekdaysJson.present
           ? data.highSpendWeekdaysJson.value
           : this.highSpendWeekdaysJson,
+      weekdayCapsMinorJson: data.weekdayCapsMinorJson.present
+          ? data.weekdayCapsMinorJson.value
+          : this.weekdayCapsMinorJson,
       showFixedOnlyCurve: data.showFixedOnlyCurve.present
           ? data.showFixedOnlyCurve.value
           : this.showFixedOnlyCurve,
@@ -23575,6 +23619,7 @@ class ProjectionScenarioRow extends DataClass
           ..write('highDayCapMinor: $highDayCapMinor, ')
           ..write('lowDayCapMinor: $lowDayCapMinor, ')
           ..write('highSpendWeekdaysJson: $highSpendWeekdaysJson, ')
+          ..write('weekdayCapsMinorJson: $weekdayCapsMinorJson, ')
           ..write('showFixedOnlyCurve: $showFixedOnlyCurve, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -23598,6 +23643,7 @@ class ProjectionScenarioRow extends DataClass
     highDayCapMinor,
     lowDayCapMinor,
     highSpendWeekdaysJson,
+    weekdayCapsMinorJson,
     showFixedOnlyCurve,
     updatedAt,
   );
@@ -23621,6 +23667,7 @@ class ProjectionScenarioRow extends DataClass
           other.highDayCapMinor == this.highDayCapMinor &&
           other.lowDayCapMinor == this.lowDayCapMinor &&
           other.highSpendWeekdaysJson == this.highSpendWeekdaysJson &&
+          other.weekdayCapsMinorJson == this.weekdayCapsMinorJson &&
           other.showFixedOnlyCurve == this.showFixedOnlyCurve &&
           other.updatedAt == this.updatedAt);
 }
@@ -23642,6 +23689,7 @@ class ProjectionScenariosCompanion
   final Value<int> highDayCapMinor;
   final Value<int> lowDayCapMinor;
   final Value<String> highSpendWeekdaysJson;
+  final Value<String?> weekdayCapsMinorJson;
   final Value<bool> showFixedOnlyCurve;
   final Value<int> updatedAt;
   final Value<int> rowid;
@@ -23661,6 +23709,7 @@ class ProjectionScenariosCompanion
     this.highDayCapMinor = const Value.absent(),
     this.lowDayCapMinor = const Value.absent(),
     this.highSpendWeekdaysJson = const Value.absent(),
+    this.weekdayCapsMinorJson = const Value.absent(),
     this.showFixedOnlyCurve = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -23681,6 +23730,7 @@ class ProjectionScenariosCompanion
     this.highDayCapMinor = const Value.absent(),
     this.lowDayCapMinor = const Value.absent(),
     this.highSpendWeekdaysJson = const Value.absent(),
+    this.weekdayCapsMinorJson = const Value.absent(),
     this.showFixedOnlyCurve = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -23701,6 +23751,7 @@ class ProjectionScenariosCompanion
     Expression<int>? highDayCapMinor,
     Expression<int>? lowDayCapMinor,
     Expression<String>? highSpendWeekdaysJson,
+    Expression<String>? weekdayCapsMinorJson,
     Expression<bool>? showFixedOnlyCurve,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
@@ -23726,6 +23777,8 @@ class ProjectionScenariosCompanion
       if (lowDayCapMinor != null) 'low_day_cap_minor': lowDayCapMinor,
       if (highSpendWeekdaysJson != null)
         'high_spend_weekdays_json': highSpendWeekdaysJson,
+      if (weekdayCapsMinorJson != null)
+        'weekday_caps_minor_json': weekdayCapsMinorJson,
       if (showFixedOnlyCurve != null)
         'show_fixed_only_curve': showFixedOnlyCurve,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -23749,6 +23802,7 @@ class ProjectionScenariosCompanion
     Value<int>? highDayCapMinor,
     Value<int>? lowDayCapMinor,
     Value<String>? highSpendWeekdaysJson,
+    Value<String?>? weekdayCapsMinorJson,
     Value<bool>? showFixedOnlyCurve,
     Value<int>? updatedAt,
     Value<int>? rowid,
@@ -23773,6 +23827,7 @@ class ProjectionScenariosCompanion
       lowDayCapMinor: lowDayCapMinor ?? this.lowDayCapMinor,
       highSpendWeekdaysJson:
           highSpendWeekdaysJson ?? this.highSpendWeekdaysJson,
+      weekdayCapsMinorJson: weekdayCapsMinorJson ?? this.weekdayCapsMinorJson,
       showFixedOnlyCurve: showFixedOnlyCurve ?? this.showFixedOnlyCurve,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
@@ -23835,6 +23890,11 @@ class ProjectionScenariosCompanion
         highSpendWeekdaysJson.value,
       );
     }
+    if (weekdayCapsMinorJson.present) {
+      map['weekday_caps_minor_json'] = Variable<String>(
+        weekdayCapsMinorJson.value,
+      );
+    }
     if (showFixedOnlyCurve.present) {
       map['show_fixed_only_curve'] = Variable<bool>(showFixedOnlyCurve.value);
     }
@@ -23867,6 +23927,7 @@ class ProjectionScenariosCompanion
           ..write('highDayCapMinor: $highDayCapMinor, ')
           ..write('lowDayCapMinor: $lowDayCapMinor, ')
           ..write('highSpendWeekdaysJson: $highSpendWeekdaysJson, ')
+          ..write('weekdayCapsMinorJson: $weekdayCapsMinorJson, ')
           ..write('showFixedOnlyCurve: $showFixedOnlyCurve, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
@@ -44368,6 +44429,7 @@ typedef $$ProjectionScenariosTableCreateCompanionBuilder =
       Value<int> highDayCapMinor,
       Value<int> lowDayCapMinor,
       Value<String> highSpendWeekdaysJson,
+      Value<String?> weekdayCapsMinorJson,
       Value<bool> showFixedOnlyCurve,
       Value<int> updatedAt,
       Value<int> rowid,
@@ -44389,6 +44451,7 @@ typedef $$ProjectionScenariosTableUpdateCompanionBuilder =
       Value<int> highDayCapMinor,
       Value<int> lowDayCapMinor,
       Value<String> highSpendWeekdaysJson,
+      Value<String?> weekdayCapsMinorJson,
       Value<bool> showFixedOnlyCurve,
       Value<int> updatedAt,
       Value<int> rowid,
@@ -44521,6 +44584,11 @@ class $$ProjectionScenariosTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get weekdayCapsMinorJson => $composableBuilder(
+    column: $table.weekdayCapsMinorJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<bool> get showFixedOnlyCurve => $composableBuilder(
     column: $table.showFixedOnlyCurve,
     builder: (column) => ColumnFilters(column),
@@ -44642,6 +44710,11 @@ class $$ProjectionScenariosTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get weekdayCapsMinorJson => $composableBuilder(
+    column: $table.weekdayCapsMinorJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get showFixedOnlyCurve => $composableBuilder(
     column: $table.showFixedOnlyCurve,
     builder: (column) => ColumnOrderings(column),
@@ -44733,6 +44806,11 @@ class $$ProjectionScenariosTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get weekdayCapsMinorJson => $composableBuilder(
+    column: $table.weekdayCapsMinorJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get showFixedOnlyCurve => $composableBuilder(
     column: $table.showFixedOnlyCurve,
     builder: (column) => column,
@@ -44819,6 +44897,7 @@ class $$ProjectionScenariosTableTableManager
                 Value<int> highDayCapMinor = const Value.absent(),
                 Value<int> lowDayCapMinor = const Value.absent(),
                 Value<String> highSpendWeekdaysJson = const Value.absent(),
+                Value<String?> weekdayCapsMinorJson = const Value.absent(),
                 Value<bool> showFixedOnlyCurve = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -44838,6 +44917,7 @@ class $$ProjectionScenariosTableTableManager
                 highDayCapMinor: highDayCapMinor,
                 lowDayCapMinor: lowDayCapMinor,
                 highSpendWeekdaysJson: highSpendWeekdaysJson,
+                weekdayCapsMinorJson: weekdayCapsMinorJson,
                 showFixedOnlyCurve: showFixedOnlyCurve,
                 updatedAt: updatedAt,
                 rowid: rowid,
@@ -44859,6 +44939,7 @@ class $$ProjectionScenariosTableTableManager
                 Value<int> highDayCapMinor = const Value.absent(),
                 Value<int> lowDayCapMinor = const Value.absent(),
                 Value<String> highSpendWeekdaysJson = const Value.absent(),
+                Value<String?> weekdayCapsMinorJson = const Value.absent(),
                 Value<bool> showFixedOnlyCurve = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -44878,6 +44959,7 @@ class $$ProjectionScenariosTableTableManager
                 highDayCapMinor: highDayCapMinor,
                 lowDayCapMinor: lowDayCapMinor,
                 highSpendWeekdaysJson: highSpendWeekdaysJson,
+                weekdayCapsMinorJson: weekdayCapsMinorJson,
                 showFixedOnlyCurve: showFixedOnlyCurve,
                 updatedAt: updatedAt,
                 rowid: rowid,

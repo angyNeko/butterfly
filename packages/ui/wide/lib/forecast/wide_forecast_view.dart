@@ -7,11 +7,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Wide (>= 840dp) Desktop/Web Cash Forecast workspace.
-class WideForecastView extends ConsumerWidget {
+class WideForecastView extends ConsumerStatefulWidget {
   const WideForecastView({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WideForecastView> createState() => _WideForecastViewState();
+}
+
+class _WideForecastViewState extends ConsumerState<WideForecastView> {
+  bool _exportingExcel = false;
+
+  Future<void> _exportExcel() async {
+    if (_exportingExcel) return;
+    setState(() => _exportingExcel = true);
+    try {
+      final saved =
+          await ref.read(forecastActionsProvider).exportForecastExcel();
+      if (!mounted) return;
+      if (saved != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported Excel forecast: $saved')),
+        );
+      }
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Excel export failed: $err')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _exportingExcel = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final forecastAsync = ref.watch(cashFlowForecastProvider);
     final scenario =
         ref.watch(projectionScenarioProvider).asData?.value ??
@@ -95,6 +126,8 @@ class WideForecastView extends ConsumerWidget {
                   ),
                   onAddWhatIf: addExtra,
                   onOpenOverrides: openOverrides,
+                  onExportExcel: _exportExcel,
+                  exportingExcel: _exportingExcel,
                 ),
                 const SizedBox(height: 12),
                 ForecastVerdictBanner(verdict: verdict, isWide: true),

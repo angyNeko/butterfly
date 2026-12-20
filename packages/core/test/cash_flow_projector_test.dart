@@ -558,4 +558,276 @@ void main() {
       expect(m2.endingCashMinor, m1.endingCashMinor);
     });
   });
+
+  group('VariableSpendMode.dayByDay', () {
+    final asOf = DateTime(2026, 12, 18);
+
+    test('counts exact Mon–Sun calendar occurrences for partial first month and full months', () {
+      // 2026-12-18 is Friday.
+      // Partial Dec 2026 (Dec 19..Dec 31 = 13 days):
+      // Sat(19,26)=2, Sun(20,27)=2, Mon(21,28)=2, Tue(22,29)=2, Wed(23,30)=2, Thu(24,31)=2, Fri(25)=1.
+      // Full Jan 2027 (Jan 1 Fri .. Jan 31 Sun = 31 days):
+      // Fri=5, Sat=5, Sun=5, Mon=4, Tue=4, Wed=4, Thu=4.
+      const customCaps = <int, int>{
+        DateTime.monday: 10000, // ₱100
+        DateTime.tuesday: 20000, // ₱200
+        DateTime.wednesday: 30000, // ₱300
+        DateTime.thursday: 40000, // ₱400
+        DateTime.friday: 50000, // ₱500
+        DateTime.saturday: 60000, // ₱600
+        DateTime.sunday: 70000, // ₱700
+      };
+
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 10000000,
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.dayByDay,
+            weekdayCapsMinor: customCaps,
+          ),
+        ),
+      );
+
+      final m0 = result.buckets[0];
+      expect(m0.totalDays, 13);
+      expect(m0.weekdayCounts, {
+        DateTime.monday: 2,
+        DateTime.tuesday: 2,
+        DateTime.wednesday: 2,
+        DateTime.thursday: 2,
+        DateTime.friday: 1,
+        DateTime.saturday: 2,
+        DateTime.sunday: 2,
+      });
+      final expectedM0Spend =
+          2 * 10000 + 2 * 20000 + 2 * 30000 + 2 * 40000 + 1 * 50000 + 2 * 60000 + 2 * 70000;
+      expect(m0.variableSpendMinor, expectedM0Spend);
+
+      final m1 = result.buckets[1];
+      expect(m1.totalDays, 31);
+      expect(m1.weekdayCounts, {
+        DateTime.monday: 4,
+        DateTime.tuesday: 4,
+        DateTime.wednesday: 4,
+        DateTime.thursday: 4,
+        DateTime.friday: 5,
+        DateTime.saturday: 5,
+        DateTime.sunday: 5,
+      });
+      final expectedM1Spend =
+          4 * 10000 + 4 * 20000 + 4 * 30000 + 4 * 40000 + 5 * 50000 + 5 * 60000 + 5 * 70000;
+      expect(m1.variableSpendMinor, expectedM1Spend);
+    });
+
+    test('VariableSpendRunRate.fromDailySpend computes elapsed weekday denominators, clamps negative days to 0, and flags low samples', () {
+      // Today = 2026-12-18 (Friday), earliest expense = 2026-12-07 (Monday).
+      // Elapsed calendar days Dec 7..Dec 18 = 12 days:
+      // Mon(7,14)=2, Tue(8,15)=2, Wed(9,16)=2, Thu(10,17)=2, Fri(11,18)=2, Sat(12)=1, Sun(13)=1.
+      final runRate = VariableSpendRunRate.fromDailySpend(
+        today: asOf,
+        lookbackDays: 30,
+        spendByIsoDate: const {
+          '2026-12-07': 40000, // Mon #1: ₱400
+          '2026-12-14': 20000, // Mon #2: ₱200 -> Mon avg = 60000 / 2 = 30000
+          '2026-12-08': -50000, // Tue refund -> net -50000 -> clamped to 0!
+          '2026-12-12': 90000, // Sat #1: ₱900 -> Sat avg = 90000 / 1 = 90000
+          '2026-12-18': 30000, // Fri #2: ₱300 -> Fri avg = 30000 / 2 = 15000
+        },
+      );
+
+      expect(runRate.elapsedDays, 12);
+      expect(runRate.earliestExpenseDate, '2026-12-07');
+      expect(runRate.sampleCountsByWeekday, {
+        DateTime.monday: 2,
+        DateTime.tuesday: 2,
+        DateTime.wednesday: 2,
+        DateTime.thursday: 2,
+        DateTime.friday: 2,
+        DateTime.saturday: 1,
+        DateTime.sunday: 1,
+      });
+      expect(runRate.hasLowSampleWeekday, isTrue);
+      expect(runRate.weekdayAverageMinor[DateTime.monday], 30000);
+      expect(runRate.weekdayAverageMinor[DateTime.tuesday], 0); // clamped!
+      expect(runRate.weekdayAverageMinor[DateTime.wednesday], 0);
+      expect(runRate.weekdayAverageMinor[DateTime.friday], 15000);
+      expect(runRate.weekdayAverageMinor[DateTime.saturday], 90000);
+      expect(runRate.weekdayAverageMinor[DateTime.sunday], 0);
+    });
+
+    test('uses live historical weekday averages when weekdayCapsMinor is null and custom caps when set', () {
+      const historicalRunRate = VariableSpendRunRate(
+        totalExpenseMinor: 280000,
+        elapsedDays: 28,
+        lookbackDays: 30,
+        weekdayAverageMinor: {
+          DateTime.monday: 10000,
+          DateTime.tuesday: -5000, // defensively clamped to 0 by projector
+          DateTime.wednesday: 10000,
+          DateTime.thursday: 10000,
+          DateTime.friday: 25000,
+          DateTime.saturday: 30000,
+          DateTime.sunday: 15000,
+        },
+        sampleCountsByWeekday: {
+          DateTime.monday: 4,
+          DateTime.tuesday: 4,
+          DateTime.wednesday: 4,
+          DateTime.thursday: 4,
+          DateTime.friday: 4,
+          DateTime.saturday: 4,
+          DateTime.sunday: 4,
+        },
+      );
+
+      final historicalResult = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 5000000,
+          runRate: historicalRunRate,
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.dayByDay,
+            weekdayCapsMinor: null,
+          ),
+        ),
+      );
+
+      expect(historicalResult.hasLowSampleWeekday, isFalse);
+      expect(historicalResult.effectiveWeekdayRatesMinor[DateTime.tuesday], 0);
+      expect(historicalResult.effectiveWeekdayRatesMinor[DateTime.friday], 25000);
+
+      // Month 0 (Dec 19..31): Mon:2, Tue:2, Wed:2, Thu:2, Fri:1, Sat:2, Sun:2
+      expect(
+        historicalResult.buckets[0].variableSpendMinor,
+        2 * 10000 + 2 * 0 + 2 * 10000 + 2 * 10000 + 1 * 25000 + 2 * 30000 + 2 * 15000,
+      );
+
+      // Now override with custom weekday caps.
+      const customCaps = <int, int>{
+        DateTime.monday: 5000,
+        DateTime.tuesday: 5000,
+        DateTime.wednesday: 5000,
+        DateTime.thursday: 5000,
+        DateTime.friday: 50000,
+        DateTime.saturday: 50000,
+        DateTime.sunday: 5000,
+      };
+      final customResult = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 5000000,
+          runRate: historicalRunRate,
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.dayByDay,
+            weekdayCapsMinor: customCaps,
+          ),
+        ),
+      );
+
+      expect(customResult.effectiveWeekdayRatesMinor, customCaps);
+      expect(
+        customResult.buckets[0].variableSpendMinor,
+        2 * 5000 + 2 * 5000 + 2 * 5000 + 2 * 5000 + 1 * 50000 + 2 * 50000 + 2 * 5000,
+      );
+    });
+
+    test('auto break-even solver uniformly scales all 7 weekday rates so trough stays >= 0', () {
+      // As of 2026-12-18 (Dec 19..31 = 13 days, Jan = 31 days, Feb = 28 days -> 72 days total).
+      // Zero income, opening cash = ₱10,000 (1,000,000 minor).
+      // Base weekday plan: Mon–Thu ₱200 (20000), Fri–Sun ₱400 (40000).
+      // Total 3-month weekday counts:
+      // Mon: 2+4+4=10, Tue: 2+4+4=10, Wed: 2+4+4=10, Thu: 2+4+4=10,
+      // Fri: 1+5+4=10, Sat: 2+5+4=11, Sun: 2+5+4=11.
+      // Base 3-month spend = 40*20000 + 32*40000 = 800000 + 1280000 = 2,080,000 (₱20,800).
+      // With opening cash = 1,000,000, scale factor k ≈ 1000000 / 2080000 ≈ 0.480769.
+      const baseRates = <int, int>{
+        DateTime.monday: 20000,
+        DateTime.tuesday: 20000,
+        DateTime.wednesday: 20000,
+        DateTime.thursday: 20000,
+        DateTime.friday: 40000,
+        DateTime.saturday: 40000,
+        DateTime.sunday: 40000,
+      };
+      const scenario = ProjectionScenario(
+        horizonMonths: 3,
+        variableMode: VariableSpendMode.dayByDay,
+        weekdayCapsMinor: baseRates,
+      );
+
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: asOf,
+          ledgerLiquidCashMinor: 1000000,
+          scenario: scenario,
+        ),
+      );
+
+      final be = result.breakEven;
+      expect(be.isFeasible, isTrue);
+      expect(be.isDayByDayScaled, isTrue);
+      expect(be.dayByDayScaleFactor, isNotNull);
+      expect(be.dayByDayScaleFactor!, closeTo(1000000 / 2080000, 0.002));
+      expect(be.scaledWeekdayCapsMinor, isNotNull);
+
+      // Verify scaled rates match (baseRate[d] * k).round().
+      final k = be.dayByDayScaleFactor!;
+      for (var d = DateTime.monday; d <= DateTime.sunday; d++) {
+        expect(be.scaledWeekdayCapsMinor![d], (baseRates[d]! * k).round());
+      }
+
+      // Every single month's breakEvenEndingCashMinor must stay >= 0!
+      for (final b in result.buckets) {
+        expect(b.breakEvenEndingCashMinor, greaterThanOrEqualTo(0));
+      }
+      // Bottleneck month (Feb 2027) should be tightly at or just above 0.
+      expect(result.buckets.last.breakEvenEndingCashMinor, lessThan(100));
+
+      // dailyCapMinor is the average daily equivalent of the scaled 7-day week.
+      expect(be.dailyCapMinor, (be.scaledWeeklyTotalMinor / 7).round());
+
+      // ReportGlance mentions day-by-day scaling cleanly.
+      final verdict = ReportGlance.forForecast(result, scenario);
+      expect(verdict.status, ReportHealthStatus.overBudget);
+      expect(verdict.detail, contains('day-by-day'));
+    });
+
+    test('break-even solver handles rounding overshoot cleanly so trough never dips below 0', () {
+      // Craft tight cash where naive (rate * kMax).round() would round up and overshoot by 1 minor unit.
+      // As of 2026-12-30 (only 1 remaining day: Dec 31 = Thursday).
+      // Opening cash = 5 minor, Thursday rate = 3 minor, Friday rate = 3 minor -> 1-month horizon?
+      // Use 2 remaining days: 2026-12-29 -> Dec 30 (Wed=1), Dec 31 (Thu=1).
+      // Rates: Wed=3, Thu=3 -> base = 6. Cash = 5 -> kMax = 5/6 = 0.83333.
+      // (3 * 5/6).round() = 2.5.round() = 3 -> 3 + 3 = 6 > 5 (overshoot!).
+      // Binary search must step down so scaled rates are Wed=2, Thu=2 -> spend=4 <= 5!
+      final result = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: DateTime(2026, 12, 29),
+          ledgerLiquidCashMinor: 5,
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.dayByDay,
+            weekdayCapsMinor: {
+              DateTime.monday: 0,
+              DateTime.tuesday: 0,
+              DateTime.wednesday: 3,
+              DateTime.thursday: 3,
+              DateTime.friday: 0,
+              DateTime.saturday: 0,
+              DateTime.sunday: 0,
+            },
+          ),
+        ),
+      );
+
+      expect(result.breakEven.isFeasible, isTrue);
+      for (final b in result.buckets) {
+        expect(b.breakEvenEndingCashMinor, greaterThanOrEqualTo(0));
+      }
+    });
+  });
 }

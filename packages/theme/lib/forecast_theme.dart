@@ -41,6 +41,13 @@ class CashFlowForecastTheme {
   final Color pastBadgeForeground;
   final double mutedRowOpacity;
 
+  // Day-by-day weekday breakdown & low-sample notice tokens
+  final Color weekdayTileBackground;
+  final Color weekdayTileBorder;
+  final Color weekdayTileCustomBorder;
+  final Color lowSampleNoticeBackground;
+  final Color lowSampleNoticeForeground;
+
   // Spacing & chart geometry tokens
   final double chartHeight;
   final double topPanelHeight;
@@ -65,6 +72,10 @@ class CashFlowForecastTheme {
   final TextStyle selectedChipLabelStyle;
   final TextStyle unselectedChipLabelStyle;
   final TextStyle pastBadgeTextStyle;
+  final TextStyle weekdayShortLabelStyle;
+  final TextStyle weekdayMetaStyle;
+  final TextStyle weekdayAmountStyle;
+  final TextStyle lowSampleNoticeTextStyle;
 
   const CashFlowForecastTheme({
     required this.startBalanceColor,
@@ -93,6 +104,11 @@ class CashFlowForecastTheme {
     required this.unselectedChipForeground,
     required this.pastBadgeBackground,
     required this.pastBadgeForeground,
+    required this.weekdayTileBackground,
+    required this.weekdayTileBorder,
+    required this.weekdayTileCustomBorder,
+    required this.lowSampleNoticeBackground,
+    required this.lowSampleNoticeForeground,
     required this.panelTitleStyle,
     required this.panelSubtitleStyle,
     required this.axisLabelStyle,
@@ -104,6 +120,10 @@ class CashFlowForecastTheme {
     required this.selectedChipLabelStyle,
     required this.unselectedChipLabelStyle,
     required this.pastBadgeTextStyle,
+    required this.weekdayShortLabelStyle,
+    required this.weekdayMetaStyle,
+    required this.weekdayAmountStyle,
+    required this.lowSampleNoticeTextStyle,
     this.mutedRowOpacity = 0.56,
     this.chartHeight = 240,
     this.topPanelHeight = 190,
@@ -165,6 +185,18 @@ class CashFlowForecastTheme {
       pastBadgeBackground:
           cs.outlineVariant.withValues(alpha: isDark ? 0.36 : 0.50),
       pastBadgeForeground: cs.onSurfaceVariant,
+      weekdayTileBackground: isDark
+          ? cs.surfaceContainerHigh.withValues(alpha: 0.62)
+          : cs.surfaceContainerLowest.withValues(alpha: 0.90),
+      weekdayTileBorder:
+          cs.outlineVariant.withValues(alpha: isDark ? 0.45 : 0.70),
+      weekdayTileCustomBorder:
+          cs.primary.withValues(alpha: isDark ? 0.65 : 0.55),
+      lowSampleNoticeBackground: const Color(0xFFF59E0B).withValues(
+        alpha: isDark ? 0.16 : 0.12,
+      ),
+      lowSampleNoticeForeground:
+          isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
       panelTitleStyle: (tt.titleSmall ?? const TextStyle(fontSize: 14))
           .copyWith(fontWeight: FontWeight.w800, color: cs.onSurface),
       panelSubtitleStyle: (tt.bodySmall ?? const TextStyle(fontSize: 12))
@@ -210,6 +242,21 @@ class CashFlowForecastTheme {
         color: cs.onSurfaceVariant,
         fontWeight: FontWeight.w700,
         fontSize: 10,
+      ),
+      weekdayShortLabelStyle: (tt.labelLarge ?? const TextStyle(fontSize: 13))
+          .copyWith(fontWeight: FontWeight.w800, color: cs.onSurface),
+      weekdayMetaStyle: (tt.labelSmall ?? const TextStyle(fontSize: 11))
+          .copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+      weekdayAmountStyle: (tt.labelLarge ?? const TextStyle(fontSize: 13))
+          .copyWith(
+        fontWeight: FontWeight.w800,
+        color: cs.primary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      lowSampleNoticeTextStyle: (tt.bodySmall ?? const TextStyle(fontSize: 12))
+          .copyWith(
+        color: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+        fontWeight: FontWeight.w600,
       ),
     );
   }

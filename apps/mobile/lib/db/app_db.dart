@@ -58,7 +58,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -264,6 +264,26 @@ class AppDatabase extends _$AppDatabase {
                 scheduleOccurrences,
                 scheduleOccurrences.feeMinor,
               );
+            }
+          }
+          if (from < 13) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (existingTables.contains('projection_scenarios')) {
+              final scenCols = (await customSelect(
+                'PRAGMA table_info(projection_scenarios)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!scenCols.contains('weekday_caps_minor_json')) {
+                await m.addColumn(
+                  projectionScenarios,
+                  projectionScenarios.weekdayCapsMinorJson,
+                );
+              }
             }
           }
         },

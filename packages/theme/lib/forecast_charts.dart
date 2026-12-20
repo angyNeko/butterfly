@@ -668,10 +668,11 @@ class _UnifiedCashForecastChartState extends State<UnifiedCashForecastChart> {
                           return const SizedBox.shrink();
                         }
                         final isSel = idx == selectedIdx;
-                        if (count > 8 &&
-                            idx.isOdd &&
-                            idx != count - 1 &&
-                            !isSel) {
+                        if (!shouldShowForecastMonthLabel(
+                          index: idx,
+                          count: count,
+                          selectedIndex: selectedIdx,
+                        )) {
                           return const SizedBox.shrink();
                         }
                         return SideTitleWidget(
@@ -1004,7 +1005,10 @@ class CashFlowComboChart extends StatelessWidget {
       final idx = value.round();
       if (idx < 0 || idx >= buckets.length) return const SizedBox.shrink();
       if ((value - idx).abs() > 0.05) return const SizedBox.shrink();
-      if (buckets.length > 8 && idx.isOdd && idx != buckets.length - 1) {
+      if (!shouldShowForecastMonthLabel(
+        index: idx,
+        count: buckets.length,
+      )) {
         return const SizedBox.shrink();
       }
       return SideTitleWidget(
@@ -1427,9 +1431,10 @@ class CashRunwayLineChart extends StatelessWidget {
                         if (idx < 0 || idx >= buckets.length) {
                           return const SizedBox.shrink();
                         }
-                        if (buckets.length > 8 &&
-                            idx.isOdd &&
-                            idx != buckets.length - 1) {
+                        if (!shouldShowForecastMonthLabel(
+                          index: idx,
+                          count: buckets.length,
+                        )) {
                           return const SizedBox.shrink();
                         }
                         return SideTitleWidget(
@@ -1547,4 +1552,27 @@ class _LegendDot extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Decides whether the X-axis month label at [index] should render without
+/// colliding with adjacent labels when plotting longer horizons (e.g. `12M`).
+///
+/// For `count <= 8`, every month renders. For `count > 8`, only even indices
+/// render by default (`0, 2, 4, 6, 8, 10` for 12M — avoiding the `10`/`11`
+/// collision). When an odd [selectedIndex] is active, it renders in place of
+/// its immediate even neighbors so no two labels ever sit adjacent.
+bool shouldShowForecastMonthLabel({
+  required int index,
+  required int count,
+  int? selectedIndex,
+}) {
+  if (index < 0 || index >= count) return false;
+  if (count <= 8) return true;
+  if (selectedIndex != null && index == selectedIndex) return true;
+  if (selectedIndex != null &&
+      selectedIndex.isOdd &&
+      (index - selectedIndex).abs() == 1) {
+    return false;
+  }
+  return index.isEven;
 }

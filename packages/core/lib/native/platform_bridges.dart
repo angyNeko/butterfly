@@ -132,6 +132,15 @@ abstract class BackupBridge {
   /// Android SAF. Returns saved filename or `null` if cancelled.
   Future<String?> exportLedgerCsv();
 
+  /// Saves/exports an arbitrary binary file (such as a `.xlsx` workbook) via
+  /// the platform's file save/export flow (Android SAF or browser download on
+  /// Web). Returns the saved filename or `null` if cancelled.
+  Future<String?> saveBinaryFile({
+    required Uint8List bytes,
+    required String suggestedName,
+    required String mimeType,
+  });
+
   /// Creates or updates the single rolling pre-update SQLite backup without
   /// creating duplicate files. Skips rewriting if an identical snapshot already
   /// exists on disk.
@@ -173,6 +182,16 @@ class UnsupportedBackupBridge implements BackupBridge {
   @override
   Future<String?> exportLedgerCsv() => Future.error(
         UnsupportedError('CSV export is only available on Android.'),
+      );
+
+  @override
+  Future<String?> saveBinaryFile({
+    required Uint8List bytes,
+    required String suggestedName,
+    required String mimeType,
+  }) =>
+      Future.error(
+        UnsupportedError('File export is not supported on this platform.'),
       );
 
   @override

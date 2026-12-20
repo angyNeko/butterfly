@@ -7,6 +7,7 @@ library;
 
 export 'cards/credit_card_cycle_calculator.dart';
 export 'forecast/cash_flow_projector.dart';
+export 'forecast/cash_forecast_excel_exporter.dart';
 export 'models/ai_models.dart';
 export 'models/derived_models.dart';
 export 'models/entity_models.dart';

@@ -8,8 +8,104 @@ import 'package:butterfly_mobile/db/app_db.dart';
 import 'package:butterfly_mobile/native/ocr/gemini_ocr_service.dart';
 import 'package:butterfly_mobile/repos/ai_config_repo.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+class _InMemorySecureStorage extends FlutterSecureStorage {
+  final Map<String, String> _values = {};
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      _values[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      _values.remove(key);
+    } else {
+      _values[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    _values.remove(key);
+  }
+}
+
+class _RecordedIslandEvent {
+  final String taskKey;
+  final String title;
+  final String subtitle;
+  final int? progressPercent;
+  final bool isCompleted;
+  final bool isError;
+
+  const _RecordedIslandEvent({
+    required this.taskKey,
+    required this.title,
+    required this.subtitle,
+    required this.progressPercent,
+    required this.isCompleted,
+    required this.isError,
+  });
+}
+
+class _RecordingHyperIslandBridge extends UnsupportedHyperIslandBridge {
+  final List<_RecordedIslandEvent> events = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<bool> showTaskProgress({
+    required String taskKey,
+    required String title,
+    required String subtitle,
+    int? progressPercent,
+    bool isCompleted = false,
+    bool isError = false,
+    String openAction = 'open_home',
+  }) async {
+    events.add(
+      _RecordedIslandEvent(
+        taskKey: taskKey,
+        title: title,
+        subtitle: subtitle,
+        progressPercent: progressPercent,
+        isCompleted: isCompleted,
+        isError: isError,
+      ),
+    );
+    return true;
+  }
+}
 
 class _FakeAiCoreClient implements AiCoreClient {
   AiCoreNativeStatus status;
@@ -35,8 +131,16 @@ class _FakeAiCoreClient implements AiCoreClient {
   Future<AiCoreNativeStatus> checkStatus({
     String? releaseStage,
     String? preference,
-  }) async =>
-      status;
+  }) async {
+    if (profiles != null && releaseStage != null && preference != null) {
+      for (final p in profiles!) {
+        if (p.releaseStage == releaseStage && p.preference == preference) {
+          return p;
+        }
+      }
+    }
+    return status;
+  }
 
   @override
   Future<List<AiCoreNativeStatus>> listProfiles() async =>
@@ -719,4 +823,185 @@ void main() {
       );
     });
   });
+
+  test(
+    'payslip pipeline emits payslip-specific progress, falls back on net mismatch, and updates HyperIsland',
+    () async {
+      final db = AppDatabase.inMemory();
+      addTearDown(db.close);
+      final aiRepo = DriftAiConfigRepository(db);
+      final island = _RecordingHyperIslandBridge();
+      final progress = <String>[];
+
+      const mismatchedPayslipJson = '''
+{
+  "employerName": "Acme Corp",
+  "paydayDate": "2026-12-15",
+  "currency": "PHP",
+  "netPay": 20000.00,
+  "lines": [
+    {"label": "Basic pay", "category": "earning_taxable", "amount": 15000.00, "isLumped": false}
+  ]
+}
+''';
+      const validPayslipJson = '''
+{
+  "employerName": "Acme Corp",
+  "paydayDate": "2026-12-15",
+  "currency": "PHP",
+  "netPay": 18000.00,
+  "lines": [
+    {"label": "Basic pay", "category": "earning_taxable", "amount": 20000.00, "isLumped": false},
+    {"label": "Withholding Tax", "category": "deduction_tax", "amount": 2000.00, "isLumped": false}
+  ]
+}
+''';
+
+      final aiCore = _FakeAiCoreClient(
+        status: const AiCoreNativeStatus(
+          availability: AiCoreAvailability.available,
+        ),
+        imageResponse: mismatchedPayslipJson,
+      );
+
+      final service = MobileGeminiOcrService(
+        aiCoreClient: aiCore,
+        aiConfigRepo: aiRepo,
+        apiKeyReader: () async => 'test-key',
+        supportDirectoryProvider: () async => tempDir,
+        hyperIslandBridge: island,
+        cloudImageRunner: ({
+          required modelId,
+          required apiKey,
+          required prompt,
+          required mimeType,
+          required imageBytes,
+        }) async =>
+            validPayslipJson,
+      );
+
+      final parsed = await service.parsePayslipImagePath(
+        sampleImage.path,
+        onProgress: progress.add,
+      );
+
+      expect(parsed, isNotNull);
+      expect(parsed!.employerName, 'Acme Corp');
+      expect(parsed.lines, hasLength(2));
+      expect(parsed.modelUsed, 'Gemini 3.5 Flash-Lite');
+
+      // Progress should never mention "receipt" during payslip scanning.
+      expect(progress, contains('Saving payslip photo...'));
+      expect(
+        progress.any((m) => m.toLowerCase().contains('receipt')),
+        isFalse,
+      );
+      expect(
+        progress.any((m) => m.contains('Net mismatch on') && m.contains('Gemini 3.5 Flash-Lite')),
+        isTrue,
+      );
+
+      // HyperIsland receives start, progress updates, and completed summary.
+      expect(island.events.first.title, 'Scanning Payslip');
+      expect(island.events.last.title, 'Payslip Ready');
+      expect(island.events.last.subtitle, 'Acme Corp · 2 line(s)');
+      expect(island.events.last.progressPercent, 100);
+      expect(island.events.last.isCompleted, isTrue);
+    },
+  );
+
+  test(
+    'checkEngineStatus honors custom OpenAI-compatible provider key and non-default AICore profile',
+    () async {
+      final db = AppDatabase.inMemory();
+      addTearDown(db.close);
+      final aiRepo = DriftAiConfigRepository(db);
+      final storage = _InMemorySecureStorage();
+
+      // Default stable:full AICore is unavailable, no Gemini key saved.
+      final aiCore = _FakeAiCoreClient(
+        status: const AiCoreNativeStatus(
+          availability: AiCoreAvailability.unavailable,
+        ),
+        profiles: const [
+          AiCoreNativeStatus(
+            availability: AiCoreAvailability.unavailable,
+            modelId: 'aicore:stable:full',
+            releaseStage: 'stable',
+            preference: 'full',
+          ),
+          AiCoreNativeStatus(
+            availability: AiCoreAvailability.available,
+            modelId: 'aicore:preview:fast',
+            releaseStage: 'preview',
+            preference: 'fast',
+            baseModelName: 'nano-v4',
+          ),
+        ],
+      );
+
+      final service = MobileGeminiOcrService(
+        secureStorage: storage,
+        aiCoreClient: aiCore,
+        aiConfigRepo: aiRepo,
+        supportDirectoryProvider: () async => tempDir,
+        remoteModelsFetcher: ({required provider, required apiKey}) async =>
+            const [],
+      );
+
+      // Before configuring any custom provider or preview AICore step, cannot scan.
+      final initial = await service.checkEngineStatus();
+      expect(initial.canScan, isFalse);
+
+      // Add a custom OpenAI-compatible provider with a saved API key to pipeline.
+      const customProvider = AiProviderRecord(
+        uuid: 'custom-openai',
+        name: 'Custom OpenAI',
+        origin: AiProviderOrigin.openaiCompatible,
+        baseUrl: 'https://api.example.com/v1',
+      );
+      await aiRepo.upsertProvider(customProvider);
+      await aiRepo.upsertModels([
+        const AiModelRecord(
+          uuid: 'custom-vision',
+          providerUuid: 'custom-openai',
+          modelId: 'gpt-4o-mini',
+          displayName: 'GPT-4o Mini',
+          availability: AiModelAvailability.available,
+        ),
+      ]);
+      await aiRepo.addPipelineStep(
+        taskType: AiTaskType.receiptOcr,
+        modelUuid: 'custom-vision',
+      );
+      await service.saveProviderApiKey('custom-openai', 'sk-test-123');
+
+      final withCustomCloud = await service.checkEngineStatus();
+      expect(withCustomCloud.hasCloudApiKey, isTrue);
+      expect(withCustomCloud.canScan, isTrue);
+
+      // Clear custom key and add available preview:fast AICore profile instead.
+      await service.clearProviderApiKey('custom-openai');
+      await aiRepo.upsertModels([
+        const AiModelRecord(
+          uuid: 'aicore-preview-fast',
+          providerUuid: AiProviderIds.aicore,
+          modelId: 'aicore:preview:fast',
+          displayName: 'Gemini Nano 4 [Preview · Fast]',
+          releaseStage: 'preview',
+          preference: 'fast',
+          availability: AiModelAvailability.available,
+        ),
+      ]);
+      await aiRepo.addPipelineStep(
+        taskType: AiTaskType.receiptOcr,
+        modelUuid: 'aicore-preview-fast',
+      );
+
+      final withPreviewAiCore = await service.checkEngineStatus();
+      expect(withPreviewAiCore.hasCloudApiKey, isFalse);
+      expect(withPreviewAiCore.isAiCoreReady, isTrue);
+      expect(withPreviewAiCore.canScan, isTrue);
+    },
+  );
 }

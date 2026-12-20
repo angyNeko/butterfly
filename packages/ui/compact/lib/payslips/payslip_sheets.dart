@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/entry_detail_sheet.dart';
+import '../shared/scanner_status_dialog.dart';
 import '../shared/ui_helpers.dart';
 
 /// Stage 1 sheet: log a salary deposit on payday BEFORE the official payslip
@@ -39,6 +40,10 @@ Future<OcrPayslipResult?> _pickAndScanPayslip(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final ocr = ref.read(ocrBridgeProvider);
+  if (!await ensureScannerReady(context, ocr)) return null;
+  if (!context.mounted) return null;
+
   final source = await showModalBottomSheet<bool>(
     context: context,
     useSafeArea: true,
@@ -90,59 +95,25 @@ Future<OcrPayslipResult?> _pickAndScanPayslip(
   );
   if (source == null || !context.mounted) return null;
 
-  final progress = ValueNotifier<String>('Preparing payslip scan...');
-  var dialogOpen = true;
-  showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        content: ValueListenableBuilder<String>(
-          valueListenable: progress,
-          builder: (_, msg, _) => Row(
-            children: [
-              const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: Text(msg)),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
   try {
-    final result = await ref.read(ocrBridgeProvider).scanPayslip(
-          fromCamera: source,
-          onProgress: (status) => progress.value = status,
-        );
-    if (dialogOpen && context.mounted) {
-      dialogOpen = false;
-      Navigator.of(context, rootNavigator: true).pop();
-    }
-    return result;
+    return await runWithScannerStatusDialog<OcrPayslipResult>(
+      context,
+      title: 'Scanning Payslip',
+      initialStatus: 'Preparing payslip scan...',
+      task: (onProgress) => ocr.scanPayslip(
+        fromCamera: source,
+        onProgress: onProgress,
+      ),
+    );
   } catch (e) {
-    if (dialogOpen && context.mounted) {
-      dialogOpen = false;
-      Navigator.of(context, rootNavigator: true).pop();
-    }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.toString().replaceFirst('Exception: ', '').replaceFirst('Bad state: ', ''),
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(formatScannerError(e))),
+        );
     }
     return null;
-  } finally {
-    progress.dispose();
   }
 }
 

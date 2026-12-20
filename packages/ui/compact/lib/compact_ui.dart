@@ -25,5 +25,6 @@ export 'reports/compact_daily_report_screen.dart';
 export 'reports/compact_monthly_report_screen.dart';
 export 'reports/compact_weekly_report_screen.dart';
 export 'schedules/compact_schedules_view.dart';
+export 'shared/scanner_status_dialog.dart';
 export 'shell.dart';
 export 'transactions/compact_transactions_view.dart';

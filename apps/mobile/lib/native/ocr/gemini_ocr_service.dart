@@ -944,27 +944,54 @@ Respond ONLY with JSON:
       hasApiKey(),
     ]);
     final native = results[0]! as AiCoreNativeStatus;
-    final hasKey = results[1]! as bool;
+    var effectiveAiCore = native.availability;
+    var effectiveAiCoreDetail = native.message;
+    var hasKey = results[1]! as bool;
     List<String> chainLabels;
     if (_aiConfigRepo != null) {
       final steps = await _aiConfigRepo.getPipeline(
         taskType: AiTaskType.receiptOcr,
       );
-      chainLabels = [
+      final activeSteps = [
         for (final s in steps)
-          if (s.step.enabled && s.model.enabled && s.provider.enabled)
-            s.model.displayName,
+          if (s.step.enabled && s.model.enabled && s.provider.enabled) s,
       ];
+      chainLabels = [for (final s in activeSteps) s.model.displayName];
+
+      for (final s in activeSteps) {
+        if (s.provider.origin == AiProviderOrigin.aicore &&
+            effectiveAiCore != AiCoreAvailability.available) {
+          final profile = _parseAiCoreProfile(
+            s.model.modelId,
+            releaseStage: s.model.releaseStage,
+            preference: s.model.preference,
+          );
+          final profileStatus = await _aiCore.checkStatus(
+            releaseStage: profile.releaseStage,
+            preference: profile.preference,
+          );
+          if (profileStatus.availability == AiCoreAvailability.available ||
+              (profileStatus.availability == AiCoreAvailability.downloadable &&
+                  effectiveAiCore != AiCoreAvailability.downloading)) {
+            effectiveAiCore = profileStatus.availability;
+            effectiveAiCoreDetail = profileStatus.message;
+          }
+        } else if (s.provider.origin.requiresApiKey && !hasKey) {
+          if (await hasProviderApiKey(s.provider.uuid)) {
+            hasKey = true;
+          }
+        }
+      }
     } else {
       chainLabels = _buildActiveChainLabels(
-        aiCore: native.availability,
+        aiCore: effectiveAiCore,
         hasCloudKey: hasKey,
       );
     }
     return AiEngineStatus(
-      aiCore: native.availability,
+      aiCore: effectiveAiCore,
       hasCloudApiKey: hasKey,
-      aiCoreDetail: native.message,
+      aiCoreDetail: effectiveAiCoreDetail,
       activeChainLabels: chainLabels,
     );
   }
@@ -1343,13 +1370,18 @@ Respond ONLY with JSON:
       }
 
       if (island != null && island.isSupported) {
+        final employer = parsed.employerName?.trim();
+        final lineCount = parsed.lines.length;
+        final readySubtitle = employer != null && employer.isNotEmpty
+            ? (lineCount > 0 ? '$employer · $lineCount line(s)' : employer)
+            : (lineCount > 0
+                ? '$lineCount line(s) extracted'
+                : 'Payslip fields extracted');
         unawaited(
           island.showTaskProgress(
             taskKey: 'ocr',
             title: 'Payslip Ready',
-            subtitle: parsed.employerName?.isNotEmpty == true
-                ? parsed.employerName!
-                : 'Payslip fields extracted',
+            subtitle: readySubtitle,
             progressPercent: 100,
             isCompleted: true,
           ),
@@ -1439,7 +1471,11 @@ Return exact schema:
     required File sourceFile,
     void Function(String status)? onProgress,
   }) async {
-    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    final saved = await _saveAttachment(
+      sourceFile,
+      onProgress: onProgress,
+      documentLabel: 'payslip',
+    );
     final total = steps.length;
     Object? lastError;
     OcrPayslipResult? bestFallback;
@@ -1533,6 +1569,9 @@ Return exact schema:
               item.step.uuid,
               lastError: '$mismatch Passed to next model.',
             );
+            onProgress?.call(
+              'Net mismatch on $label — trying ${steps[i + 1].model.displayName}...',
+            );
             continue;
           }
           await repo.recordPipelineStepOutcome(
@@ -1553,8 +1592,13 @@ Return exact schema:
         lastError = e;
         await _handleModelFailure(repo, item, e);
         if (_isInvalidApiKeyError(e)) rethrow;
-        if (i < total - 1 && item.provider.origin != AiProviderOrigin.aicore) {
-          await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (i < total - 1) {
+          onProgress?.call(
+            '$label unavailable — trying ${steps[i + 1].model.displayName}...',
+          );
+          if (item.provider.origin != AiProviderOrigin.aicore) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+          }
         }
       }
     }
@@ -1576,12 +1620,22 @@ Return exact schema:
       );
     }
 
-    final saved = await _saveAttachment(sourceFile, onProgress: onProgress);
+    final saved = await _saveAttachment(
+      sourceFile,
+      onProgress: onProgress,
+      documentLabel: 'payslip',
+    );
     Object? lastError;
     OcrPayslipResult? bestFallback;
+    final totalSteps = (aiCoreStatus.availability == AiCoreAvailability.available ? 1 : 0) +
+        (apiKey != null ? cloudModels.length : 0);
+    var currentStep = 0;
 
     if (aiCoreStatus.availability == AiCoreAvailability.available) {
-      onProgress?.call('Reading payslip with On-Device AI Core...');
+      currentStep++;
+      onProgress?.call(
+        'Reading payslip with On-Device AI Core ($currentStep/$totalSteps)...',
+      );
       try {
         final raw = await _aiCore.generateFromImage(
           imagePath: saved.destFile.path,
@@ -1597,16 +1651,30 @@ Return exact schema:
           );
           if (_checkPayslipMismatch(parsed) == null) return parsed;
           bestFallback = parsed;
+          if (apiKey != null && cloudModels.isNotEmpty) {
+            onProgress?.call(
+              'Net mismatch on On-Device AI Core — trying cloud model...',
+            );
+          }
         }
       } catch (e) {
         lastError = e;
+        if (apiKey != null && cloudModels.isNotEmpty) {
+          onProgress?.call(
+            'On-Device AI Core unavailable — trying cloud model...',
+          );
+        }
       }
     }
 
     if (apiKey != null) {
-      for (final modelId in cloudModels) {
+      for (var i = 0; i < cloudModels.length; i++) {
+        final modelId = cloudModels[i];
+        currentStep++;
         final label = formatAiModelDisplayName(modelId) ?? modelId;
-        onProgress?.call('Reading payslip with $label...');
+        onProgress?.call(
+          'Reading payslip with $label ($currentStep/$totalSteps)...',
+        );
         try {
           final raw = await _cloudImageRunner(
             modelId: modelId,
@@ -1625,9 +1693,17 @@ Return exact schema:
           );
           if (_checkPayslipMismatch(parsed) == null) return parsed;
           bestFallback = parsed;
+          if (i < cloudModels.length - 1) {
+            onProgress?.call(
+              'Net mismatch on $label — trying next model...',
+            );
+          }
         } catch (e) {
           lastError = e;
           if (_isInvalidApiKeyError(e)) rethrow;
+          if (i < cloudModels.length - 1) {
+            onProgress?.call('$label unavailable — trying next model...');
+          }
         }
       }
     }
@@ -1834,8 +1910,9 @@ Return exact schema:
   })> _saveAttachment(
     File sourceFile, {
     void Function(String status)? onProgress,
+    String documentLabel = 'receipt',
   }) async {
-    onProgress?.call('Saving receipt photo...');
+    onProgress?.call('Saving $documentLabel photo...');
     final bytes = await sourceFile.readAsBytes();
     final digest = sha256.convert(bytes).toString();
     final mimeType = _detectMimeType(bytes);
@@ -1996,6 +2073,9 @@ Return exact schema:
             item.step.uuid,
             lastError: 'Returned 0 items; fell back to next model.',
           );
+          onProgress?.call(
+            'No items from $label — trying ${steps[i + 1].model.displayName}...',
+          );
           continue;
         }
 
@@ -2019,6 +2099,9 @@ Return exact schema:
               await repo.recordPipelineStepOutcome(
                 item.step.uuid,
                 lastError: '$mismatch Passed to next model.',
+              );
+              onProgress?.call(
+                'Total mismatch on $label — trying ${steps[i + 1].model.displayName}...',
               );
               if (kDebugMode) {
                 debugPrint(
@@ -2051,8 +2134,13 @@ Return exact schema:
             'OCR step $stepNumber/$total ($label) failed: $e',
           );
         }
-        if (i < total - 1 && item.provider.origin != AiProviderOrigin.aicore) {
-          await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (i < total - 1) {
+          onProgress?.call(
+            '$label unavailable — trying ${steps[i + 1].model.displayName}...',
+          );
+          if (item.provider.origin != AiProviderOrigin.aicore) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+          }
         }
       }
     }

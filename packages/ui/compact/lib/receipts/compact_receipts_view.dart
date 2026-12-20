@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/entry_detail_sheet.dart';
+import '../shared/scanner_status_dialog.dart';
 import '../shared/ui_helpers.dart';
 
 /// Compact Receipts Tab (Tab 2): lists all `EntryKind.receipt` entries with
@@ -35,37 +36,17 @@ class CompactReceiptsView extends ConsumerWidget {
       final messenger = ScaffoldMessenger.of(context);
       try {
         final ocr = ref.read(ocrBridgeProvider);
-        final status = await ocr.checkEngineStatus();
-        if (!status.canScan) {
-          final hint = status.aiCore == AiCoreAvailability.downloadable
-              ? 'Download On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.'
-              : 'Enable On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.';
-          messenger.showSnackBar(SnackBar(content: Text(hint)));
-          return;
-        }
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(
-              content: Text('Scanning receipt...'),
-              duration: Duration(seconds: 20),
-            ),
-          );
-        final parsed = await ocr.scanReceipt(
-          fromCamera: fromCamera,
-          onProgress: (msg) {
-            if (!context.mounted) return;
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(msg),
-                  duration: const Duration(seconds: 20),
-                ),
-              );
-          },
+        if (!await ensureScannerReady(context, ocr)) return;
+        if (!context.mounted) return;
+        final parsed = await runWithScannerStatusDialog<OcrReceiptResult>(
+          context,
+          title: 'Scanning Receipt',
+          initialStatus: 'Preparing receipt scan...',
+          task: (onProgress) => ocr.scanReceipt(
+            fromCamera: fromCamera,
+            onProgress: onProgress,
+          ),
         );
-        messenger.hideCurrentSnackBar();
         if (parsed == null || !context.mounted) return;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -73,10 +54,11 @@ class CompactReceiptsView extends ConsumerWidget {
           ),
         );
       } catch (e) {
+        if (!context.mounted) return;
         messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(content: Text('Scan failed: $e')),
+            SnackBar(content: Text('Scan failed: ${formatScannerError(e)}')),
           );
       }
     }
@@ -662,13 +644,23 @@ class _CompactReceiptDetailScreenState
     required bool fromCamera,
   }) async {
     if (_scanningOcr) return;
+    final ocr = ref.read(ocrBridgeProvider);
+    if (!await ensureScannerReady(context, ocr)) return;
+    if (!mounted) return;
     setState(() {
       _scanningOcr = true;
       _error = null;
     });
     try {
-      final ocr = ref.read(ocrBridgeProvider);
-      final parsed = await ocr.scanReceipt(fromCamera: fromCamera);
+      final parsed = await runWithScannerStatusDialog<OcrReceiptResult>(
+        context,
+        title: 'Scanning Receipt',
+        initialStatus: 'Preparing receipt scan...',
+        task: (onProgress) => ocr.scanReceipt(
+          fromCamera: fromCamera,
+          onProgress: onProgress,
+        ),
+      );
       if (parsed != null && mounted) {
         final merchants =
             ref.read(merchantsProvider).asData?.value ?? const <Merchant>[];
@@ -691,7 +683,7 @@ class _CompactReceiptDetailScreenState
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = formatScannerError(e));
       }
     } finally {
       if (mounted) setState(() => _scanningOcr = false);

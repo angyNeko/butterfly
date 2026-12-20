@@ -10,6 +10,7 @@ import '../ledger/compact_ledger_view.dart';
 import '../ledger/entry_detail_sheet.dart';
 import '../manage/compact_notifications_screen.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../shared/scanner_status_dialog.dart';
 import '../shared/ui_helpers.dart';
 
 enum _IntakeSection { receipts, recent, alerts }
@@ -22,6 +23,10 @@ Future<void> showReceiptScanSourceSheet(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final ocr = ref.read(ocrBridgeProvider);
+  if (!await ensureScannerReady(context, ocr)) return;
+  if (!context.mounted) return;
+
   final choice = await showModalBottomSheet<bool>(
     context: context,
     useSafeArea: true,
@@ -50,38 +55,15 @@ Future<void> showReceiptScanSourceSheet(
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
   try {
-    final ocr = ref.read(ocrBridgeProvider);
-    final status = await ocr.checkEngineStatus();
-    if (!status.canScan) {
-      final hint = status.aiCore == AiCoreAvailability.downloadable
-          ? 'Download On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.'
-          : 'Enable On-Device AI Core or add a Gemini API key in Manage → Settings → AI Engine.';
-      messenger.showSnackBar(SnackBar(content: Text(hint)));
-      return;
-    }
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Scanning receipt...'),
-          duration: Duration(seconds: 20),
-        ),
-      );
-    final parsed = await ocr.scanReceipt(
-      fromCamera: choice,
-      onProgress: (msg) {
-        if (!context.mounted) return;
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(msg),
-              duration: const Duration(seconds: 20),
-            ),
-          );
-      },
+    final parsed = await runWithScannerStatusDialog<OcrReceiptResult>(
+      context,
+      title: 'Scanning Receipt',
+      initialStatus: 'Preparing receipt scan...',
+      task: (onProgress) => ocr.scanReceipt(
+        fromCamera: choice,
+        onProgress: onProgress,
+      ),
     );
-    messenger.hideCurrentSnackBar();
     if (parsed == null || !context.mounted) return;
     await navigator.push(
       MaterialPageRoute<void>(
@@ -89,9 +71,12 @@ Future<void> showReceiptScanSourceSheet(
       ),
     );
   } catch (e) {
+    if (!context.mounted) return;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+      ..showSnackBar(
+        SnackBar(content: Text('Scan failed: ${formatScannerError(e)}')),
+      );
   }
 }
 

@@ -301,17 +301,34 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
   Future<void> _handleSharedReceiptImage(String path) async {
     final nav = _navKey.currentState;
     if (nav == null) return;
+    final ctx = nav.context;
     try {
       final ocr = ref.read(ocrBridgeProvider);
-      final parsed = await ocr.parseReceiptImagePath(path);
+      if (!await ensureScannerReady(ctx, ocr)) return;
+      if (!ctx.mounted) return;
+      final parsed = await runWithScannerStatusDialog<OcrReceiptResult>(
+        ctx,
+        title: 'Scanning Shared Receipt',
+        initialStatus: 'Preparing receipt scan...',
+        task: (onProgress) => ocr.parseReceiptImagePath(
+          path,
+          onProgress: onProgress,
+        ),
+      );
       if (parsed == null || !mounted) return;
       await nav.push(
         MaterialPageRoute<void>(
           builder: (_) => CompactReceiptDetailScreen(prefilledOcr: parsed),
         ),
       );
-    } catch (_) {
-      // Silently ignore if no API key is configured yet.
+    } catch (e) {
+      if (ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Scan failed: ${formatScannerError(e)}')),
+          );
+      }
     }
   }
 

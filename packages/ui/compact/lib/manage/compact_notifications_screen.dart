@@ -536,6 +536,7 @@ class _StagedEventConfirmSheetState
         EntryKind.payment => 'Collection Payment',
         EntryKind.transfer => 'Wallet Transfer',
         EntryKind.income => 'Money In',
+        EntryKind.refund => 'Refund',
         EntryKind.expense => 'Expense',
         _ => 'Entry',
       };
@@ -543,6 +544,7 @@ class _StagedEventConfirmSheetState
   static String _modeLabel(StagedEventActionKind mode) => switch (mode) {
         StagedEventActionKind.expense => 'Expense',
         StagedEventActionKind.income => 'Money In',
+        StagedEventActionKind.refund => 'Refund',
         StagedEventActionKind.collection => 'Collection',
         StagedEventActionKind.transfer => 'Transfer',
         StagedEventActionKind.cardPayment => 'Pay Card',
@@ -1528,10 +1530,35 @@ class _StagedEventConfirmSheetState
                 decoration: const InputDecoration(labelText: 'Note'),
               ),
             ] else ...[
+              if (_mode == StagedEventActionKind.refund) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF06B6D4).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF06B6D4).withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Text(
+                    'Credits your wallet or card and offsets spending in the original category (supports partial refunds).',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFF06B6D4),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               TextField(
                 controller: _merchantCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Store or Description',
+                decoration: InputDecoration(
+                  labelText: _mode == StagedEventActionKind.refund
+                      ? 'Merchant or Refund Note'
+                      : 'Store or Description',
                 ),
               ),
               const SizedBox(height: 10),
@@ -1540,7 +1567,11 @@ class _StagedEventConfirmSheetState
                     allWallets.any((w) => w.uuid == _selectedWallet)
                         ? _selectedWallet
                         : null,
-                decoration: const InputDecoration(labelText: 'Wallet / Card'),
+                decoration: InputDecoration(
+                  labelText: _mode == StagedEventActionKind.refund
+                      ? 'Refund To Wallet / Card'
+                      : 'Wallet / Card',
+                ),
                 items: [
                   for (final w in allWallets)
                     DropdownMenuItem(value: w.uuid, child: Text(w.name)),
@@ -1554,9 +1585,11 @@ class _StagedEventConfirmSheetState
                         ? _selectedCategory
                         : null,
                 decoration: InputDecoration(
-                  labelText: _mode == StagedEventActionKind.income
-                      ? 'Income Type'
-                      : 'Category',
+                  labelText: switch (_mode) {
+                    StagedEventActionKind.income => 'Income Type',
+                    StagedEventActionKind.refund => 'Original Expense Category',
+                    _ => 'Category',
+                  },
                 ),
                 items: [
                   for (final c in activeCats)
@@ -1716,6 +1749,11 @@ class _StagedEventConfirmSheetState
                   StagedEventActionKind.transfer => 'Save Transfer',
                   StagedEventActionKind.cardPayment => 'Save Card Payment',
                   StagedEventActionKind.income => 'Save Money In',
+                  StagedEventActionKind.refund => hasCurrencyMismatch &&
+                          _convertForeignCurrency &&
+                          convertedMinorPreview != null
+                      ? 'Save Refund (${formatMinor(convertedMinorPreview, walletSpec)})'
+                      : 'Save Refund',
                   StagedEventActionKind.expense => hasCurrencyMismatch &&
                           _convertForeignCurrency &&
                           convertedMinorPreview != null
@@ -2000,6 +2038,7 @@ class _StagedEventConfirmSheetState
         overrideAmountMinor: overrideAmountMinor,
         overrideCurrencyCode: overrideCurrencyCode,
         isIncome: _mode == StagedEventActionKind.income,
+        isRefund: _mode == StagedEventActionKind.refund,
         isTransfer: _mode == StagedEventActionKind.transfer,
         isCardPayment: _mode == StagedEventActionKind.cardPayment,
         cardPaymentInterestMinor: cardPaymentInterestMinor,

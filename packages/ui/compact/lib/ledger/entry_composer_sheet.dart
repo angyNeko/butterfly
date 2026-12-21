@@ -280,9 +280,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     // changing a single field (e.g. expense category) never requires re-typing.
     if (existing != null && _hydratedEntryUuid != existing.entry.uuid) {
       _hydratedEntryUuid = existing.entry.uuid;
-      _preservedExternalRef = existing.entry.externalRef;
+      _preservedExternalRef =
+          widget.replaceEntryUuid != null ? existing.entry.externalRef : null;
       _date = widget.initialDate ?? existing.entry.date;
-      _memoCtrl.text = existing.entry.memo ?? '';
+      _memoCtrl.text = widget.initialMemo ?? existing.entry.memo ?? '';
       _merchantUuid = existing.entry.merchantUuid;
       _selectedTagUuids.clear();
 
@@ -405,35 +406,80 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
           maybeHydrateForeignMismatch(existingMinor, _depositAccountUuid);
 
         case ManualEntryMode.refund:
-          final payPosting = existing.postings
-                  .where(
-                    (p) =>
-                        p.debitMinor > 0 &&
-                        (byId[p.accountUuid]?.nature == AccountNature.asset ||
-                            byId[p.accountUuid]?.nature ==
-                                AccountNature.liability),
-                  )
-                  .firstOrNull ??
-              existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
-          final expPosting = existing.postings
-                  .where(
-                    (p) =>
-                        p.creditMinor > 0 &&
-                        byId[p.accountUuid]?.nature == AccountNature.expense,
-                  )
-                  .firstOrNull ??
-              existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
           var existingMinor = 0;
-          if (payPosting != null) {
-            _paymentAccountUuid = payPosting.accountUuid;
-            existingMinor = payPosting.debitMinor;
-            _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
-          }
-          if (expPosting != null) {
-            _expenseAccountUuid = expPosting.accountUuid;
-          }
-          for (final p in existing.postings) {
-            _selectedTagUuids.addAll(p.tagUuids);
+          if (existing.entry.kind == EntryKind.refund) {
+            final payPosting = existing.postings
+                    .where(
+                      (p) =>
+                          p.debitMinor > 0 &&
+                          (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                              byId[p.accountUuid]?.nature ==
+                                  AccountNature.liability),
+                    )
+                    .firstOrNull ??
+                existing.postings.where((p) => p.debitMinor > 0).firstOrNull;
+            final expPosting = existing.postings
+                    .where(
+                      (p) =>
+                          p.creditMinor > 0 &&
+                          byId[p.accountUuid]?.nature == AccountNature.expense,
+                    )
+                    .firstOrNull ??
+                existing.postings.where((p) => p.creditMinor > 0).firstOrNull;
+            if (payPosting != null) {
+              _paymentAccountUuid = payPosting.accountUuid;
+              existingMinor = payPosting.debitMinor;
+              _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+            }
+            if (expPosting != null) {
+              _expenseAccountUuid = expPosting.accountUuid;
+            }
+            for (final p in existing.postings) {
+              _selectedTagUuids.addAll(p.tagUuids);
+            }
+          } else {
+            // Hydrating a new refund pre-filled from an original Expense or
+            // Split Receipt: original wallet was credited, expense was debited.
+            final payPosting = existing.postings
+                .where(
+                  (p) =>
+                      p.creditMinor > 0 &&
+                      byId[p.accountUuid]?.isSystem != true &&
+                      (byId[p.accountUuid]?.nature == AccountNature.asset ||
+                          byId[p.accountUuid]?.nature ==
+                              AccountNature.liability),
+                )
+                .firstOrNull;
+            final expPostings = existing.postings
+                .where(
+                  (p) =>
+                      p.debitMinor > 0 &&
+                      byId[p.accountUuid]?.isSystem != true &&
+                      byId[p.accountUuid]?.nature == AccountNature.expense &&
+                      byId[p.accountUuid]?.taxTag == TaxTag.none,
+                )
+                .toList();
+            final primaryExp = expPostings.isEmpty
+                ? null
+                : expPostings.reduce(
+                    (a, b) => a.debitMinor >= b.debitMinor ? a : b,
+                  );
+            if (payPosting != null) {
+              _paymentAccountUuid = payPosting.accountUuid;
+            }
+            if (primaryExp != null) {
+              _expenseAccountUuid = primaryExp.accountUuid;
+              existingMinor = existing.entry.kind == EntryKind.receipt
+                  ? expPostings.fold<int>(0, (s, p) => s + p.debitMinor)
+                  : primaryExp.debitMinor;
+              _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+              for (final p in expPostings) {
+                _selectedTagUuids.addAll(p.tagUuids);
+              }
+            } else if (payPosting != null) {
+              existingMinor = payPosting.creditMinor;
+              _amountCtrl.text = _formatEditableMinor(existingMinor, spec);
+            }
           }
           maybeHydrateForeignMismatch(existingMinor, _paymentAccountUuid);
 
@@ -1169,6 +1215,29 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
             ],
             if (_mode == ManualEntryMode.expense ||
                 _mode == ManualEntryMode.refund) ...[
+              if (_mode == ManualEntryMode.refund) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF06B6D4).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF06B6D4).withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Text(
+                    'Credits your wallet or card and offsets spending in the original category. Edit the amount for partial refunds.',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFF06B6D4),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (_mode == ManualEntryMode.expense &&
                   widget.replaceEntryUuid == null) ...[
                 () {

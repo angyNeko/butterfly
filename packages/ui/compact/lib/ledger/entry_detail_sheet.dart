@@ -881,27 +881,88 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                   details,
                                   accById,
                                 ))) ...[
-                          FilledButton.tonalIcon(
-                            icon: const Icon(Icons.replay_rounded, size: 18),
-                            label: const Text('Log Again (Today)'),
-                            onPressed: () {
+                          () {
+                            void openLogAgain() {
                               final mode = switch (entry.kind) {
                                 EntryKind.income => ManualEntryMode.income,
                                 EntryKind.transfer => ManualEntryMode.transfer,
                                 EntryKind.refund => ManualEntryMode.refund,
                                 _ => ManualEntryMode.expense,
                               };
-                              Navigator.of(context).pop();
+                              final nav = Navigator.of(context);
+                              nav.pop();
                               showEntryComposerSheet(
-                                context,
+                                nav.context,
                                 ref,
                                 initialMode: mode,
                                 initialDetails: details,
                                 initialMemo: entry.memo,
                                 initialDate: todayIsoDate(),
                               );
-                            },
-                          ),
+                            }
+
+                            void openRecordRefund() {
+                              final baseLabel =
+                                  (entry.memo ?? details.merchantName ?? '')
+                                      .trim();
+                              final refundMemo = baseLabel.isEmpty
+                                  ? 'Refund'
+                                  : (baseLabel
+                                          .toLowerCase()
+                                          .startsWith('refund')
+                                      ? baseLabel
+                                      : 'Refund · $baseLabel');
+                              final nav = Navigator.of(context);
+                              nav.pop();
+                              showEntryComposerSheet(
+                                nav.context,
+                                ref,
+                                initialMode: ManualEntryMode.refund,
+                                initialDetails: details,
+                                initialMemo: refundMemo,
+                                initialDate: todayIsoDate(),
+                              );
+                            }
+
+                            if (entry.kind == EntryKind.expense) {
+                              return Row(
+                                children: [
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      icon: const Icon(
+                                        Icons.repeat_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Log Again'),
+                                      onPressed: openLogAgain,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      style: FilledButton.styleFrom(
+                                        foregroundColor:
+                                            const Color(0xFF06B6D4),
+                                        backgroundColor: const Color(0xFF06B6D4)
+                                            .withValues(alpha: 0.14),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.replay_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Record Refund'),
+                                      onPressed: openRecordRefund,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            return FilledButton.tonalIcon(
+                              icon: const Icon(Icons.replay_rounded, size: 18),
+                              label: const Text('Log Again (Today)'),
+                              onPressed: openLogAgain,
+                            );
+                          }(),
                           const SizedBox(height: 10),
                         ],
                         Row(
@@ -947,7 +1008,52 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                 },
                               ),
                             ),
-                            const SizedBox(width: 10),
+                            if (entry.kind == EntryKind.receipt &&
+                                details.postings.any(
+                                  (p) =>
+                                      p.debitMinor > 0 &&
+                                      accById[p.accountUuid]?.nature ==
+                                          AccountNature.expense &&
+                                      accById[p.accountUuid]?.taxTag ==
+                                          TaxTag.none,
+                                )) ...[
+                              const SizedBox(width: 8),
+                              IconButton.filledTonal(
+                                tooltip: 'Record Refund',
+                                style: IconButton.styleFrom(
+                                  foregroundColor: const Color(0xFF06B6D4),
+                                  backgroundColor: const Color(0xFF06B6D4)
+                                      .withValues(alpha: 0.14),
+                                ),
+                                icon: const Icon(
+                                  Icons.replay_rounded,
+                                  size: 20,
+                                ),
+                                onPressed: () {
+                                  final baseLabel =
+                                      (entry.memo ?? details.merchantName ?? '')
+                                          .trim();
+                                  final refundMemo = baseLabel.isEmpty
+                                      ? 'Refund'
+                                      : (baseLabel
+                                              .toLowerCase()
+                                              .startsWith('refund')
+                                          ? baseLabel
+                                          : 'Refund · $baseLabel');
+                                  final nav = Navigator.of(context);
+                                  nav.pop();
+                                  showEntryComposerSheet(
+                                    nav.context,
+                                    ref,
+                                    initialMode: ManualEntryMode.refund,
+                                    initialDetails: details,
+                                    initialMemo: refundMemo,
+                                    initialDate: todayIsoDate(),
+                                  );
+                                },
+                              ),
+                            ],
+                            const SizedBox(width: 8),
                             Expanded(
                               child: FilledButton.icon(
                                 icon: const Icon(

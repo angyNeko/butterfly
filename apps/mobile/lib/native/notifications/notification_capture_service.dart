@@ -376,7 +376,7 @@ class MobileNotificationCaptureService
           final amountText = parsed.amountMinor > 0
               ? Money(parsed.amountMinor, ccySpec.code).format(ccySpec)
               : '';
-          final isInflow = parsed.isIncome;
+          final isInflow = parsed.isIncome || parsed.isRefund;
           final signedChip = amountText.isEmpty
               ? parsed.merchantLabel
               : '${isInflow ? '+' : '-'}$amountText';
@@ -477,7 +477,8 @@ class MobileNotificationCaptureService
     final currency = (event.parsedCurrency ?? 'PHP').toUpperCase();
     final tolerance = _roundingToleranceMinor(amount);
     final parsed = _parseStagedEvent(event);
-    final alertIsIncome = parsed?.isIncome ?? false;
+    final alertIsIncome =
+        (parsed?.isIncome ?? false) || (parsed?.isRefund ?? false);
     final alertIsTransfer = parsed?.isTransfer ?? false;
 
     final eventDate = DateTime.fromMillisecondsSinceEpoch(event.receivedAt);
@@ -534,6 +535,7 @@ class MobileNotificationCaptureService
           kind != EntryKind.payment &&
           kind != EntryKind.expense &&
           kind != EntryKind.income &&
+          kind != EntryKind.refund &&
           kind != EntryKind.transfer) {
         continue;
       }
@@ -558,7 +560,8 @@ class MobileNotificationCaptureService
       // bank alert phrasing can occasionally be ambiguous.
       if (kind == EntryKind.payment ||
           kind == EntryKind.expense ||
-          kind == EntryKind.income) {
+          kind == EntryKind.income ||
+          kind == EntryKind.refund) {
         if (!alertIsTransfer && movement.isInflow != alertIsIncome) {
           continue;
         }
@@ -592,7 +595,9 @@ class MobileNotificationCaptureService
                       ? 'Split Receipt'
                       : kind == EntryKind.transfer
                           ? 'Wallet Transfer'
-                          : 'Transaction'),
+                          : kind == EntryKind.refund
+                              ? 'Refund'
+                              : 'Transaction'),
           date: detail.entry.date,
           amountMinor: movement.amountMinor,
           currencyCode: matchedCurrency,
@@ -609,7 +614,7 @@ class MobileNotificationCaptureService
           EntryKind.payment => 0,
           EntryKind.receipt => 1,
           EntryKind.transfer => 2,
-          EntryKind.expense || EntryKind.income => 3,
+          EntryKind.refund || EntryKind.expense || EntryKind.income => 3,
           _ => 4,
         };
 
@@ -735,6 +740,86 @@ class MobileNotificationCaptureService
           .firstOrNull;
       if (foodCat != null) {
         suggestedCategoryUuid = foodCat.uuid;
+      }
+    }
+
+    final alertIsRefund = parsed?.isRefund ?? false;
+
+    // For refund alerts, look up a recent posted purchase (last 60 days)
+    // matching the same merchant or exact amount so we can pre-fill the
+    // original expense category and wallet/card automatically.
+    String? refundMatchedWalletUuid;
+    if (alertIsRefund && amount > 0) {
+      final eventDate = DateTime.fromMillisecondsSinceEpoch(event.receivedAt);
+      final recentPurchases = await ledgerRepo
+          .watchActivityFeed(
+            ActivityFilter(
+              startDate: _fmtIsoDate(
+                eventDate.subtract(const Duration(days: 60)),
+              ),
+              endDate: _fmtIsoDate(eventDate.add(const Duration(days: 1))),
+              limit: 80,
+            ),
+          )
+          .first;
+      final accById = {for (final a in accounts) a.uuid: a};
+      final normSuggested = NotificationParserV2.normalizeMerchant(
+        suggestedMerchantName ?? '',
+      );
+      EntryWithDetails? bestOriginal;
+      var bestOriginalScore = 0;
+      for (final detail in recentPurchases) {
+        if (detail.entry.status != EntryStatus.posted ||
+            detail.entry.reversedEntryUuid != null) {
+          continue;
+        }
+        if (detail.entry.kind != EntryKind.expense &&
+            detail.entry.kind != EntryKind.receipt) {
+          continue;
+        }
+        final movement = _entryCashMovement(detail, accById, currency);
+        if (movement == null || movement.isInflow) continue;
+        var score = 0;
+        if (movement.amountMinor == amount) score += 50;
+        if (resolvedMerchant != null &&
+            detail.entry.merchantUuid == resolvedMerchant.uuid) {
+          score += 40;
+        } else if (normSuggested.length >= 3) {
+          final hay = NotificationParserV2.normalizeMerchant(
+            '${detail.entry.memo ?? ''} ${detail.merchantName ?? ''}',
+          );
+          if (hay.contains(normSuggested) ||
+              (hay.length >= 3 && normSuggested.contains(hay))) {
+            score += 35;
+          }
+        }
+        if (matchedWallet != null && movement.accountUuid == matchedWallet.uuid) {
+          score += 20;
+        }
+        if (score > bestOriginalScore) {
+          bestOriginalScore = score;
+          bestOriginal = detail;
+        }
+      }
+      if (bestOriginal != null && bestOriginalScore >= 40) {
+        final expPosting = bestOriginal.postings
+            .where((p) {
+              final acc = accById[p.accountUuid];
+              return p.debitMinor > 0 &&
+                  acc != null &&
+                  !acc.isSystem &&
+                  !acc.archived &&
+                  acc.nature == AccountNature.expense &&
+                  acc.taxTag == TaxTag.none;
+            })
+            .firstOrNull;
+        if (expPosting != null) {
+          suggestedCategoryUuid = expPosting.accountUuid;
+        }
+        if (matchedWallet == null) {
+          final movement = _entryCashMovement(bestOriginal, accById, currency);
+          refundMatchedWalletUuid = movement?.accountUuid;
+        }
       }
     }
 
@@ -868,7 +953,8 @@ class MobileNotificationCaptureService
         )
         .toList();
 
-    String? suggestedWalletUuid = matchedWallet?.uuid;
+    String? suggestedWalletUuid =
+        matchedWallet?.uuid ?? refundMatchedWalletUuid;
     String? suggestedToWalletUuid;
     if (parsed?.isCardPayment == true &&
         assetWallets.isNotEmpty &&
@@ -942,7 +1028,9 @@ class MobileNotificationCaptureService
     }
 
     StagedEventActionKind suggestedAction;
-    if (parsed?.isCardPayment == true &&
+    if (alertIsRefund) {
+      suggestedAction = StagedEventActionKind.refund;
+    } else if (parsed?.isCardPayment == true &&
         assetWallets.isNotEmpty &&
         liabilityCards.isNotEmpty) {
       suggestedAction = StagedEventActionKind.cardPayment;
@@ -1028,7 +1116,9 @@ class MobileNotificationCaptureService
       if (evCcy != currency) continue;
 
       final parsed = _parseStagedEvent(ev);
-      if (parsed != null && !parsed.isTransfer && parsed.isIncome != isReceiving) {
+      if (parsed != null &&
+          (parsed.isRefund ||
+              (!parsed.isTransfer && parsed.isIncome != isReceiving))) {
         continue;
       }
       final diff = (amt - expectedAmountMinor).abs();
@@ -1260,6 +1350,7 @@ class MobileNotificationCaptureService
     int? overrideAmountMinor,
     String? overrideCurrencyCode,
     bool isIncome = false,
+    bool isRefund = false,
     bool isTransfer = false,
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,
@@ -1527,7 +1618,34 @@ class MobileNotificationCaptureService
     }
 
     late final String entryUuid;
-    if (isIncome) {
+    if (isRefund) {
+      if (paymentAccountUuid == null || expenseOrIncomeAccountUuid == null) {
+        throw const InvalidPostingException(
+          'Select both refund destination wallet/card and original expense category.',
+        );
+      }
+      entryUuid = await ledgerRepo.postEntry(
+        EntryDraft(
+          date: dateIso,
+          kind: EntryKind.refund,
+          merchantUuid: merchantUuid,
+          memo: effectiveMemo.isEmpty ? 'Refund' : effectiveMemo,
+          externalRef: 'notif:${event.uuid}',
+          postings: [
+            PostingDraft.debit(
+              accountUuid: paymentAccountUuid,
+              amountMinor: amount,
+              currencyCode: currency,
+            ),
+            PostingDraft.credit(
+              accountUuid: expenseOrIncomeAccountUuid,
+              amountMinor: amount,
+              currencyCode: currency,
+            ),
+          ],
+        ),
+      );
+    } else if (isIncome) {
       if (paymentAccountUuid == null || expenseOrIncomeAccountUuid == null) {
         throw const InvalidPostingException(
           'Select a wallet and income category.',

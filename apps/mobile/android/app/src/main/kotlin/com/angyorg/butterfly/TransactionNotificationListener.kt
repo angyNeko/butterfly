@@ -688,7 +688,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             RegexOption.IGNORE_CASE,
         )
         private val COMPLETED_TRANSACTION_REGEX = Regex(
-            """\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted)|(?:payment|purchase|transfer|withdrawal|deposit)\s+of\b|(?:debited|credited)\s+(?:from|to|with)\b)""",
+            """\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted|refunded|reversed)|(?:payment|purchase|transfer|withdrawal|deposit|refund|reversal)\s+of\b|(?:debited|credited|refunded|reversed)\s+(?:from|to|with|for|on)\b|credited\s+back\b|refund\s+(?:from|for|to|credited|processed|received|successful)\b)""",
             RegexOption.IGNORE_CASE,
         )
         private val PROMO_WIN_WORD_REGEX = Regex(

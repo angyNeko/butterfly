@@ -15,7 +15,7 @@ import '../shared/ui_helpers.dart';
 
 enum _IntakeSection { receipts, recent, alerts }
 
-enum _RecentFilter { all, expenses, income, transfers }
+enum _RecentFilter { all, expenses, refunds, income, transfers }
 
 /// Opens the camera/gallery picker and launches receipt OCR scanning, then
 /// navigates to [CompactReceiptDetailScreen] prefilled with the parsed items.
@@ -484,6 +484,7 @@ class _CompactTransactionsViewState
               _RecentFilter.expenses =>
                 e.entry.kind == EntryKind.expense ||
                     e.entry.kind == EntryKind.receipt,
+              _RecentFilter.refunds => e.entry.kind == EntryKind.refund,
               _RecentFilter.income => e.entry.kind == EntryKind.income,
               _RecentFilter.transfers => e.entry.kind == EntryKind.transfer,
             })
@@ -500,6 +501,7 @@ class _CompactTransactionsViewState
             for (final entry in const [
               (_RecentFilter.all, 'All'),
               (_RecentFilter.expenses, 'Expenses'),
+              (_RecentFilter.refunds, 'Refunds'),
               (_RecentFilter.income, 'Income'),
               (_RecentFilter.transfers, 'Transfers'),
             ])

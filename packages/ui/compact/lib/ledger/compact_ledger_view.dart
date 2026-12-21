@@ -1723,9 +1723,10 @@ class CompactActivityTile extends StatelessWidget {
       var delta = 0;
       for (final p in details.postings) {
         if (p.accountUuid != focusAccountUuid) continue;
-        delta += focusAccountNature!.isDebitNormal
-            ? (p.debitMinor - p.creditMinor)
-            : (p.creditMinor - p.debitMinor);
+        // Show cash/credit-limit impact consistently for both wallets and
+        // credit cards: debits (inflows, refunds, card payments) are positive
+        // (green), and credits (charges/outflows) are negative (red).
+        delta += (p.debitMinor - p.creditMinor);
       }
       displayMinor = delta;
       showSign = true;

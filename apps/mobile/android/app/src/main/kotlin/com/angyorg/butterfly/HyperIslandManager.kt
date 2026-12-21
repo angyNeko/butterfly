@@ -1139,6 +1139,7 @@ object HyperIslandManager {
             lower.contains("credited") ||
             lower.contains("cash in") ||
             lower.contains("deposited") ||
-            lower.contains("refunded")
+            lower.contains("refund") ||
+            lower.contains("reversed")
     }
 }

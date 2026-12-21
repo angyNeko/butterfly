@@ -501,6 +501,7 @@ class NotificationBridgeStatus {
 enum StagedEventActionKind {
   expense,
   income,
+  refund,
   collection,
   transfer,
   cardPayment,
@@ -653,7 +654,8 @@ abstract class NotificationCaptureBridgeContract {
   /// Confirms a staged notification: either links it to an existing entry
   /// (`linkToExistingEntryUuid`) with zero duplicate postings (optionally
   /// syncing a rounded payment amount via [syncMatchedEntryAmount]), OR posts
-  /// a new balanced Expense / Money In / Collection / Transfer / Card Payment.
+  /// a new balanced Expense / Money In / Refund / Collection / Transfer / Card
+  /// Payment.
   Future<String> confirmStagedEvent({
     required StagedEvent event,
     String? expenseOrIncomeAccountUuid,
@@ -664,6 +666,7 @@ abstract class NotificationCaptureBridgeContract {
     int? overrideAmountMinor,
     String? overrideCurrencyCode,
     bool isIncome = false,
+    bool isRefund = false,
     bool isTransfer = false,
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,
@@ -761,6 +764,7 @@ class UnsupportedNotificationCaptureBridge
     int? overrideAmountMinor,
     String? overrideCurrencyCode,
     bool isIncome = false,
+    bool isRefund = false,
     bool isTransfer = false,
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,

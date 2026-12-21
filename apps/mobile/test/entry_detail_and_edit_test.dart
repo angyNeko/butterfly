@@ -762,4 +762,153 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'EntryDetailSheet Record Refund pre-fills Refund composer from Expense and posts partial refund without voiding original',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final seeded = (await tester.runAsync(() async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final db = AppDatabase.inMemory();
+        final ledger = DriftLedgerRepository(db);
+        final accountRepo = DriftAccountRepository(db);
+        final groupRepo = DriftAccountGroupRepository(db);
+
+        final groups = await groupRepo.watchAll().first;
+        final ccGroup = groups.firstWhere((g) => g.name == 'Credit Card');
+        final card = LedgerAccount(
+          uuid: newUuidV7(),
+          accountGroupUuid: ccGroup.uuid,
+          currencyCode: 'PHP',
+          name: 'Landers Cashback',
+          nature: AccountNature.liability,
+          creditLimitMinor: 5000000,
+          showOnHome: true,
+        );
+        await accountRepo.upsert(card);
+
+        final allAccs = await accountRepo.watchAll().first;
+        final shopping = allAccs.firstWhere(
+          (a) => a.nature == AccountNature.expense && a.name.toLowerCase().contains('shopping'),
+        );
+
+        final expUuid = await ledger.postExpense(
+          date: todayIsoDate(),
+          expenseAccountUuid: shopping.uuid,
+          paymentAccountUuid: card.uuid,
+          amountMinor: 100000, // ₱1,000.00
+          currencyCode: 'PHP',
+          memo: 'LAZADA PHILS',
+        );
+
+        return (
+          db: db,
+          prefs: prefs,
+          ledger: ledger,
+          card: card,
+          shopping: shopping,
+          expUuid: expUuid,
+        );
+      }))!;
+      addTearDown(() => tester.runAsync(seeded.db.close));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: buildMobileRepositoryOverrides(
+            db: seeded.db,
+            prefs: seeded.prefs,
+          ),
+          child: MaterialApp(
+            theme: ThemeData.light(useMaterial3: true),
+            home: Consumer(
+              builder: (ctx, ref, _) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showEntryDetailSheet(
+                      ctx,
+                      ref,
+                      seeded.expUuid,
+                    ),
+                    child: const Text('Open Expense'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Expense'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Record Refund'), findsOneWidget);
+      await tester.tap(find.text('Record Refund'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+
+      // Refund composer opens pre-filled from original Expense
+      expect(find.text('Refund To Account'), findsOneWidget);
+      expect(find.text('Original Expense Category'), findsOneWidget);
+      expect(find.text('1000.00'), findsOneWidget);
+
+      // Edit amount to a partial refund (₱618.44)
+      final amountField = find.widgetWithText(TextField, '1000.00');
+      await tester.enterText(amountField, '618.44');
+      await tester.pumpAndSettle();
+
+      // Scroll to bottom to verify pre-filled refund memo and tap Save
+      final saveBtn = find.text('Save Transaction');
+      await tester.scrollUntilVisible(
+        saveBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(saveBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Refund · LAZADA PHILS'), findsOneWidget);
+
+      await tester.tap(saveBtn);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify BOTH the original expense AND the new partial refund are posted
+      final result = (await tester.runAsync(() async {
+        final orig =
+            await seeded.ledger.watchEntryDetails(seeded.expUuid).first;
+        final refunds = await seeded.ledger
+            .watchActivityFeed(const ActivityFilter(kind: EntryKind.refund))
+            .first;
+        final balances = await seeded.ledger.watchAccountBalances().first;
+        final cardBal =
+            balances.firstWhere((b) => b.account.uuid == seeded.card.uuid);
+        return (orig: orig, refunds: refunds, cardBal: cardBal);
+      }))!;
+
+      expect(result.orig?.entry.status, EntryStatus.posted);
+      expect(result.refunds.length, 1);
+      expect(result.refunds.first.entry.memo, 'Refund · LAZADA PHILS');
+      expect(result.refunds.first.totalDebitMinor, 61844);
+      // Card balance owed: 1000.00 - 618.44 = 381.56
+      expect(result.cardBal.balanceMinor, 38156);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 }

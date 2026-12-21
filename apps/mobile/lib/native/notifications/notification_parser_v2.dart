@@ -67,6 +67,7 @@ class ParsedNotificationV2 {
   final int amountMinor;
   final String currencyCode;
   final bool isIncome;
+  final bool isRefund;
   final bool isTransfer;
   final bool isCardPayment;
   final String merchantLabel;
@@ -80,6 +81,7 @@ class ParsedNotificationV2 {
     required this.amountMinor,
     required this.currencyCode,
     required this.isIncome,
+    this.isRefund = false,
     required this.isTransfer,
     this.isCardPayment = false,
     required this.merchantLabel,
@@ -188,7 +190,12 @@ class NotificationParserV2 {
   );
 
   static final RegExp _completedTransactionRegex = RegExp(
-    r'\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted)|(?:payment|purchase|transfer|withdrawal|deposit)\s+of\b|(?:debited|credited)\s+(?:from|to|with)\b)',
+    r'\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted|refunded|reversed)|(?:payment|purchase|transfer|withdrawal|deposit|refund|reversal)\s+of\b|(?:debited|credited|refunded|reversed)\s+(?:from|to|with|for|on)\b|credited\s+back\b|refund\s+(?:from|for|to|credited|processed|received|successful)\b)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _refundRegex = RegExp(
+    r'\b(?:refund|refunded|refunds|credited\s+back|money\s+back|charge\s+reversed|transaction\s+reversed|payment\s+reversed|purchase\s+reversed|(?:was|has\s+been)\s+reversed|reversal\s+of)\b',
     caseSensitive: false,
   );
 
@@ -250,8 +257,6 @@ class NotificationParserV2 {
     'received ₱',
     'received \$',
     'credited',
-    'refund',
-    'refunded',
     'sent you',
     'incoming transfer',
     'money received',
@@ -324,6 +329,13 @@ class NotificationParserV2 {
     'debit',
     'credit',
     'online',
+    'refund',
+    'refunded',
+    'refund successful',
+    'refund processed',
+    'refund received',
+    'reversal',
+    'transaction reversed',
   };
 
   /// Returns `true` if [raw] is too short or is a generic app/provider/status
@@ -452,8 +464,11 @@ class NotificationParserV2 {
     if (money == null || money.amountMinor <= 0) return null;
 
     final lower = combined.toLowerCase();
-    final isCardPayment = _isCreditCardPaymentText(lower);
-    final isIncome = !isCardPayment && _incomeKeywords.any(lower.contains);
+    final isRefund = _refundRegex.hasMatch(lower);
+    final isCardPayment = !isRefund && _isCreditCardPaymentText(lower);
+    final isIncome = !isCardPayment &&
+        !isRefund &&
+        _incomeKeywords.any(lower.contains);
     final mentionsCreditCard = lower.contains('credit card');
     // Wallet-to-wallet transfers only — credit card payments use `isCardPayment`.
     final isAtmWithdrawal = lower.contains('bancnet atm') ||
@@ -466,6 +481,7 @@ class NotificationParserV2 {
     final isSavingsDeposit =
         lower.contains('savings') && lower.contains('money deposited');
     final isTransfer = !isCardPayment &&
+        !isRefund &&
         !mentionsCreditCard &&
         (isAtmWithdrawal ||
             isGoalSave ||
@@ -494,6 +510,7 @@ class NotificationParserV2 {
       amountMinor: money.amountMinor,
       currencyCode: money.currencyCode,
       isIncome: isIncome,
+      isRefund: isRefund,
       isTransfer: isTransfer,
       isCardPayment: isCardPayment,
       merchantLabel: resolveBrandDisplayName(merchantLabel),
@@ -1077,13 +1094,28 @@ class NotificationParserV2 {
 
   static String _extractMerchant(RawAndroidNotification raw, String pkg) {
     final body = raw.primaryBody;
-    // Try common "at <Merchant>" or "to <Merchant>" phrasing.
-    final atMatch = RegExp(
-      r'\b(?:at|to|from)\s+([A-Za-z0-9&\x27\-\.\s]{2,40}?)(?:\s+(?:using|with|via|on|for|is|was|with\s+ref|ref\.?|ending|card)\b|[.,!\n]|$)',
+    // Try common "at <Merchant>", "to <Merchant>", or "from <Merchant>" phrasing.
+    final prepRegex = RegExp(
+      r'\b(?:at|to|from)\s+([A-Za-z0-9&\x27\-\.\s]{2,40}?)(?:\s+(?:using|with|via|on|for|is|was|has|have|were|back|credited|refunded|reversed|with\s+ref|ref\.?|ending|card)\b|[.,!\n]|$)',
       caseSensitive: false,
-    ).firstMatch(body);
-    if (atMatch != null) {
-      var candidate = (atMatch.group(1) ?? '').trim();
+    );
+    for (final m in prepRegex.allMatches(body)) {
+      var candidate = (m.group(1) ?? '').trim();
+      candidate = candidate.replaceFirst(_trailingBoilerplateRegex, '').trim();
+      final lowerCand = candidate.toLowerCase();
+      if (candidate.length >= 2 &&
+          !lowerCand.startsWith('your ') &&
+          !isGenericAliasPattern(candidate)) {
+        return candidate;
+      }
+    }
+    // Also support "<Merchant> refunded PHP ..." phrasing.
+    final refundedByMatch = RegExp(
+      r'^([A-Za-z0-9&\x27\-\.\s]{2,40}?)\s+(?:has\s+)?refunded\b',
+      caseSensitive: false,
+    ).firstMatch(body.trim());
+    if (refundedByMatch != null) {
+      var candidate = (refundedByMatch.group(1) ?? '').trim();
       candidate = candidate.replaceFirst(_trailingBoilerplateRegex, '').trim();
       final lowerCand = candidate.toLowerCase();
       if (candidate.length >= 2 &&

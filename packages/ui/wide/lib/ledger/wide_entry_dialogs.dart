@@ -192,10 +192,11 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
       final ccy = existing.postings.firstOrNull?.currencyCode ?? 'PHP';
       final spec = wideResolveCurrency(currencies, ccy);
 
-      _date = existing.entry.date;
-      _memoCtrl.text = existing.entry.memo ?? '';
+      _date = widget.initialDate ?? existing.entry.date;
+      _memoCtrl.text = widget.initialMemo ?? existing.entry.memo ?? '';
       _merchantUuid = existing.entry.merchantUuid;
-      _preservedExternalRef = existing.entry.externalRef;
+      _preservedExternalRef =
+          widget.replaceEntryUuid != null ? existing.entry.externalRef : null;
       _tagUuids
         ..clear()
         ..addAll(existing.postings.expand((p) => p.tagUuids));
@@ -259,22 +260,62 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
           }
 
         case WideEntryMode.refund:
-          final payPosting = existing.postings
-              .where((p) => p.debitMinor > 0)
-              .firstOrNull;
-          final expPosting = existing.postings
-              .where(
-                (p) =>
-                    p.creditMinor > 0 &&
-                    accById[p.accountUuid]?.nature == AccountNature.expense,
-              )
-              .firstOrNull;
-          if (payPosting != null) {
-            _paymentAccountUuid = payPosting.accountUuid;
-            _amountCtrl.text = wideEditableMajor(payPosting.debitMinor, spec);
-          }
-          if (expPosting != null) {
-            _expenseAccountUuid = expPosting.accountUuid;
+          if (existing.entry.kind == EntryKind.refund) {
+            final payPosting = existing.postings
+                .where((p) => p.debitMinor > 0)
+                .firstOrNull;
+            final expPosting = existing.postings
+                .where(
+                  (p) =>
+                      p.creditMinor > 0 &&
+                      accById[p.accountUuid]?.nature == AccountNature.expense,
+                )
+                .firstOrNull;
+            if (payPosting != null) {
+              _paymentAccountUuid = payPosting.accountUuid;
+              _amountCtrl.text = wideEditableMajor(payPosting.debitMinor, spec);
+            }
+            if (expPosting != null) {
+              _expenseAccountUuid = expPosting.accountUuid;
+            }
+          } else {
+            final payPosting = existing.postings
+                .where(
+                  (p) =>
+                      p.creditMinor > 0 &&
+                      accById[p.accountUuid]?.isSystem != true &&
+                      (accById[p.accountUuid]?.nature == AccountNature.asset ||
+                          accById[p.accountUuid]?.nature ==
+                              AccountNature.liability),
+                )
+                .firstOrNull;
+            final expPostings = existing.postings
+                .where(
+                  (p) =>
+                      p.debitMinor > 0 &&
+                      accById[p.accountUuid]?.isSystem != true &&
+                      accById[p.accountUuid]?.nature == AccountNature.expense &&
+                      accById[p.accountUuid]?.taxTag == TaxTag.none,
+                )
+                .toList();
+            final primaryExp = expPostings.isEmpty
+                ? null
+                : expPostings.reduce(
+                    (a, b) => a.debitMinor >= b.debitMinor ? a : b,
+                  );
+            if (payPosting != null) {
+              _paymentAccountUuid = payPosting.accountUuid;
+            }
+            if (primaryExp != null) {
+              _expenseAccountUuid = primaryExp.accountUuid;
+              final refundMinor = existing.entry.kind == EntryKind.receipt
+                  ? expPostings.fold<int>(0, (s, p) => s + p.debitMinor)
+                  : primaryExp.debitMinor;
+              _amountCtrl.text = wideEditableMajor(refundMinor, spec);
+            } else if (payPosting != null) {
+              _amountCtrl.text =
+                  wideEditableMajor(payPosting.creditMinor, spec);
+            }
           }
 
         case WideEntryMode.transfer:
@@ -603,6 +644,29 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                 ],
                 if (_mode == WideEntryMode.expense ||
                     _mode == WideEntryMode.refund) ...[
+                  if (_mode == WideEntryMode.refund) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF06B6D4).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: const Color(0xFF06B6D4).withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Text(
+                        'Credits your wallet or card and offsets spending in the original category. Edit the amount for partial refunds.',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: const Color(0xFF06B6D4),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Row(
                     children: [
                       Expanded(
@@ -613,8 +677,10 @@ class _WideEntryDialogBodyState extends ConsumerState<_WideEntryDialogBody> {
                                   .any((a) => a.uuid == _expenseAccountUuid)
                               ? _expenseAccountUuid
                               : null,
-                          decoration: const InputDecoration(
-                            labelText: 'Expense Category',
+                          decoration: InputDecoration(
+                            labelText: _mode == WideEntryMode.refund
+                                ? 'Original Expense Category'
+                                : 'Expense Category',
                           ),
                           items: [
                             for (final a in expenses)
@@ -1931,6 +1997,44 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                   spacing: 10,
                   runSpacing: 8,
                   children: [
+                    if (entry.kind == EntryKind.expense ||
+                        (entry.kind == EntryKind.receipt &&
+                            details.postings.any(
+                              (p) =>
+                                  p.debitMinor > 0 &&
+                                  accById[p.accountUuid]?.nature ==
+                                      AccountNature.expense &&
+                                  accById[p.accountUuid]?.taxTag ==
+                                      TaxTag.none,
+                            )))
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          foregroundColor: const Color(0xFF06B6D4),
+                          backgroundColor:
+                              const Color(0xFF06B6D4).withValues(alpha: 0.14),
+                        ),
+                        onPressed: () {
+                          final baseLabel =
+                              (entry.memo ?? details.merchantName ?? '').trim();
+                          final refundMemo = baseLabel.isEmpty
+                              ? 'Refund'
+                              : (baseLabel.toLowerCase().startsWith('refund')
+                                  ? baseLabel
+                                  : 'Refund · $baseLabel');
+                          final nav = Navigator.of(context);
+                          nav.pop();
+                          showWideEntryDialog(
+                            nav.context,
+                            ref,
+                            initialMode: WideEntryMode.refund,
+                            initialDetails: details,
+                            initialMemo: refundMemo,
+                            initialDate: todayIsoDate(),
+                          );
+                        },
+                        icon: const Icon(Icons.replay_rounded, size: 18),
+                        label: const Text('Record Refund'),
+                      ),
                     if (entry.kind == EntryKind.expense)
                       FilledButton.tonalIcon(
                         onPressed: () => _linkToExistingReceipt(

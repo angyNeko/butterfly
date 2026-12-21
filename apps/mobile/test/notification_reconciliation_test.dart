@@ -1224,4 +1224,127 @@ void main() {
       expect(s6.suggestedToWalletUuid, mayaEasyCredit.uuid);
     },
   );
+
+  test(
+    'Landers Cashback refund alert bypasses promo noise filter, suggests Refund with original category, and posts balanced EntryKind.refund',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final providers = await DriftProviderRepository(env.db).watchAll().first;
+      final mayaProv = providers.firstWhere((p) => p.name == 'Maya');
+      final groups = await DriftAccountGroupRepository(env.db).watchAll().first;
+      final ccGroup = groups.firstWhere((g) => g.name == 'Credit Card');
+
+      final landersCard = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: ccGroup.uuid,
+        providerUuid: mayaProv.uuid,
+        currencyCode: 'PHP',
+        name: 'Maya Landers Cashback',
+        nature: AccountNature.liability,
+        creditLimitMinor: 5000000,
+      );
+      await env.accounts.upsert(landersCard);
+
+      final allAccs = await env.accounts.watchAll().first;
+      final shopping = allAccs.firstWhere(
+        (a) => a.nature == AccountNature.expense && a.name.toLowerCase().contains('shopping'),
+      );
+
+      // 1. Original purchase on Landers Cashback card at LAZADA PHILS (₱618.44)
+      final today = todayIsoDate();
+      final originalExpenseUuid = await env.ledger.postExpense(
+        date: today,
+        expenseAccountUuid: shopping.uuid,
+        paymentAccountUuid: landersCard.uuid,
+        amountMinor: 61844,
+        currencyCode: 'PHP',
+        memo: 'LAZADA PHILS',
+      );
+      expect(originalExpenseUuid, isNotEmpty);
+
+      // 2. Notification alert mentions "Landers Cashback" (contains "cashback")
+      //    and "refunded" — must NOT be dropped as promo noise, and must parse
+      //    as isRefund=true (NOT isIncome or isCardPayment).
+      final raw = RawAndroidNotification(
+        packageName: 'com.paymaya',
+        title: 'Maya',
+        text:
+            'Your purchase of PHP 618.44 at LAZADA PHILS has been refunded to your Maya Landers Cashback Credit Card.',
+        postTimeMillis: DateTime.now().millisecondsSinceEpoch,
+      );
+      final parsed = NotificationParserV2.parse(raw);
+      expect(parsed, isNotNull);
+      expect(parsed!.isRefund, isTrue);
+      expect(parsed.isIncome, isFalse);
+      expect(parsed.isCardPayment, isFalse);
+      expect(parsed.isTransfer, isFalse);
+      expect(parsed.amountMinor, 61844);
+      expect(parsed.merchantLabel, 'Lazada');
+
+      // 3. Ingest & prepare review: must suggest StagedEventActionKind.refund,
+      //    match the Landers Cashback card, pick the original Shopping category,
+      //    and NOT suggest linking to the original outgoing expense as a dup.
+      final inserted = await env.service.ingestJsonLines([
+        '{"packageName":"com.paymaya","title":"Maya","text":"Your purchase of PHP 618.44 at LAZADA PHILS has been refunded to your Maya Landers Cashback Credit Card.","postTime":${raw.postTimeMillis}}',
+      ]);
+      expect(inserted, 1);
+
+      final ev = (await env.staged.watchAll(status: StagedEventStatus.pending).first)
+          .firstWhere((e) => e.parsedAmountMinor == 61844);
+      final suggestion = await env.service.prepareStagedEventReview(ev);
+      expect(suggestion.suggestedAction, StagedEventActionKind.refund);
+      expect(suggestion.suggestedWalletUuid, landersCard.uuid);
+      expect(suggestion.suggestedCategoryUuid, shopping.uuid);
+      expect(suggestion.existingEntryMatches, isEmpty);
+
+      // 4. Confirm as refund: posts DR Landers Cashback / CR Shopping
+      final refundEntryUuid = await env.service.confirmStagedEvent(
+        event: ev,
+        paymentAccountUuid: suggestion.suggestedWalletUuid,
+        expenseOrIncomeAccountUuid: suggestion.suggestedCategoryUuid,
+        merchantName: suggestion.suggestedMerchantName,
+        isRefund: true,
+      );
+
+      final refundDetails =
+          await env.ledger.watchEntryDetails(refundEntryUuid).first;
+      expect(refundDetails, isNotNull);
+      expect(refundDetails!.entry.kind, EntryKind.refund);
+      expect(refundDetails.totalDebitMinor, 61844);
+      expect(
+        refundDetails.postings.fold<int>(0, (s, p) => s + p.creditMinor),
+        61844,
+      );
+
+      // Card balance owed returns to 0 (₱618.44 charge offset by ₱618.44 refund)
+      final balances = await env.ledger.watchAccountBalances().first;
+      final cardBal =
+          balances.firstWhere((b) => b.account.uuid == landersCard.uuid);
+      expect(cardBal.balanceMinor, 0);
+
+      // Daily spend in Shopping also nets to 0
+      final dailySpend = await env.ledger
+          .watchDailySpend(DateRange(startDate: today, endDate: today))
+          .first;
+      expect(dailySpend.totalMinor, 0);
+
+      // 5. A duplicate refund notification later finds the existing refund match
+      final dupRaw = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: raw.postTimeMillis + 300000,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Refund Processed',
+        rawBody: 'Refund of PHP 618.44 from LAZADA PHILS credited to Landers Cashback.',
+        parsedAmountMinor: 61844,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'dup-refund-test',
+        status: StagedEventStatus.pending,
+      );
+      final matches = await env.service.findReceiptMatches(dupRaw);
+      expect(matches.any((m) => m.entryUuid == refundEntryUuid && m.kind == EntryKind.refund), isTrue);
+      expect(matches.any((m) => m.entryUuid == originalExpenseUuid), isFalse);
+    },
+  );
 }

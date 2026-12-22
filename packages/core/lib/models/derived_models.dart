@@ -53,6 +53,97 @@ class AccountBalance {
   int get hashCode => Object.hash(account, balanceMinor);
 }
 
+/// Segregated liquid money totals across Cash, E-Wallet, and Bank accounts
+/// in a single currency, along with distribution shares.
+class LiquidMoneyDistribution {
+  final int cashMinor;
+  final int eWalletMinor;
+  final int bankMinor;
+  final int cashCount;
+  final int eWalletCount;
+  final int bankCount;
+
+  const LiquidMoneyDistribution({
+    required this.cashMinor,
+    required this.eWalletMinor,
+    required this.bankMinor,
+    required this.cashCount,
+    required this.eWalletCount,
+    required this.bankCount,
+  });
+
+  static const empty = LiquidMoneyDistribution(
+    cashMinor: 0,
+    eWalletMinor: 0,
+    bankMinor: 0,
+    cashCount: 0,
+    eWalletCount: 0,
+    bankCount: 0,
+  );
+
+  int get totalMinor => cashMinor + eWalletMinor + bankMinor;
+  int get totalCount => cashCount + eWalletCount + bankCount;
+
+  /// Sum of non-negative bucket balances used as the denominator for visual
+  /// distribution shares.
+  int get positiveTotalMinor =>
+      (cashMinor > 0 ? cashMinor : 0) +
+      (eWalletMinor > 0 ? eWalletMinor : 0) +
+      (bankMinor > 0 ? bankMinor : 0);
+
+  double shareFraction(int bucketMinor) {
+    final denom = positiveTotalMinor;
+    if (denom <= 0 || bucketMinor <= 0) return 0.0;
+    return (bucketMinor / denom).clamp(0.0, 1.0);
+  }
+
+  double get cashShare => shareFraction(cashMinor);
+  double get eWalletShare => shareFraction(eWalletMinor);
+  double get bankShare => shareFraction(bankMinor);
+}
+
+/// Computes the segregated [LiquidMoneyDistribution] (Cash, E-Wallet, Bank)
+/// for active liquid accounts matching [currencyCode].
+LiquidMoneyDistribution computeLiquidMoneyDistribution({
+  required List<AccountBalance> balances,
+  required Map<String, AccountGroup> groupById,
+  required String currencyCode,
+}) {
+  final upperCcy = currencyCode.toUpperCase();
+  var cashMinor = 0;
+  var eWalletMinor = 0;
+  var bankMinor = 0;
+  var cashCount = 0;
+  var eWalletCount = 0;
+  var bankCount = 0;
+
+  for (final bal in balances) {
+    if (bal.account.currencyCode.toUpperCase() != upperCcy) continue;
+    final bucket = liquidMoneyBucketForAccount(bal.account, groupById);
+    if (bucket == null) continue;
+    switch (bucket) {
+      case LiquidMoneyBucket.cash:
+        cashMinor += bal.balanceMinor;
+        cashCount++;
+      case LiquidMoneyBucket.eWallet:
+        eWalletMinor += bal.balanceMinor;
+        eWalletCount++;
+      case LiquidMoneyBucket.bank:
+        bankMinor += bal.balanceMinor;
+        bankCount++;
+    }
+  }
+
+  return LiquidMoneyDistribution(
+    cashMinor: cashMinor,
+    eWalletMinor: eWalletMinor,
+    bankMinor: bankMinor,
+    cashCount: cashCount,
+    eWalletCount: eWalletCount,
+    bankCount: bankCount,
+  );
+}
+
 /// Derived AR/AP totals for a person computed strictly from `SYS_AR` / `SYS_AP` postings.
 class PersonBalance {
   final Person person;

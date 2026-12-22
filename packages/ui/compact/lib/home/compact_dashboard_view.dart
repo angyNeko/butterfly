@@ -161,6 +161,8 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
         )
         .toList();
     final walletCards = [...assetWallets, ...liabilityCards];
+    final homeWalletCards =
+        walletCards.where((b) => b.account.showOnHome).toList();
     final liquidTotalMinor = assetWallets
         .where(
           (b) =>
@@ -1157,16 +1159,27 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                     }
                   },
                 ),
-                if (walletCards.isNotEmpty) ...[
+                if (assetWallets.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _CompactLiquidDistributionCard(
+                    distribution: computeLiquidMoneyDistribution(
+                      balances: accountBalances,
+                      groupById: groupById,
+                      currencyCode: spec.code,
+                    ),
+                    spec: spec,
+                  ),
+                ],
+                if (homeWalletCards.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   SizedBox(
                     height: 116,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      itemCount: walletCards.length,
+                      itemCount: homeWalletCards.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 10),
                       itemBuilder: (context, index) {
-                        final bal = walletCards[index];
+                        final bal = homeWalletCards[index];
                         final cardSpec = resolveCurrencySpec(
                           currencies,
                           bal.account.currencyCode,
@@ -1907,6 +1920,146 @@ class _HeroStat extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactLiquidDistributionCard extends StatelessWidget {
+  final LiquidMoneyDistribution distribution;
+  final CurrencySpec spec;
+
+  const _CompactLiquidDistributionCard({
+    required this.distribution,
+    required this.spec,
+  });
+
+  static const _cashColor = Color(0xFF10B981);
+  static const _eWalletColor = Color(0xFF0EA5E9);
+  static const _bankColor = Color(0xFF6366F1);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final hasPositive = distribution.positiveTotalMinor > 0;
+    final segments = [
+      (
+        label: 'Cash',
+        minor: distribution.cashMinor,
+        share: distribution.cashShare,
+        color: _cashColor,
+      ),
+      (
+        label: 'E-Wallet',
+        minor: distribution.eWalletMinor,
+        share: distribution.eWalletShare,
+        color: _eWalletColor,
+      ),
+      (
+        label: 'Bank',
+        minor: distribution.bankMinor,
+        share: distribution.bankShare,
+        color: _bankColor,
+      ),
+    ];
+
+    return HyperGlassCard(
+      borderRadius: HyperTokens.compactRadius,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              height: 7,
+              child: !hasPositive
+                  ? Container(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.08),
+                    )
+                  : Row(
+                      children: [
+                        for (final seg in segments)
+                          if (seg.minor > 0)
+                            Expanded(
+                              flex: seg.minor,
+                              child: Container(color: seg.color),
+                            ),
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < segments.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: segments[i].color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              segments[i].label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${(segments[i].share * 100).round()}%',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: segments[i].color,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 10,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          formatMinor(segments[i].minor, spec),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: segments[i].minor < 0
+                                ? const Color(0xFFF59E0B)
+                                : null,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ),

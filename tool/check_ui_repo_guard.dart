@@ -25,7 +25,6 @@ const Map<String, int> _legacyAllowlist = {
   'packages/ui/compact/lib/people/collection_receipt_share_sheet.dart': 2,
   'packages/ui/compact/lib/people/compact_people_view.dart': 1,
   'packages/ui/compact/lib/schedules/compact_schedules_view.dart': 6,
-  'packages/ui/wide/lib/home/wide_dashboard_view.dart': 1,
   'packages/ui/wide/lib/manage/wide_manage_hub.dart': 17,
   'packages/ui/wide/lib/manage/wide_wallet_qr_pane.dart': 3,
   'packages/ui/wide/lib/payslips/wide_payslips_view.dart': 3,

@@ -74,7 +74,7 @@ void main() {
 
     expect(find.byType(WideShell), findsOneWidget);
     expect(find.byType(CompactShell), findsNothing);
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(WideFloatingNavBar), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.tune_outlined));
     await tester.pumpAndSettle();

@@ -340,10 +340,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(WideShell), findsOneWidget);
+    expect(find.byType(WideFloatingNavBar), findsOneWidget);
     expect(find.byType(WideDashboardView), findsOneWidget);
-    expect(find.byType(CategoryDonutChart), findsOneWidget);
 
-    // Cycle all 5 rail tabs: Finance, Transactions, People, Manage, Home
+    // Cycle all 5 top-left pill nav tabs: Finance, Transactions, People, Manage, Home
     await tester.tap(find.byIcon(Icons.account_balance_wallet_outlined));
     await tester.pumpAndSettle();
     expect(find.byType(WideLedgerView), findsOneWidget);

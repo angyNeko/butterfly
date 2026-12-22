@@ -3,6 +3,7 @@
 
 export 'forecast/wide_forecast_view.dart';
 export 'home/wide_dashboard_view.dart';
+export 'home/widgets/wide_home_widgets.dart';
 export 'ledger/wide_entry_dialogs.dart';
 export 'ledger/wide_ledger_view.dart';
 export 'manage/wide_editors.dart';
@@ -14,6 +15,11 @@ export 'people/wide_people_view.dart';
 export 'receipts/wide_receipts_view.dart';
 export 'reports/wide_daily_report_view.dart';
 export 'reports/wide_monthly_report_view.dart';
+export 'reports/wide_report_glance.dart';
 export 'reports/wide_weekly_report_view.dart';
+export 'reports/widgets/wide_daily_report_widgets.dart';
+export 'reports/widgets/wide_monthly_report_widgets.dart';
+export 'reports/widgets/wide_report_shared_widgets.dart';
+export 'reports/widgets/wide_weekly_report_widgets.dart';
 export 'schedules/wide_schedules_view.dart';
 export 'shell.dart';

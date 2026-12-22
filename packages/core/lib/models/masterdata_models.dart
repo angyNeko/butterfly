@@ -78,6 +78,10 @@ class CurrencyRecord {
       Object.hash(uuid, code, symbol, minorUnitFactor, isDefault, active, sync);
 }
 
+/// Liquid money bucket for segregating spendable asset balances into
+/// Cash, E-Wallet, and Bank totals.
+enum LiquidMoneyBucket { cash, eWallet, bank }
+
 /// Table 2: `account_groups`.
 class AccountGroup {
   final String uuid;
@@ -94,19 +98,25 @@ class AccountGroup {
     this.sync = const SyncMeta(),
   });
 
-  /// Whether this group holds liquid money (physical Cash, E-Wallet, or Bank)
-  /// counted toward the spendable Wallets & Cards balance.
-  bool get isLiquidMoneyGroup {
-    if (nature != AccountNature.asset) return false;
+  /// Maps this group to its [LiquidMoneyBucket] (`cash`, `eWallet`, or `bank`),
+  /// or `null` if this group is not a liquid money group.
+  LiquidMoneyBucket? get liquidMoneyBucket {
+    if (nature != AccountNature.asset) return null;
     final lower = name.trim().toLowerCase();
-    return lower == 'cash' ||
-        lower == 'e-wallet' ||
+    if (lower == 'cash') return LiquidMoneyBucket.cash;
+    if (lower == 'e-wallet' ||
         lower == 'ewallet' ||
         lower == 'wallet' ||
-        lower == 'wallets' ||
-        lower == 'bank' ||
-        lower == 'banks';
+        lower == 'wallets') {
+      return LiquidMoneyBucket.eWallet;
+    }
+    if (lower == 'bank' || lower == 'banks') return LiquidMoneyBucket.bank;
+    return null;
   }
+
+  /// Whether this group holds liquid money (physical Cash, E-Wallet, or Bank)
+  /// counted toward the spendable Wallets & Cards balance.
+  bool get isLiquidMoneyGroup => liquidMoneyBucket != null;
 
   /// Whether this group holds revolving credit cards (as opposed to standalone
   /// BNPL / Loans or Payables).
@@ -511,6 +521,18 @@ class ScheduleCadence {
         active,
         sync,
       );
+}
+
+/// Returns the [LiquidMoneyBucket] (`cash`, `eWallet`, or `bank`) for
+/// [account], or `null` if the account is not an active liquid money account.
+LiquidMoneyBucket? liquidMoneyBucketForAccount(
+  LedgerAccount account,
+  Map<String, AccountGroup> groupById,
+) {
+  if (account.isSystem || account.archived) return null;
+  if (account.nature != AccountNature.asset) return null;
+  final group = groupById[account.accountGroupUuid];
+  return group?.liquidMoneyBucket;
 }
 
 /// Returns `true` if [account] holds liquid money (physical Cash, E-Wallet,

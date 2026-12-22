@@ -211,6 +211,24 @@ void main() {
       expect(isLiquidMoneyAccount(mk('cc', 'g-cc', AccountNature.liability), groupById), isFalse);
       expect(isLiquidMoneyAccount(mk('sys', 'g-cash', AccountNature.asset, isSystem: true), groupById), isFalse);
       expect(isLiquidMoneyAccount(mk('arch', 'g-cash', AccountNature.asset, archived: true), groupById), isFalse);
+
+      final dist = computeLiquidMoneyDistribution(
+        balances: [
+          AccountBalance(account: mk('cash', 'g-cash', AccountNature.asset), balanceMinor: 200000),
+          AccountBalance(account: mk('gcash', 'g-wallet', AccountNature.asset), balanceMinor: 300000),
+          AccountBalance(account: mk('bpi', 'g-bank', AccountNature.asset), balanceMinor: 500000),
+          AccountBalance(account: mk('cc', 'g-cc', AccountNature.liability), balanceMinor: 100000),
+        ],
+        groupById: groupById,
+        currencyCode: 'PHP',
+      );
+      expect(dist.cashMinor, 200000);
+      expect(dist.eWalletMinor, 300000);
+      expect(dist.bankMinor, 500000);
+      expect(dist.totalMinor, 1000000);
+      expect(dist.cashShare, closeTo(0.2, 0.0001));
+      expect(dist.eWalletShare, closeTo(0.3, 0.0001));
+      expect(dist.bankShare, closeTo(0.5, 0.0001));
     });
   });
 }

@@ -17,6 +17,7 @@ export 'reports/wide_daily_report_view.dart';
 export 'reports/wide_monthly_report_view.dart';
 export 'reports/wide_report_glance.dart';
 export 'reports/wide_weekly_report_view.dart';
+export 'reports/widgets/wide_budget_adherence_widgets.dart';
 export 'reports/widgets/wide_daily_report_widgets.dart';
 export 'reports/widgets/wide_monthly_report_widgets.dart';
 export 'reports/widgets/wide_report_shared_widgets.dart';

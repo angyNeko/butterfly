@@ -1794,6 +1794,8 @@ class DriftAttachmentRepository implements AttachmentRepository {
 class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   static const _kThemeMode = 'butterfly.pref.theme_mode';
   static const _kDailySpendLimitMinor = 'butterfly.pref.daily_spend_limit_minor';
+  static const _kDailyLimitHistoryJson =
+      'butterfly.pref.daily_limit_history_json';
   static const _kAppDisplayName = 'butterfly.pref.app_display_name';
   static const _kActiveCurrencyCode = 'butterfly.pref.active_currency_code';
   static const _kNotifCaptureEnabled = 'butterfly.pref.notif_capture_enabled';
@@ -1832,12 +1834,33 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
     }
   }
 
+  Map<String, int> _readDailyLimitHistory() {
+    final raw = _prefs.getString(_kDailyLimitHistoryJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <String, int>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key?.toString() ?? '';
+        final val = entry.value;
+        if (key.isNotEmpty && val is num && val >= 0) {
+          result[key] = val.toInt();
+        }
+      }
+      return Map<String, int>.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
+  }
+
   AppPreferences _readCurrent() {
     return AppPreferences(
       themeMode: AppThemePreference.fromStorageValue(
         _prefs.getString(_kThemeMode),
       ),
       dailySpendLimitMinor: _prefs.getInt(_kDailySpendLimitMinor) ?? 50000,
+      dailyLimitHistory: _readDailyLimitHistory(),
       appDisplayName: _prefs.getString(_kAppDisplayName) ?? 'Red Cracker',
       activeCurrencyCode: _prefs.getString(_kActiveCurrencyCode) ?? 'PHP',
       notificationCaptureEnabled: _prefs.getBool(_kNotifCaptureEnabled) ?? true,
@@ -1867,9 +1890,38 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   Future<AppPreferences> update(
     AppPreferences Function(AppPreferences current) transform,
   ) async {
-    final next = transform(_readCurrent());
+    final prev = _readCurrent();
+    var next = transform(prev);
+    if (next.dailySpendLimitMinor != prev.dailySpendLimitMinor &&
+        next.dailyLimitHistory == prev.dailyLimitHistory) {
+      next = prev.withDailySpendLimit(next.dailySpendLimitMinor).copyWith(
+            themeMode: next.themeMode,
+            appDisplayName: next.appDisplayName,
+            activeCurrencyCode: next.activeCurrencyCode,
+            notificationCaptureEnabled: next.notificationCaptureEnabled,
+            lastStatusBarScanEpochMs: next.lastStatusBarScanEpochMs,
+            clearLastStatusBarScanEpochMs:
+                next.lastStatusBarScanEpochMs == null,
+            fxRates: next.fxRates,
+            fxRatesUpdatedEpochMs: next.fxRatesUpdatedEpochMs,
+            clearFxRatesUpdatedEpochMs: next.fxRatesUpdatedEpochMs == null,
+            weekStartDay: next.weekStartDay,
+            lastUsedPaymentAccountUuid: next.lastUsedPaymentAccountUuid,
+            clearLastUsedPaymentAccountUuid:
+                next.lastUsedPaymentAccountUuid == null,
+            quickExpenseTemplates: next.quickExpenseTemplates,
+          );
+    }
     await _prefs.setString(_kThemeMode, next.themeMode.storageValue);
     await _prefs.setInt(_kDailySpendLimitMinor, next.dailySpendLimitMinor);
+    if (next.dailyLimitHistory.isEmpty) {
+      await _prefs.remove(_kDailyLimitHistoryJson);
+    } else {
+      await _prefs.setString(
+        _kDailyLimitHistoryJson,
+        jsonEncode(next.dailyLimitHistory),
+      );
+    }
     await _prefs.setString(_kAppDisplayName, next.appDisplayName);
     await _prefs.setString(_kActiveCurrencyCode, next.activeCurrencyCode);
     await _prefs.setBool(_kNotifCaptureEnabled, next.notificationCaptureEnabled);

@@ -137,6 +137,7 @@ class _CompactWeeklyReportScreenState
       today: today,
       currencyCode: spec.code,
       dailyLimitMinor: prefs.dailySpendLimitMinor,
+      dailyLimitHistory: prefs.dailyLimitHistory,
       rollups: rollups,
       baselineRollups: baselineRollups,
       accounts: accounts,

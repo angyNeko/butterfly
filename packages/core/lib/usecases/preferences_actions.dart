@@ -20,11 +20,15 @@ class PreferencesActions {
     return preferences.update((p) => p.copyWith(weekStartDay: clamped));
   }
 
-  /// Updates the configured daily discretionary spend limit in minor units.
-  Future<AppPreferences> setDailySpendLimit(int dailyLimitMinor) {
+  /// Updates the configured daily discretionary spend limit in minor units
+  /// and records an effective-dated entry in [AppPreferences.dailyLimitHistory].
+  Future<AppPreferences> setDailySpendLimit(
+    int dailyLimitMinor, {
+    DateTime? effectiveDate,
+  }) {
     final safeMinor = dailyLimitMinor < 0 ? 0 : dailyLimitMinor;
     return preferences.update(
-      (p) => p.copyWith(dailySpendLimitMinor: safeMinor),
+      (p) => p.withDailySpendLimit(safeMinor, effectiveDate: effectiveDate),
     );
   }
 

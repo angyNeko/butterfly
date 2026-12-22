@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
@@ -233,6 +234,7 @@ abstract final class ReportCalculator {
     required DateTime today,
     required String currencyCode,
     required int dailyLimitMinor,
+    Map<String, int> dailyLimitHistory = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -417,8 +419,13 @@ abstract final class ReportCalculator {
         if (aDisc == 0 && aExcl == 0) {
           noSpendDays++;
         }
-        if (dailyLimitMinor > 0) {
-          if (aDisc <= dailyLimitMinor) {
+        final dayLimit = resolveDailyLimitForDate(
+          isoDate: iso,
+          currentLimitMinor: dailyLimitMinor,
+          history: dailyLimitHistory,
+        );
+        if (dayLimit > 0) {
+          if (aDisc <= dayLimit) {
             daysOnTrack++;
           } else {
             daysOverLimit++;
@@ -514,6 +521,7 @@ abstract final class ReportCalculator {
     required DateTime today,
     required String currencyCode,
     required int dailyLimitMinor,
+    Map<String, int> dailyLimitHistory = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -751,8 +759,13 @@ abstract final class ReportCalculator {
 
       if (!isFuture) {
         if (aDisc == 0 && aExcl == 0) focusedNoSpend++;
-        if (dailyLimitMinor > 0) {
-          if (aDisc <= dailyLimitMinor) {
+        final dayLimit = resolveDailyLimitForDate(
+          isoDate: iso,
+          currentLimitMinor: dailyLimitMinor,
+          history: dailyLimitHistory,
+        );
+        if (dayLimit > 0) {
+          if (aDisc <= dayLimit) {
             focusedOnTrack++;
           } else {
             focusedOverLimit++;
@@ -1183,6 +1196,7 @@ abstract final class ReportCalculator {
     required DateTime today,
     required String currencyCode,
     required int dailyLimitMinor,
+    Map<String, int> dailyLimitHistory = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -1406,11 +1420,16 @@ abstract final class ReportCalculator {
       merchantById: merchantById,
     );
 
+    final effectiveDayLimit = resolveDailyLimitForDate(
+      isoDate: targetIso,
+      currentLimitMinor: dailyLimitMinor,
+      history: dailyLimitHistory,
+    );
     final insights = _buildDailyInsights(
       periodState: periodState,
       targetDate: targetDate,
       spendMode: spendMode,
-      dailyLimitMinor: dailyLimitMinor,
+      dailyLimitMinor: effectiveDayLimit,
       historicalDailyAvg: historicalDailyAvg,
       sameWeekdayAvg: sameWeekdayAvg,
       actualDisc: targetPoint.actualDiscretionaryMinor,
@@ -1428,7 +1447,7 @@ abstract final class ReportCalculator {
       periodState: periodState,
       spendMode: spendMode,
       projectionBasis: projectionBasis,
-      dailyLimitMinor: dailyLimitMinor,
+      dailyLimitMinor: effectiveDayLimit,
       historicalDailyAvgMinor: historicalDailyAvg,
       projectionDailyRateMinor: projectionRate,
       sameWeekdayAvgMinor: sameWeekdayAvg,
@@ -1544,5 +1563,114 @@ abstract final class ReportCalculator {
     }
 
     return List.unmodifiable(insights);
+  }
+
+  /// Builds a historical Daily Limit Adherence & Overspend report over
+  /// [windowDays] ending on [endDate] (defaults to [today]), evaluating each
+  /// day against the daily limit that was effective on that date via
+  /// [dailyLimitHistory].
+  static DailyLimitAdherenceReportData buildDailyLimitAdherenceReport({
+    required DateTime today,
+    DateTime? endDate,
+    int windowDays = 30,
+    required String currencyCode,
+    required int currentDailyLimitMinor,
+    Map<String, int> dailyLimitHistory = const {},
+    required List<DailyRollupBucket> rollups,
+  }) {
+    final safeWindow = windowDays < 1 ? 1 : windowDays;
+    final end = dateOnly(endDate ?? today);
+    final start = end.subtract(Duration(days: safeWindow - 1));
+    final upperCcy = currencyCode.toUpperCase();
+
+    final discByDay = <String, int>{};
+    for (final b in rollups) {
+      if (b.currencyCode.toUpperCase() != upperCcy) continue;
+      if (!b.excludedFromDaily && b.expenseMinor != 0) {
+        discByDay[b.date] = (discByDay[b.date] ?? 0) + b.expenseMinor;
+      }
+    }
+
+    final days = <DailyLimitDayStatus>[];
+    var totalSpent = 0;
+    var totalBudget = 0;
+    var totalOverspend = 0;
+    var totalSaved = 0;
+    var daysOnTrack = 0;
+    var daysOverLimit = 0;
+    var noSpendDays = 0;
+    var longestStreak = 0;
+    var runningStreak = 0;
+    DailyLimitDayStatus? worstDay;
+
+    for (var i = 0; i < safeWindow; i++) {
+      final d = start.add(Duration(days: i));
+      final iso = formatIsoDate(d);
+      final rawSpent = discByDay[iso] ?? 0;
+      final spent = rawSpent < 0 ? 0 : rawSpent;
+      final limit = resolveDailyLimitForDate(
+        isoDate: iso,
+        currentLimitMinor: currentDailyLimitMinor,
+        history: dailyLimitHistory,
+      );
+      final status = DailyLimitDayStatus(
+        date: d,
+        isoDate: iso,
+        spentMinor: spent,
+        limitMinor: limit,
+      );
+      days.add(status);
+
+      totalSpent += spent;
+      totalBudget += limit;
+      totalOverspend += status.overspendMinor;
+      totalSaved += status.savedMinor;
+      if (status.isNoSpend) noSpendDays++;
+
+      if (status.isOverLimit) {
+        daysOverLimit++;
+        runningStreak = 0;
+        if (worstDay == null ||
+            status.overspendMinor > worstDay.overspendMinor) {
+          worstDay = status;
+        }
+      } else {
+        daysOnTrack++;
+        runningStreak++;
+        if (runningStreak > longestStreak) {
+          longestStreak = runningStreak;
+        }
+      }
+    }
+
+    final sortedHistory = dailyLimitHistory.entries.toList()
+      ..sort((a, b) => b.key.compareTo(a.key));
+    final limitChanges = <DailyLimitChangeEntry>[
+      for (final e in sortedHistory)
+        DailyLimitChangeEntry(
+          effectiveIsoDate: e.key,
+          limitMinor: e.value,
+          isInitialBaseline: e.key == '1970-01-01',
+        ),
+    ];
+
+    return DailyLimitAdherenceReportData(
+      startDate: start,
+      endDate: end,
+      windowDays: safeWindow,
+      currencyCode: upperCcy,
+      days: List.unmodifiable(days),
+      limitChanges: List.unmodifiable(limitChanges),
+      totalSpentMinor: totalSpent,
+      totalBudgetMinor: totalBudget,
+      totalOverspendMinor: totalOverspend,
+      totalSavedMinor: totalSaved,
+      daysOnTrack: daysOnTrack,
+      daysOverLimit: daysOverLimit,
+      noSpendDays: noSpendDays,
+      longestOnTrackStreak: longestStreak,
+      currentOnTrackStreak: runningStreak,
+      worstOverspendDay: worstDay,
+    );
   }
 }

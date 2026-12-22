@@ -817,3 +817,110 @@ class DailyReportData {
   bool get hasProjection =>
       projectedTotalSpendMinor > 0 || projectedIncomeMinor > 0;
 }
+
+/// Per-day evaluation of discretionary spending against the daily limit that
+/// was effective on that date.
+class DailyLimitDayStatus {
+  final DateTime date;
+  final String isoDate;
+
+  /// Daily-budget (discretionary) spend recorded on this date.
+  final int spentMinor;
+
+  /// Effective daily spend limit on this date (from history or current limit).
+  final int limitMinor;
+
+  /// `spentMinor - limitMinor`: positive = overspent, negative = under limit.
+  int get varianceMinor => spentMinor - limitMinor;
+
+  /// Positive amount overspent on this date (`0` if on track).
+  int get overspendMinor =>
+      limitMinor > 0 && spentMinor > limitMinor ? spentMinor - limitMinor : 0;
+
+  /// Positive amount saved under limit on this date (`0` if over limit).
+  int get savedMinor =>
+      limitMinor > 0 && spentMinor < limitMinor ? limitMinor - spentMinor : 0;
+
+  bool get isOverLimit => limitMinor > 0 && spentMinor > limitMinor;
+  bool get isOnTrack => !isOverLimit;
+  bool get isNoSpend => spentMinor == 0;
+
+  double get usedFraction =>
+      limitMinor > 0 ? (spentMinor / limitMinor).clamp(0.0, 2.0) : 0.0;
+
+  const DailyLimitDayStatus({
+    required this.date,
+    required this.isoDate,
+    required this.spentMinor,
+    required this.limitMinor,
+  });
+}
+
+/// Recorded effective-dated daily limit change for the limit history timeline.
+class DailyLimitChangeEntry {
+  final String effectiveIsoDate;
+  final int limitMinor;
+  final bool isInitialBaseline;
+
+  const DailyLimitChangeEntry({
+    required this.effectiveIsoDate,
+    required this.limitMinor,
+    this.isInitialBaseline = false,
+  });
+}
+
+/// Complete historical Daily Limit Adherence & Overspend report over a window
+/// of past days (e.g. 7D, 14D, 30D, 90D).
+class DailyLimitAdherenceReportData {
+  final DateTime startDate;
+  final DateTime endDate;
+  final int windowDays;
+  final String currencyCode;
+
+  /// Chronological daily statuses (oldest -> newest).
+  final List<DailyLimitDayStatus> days;
+
+  /// Recorded limit changes (newest -> oldest), excluding synthetic `'1970-01-01'`
+  /// unless it's the only baseline.
+  final List<DailyLimitChangeEntry> limitChanges;
+
+  final int totalSpentMinor;
+  final int totalBudgetMinor;
+  final int totalOverspendMinor;
+  final int totalSavedMinor;
+  final int daysOnTrack;
+  final int daysOverLimit;
+  final int noSpendDays;
+  final int longestOnTrackStreak;
+  final int currentOnTrackStreak;
+  final DailyLimitDayStatus? worstOverspendDay;
+
+  const DailyLimitAdherenceReportData({
+    required this.startDate,
+    required this.endDate,
+    required this.windowDays,
+    required this.currencyCode,
+    required this.days,
+    required this.limitChanges,
+    required this.totalSpentMinor,
+    required this.totalBudgetMinor,
+    required this.totalOverspendMinor,
+    required this.totalSavedMinor,
+    required this.daysOnTrack,
+    required this.daysOverLimit,
+    required this.noSpendDays,
+    required this.longestOnTrackStreak,
+    required this.currentOnTrackStreak,
+    this.worstOverspendDay,
+  });
+
+  /// `totalSpentMinor - totalBudgetMinor` (negative = net under budget,
+  /// positive = net overspent across the window).
+  int get netVarianceMinor => totalSpentMinor - totalBudgetMinor;
+
+  double get adherenceFraction =>
+      days.isEmpty ? 1.0 : (daysOnTrack / days.length).clamp(0.0, 1.0);
+
+  int get averageOverspendOnOverDaysMinor =>
+      daysOverLimit > 0 ? (totalOverspendMinor / daysOverLimit).round() : 0;
+}

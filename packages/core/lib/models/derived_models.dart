@@ -569,6 +569,10 @@ class AppPreferences {
 
   /// Daily discretionary spend gauge target in minor units (default ₱500.00).
   final int dailySpendLimitMinor;
+
+  /// Effective-dated history of daily spend limits (`YYYY-MM-DD` -> minor units)
+  /// so past days are evaluated against the limit that was active on that date.
+  final Map<String, int> dailyLimitHistory;
   final String appDisplayName;
   final String activeCurrencyCode;
   final bool notificationCaptureEnabled;
@@ -593,6 +597,7 @@ class AppPreferences {
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
+    this.dailyLimitHistory = const {},
     this.appDisplayName = 'Red Cracker',
     this.activeCurrencyCode = 'PHP',
     this.notificationCaptureEnabled = true,
@@ -604,9 +609,46 @@ class AppPreferences {
     this.quickExpenseTemplates = const [],
   });
 
+  /// Resolves the daily spend limit in minor units that was effective on
+  /// [isoDate] (`YYYY-MM-DD`). Falls back to the earliest recorded limit or
+  /// [dailySpendLimitMinor] when no entry precedes [isoDate].
+  int dailyLimitForDate(String isoDate) {
+    return resolveDailyLimitForDate(
+      isoDate: isoDate,
+      currentLimitMinor: dailySpendLimitMinor,
+      history: dailyLimitHistory,
+    );
+  }
+
+  /// Updates [dailySpendLimitMinor] and records an effective-dated entry in
+  /// [dailyLimitHistory] for [effectiveDate] (defaults to today).
+  ///
+  /// When [dailyLimitHistory] is empty and the limit is changing, seeds the
+  /// previous limit at `'1970-01-01'` so past days before [effectiveDate]
+  /// retain the old limit instead of retroactively using the new one.
+  AppPreferences withDailySpendLimit(
+    int newLimitMinor, {
+    DateTime? effectiveDate,
+  }) {
+    final safeMinor = newLimitMinor < 0 ? 0 : newLimitMinor;
+    final dt = effectiveDate ?? DateTime.now();
+    final iso =
+        '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    final nextHistory = Map<String, int>.from(dailyLimitHistory);
+    if (nextHistory.isEmpty && dailySpendLimitMinor != safeMinor) {
+      nextHistory['1970-01-01'] = dailySpendLimitMinor;
+    }
+    nextHistory[iso] = safeMinor;
+    return copyWith(
+      dailySpendLimitMinor: safeMinor,
+      dailyLimitHistory: Map<String, int>.unmodifiable(nextHistory),
+    );
+  }
+
   AppPreferences copyWith({
     AppThemePreference? themeMode,
     int? dailySpendLimitMinor,
+    Map<String, int>? dailyLimitHistory,
     String? appDisplayName,
     String? activeCurrencyCode,
     bool? notificationCaptureEnabled,
@@ -623,6 +665,7 @@ class AppPreferences {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
       dailySpendLimitMinor: dailySpendLimitMinor ?? this.dailySpendLimitMinor,
+      dailyLimitHistory: dailyLimitHistory ?? this.dailyLimitHistory,
       appDisplayName: appDisplayName ?? this.appDisplayName,
       activeCurrencyCode: activeCurrencyCode ?? this.activeCurrencyCode,
       notificationCaptureEnabled:
@@ -649,6 +692,7 @@ class AppPreferences {
       other is AppPreferences &&
           themeMode == other.themeMode &&
           dailySpendLimitMinor == other.dailySpendLimitMinor &&
+          _mapEquals(dailyLimitHistory, other.dailyLimitHistory) &&
           appDisplayName == other.appDisplayName &&
           activeCurrencyCode == other.activeCurrencyCode &&
           notificationCaptureEnabled == other.notificationCaptureEnabled &&
@@ -666,6 +710,9 @@ class AppPreferences {
   int get hashCode => Object.hash(
         themeMode,
         dailySpendLimitMinor,
+        Object.hashAll(
+          dailyLimitHistory.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
         appDisplayName,
         activeCurrencyCode,
         notificationCaptureEnabled,
@@ -678,4 +725,32 @@ class AppPreferences {
         lastUsedPaymentAccountUuid,
         Object.hashAll(quickExpenseTemplates),
       );
+}
+
+/// Resolves the daily spend limit in minor units effective on [isoDate]
+/// (`YYYY-MM-DD`) from [history], falling back to [currentLimitMinor].
+int resolveDailyLimitForDate({
+  required String isoDate,
+  required int currentLimitMinor,
+  Map<String, int> history = const {},
+}) {
+  if (history.isEmpty) return currentLimitMinor;
+  String? bestDate;
+  int? bestLimit;
+  String? earliestDate;
+  int? earliestLimit;
+  for (final entry in history.entries) {
+    final key = entry.key;
+    final val = entry.value;
+    if (earliestDate == null || key.compareTo(earliestDate) < 0) {
+      earliestDate = key;
+      earliestLimit = val;
+    }
+    if (key.compareTo(isoDate) <= 0 &&
+        (bestDate == null || key.compareTo(bestDate) > 0)) {
+      bestDate = key;
+      bestLimit = val;
+    }
+  }
+  return bestLimit ?? earliestLimit ?? currentLimitMinor;
 }

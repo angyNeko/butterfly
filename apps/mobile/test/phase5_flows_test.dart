@@ -203,8 +203,26 @@ void main() {
     expect(find.text('Daily'), findsOneWidget);
     expect(find.text('Weekly'), findsOneWidget);
     expect(find.text('Monthly'), findsOneWidget);
+    final financeList = find
+        .descendant(
+          of: find.byType(CompactFinanceView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Converge Fiber 1500'),
+      200,
+      scrollable: financeList,
+    );
     expect(find.text('Converge Fiber 1500'), findsOneWidget);
     expect(find.text('Maya Wallet'), findsWidgets);
+
+    // Scroll back up to top of Finance
+    await tester.scrollUntilVisible(
+      find.textContaining('My Spending'),
+      -200,
+      scrollable: financeList,
+    );
 
     // Open Daily Activity & step into tomorrow (future forecast)
     await tester.tap(find.text('Daily'));
@@ -594,6 +612,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final financeList = find
+        .descendant(
+          of: find.byType(CompactFinanceView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Unpaid Water Bill'),
+      200,
+      scrollable: financeList,
+    );
     expect(find.text('BILLS & DUES'), findsOneWidget);
     expect(find.text('Bills & Dues'), findsOneWidget);
     expect(find.text('Unpaid Water Bill'), findsOneWidget);

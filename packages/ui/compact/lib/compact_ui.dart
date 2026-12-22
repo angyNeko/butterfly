@@ -21,6 +21,7 @@ export 'payslips/payslip_sheets.dart';
 export 'people/collection_receipt_share_sheet.dart';
 export 'people/compact_people_view.dart';
 export 'receipts/compact_receipts_view.dart';
+export 'reports/compact_budget_adherence_screen.dart';
 export 'reports/compact_daily_report_screen.dart';
 export 'reports/compact_monthly_report_screen.dart';
 export 'reports/compact_weekly_report_screen.dart';

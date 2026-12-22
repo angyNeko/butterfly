@@ -12,6 +12,7 @@ import '../manage/manage_sections.dart';
 import '../payslips/compact_payslips_screen.dart';
 import '../payslips/payslip_sheets.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../reports/compact_budget_adherence_screen.dart';
 import '../reports/compact_daily_report_screen.dart';
 import '../reports/compact_monthly_report_screen.dart';
 import '../reports/compact_weekly_report_screen.dart';
@@ -754,6 +755,18 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                _FinanceReportShortcutCard(
+                  icon: Icons.track_changes_rounded,
+                  color: const Color(0xFFF59E0B),
+                  title: 'Daily Limit & Overspend History',
+                  subtitle: 'Past days vs. historical daily limit & overspend',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactBudgetAdherenceScreen(),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 22),
 

@@ -1125,5 +1125,68 @@ void main() {
       expect(paidSeries[0].secondHalfPaidMinor, 250000);
       expect(paidSeries[1].secondHalfMinor, 0);
     });
+
+    test('daily limit history resolves effective limit per past date and builds adherence report', () {
+      const initial = AppPreferences(dailySpendLimitMinor: 50000);
+      final updated = initial.withDailySpendLimit(
+        80000,
+        effectiveDate: DateTime(2026, 12, 20),
+      );
+
+      // Days before Dec 20 retain ₱500; Dec 20 onward use ₱800.
+      expect(updated.dailyLimitForDate('2026-12-18'), 50000);
+      expect(updated.dailyLimitForDate('2026-12-19'), 50000);
+      expect(updated.dailyLimitForDate('2026-12-20'), 80000);
+      expect(updated.dailyLimitForDate('2026-12-21'), 80000);
+
+      final rollups = [
+        // Dec 19: spent ₱600 against ₱500 limit -> +₱100 overspend
+        const DailyRollupBucket(
+          date: '2026-12-19',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-food',
+          expenseMinor: 60000,
+          entryCount: 1,
+        ),
+        // Dec 20: spent ₱700 against ₱800 limit -> on track (₱100 saved)
+        const DailyRollupBucket(
+          date: '2026-12-20',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-food',
+          expenseMinor: 70000,
+          entryCount: 1,
+        ),
+        // Dec 21: spent ₱0 against ₱800 limit -> no-spend (₱800 saved)
+      ];
+
+      final adherence = ReportCalculator.buildDailyLimitAdherenceReport(
+        today: DateTime(2026, 12, 21),
+        windowDays: 3,
+        currencyCode: 'PHP',
+        currentDailyLimitMinor: updated.dailySpendLimitMinor,
+        dailyLimitHistory: updated.dailyLimitHistory,
+        rollups: rollups,
+      );
+
+      expect(adherence.days, hasLength(3));
+      expect(adherence.days[0].isoDate, '2026-12-19');
+      expect(adherence.days[0].limitMinor, 50000);
+      expect(adherence.days[0].isOverLimit, isTrue);
+      expect(adherence.days[0].overspendMinor, 10000);
+
+      expect(adherence.days[1].isoDate, '2026-12-20');
+      expect(adherence.days[1].limitMinor, 80000);
+      expect(adherence.days[1].isOverLimit, isFalse);
+      expect(adherence.days[1].savedMinor, 10000);
+
+      expect(adherence.days[2].isoDate, '2026-12-21');
+      expect(adherence.days[2].isNoSpend, isTrue);
+      expect(adherence.daysOnTrack, 2);
+      expect(adherence.daysOverLimit, 1);
+      expect(adherence.totalOverspendMinor, 10000);
+      expect(adherence.totalSavedMinor, 90000);
+      expect(adherence.worstOverspendDay?.isoDate, '2026-12-19');
+      expect(adherence.limitChanges, hasLength(2));
+    });
   });
 }

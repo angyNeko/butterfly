@@ -244,7 +244,7 @@ object NotificationCaptureBridge {
             .apply()
     }
 
-    fun appendEvent(context: Context, jsonLine: String) {
+    fun appendEvent(context: Context, jsonLine: String): Boolean {
         val notifKey = try {
             JSONObject(jsonLine).optString("notificationKey", "")
         } catch (_: Exception) {
@@ -252,7 +252,7 @@ object NotificationCaptureBridge {
         }
         synchronized(fileLock) {
             if (notifKey.isNotEmpty() && recentAppendedKeys.containsKey(notifKey)) {
-                return
+                return false
             }
             if (notifKey.isNotEmpty()) {
                 recentAppendedKeys[notifKey] = true
@@ -265,6 +265,7 @@ object NotificationCaptureBridge {
             }
         }
         liveListener?.invoke(jsonLine)
+        return true
     }
 
     fun drainInbox(context: Context): List<String> {
@@ -349,8 +350,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         if (sbn == null) return
         val payloads = extractPayloadsIfRelevant(sbn, allowTestTriggers = true)
         for (payload in payloads) {
-            NotificationCaptureBridge.appendEvent(applicationContext, payload)
-            HyperIslandManager.onBackgroundPaymentCaptured(applicationContext, payload)
+            val appended = NotificationCaptureBridge.appendEvent(applicationContext, payload)
+            if (appended) {
+                HyperIslandManager.onBackgroundPaymentCaptured(applicationContext, payload)
+            }
         }
     }
 
@@ -438,7 +441,7 @@ class TransactionNotificationListener : NotificationListenerService() {
                 val combined = listOf(senderTitle, body, subText)
                     .filter { it.isNotEmpty() }
                     .joinToString(" ")
-                if (!isTestTrigger && isNoiseNotification(combined)) {
+                if (!isTestTrigger && !isRelevantFinancialNotification(combined)) {
                     return@forEachIndexed
                 }
                 val msgTime = if (entry.timeMillis > 0L) entry.timeMillis else sbn.postTime
@@ -474,7 +477,7 @@ class TransactionNotificationListener : NotificationListenerService() {
                 val combined = listOf(baseTitle, line, subText)
                     .filter { it.isNotEmpty() }
                     .joinToString(" ")
-                if (!isTestTrigger && isNoiseNotification(combined)) {
+                if (!isTestTrigger && !isRelevantFinancialNotification(combined)) {
                     return@forEachIndexed
                 }
                 val instanceKey = "${sbn.key}#line:$idx:${sbn.postTime}"
@@ -512,7 +515,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             .joinToString(" ")
         if (combined.isBlank()) return emptyList()
 
-        if (!isTestTrigger && isNoiseNotification(combined)) {
+        if (!isTestTrigger && !isRelevantFinancialNotification(combined)) {
             return emptyList()
         }
 
@@ -647,39 +650,63 @@ class TransactionNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun isNoiseNotification(combinedText: String): Boolean {
-        val lower = combinedText.lowercase()
-        if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
-        if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
-            return !hasTransactionalDetails(combinedText)
-        }
-        if (PROMO_NOISE_KEYWORDS.any { lower.contains(it) } ||
-            PROMO_WIN_WORD_REGEX.containsMatchIn(lower)
-        ) {
-            return !hasCompletedTransactionDetails(combinedText)
-        }
-        return false
-    }
-
-    private fun hasAmount(text: String): Boolean =
-        AMOUNT_REGEX.containsMatchIn(text) || TRAILING_CURRENCY_AMOUNT_REGEX.containsMatchIn(text)
-
-    private fun hasTransactionalDetails(text: String): Boolean {
-        if (!hasAmount(text)) return false
-        return TRANSACTIONAL_OTP_ACTION_REGEX.containsMatchIn(text)
-    }
-
-    private fun hasCompletedTransactionDetails(text: String): Boolean {
-        if (!hasAmount(text)) return false
-        return COMPLETED_TRANSACTION_REGEX.containsMatchIn(text)
-    }
-
     companion object {
         private const val TAG = "ButterflyNotif"
-        private val AMOUNT_REGEX = Regex(
+
+        /**
+         * Returns `true` only when [combinedText] contains a positive monetary
+         * amount and is not a login/security/OTP/promotional notification —
+         * matching Dart's `NotificationParserV2.parse` gate so HyperIsland and
+         * the inbox never fire for non-actionable notifications.
+         */
+        fun isRelevantFinancialNotification(combinedText: String): Boolean {
+            if (combinedText.isBlank()) return false
+            if (!hasPositiveAmount(combinedText)) return false
+            return !isNoiseNotification(combinedText)
+        }
+
+        fun isNoiseNotification(combinedText: String): Boolean {
+            val lower = combinedText.lowercase()
+            if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
+            if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
+                return !hasTransactionalDetails(combinedText)
+            }
+            if (PROMO_NOISE_KEYWORDS.any { lower.contains(it) } ||
+                PROMO_WIN_WORD_REGEX.containsMatchIn(lower)
+            ) {
+                return !hasCompletedTransactionDetails(combinedText)
+            }
+            return false
+        }
+
+        fun hasPositiveAmount(text: String): Boolean {
+            val leading = AMOUNT_REGEX.find(text)
+            if (leading != null) {
+                val parsed = leading.groupValues[2].replace(",", "").toDoubleOrNull()
+                if (parsed != null && parsed > 0.0) return true
+            }
+            val trailing = TRAILING_CURRENCY_AMOUNT_REGEX.find(text)
+            if (trailing != null) {
+                val parsed = trailing.groupValues[1].replace(",", "").toDoubleOrNull()
+                if (parsed != null && parsed > 0.0) return true
+            }
+            return false
+        }
+
+        private fun hasTransactionalDetails(text: String): Boolean {
+            if (!hasPositiveAmount(text)) return false
+            return TRANSACTIONAL_OTP_ACTION_REGEX.containsMatchIn(text)
+        }
+
+        private fun hasCompletedTransactionDetails(text: String): Boolean {
+            if (!hasPositiveAmount(text)) return false
+            return COMPLETED_TRANSACTION_REGEX.containsMatchIn(text)
+        }
+
+        internal val AMOUNT_REGEX = Regex(
             """(₱|\$|€|£|¥|₩|\b(?:(?:[Pp][Hh][Pp]|[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp]|[Jj][Pp][Yy]|[Ss][Gg][Dd]|[Aa][Uu][Dd]|[Cc][Aa][Dd]|[Kk][Rr][Ww])\.?|US\$|S\$|A\$|C\$|P(?=\.?\s?[0-9])))\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
         )
-        private val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
+        internal val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
             """\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b""",
             RegexOption.IGNORE_CASE,
         )
@@ -820,12 +847,32 @@ class TransactionNotificationListener : NotificationListenerService() {
             "landbank",
             "psbank",
         )
-        // Always noise regardless of amounts (auth alerts & failed payments).
+        // Always noise regardless of amounts (auth/login alerts & failed payments).
         private val HARD_NOISE_KEYWORDS = listOf(
             "login alert",
+            "login detected",
+            "successful login",
+            "account login",
+            "app login",
+            "recent login",
+            "biometric login",
+            "unrecognized login",
+            "unauthorized login",
             "new sign-in",
+            "sign-in alert",
+            "sign in alert",
+            "sign-in detected",
+            "signed in",
             "new device login",
-            "logged in on",
+            "new device detected",
+            "logged in",
+            "password changed",
+            "password reset",
+            "pin changed",
+            "mpin changed",
+            "device linked",
+            "device registered",
+            "session expired",
             "declined",
             "insufficient balance",
             "insufficient funds",
@@ -838,6 +885,9 @@ class TransactionNotificationListener : NotificationListenerService() {
         // receipt that appends an "Earn up to 10% cashback" footer).
         private val PROMO_NOISE_KEYWORDS = listOf(
             "exclusive promo",
+            "special promo",
+            "promo code",
+            "promo offer",
             "promo cashback",
             "cashback",
             "sure-win",
@@ -845,6 +895,8 @@ class TransactionNotificationListener : NotificationListenerService() {
             "scratch",
             "raffle",
             "limit up",
+            "credit limit up to",
+            "credit line up to",
             "0% interest",
             "being processed",
             "congrats",
@@ -852,7 +904,38 @@ class TransactionNotificationListener : NotificationListenerService() {
             "get up to",
             "earn up to",
             "win up to",
+            "save up to",
+            "borrow up to",
+            "loan up to",
+            "unlock up to",
+            "enjoy up to",
+            "up to ₱",
+            "up to php",
+            "up to p ",
+            "% off",
+            "off your",
+            "peso off",
+            "pesos off",
+            "discount code",
+            "get discount",
+            "enjoy discount",
+            "free voucher",
             "claim your voucher",
+            "claim now",
+            "redeem now",
+            "apply now",
+            "shop now",
+            "tap to claim",
+            "tap to join",
+            "limited time",
+            "special offer",
+            "exclusive offer",
+            "flash sale",
+            "payday sale",
+            "freebie",
+            "free delivery",
+            "treat yourself",
+            "don't miss",
             "rate your experience",
         )
         private val OTP_NOISE_KEYWORDS = listOf(

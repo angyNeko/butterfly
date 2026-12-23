@@ -1347,4 +1347,51 @@ void main() {
       expect(matches.any((m) => m.entryUuid == originalExpenseUuid), isFalse);
     },
   );
+
+  test(
+    'ignores banking login alerts and promo offers with or without amounts',
+    () {
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final noisySamples = <RawAndroidNotification>[
+        RawAndroidNotification(
+          packageName: 'com.bpi.ng.mobilebanking',
+          title: 'BPI Mobile',
+          text: 'Successful login to your BPI account on Xiaomi 15.',
+          postTimeMillis: ts,
+        ),
+        RawAndroidNotification(
+          packageName: 'ph.com.gotyme',
+          title: 'GoTyme Bank',
+          text: 'You have logged in to GoTyme Bank. Not you? Call us.',
+          postTimeMillis: ts,
+        ),
+        RawAndroidNotification(
+          packageName: 'com.paymaya',
+          title: 'Maya',
+          text: 'Special offer! Enjoy up to ₱500 off your next grocery run. Claim now!',
+          postTimeMillis: ts,
+        ),
+        RawAndroidNotification(
+          packageName: 'com.globe.gcash.android',
+          title: 'GCash',
+          text: 'Borrow up to PHP 50,000 with GLoan! Apply now.',
+          postTimeMillis: ts,
+        ),
+        RawAndroidNotification(
+          packageName: 'ph.seabank.seabank',
+          title: 'SeaBank',
+          text: 'Payday sale! Get PHP 200 free voucher when you shop now.',
+          postTimeMillis: ts,
+        ),
+      ];
+
+      for (final sample in noisySamples) {
+        expect(
+          NotificationParserV2.parse(sample),
+          isNull,
+          reason: 'Expected noise notification to be ignored: ${sample.text}',
+        );
+      }
+    },
+  );
 }

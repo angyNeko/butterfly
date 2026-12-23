@@ -8,7 +8,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -301,24 +304,34 @@ object HyperIslandManager {
             val title = json.optString("title").trim()
             val text = json.optString("text").trim()
             val bigText = json.optString("bigText").trim()
+            val subText = json.optString("subText").trim()
+            val isTestTrigger = json.optBoolean("isTestTrigger", false)
             val body = bigText.ifEmpty { text }
+            val combined = listOf(title, body, subText)
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+
+            // Defense-in-depth: never pop up HyperIsland for promotions, login
+            // alerts, or notifications without a positive monetary amount that
+            // will be dropped before reaching the app's Confirm/Ignore inbox.
+            if (!isTestTrigger &&
+                !TransactionNotificationListener.isRelevantFinancialNotification(combined)
+            ) {
+                return
+            }
+            val amountSnippet = extractQuickAmountSnippet(combined) ?: return
 
             val walletLabel = friendlyProviderLabel(pkg, title)
-            val amountSnippet = extractQuickAmountSnippet("$title $body")
-            val headline = if (amountSnippet != null) {
-                "$walletLabel · $amountSnippet"
-            } else {
-                walletLabel
-            }
+            val headline = "$walletLabel · $amountSnippet"
             val detail = body.ifEmpty { title }.take(110)
 
             showCapturedPaymentIsland(
                 context = appCtx,
                 title = headline,
                 subtitle = detail.ifEmpty { "Tap to review captured payment" },
-                chipText = amountSnippet?.take(9) ?: walletLabel.take(9),
+                chipText = amountSnippet.take(9),
                 pendingCount = 1,
-                isInflow = looksLikeInflow("$title $body"),
+                isInflow = looksLikeInflow(combined),
                 onlyAlertOnce = false,
             )
         } catch (e: Exception) {
@@ -596,11 +609,7 @@ object HyperIslandManager {
             .ifBlank { snapshot.optString("dailyLimitFormatted", "₱500") }
         val statusText = snapshot.optString("dailyStatusText", "$pct%")
 
-        val accentHex = when {
-            isOver -> "#FB7185"
-            ratio >= 0.70 -> "#FBBF24"
-            else -> "#34D399"
-        }
+        val accentHex = spendAccentHex(ratio, isOver)
 
         val title = if (isOver) {
             "Daily Spend · $pct% Over"
@@ -691,13 +700,12 @@ object HyperIslandManager {
         val snapshot = WidgetDataStore.loadSnapshot(appCtx)
         val todayFmt = snapshot?.optString("todayCompact")?.takeIf { it.isNotBlank() } ?: "₱56"
         val limitFmt = snapshot?.optString("dailyLimitCompact")?.takeIf { it.isNotBlank() } ?: "₱700"
-        val pct = if (snapshot != null) {
-            val t = snapshot.optDouble("todayAmount", 56.0)
-            val l = snapshot.optDouble("dailyLimit", 700.0).coerceAtLeast(1.0)
-            ((t / l) * 100.0).roundToInt()
-        } else {
-            8
-        }
+        val todayAmount = snapshot?.optDouble("todayAmount", 56.0) ?: 56.0
+        val dailyLimit = (snapshot?.optDouble("dailyLimit", 700.0) ?: 700.0).coerceAtLeast(1.0)
+        val ratio = if (todayAmount <= 0.0) 0.0 else todayAmount / dailyLimit
+        val pct = (ratio * 100.0).roundToInt()
+        val isOver = snapshot?.optBoolean("isOver", todayAmount > dailyLimit) ?: (todayAmount > dailyLimit)
+        val accentHex = spendAccentHex(ratio, isOver)
 
         val openIntent = buildOpenAppPendingIntent(
             context = appCtx,
@@ -719,7 +727,7 @@ object HyperIslandManager {
             leftTitle = "Red Cracker",
             leftSubtitle = "$todayFmt / $limitFmt",
             rightTitle = "$pct%",
-            highlightHex = "#34D399",
+            highlightHex = accentHex,
             islandFirstFloat = true,
             enableFloat = true,
             islandOrder = true,
@@ -741,8 +749,8 @@ object HyperIslandManager {
             notificationId = NOTIF_ID_TEST_PREVIEW,
             title = title,
             subtitle = subtitle,
-            shortCriticalText = sanitizeShortChip("$pct%"),
-            accentColor = Color.parseColor("#34D399"),
+            shortCriticalText = sanitizeShortChip(if (isOver) "$pct%!" else "$pct%"),
+            accentColor = Color.parseColor(accentHex),
             contentIntent = openIntent,
             actions = actions,
             focusJson = focusJson,
@@ -836,8 +844,10 @@ object HyperIslandManager {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         ensureChannels(context, nm)
 
+        val coloredBadgeIcon = buildColoredIslandIcon(context, accentColor)
         val builder = Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_butterfly)
+            .setLargeIcon(coloredBadgeIcon)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(contentIntent)
@@ -888,10 +898,7 @@ object HyperIslandManager {
             if (isHyperOsDevice()) {
                 putString("miui.focus.param", focusJson)
                 val pics = Bundle().apply {
-                    putParcelable(
-                        PIC_APP_KEY,
-                        Icon.createWithResource(context, R.drawable.ic_stat_butterfly),
-                    )
+                    putParcelable(PIC_APP_KEY, coloredBadgeIcon)
                 }
                 putBundle("miui.focus.pics", pics)
             }
@@ -1094,6 +1101,54 @@ object HyperIslandManager {
         )
     }
 
+    /**
+     * Maps daily spend ratio to a 5-tier color-coded accent:
+     * - `< 50%`       -> Emerald Green (`#34D399`)
+     * - `50% – 69%`   -> Lime Green (`#A3E635`)
+     * - `70% – 89%`   -> Amber (`#FBBF24`)
+     * - `90% – 100%`  -> Orange (`#FB923C`)
+     * - `> 100%`      -> Vivid Red (`#EF4444`)
+     */
+    private fun spendAccentHex(ratio: Double, isOver: Boolean): String = when {
+        isOver || ratio > 1.0 -> "#EF4444"
+        ratio >= 0.90 -> "#FB923C"
+        ratio >= 0.70 -> "#FBBF24"
+        ratio >= 0.50 -> "#A3E635"
+        else -> "#34D399"
+    }
+
+    /**
+     * Renders a crisp circular badge filled with [accentColor] and the white
+     * butterfly emblem centered inside so both collapsed and expanded
+     * HyperIsland capsules display the spend-tier color immediately.
+     */
+    private fun buildColoredIslandIcon(context: Context, accentColor: Int): Icon {
+        return try {
+            val sizePx = 96
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor
+                style = Paint.Style.FILL
+            }
+            val radius = sizePx / 2f
+            canvas.drawCircle(radius, radius, radius, paint)
+
+            val drawable = ContextCompat.getDrawable(context, R.drawable.ic_stat_butterfly)?.mutate()
+            if (drawable != null) {
+                val pad = (sizePx * 0.20f).roundToInt()
+                drawable.setBounds(pad, pad, sizePx - pad, sizePx - pad)
+                drawable.setTint(Color.WHITE)
+                drawable.draw(canvas)
+            }
+            Icon.createWithBitmap(bitmap)
+        } catch (_: Exception) {
+            Icon.createWithResource(context, R.drawable.ic_stat_butterfly).apply {
+                setTint(accentColor)
+            }
+        }
+    }
+
     private fun sanitizeShortChip(raw: String): String {
         val trimmed = raw.trim()
         // Android 16/17 status chips fit up to ~7 characters cleanly before collapsing to icon-only.
@@ -1119,18 +1174,41 @@ object HyperIslandManager {
         }
     }
 
-    private val amountRegex = Regex(
-        """(₱|PHP|Php|USD|\$|€|£)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
-        RegexOption.IGNORE_CASE,
-    )
-
     private fun extractQuickAmountSnippet(text: String): String? {
-        val m = amountRegex.find(text) ?: return null
-        val rawSymbol = m.groupValues[1].uppercase(Locale.US)
-        val num = m.groupValues[2]
-        val sym = if (rawSymbol == "PHP") "₱" else rawSymbol
-        val cleanNum = if (num.endsWith(".00")) num.removeSuffix(".00") else num
-        return "$sym$cleanNum"
+        val leading = TransactionNotificationListener.AMOUNT_REGEX.find(text)
+        if (leading != null) {
+            val rawSymbol = leading.groupValues[1].trim().trimEnd('.').uppercase(Locale.US)
+            val num = leading.groupValues[2]
+            val parsed = num.replace(",", "").toDoubleOrNull()
+            if (parsed != null && parsed > 0.0) {
+                val sym = when (rawSymbol) {
+                    "PHP", "P" -> "₱"
+                    "USD", "US$" -> "$"
+                    else -> rawSymbol
+                }
+                val cleanNum = if (num.endsWith(".00")) num.removeSuffix(".00") else num
+                return "$sym$cleanNum"
+            }
+        }
+        val trailing = TransactionNotificationListener.TRAILING_CURRENCY_AMOUNT_REGEX.find(text)
+        if (trailing != null) {
+            val num = trailing.groupValues[1]
+            val parsed = num.replace(",", "").toDoubleOrNull()
+            if (parsed != null && parsed > 0.0) {
+                val rawCcy = trailing.groupValues[2].uppercase(Locale.US)
+                val sym = when (rawCcy) {
+                    "PHP" -> "₱"
+                    "USD" -> "$"
+                    "EUR" -> "€"
+                    "GBP" -> "£"
+                    "JPY" -> "¥"
+                    else -> "$rawCcy "
+                }
+                val cleanNum = if (num.endsWith(".00")) num.removeSuffix(".00") else num
+                return "$sym$cleanNum"
+            }
+        }
+        return null
     }
 
     private fun looksLikeInflow(text: String): Boolean {

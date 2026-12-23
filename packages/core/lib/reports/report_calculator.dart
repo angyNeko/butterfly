@@ -157,6 +157,14 @@ abstract final class ReportCalculator {
       );
     }
 
+    // Pre-index paid occurrences per schedule for variable rolling-average estimates.
+    final paidBySchedule = <String, List<ScheduleOccurrence>>{};
+    for (final occ in occurrences) {
+      if (occ.isPaid && occ.amountMinor > 0) {
+        paidBySchedule.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
+      }
+    }
+
     // 2. Active static schedules projected forward from nextRunDate.
     for (final sched in schedules) {
       if (!sched.active || sched.timingMode != ScheduleTimingMode.staticTiming) {
@@ -170,7 +178,11 @@ abstract final class ReportCalculator {
       if (cadence == null) continue;
 
       final template = ScheduleTemplate.fromJsonString(sched.templateJson);
-      if (template.amountMinor <= 0) continue;
+      final resolved = resolveProjectedScheduleAmount(
+        template: template,
+        occurrences: paidBySchedule[sched.uuid] ?? const [],
+      );
+      if (resolved.amountMinor <= 0 && !template.isVariableAmount) continue;
       if (template.currencyCode.toUpperCase() != upperCcy) continue;
 
       final anchor = parseIsoDate(sched.nextRunDate);
@@ -195,7 +207,7 @@ abstract final class ReportCalculator {
               id: 'sched:${sched.uuid}:$iso',
               title: sched.name,
               date: iso,
-              amountMinor: template.amountMinor,
+              amountMinor: resolved.amountMinor,
               currencyCode: template.currencyCode,
               kind: sched.kind,
               isPaid: false,
@@ -203,6 +215,7 @@ abstract final class ReportCalculator {
               scheduleUuid: sched.uuid,
               accountUuid: sched.accountUuid,
               merchantUuid: sched.merchantUuid,
+              isVariableAmount: template.isVariableAmount,
             ),
           );
         }

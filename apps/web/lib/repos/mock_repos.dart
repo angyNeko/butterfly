@@ -1640,6 +1640,40 @@ class _MockScheduleRepo implements ScheduleRepository {
   }
 
   @override
+  Future<void> skipStaticOccurrence({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  }) async {
+    final id = newUuidV7();
+    _db.scheduleOccurrences[id] = ScheduleOccurrence(
+      uuid: id,
+      scheduleUuid: scheduleUuid,
+      sequence: 1,
+      dueDate: dueDate,
+      amountMinor: amountMinor,
+      currencyCode: currencyCode,
+      status: ScheduleOccurrenceStatus.skipped,
+      memo: memo,
+    );
+    if (nextRunDate != null) {
+      final existing = _db.schedules[scheduleUuid];
+      if (existing != null) {
+        _db.schedules[scheduleUuid] = existing.copyWith(
+          nextRunDate: nextRunDate,
+          remainingCycles: remainingCycles,
+          active: remainingCycles == null || remainingCycles > 0,
+        );
+      }
+    }
+    _db._signal.notify();
+  }
+
+  @override
   Future<void> advanceSchedule(
     String scheduleUuid, {
     required String nextRunDate,

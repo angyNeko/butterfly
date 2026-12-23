@@ -308,6 +308,8 @@ class MonthlyDueItem {
   final bool isPaid;
   final bool isSkipped;
   final int? remainingCycles;
+  final bool isVariableAmount;
+  final int? rollingAverageSampleCount;
 
   const MonthlyDueItem({
     required this.id,
@@ -328,6 +330,8 @@ class MonthlyDueItem {
     this.isPaid = false,
     this.isSkipped = false,
     this.remainingCycles,
+    this.isVariableAmount = false,
+    this.rollingAverageSampleCount,
   });
 
   @override
@@ -351,10 +355,12 @@ class MonthlyDueItem {
           accountUuid == other.accountUuid &&
           isPaid == other.isPaid &&
           isSkipped == other.isSkipped &&
-          remainingCycles == other.remainingCycles;
+          remainingCycles == other.remainingCycles &&
+          isVariableAmount == other.isVariableAmount &&
+          rollingAverageSampleCount == other.rollingAverageSampleCount;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         id,
         title,
         dueDate,
@@ -373,7 +379,9 @@ class MonthlyDueItem {
         isPaid,
         isSkipped,
         remainingCycles,
-      );
+        isVariableAmount,
+        rollingAverageSampleCount,
+      ]);
 }
 
 /// Philippine Tax & Statutory year-to-date rollup derived from `accounts.tax_tag`.

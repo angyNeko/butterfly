@@ -104,6 +104,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
   String? _hydratedEntryUuid;
   String? _preservedExternalRef;
   bool _submitting = false;
+  bool _submitted = false;
   String? _error;
 
   @override
@@ -702,6 +703,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
     } else {
       setState(() {
         _error = result.error;
+        _submitted = true;
         _submitting = false;
       });
     }
@@ -926,6 +928,10 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: HyperRequiredLegend(),
+                    ),
                     TextField(
                       controller: _amountCtrl,
                       keyboardType:
@@ -934,10 +940,16 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                         fontWeight: FontWeight.w800,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      decoration: InputDecoration(
-                        labelText: _useForeignCurrency && supportsFx
+                      decoration: hyperInputDecoration(
+                        context,
+                        label: _useForeignCurrency && supportsFx
                             ? 'Billed Amount (${spec.code})'
                             : 'Amount (${spec.code})',
+                        required: true,
+                        hasError: _submitted &&
+                            ((parseMinorInput(_amountCtrl.text, spec) ?? 0) <=
+                                0),
+                        errorText: 'Enter an amount > 0',
                         prefixText: '${spec.symbol} ',
                         hintText: '0.00',
                         suffixIcon: supportsFx
@@ -966,6 +978,7 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                             : null,
                       ),
                       onChanged: (val) {
+                        if (_submitted) setState(() {});
                         if (!_useForeignCurrency || !supportsFx) {
                           return;
                         }
@@ -1300,10 +1313,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     expenseAccounts.any((a) => a.uuid == _expenseAccountUuid)
                         ? _expenseAccountUuid
                         : null,
-                decoration: InputDecoration(
-                  labelText: _mode == ManualEntryMode.refund
+                decoration: hyperInputDecoration(
+                  context,
+                  label: _mode == ManualEntryMode.refund
                       ? 'Original Expense Category'
                       : 'Expense Category',
+                  required: true,
+                  hasError: _submitted && _expenseAccountUuid == null,
+                  errorText: 'Select a category',
                 ),
                 items: [
                   for (final a in expenseAccounts)
@@ -1322,10 +1339,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     liquidAccounts.any((a) => a.uuid == _paymentAccountUuid)
                         ? _paymentAccountUuid
                         : null,
-                decoration: InputDecoration(
-                  labelText: _mode == ManualEntryMode.refund
+                decoration: hyperInputDecoration(
+                  context,
+                  label: _mode == ManualEntryMode.refund
                       ? 'Refund To Account'
                       : 'Paid From Account',
+                  required: true,
+                  hasError: _submitted && _paymentAccountUuid == null,
+                  errorText: 'Select an account',
                 ),
                 items: [
                   for (final a in liquidAccounts)
@@ -1436,8 +1457,12 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     incomeAccounts.any((a) => a.uuid == _incomeAccountUuid)
                         ? _incomeAccountUuid
                         : null,
-                decoration: const InputDecoration(
-                  labelText: 'Income Category',
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Income Category',
+                  required: true,
+                  hasError: _submitted && _incomeAccountUuid == null,
+                  errorText: 'Select an income category',
                 ),
                 items: [
                   for (final a in incomeAccounts)
@@ -1458,8 +1483,14 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     assetAccounts.any((a) => a.uuid == _depositAccountUuid)
                         ? _depositAccountUuid
                         : assetAccounts.firstOrNull?.uuid,
-                decoration: const InputDecoration(
-                  labelText: 'Deposit To Wallet',
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Deposit To Wallet',
+                  required: true,
+                  hasError: _submitted &&
+                      _depositAccountUuid == null &&
+                      assetAccounts.isEmpty,
+                  errorText: 'Select a wallet',
                 ),
                 items: [
                   for (final a in assetAccounts)
@@ -1505,7 +1536,13 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     liquidAccounts.any((a) => a.uuid == _fromAccountUuid)
                         ? _fromAccountUuid
                         : null,
-                decoration: const InputDecoration(labelText: 'From Account'),
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'From Account',
+                  required: true,
+                  hasError: _submitted && _fromAccountUuid == null,
+                  errorText: 'Select source account',
+                ),
                 items: [
                   for (final a in liquidAccounts)
                     DropdownMenuItem(
@@ -1523,8 +1560,17 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     liquidAccounts.any((a) => a.uuid == _toAccountUuid)
                         ? _toAccountUuid
                         : null,
-                decoration: const InputDecoration(
-                  labelText: 'To Account / Credit Card',
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'To Account / Credit Card',
+                  required: true,
+                  hasError: _submitted &&
+                      (_toAccountUuid == null ||
+                          _toAccountUuid == _fromAccountUuid),
+                  errorText: _toAccountUuid == _fromAccountUuid &&
+                          _toAccountUuid != null
+                      ? 'Choose a different account'
+                      : 'Select destination account',
                 ),
                 items: [
                   for (final a in liquidAccounts)
@@ -1575,7 +1621,13 @@ class _EntryComposerSheetState extends ConsumerState<_EntryComposerSheet> {
                     liquidAccounts.any((a) => a.uuid == _openingAccountUuid)
                         ? _openingAccountUuid
                         : null,
-                decoration: const InputDecoration(labelText: 'Wallet / Card'),
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Wallet / Card',
+                  required: true,
+                  hasError: _submitted && _openingAccountUuid == null,
+                  errorText: 'Select a wallet or card',
+                ),
                 items: [
                   for (final a in liquidAccounts)
                     DropdownMenuItem(

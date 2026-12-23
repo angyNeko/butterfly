@@ -813,6 +813,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
   bool _init = false;
   bool _rateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
+  bool _submitted = false;
   bool _saving = false;
 
   @override
@@ -915,7 +916,10 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
 
     if (!_init && accounts.isNotEmpty) {
       _init = true;
-      _amountCtrl.text = wideEditableMajor(widget.due.amountMinor, spec);
+      _amountCtrl.text =
+          (widget.due.isVariableAmount && widget.due.amountMinor <= 0)
+              ? ''
+              : wideEditableMajor(widget.due.amountMinor, spec);
       _paymentAccountUuid = liquid
               .any((a) => a.uuid == tpl?.paymentOrDepositAccountUuid)
           ? tpl?.paymentOrDepositAccountUuid
@@ -963,6 +967,18 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         _rateOrFeeEdited &&
         normalizedNewBps != selectedCard.interestRateBps;
 
+    final amountHasError = _submitted && amountMinor <= 0;
+    final payFromHasError = _submitted && _paymentAccountUuid == null;
+    final categoryHasError = _submitted && _catAccountUuid == null;
+    final canSkipStatic = widget.due.occurrenceUuid == null &&
+        widget.schedule != null &&
+        widget.due.timingMode == ScheduleTimingMode.staticTiming;
+    final variableAmountHelper = widget.due.isVariableAmount
+        ? (widget.due.rollingAverageSampleCount != null
+            ? 'Estimated from last ${widget.due.rollingAverageSampleCount} payments — adjust to actual'
+            : 'Variable bill — enter actual amount paid')
+        : null;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(
@@ -988,6 +1004,11 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               'Due ${widget.due.dueDate}',
             ].join(' · '),
           ),
+          const SizedBox(height: 6),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: HyperRequiredLegend(),
+          ),
           if (isCardPayment) ...[
             const SizedBox(height: 10),
             Text(
@@ -1000,17 +1021,23 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
           ],
           const SizedBox(height: 14),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: TextField(
                   controller: _amountCtrl,
-                  onChanged: isCardPayment
-                      ? (_) => setState(() => _recalcFeeFromRate(spec))
-                      : null,
-                  decoration: InputDecoration(
-                    labelText: isCardPayment
+                  onChanged: (_) => setState(() {
+                    if (isCardPayment) _recalcFeeFromRate(spec);
+                  }),
+                  decoration: hyperInputDecoration(
+                    context,
+                    label: isCardPayment
                         ? 'Principal (${spec.code})'
                         : 'Amount (${spec.code})',
+                    required: true,
+                    hasError: amountHasError,
+                    errorText: 'Enter an amount greater than 0',
+                    helperText: variableAmountHelper,
                     prefixText: '${spec.symbol} ',
                   ),
                 ),
@@ -1189,8 +1216,12 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
             initialValue: liquid.any((a) => a.uuid == _paymentAccountUuid)
                 ? _paymentAccountUuid
                 : null,
-            decoration: InputDecoration(
-              labelText: isIncome ? 'Deposit To' : 'Pay From',
+            decoration: hyperInputDecoration(
+              context,
+              label: isIncome ? 'Deposit To' : 'Pay From',
+              required: true,
+              hasError: payFromHasError,
+              errorText: 'Select an account',
             ),
             items: [
               for (final a in liquid)
@@ -1203,12 +1234,16 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
             initialValue: cats.any((a) => a.uuid == _catAccountUuid)
                 ? _catAccountUuid
                 : null,
-            decoration: InputDecoration(
-              labelText: isIncome
+            decoration: hyperInputDecoration(
+              context,
+              label: isIncome
                   ? 'Income Type'
                   : isCardPayment
                       ? 'Credit Card to Pay'
                       : 'Category',
+              required: true,
+              hasError: categoryHasError,
+              errorText: 'Select a category',
             ),
             items: [
               for (final a in cats)
@@ -1237,15 +1272,41 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              if (widget.due.occurrenceUuid != null) ...[
+              if (widget.due.occurrenceUuid != null || canSkipStatic) ...[
                 OutlinedButton(
                   onPressed: _saving
                       ? null
                       : () async {
                           setState(() => _saving = true);
-                          await ref
-                              .read(scheduleRepositoryProvider)
-                              .skipOccurrence(widget.due.occurrenceUuid!);
+                          final schedRepo =
+                              ref.read(scheduleRepositoryProvider);
+                          if (widget.due.occurrenceUuid != null) {
+                            await schedRepo
+                                .skipOccurrence(widget.due.occurrenceUuid!);
+                          } else if (widget.schedule != null) {
+                            final sched = widget.schedule!;
+                            final cadence = cadences
+                                .where((c) => c.uuid == sched.cadenceUuid)
+                                .firstOrNull;
+                            final nextDate = cadence != null
+                                ? advanceScheduleNextRunDate(
+                                    widget.due.dueDate,
+                                    cadence,
+                                  )
+                                : sched.nextRunDate;
+                            final nextRem = sched.remainingCycles == null
+                                ? null
+                                : (sched.remainingCycles! - 1).clamp(0, 9999);
+                            await schedRepo.skipStaticOccurrence(
+                              scheduleUuid: sched.uuid,
+                              dueDate: widget.due.dueDate,
+                              amountMinor: widget.due.amountMinor,
+                              currencyCode: spec.code,
+                              nextRunDate: nextDate,
+                              remainingCycles: nextRem,
+                              memo: widget.due.title,
+                            );
+                          }
                           if (context.mounted) Navigator.pop(context);
                         },
                   child: const Text('Skip'),
@@ -1269,12 +1330,11 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                             minor <= 0 ||
                             fee < 0 ||
                             _paymentAccountUuid == null ||
-                            _catAccountUuid == null) {
-                          return;
-                        }
-                        if (!isIncome &&
-                            fee > 0 &&
-                            _interestExpenseUuid == null) {
+                            _catAccountUuid == null ||
+                            (!isIncome &&
+                                fee > 0 &&
+                                _interestExpenseUuid == null)) {
+                          setState(() => _submitted = true);
                           return;
                         }
                         setState(() => _saving = true);
@@ -1511,6 +1571,9 @@ class _WideScheduleEditorBodyState
   String? _paymentAccountUuid;
   String? _catAccountUuid;
   final Set<String> _tagUuids = {};
+  bool _isVariableAmount = false;
+  bool _useRollingAverage = true;
+  bool _submitted = false;
   bool _init = false;
   bool _saving = false;
 
@@ -1621,7 +1684,12 @@ class _WideScheduleEditorBodyState
       final existing = widget.existing;
       if (existing != null) {
         final tpl = ScheduleTemplate.fromJsonString(existing.templateJson);
-        _amountCtrl.text = wideEditableMajor(tpl.amountMinor, spec);
+        _isVariableAmount = tpl.isVariableAmount;
+        _useRollingAverage =
+            tpl.isVariableAmount ? tpl.useRollingAverage : true;
+        _amountCtrl.text = (tpl.isVariableAmount && tpl.amountMinor <= 0)
+            ? ''
+            : wideEditableMajor(tpl.amountMinor, spec);
         _cadenceUuid = existing.cadenceUuid ?? cadences.first.uuid;
         _providerUuid = existing.providerUuid;
         _merchantUuid = existing.merchantUuid;
@@ -1695,9 +1763,23 @@ class _WideScheduleEditorBodyState
                   ],
                 ),
                 const SizedBox(height: 12),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: HyperRequiredLegend(),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Bill Name'),
+                  onChanged: (_) {
+                    if (_submitted) setState(() {});
+                  },
+                  decoration: hyperInputDecoration(
+                    context,
+                    label: 'Bill Name',
+                    required: true,
+                    hasError: _submitted && _nameCtrl.text.trim().isEmpty,
+                    errorText: 'Enter a bill name',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 SegmentedButton<ScheduleTimingMode>(
@@ -1725,12 +1807,29 @@ class _WideScheduleEditorBodyState
                 const SizedBox(height: 12),
                 if (_timingMode == ScheduleTimingMode.staticTiming) ...[
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: TextField(
                           controller: _amountCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Amount (${spec.code})',
+                          onChanged: (_) {
+                            if (_submitted) setState(() {});
+                          },
+                          decoration: hyperInputDecoration(
+                            context,
+                            label: _isVariableAmount
+                                ? 'Estimate (${spec.code}, optional)'
+                                : 'Amount (${spec.code})',
+                            required: !_isVariableAmount,
+                            hasError: _submitted &&
+                                !_isVariableAmount &&
+                                ((wideParseMinor(_amountCtrl.text, spec) ??
+                                        0) <=
+                                    0),
+                            errorText: 'Enter an amount > 0',
+                            hintText: _isVariableAmount
+                                ? 'Leave blank for TBD'
+                                : null,
                             prefixText: '${spec.symbol} ',
                           ),
                         ),
@@ -1750,12 +1849,58 @@ class _WideScheduleEditorBodyState
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 6),
+                  SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _isVariableAmount,
+                    onChanged: (v) => setState(() => _isVariableAmount = v),
+                    title: const Text(
+                      'Variable / Estimated amount',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Price varies each time (e.g. laundry, utilities). Enter actual amount when paying.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (_isVariableAmount)
+                    SwitchListTile.adaptive(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: _useRollingAverage,
+                      onChanged: (v) => setState(() => _useRollingAverage = v),
+                      title: const Text(
+                        'Auto-estimate from past payments',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Uses rolling average of your last 6 paid bills for forecasts & reports.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     initialValue: cadences.any((c) => c.uuid == _cadenceUuid)
                         ? _cadenceUuid
                         : null,
-                    decoration: const InputDecoration(labelText: 'How often'),
+                    decoration: hyperInputDecoration(
+                      context,
+                      label: 'How often',
+                      required: true,
+                      hasError: _submitted && _cadenceUuid == null,
+                      errorText: 'Select a frequency',
+                    ),
                     items: [
                       for (final c in cadences)
                         DropdownMenuItem(value: c.uuid, child: Text(c.name)),
@@ -1774,6 +1919,7 @@ class _WideScheduleEditorBodyState
                   ],
                 ] else if (_timingMode == ScheduleTimingMode.oneTime) ...[
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: TextField(
@@ -1781,8 +1927,18 @@ class _WideScheduleEditorBodyState
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: InputDecoration(
-                            labelText: 'Amount (${spec.code})',
+                          onChanged: (_) {
+                            if (_submitted) setState(() {});
+                          },
+                          decoration: hyperInputDecoration(
+                            context,
+                            label: 'Amount (${spec.code})',
+                            required: true,
+                            hasError: _submitted &&
+                                ((wideParseMinor(_amountCtrl.text, spec) ??
+                                        0) <=
+                                    0),
+                            errorText: 'Enter an amount > 0',
                             prefixText: '${spec.symbol} ',
                           ),
                         ),
@@ -2155,7 +2311,10 @@ class _WideScheduleEditorBodyState
                     ? null
                     : () async {
                         final name = _nameCtrl.text.trim();
-                        if (name.isEmpty) return;
+                        if (name.isEmpty) {
+                          setState(() => _submitted = true);
+                          return;
+                        }
 
                         final schedRepo = ref.read(scheduleRepositoryProvider);
                         final scheduleUuid =
@@ -2224,7 +2383,10 @@ class _WideScheduleEditorBodyState
                           );
                         } else if (_timingMode == ScheduleTimingMode.oneTime) {
                           final minor = wideParseMinor(_amountCtrl.text, spec);
-                          if (minor == null || minor <= 0) return;
+                          if (minor == null || minor <= 0) {
+                            setState(() => _submitted = true);
+                            return;
+                          }
                           setState(() => _saving = true);
                           final existingLine = _lines.firstOrNull;
                           final draft = ScheduleOccurrenceDraft(
@@ -2265,10 +2427,17 @@ class _WideScheduleEditorBodyState
                             [draft],
                           );
                         } else {
-                          final minor = wideParseMinor(_amountCtrl.text, spec);
-                          if (minor == null ||
-                              minor <= 0 ||
+                          final parsedMinor =
+                              wideParseMinor(_amountCtrl.text, spec);
+                          final minor = _isVariableAmount
+                              ? (parsedMinor != null && parsedMinor > 0
+                                  ? parsedMinor
+                                  : 0)
+                              : parsedMinor;
+                          if ((!_isVariableAmount &&
+                                  (minor == null || minor <= 0)) ||
                               _cadenceUuid == null) {
+                            setState(() => _submitted = true);
                             return;
                           }
                           setState(() => _saving = true);
@@ -2276,12 +2445,15 @@ class _WideScheduleEditorBodyState
                               ? int.tryParse(_cyclesCtrl.text.trim())
                               : null;
                           final tpl = ScheduleTemplate(
-                            amountMinor: minor,
+                            amountMinor: minor ?? 0,
                             currencyCode: spec.code,
                             expenseOrIncomeAccountUuid: _catAccountUuid,
                             paymentOrDepositAccountUuid: _paymentAccountUuid,
                             tagUuids: _tagUuids.toList(),
                             memo: name,
+                            isVariableAmount: _isVariableAmount,
+                            useRollingAverage:
+                                _isVariableAmount && _useRollingAverage,
                           );
                           await schedRepo.upsertWithOccurrences(
                             LedgerSchedule(

@@ -127,6 +127,19 @@ abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
   /// Marks an unpaid child occurrence as skipped without posting a ledger entry.
   Future<void> skipOccurrence(String occurrenceUuid);
 
+  /// Materializes a skipped occurrence row for a static recurring schedule
+  /// (without posting a ledger entry) and advances `nextRunDate` /
+  /// `remainingCycles` so the skipped date does not reappear.
+  Future<void> skipStaticOccurrence({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  });
+
   Future<void> advanceSchedule(
     String scheduleUuid, {
     required String nextRunDate,

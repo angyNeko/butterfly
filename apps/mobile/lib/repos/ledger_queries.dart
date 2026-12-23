@@ -630,6 +630,48 @@ class DriftLedgerQueries {
           ''',
         ).get();
 
+        // Pre-fetch recent paid occurrences for any static variable schedules
+        // using rolling-average estimation.
+        final parsedTemplates = <String, ScheduleTemplate>{};
+        final rollingScheduleUuids = <String>[];
+        for (final row in scheduleRows) {
+          final schedUuid = row.read<String>('schedule_uuid');
+          final tpl =
+              ScheduleTemplate.fromJsonString(row.read<String>('template_json'));
+          parsedTemplates[schedUuid] = tpl;
+          if (tpl.isVariableAmount && tpl.useRollingAverage) {
+            rollingScheduleUuids.add(schedUuid);
+          }
+        }
+
+        final paidBySchedule = <String, List<ScheduleOccurrence>>{};
+        if (rollingScheduleUuids.isNotEmpty) {
+          final paidRows = await (db.select(db.scheduleOccurrences)
+                ..where(
+                  (t) =>
+                      t.scheduleUuid.isIn(rollingScheduleUuids) &
+                      t.status.equals(ScheduleOccurrenceStatus.paid.dbValue) &
+                      t.deletedAt.isNull(),
+                ))
+              .get();
+          for (final p in paidRows) {
+            paidBySchedule.putIfAbsent(p.scheduleUuid, () => []).add(
+                  ScheduleOccurrence(
+                    uuid: p.uuid,
+                    scheduleUuid: p.scheduleUuid,
+                    sequence: p.sequence,
+                    dueDate: p.dueDate,
+                    amountMinor: p.amountMinor,
+                    currencyCode: p.currencyCode,
+                    status: ScheduleOccurrenceStatus.paid,
+                    paidDate: p.paidDate,
+                    linkedEntryUuid: p.linkedEntryUuid,
+                    memo: p.memo,
+                  ),
+                );
+          }
+        }
+
         for (final row in scheduleRows) {
           final nextRun = _parseIsoDate(row.read<String>('next_run_date'));
           if (nextRun == null) continue;
@@ -650,8 +692,13 @@ class DriftLedgerQueries {
             remainingCycles: remainingCycles,
           );
 
-          final parsed = _parseScheduleTemplate(row.read<String>('template_json'));
           final schedUuid = row.read<String>('schedule_uuid');
+          final tpl = parsedTemplates[schedUuid] ??
+              ScheduleTemplate.fromJsonString(row.read<String>('template_json'));
+          final resolved = resolveProjectedScheduleAmount(
+            template: tpl,
+            occurrences: paidBySchedule[schedUuid] ?? const [],
+          );
           final materialized = materializedDatesBySchedule[schedUuid];
 
           for (var i = 0; i < occurrences.length; i++) {
@@ -662,8 +709,8 @@ class DriftLedgerQueries {
                 id: 'schedule:$schedUuid:$iso',
                 title: row.read<String>('name'),
                 dueDate: iso,
-                amountMinor: parsed.amountMinor,
-                currencyCode: parsed.currencyCode,
+                amountMinor: resolved.amountMinor,
+                currencyCode: tpl.currencyCode,
                 source: MonthlyDueSource.schedule,
                 scheduleUuid: schedUuid,
                 timingMode: ScheduleTimingMode.staticTiming,
@@ -672,6 +719,8 @@ class DriftLedgerQueries {
                 accountUuid: row.readNullable<String>('account_uuid'),
                 isPaid: false,
                 remainingCycles: remainingCycles,
+                isVariableAmount: tpl.isVariableAmount,
+                rollingAverageSampleCount: resolved.rollingAverageSampleCount,
               ),
             );
           }
@@ -1384,25 +1433,6 @@ class DriftLedgerQueries {
       }
     } catch (_) {}
     return const [];
-  }
-
-  static ({int amountMinor, String currencyCode}) _parseScheduleTemplate(
-    String templateJson,
-  ) {
-    try {
-      final decoded = jsonDecode(templateJson);
-      if (decoded is Map<String, dynamic>) {
-        final rawAmount =
-            decoded['amountMinor'] ?? decoded['amount_minor'] ?? 0;
-        final amount = rawAmount is num ? rawAmount.round() : 0;
-        final currency =
-            (decoded['currencyCode'] ?? decoded['currency_code'] ?? 'PHP')
-                .toString()
-                .toUpperCase();
-        return (amountMinor: amount, currencyCode: currency);
-      }
-    } catch (_) {}
-    return (amountMinor: 0, currencyCode: 'PHP');
   }
 
   static DateTime? _parseIsoDate(String iso) {

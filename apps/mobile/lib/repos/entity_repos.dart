@@ -1546,6 +1546,47 @@ class DriftScheduleRepository
   }
 
   @override
+  Future<void> skipStaticOccurrence({
+    required String scheduleUuid,
+    required String dueDate,
+    required int amountMinor,
+    required String currencyCode,
+    String? nextRunDate,
+    int? remainingCycles,
+    String? memo,
+  }) async {
+    await db.transaction(() async {
+      final now = nowEpochMs();
+      await db.into(db.scheduleOccurrences).insert(
+            ScheduleOccurrencesCompanion.insert(
+              uuid: newUuidV7(),
+              scheduleUuid: scheduleUuid,
+              sequence: const Value(1),
+              dueDate: dueDate,
+              amountMinor: amountMinor,
+              currencyCode: currencyCode,
+              status: Value(ScheduleOccurrenceStatus.skipped.dbValue),
+              memo: Value(memo),
+              updatedAt: now,
+            ),
+          );
+      if (nextRunDate != null) {
+        final stillActive = remainingCycles == null || remainingCycles > 0;
+        await (db.update(db.schedules)
+              ..where((t) => t.uuid.equals(scheduleUuid)))
+            .write(
+          SchedulesCompanion(
+            nextRunDate: Value(nextRunDate),
+            remainingCycles: Value(remainingCycles),
+            active: Value(stillActive),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+    });
+  }
+
+  @override
   Future<void> advanceSchedule(
     String scheduleUuid, {
     required String nextRunDate,

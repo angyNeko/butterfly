@@ -298,10 +298,19 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                   .titleLarge
                   ?.copyWith(fontWeight: FontWeight.w800),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 6),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: HyperRequiredLegend(),
+            ),
+            const SizedBox(height: 14),
             TextFormField(
               controller: _nameCtrl,
-              decoration: const InputDecoration(labelText: 'Account Name'),
+              decoration: hyperInputDecoration(
+                context,
+                label: 'Account Name',
+                required: true,
+              ),
               textCapitalization: TextCapitalization.words,
               validator: (v) =>
                   (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
@@ -309,7 +318,11 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _groupUuid,
-              decoration: const InputDecoration(labelText: 'Account Group'),
+              decoration: hyperInputDecoration(
+                context,
+                label: 'Account Group',
+                required: true,
+              ),
               items: [
                 for (final g in widget.groups)
                   DropdownMenuItem(
@@ -329,7 +342,11 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: _currencyCode,
-                    decoration: const InputDecoration(labelText: 'Currency'),
+                    decoration: hyperInputDecoration(
+                      context,
+                      label: 'Currency',
+                      required: true,
+                    ),
                     items: [
                       for (final c in widget.currencies)
                         DropdownMenuItem(

@@ -69,12 +69,16 @@ abstract final class CashFlowProjector {
       for (final c in input.cadences) c.uuid: c,
     };
 
-    // Index unpaid occurrences by scheduleUuid for loans & manual/one-time bills.
+    // Index unpaid occurrences by scheduleUuid for loans & manual/one-time bills,
+    // and paid occurrences for variable-amount rolling-average estimation.
     final unpaidBySchedule = <String, List<ScheduleOccurrence>>{};
+    final paidBySchedule = <String, List<ScheduleOccurrence>>{};
     for (final occ in input.occurrences) {
       if (occ.status == ScheduleOccurrenceStatus.unpaid &&
           occ.linkedEntryUuid == null) {
         unpaidBySchedule.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
+      } else if (occ.isPaid && occ.amountMinor > 0) {
+        paidBySchedule.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
       }
     }
 
@@ -261,10 +265,16 @@ abstract final class CashFlowProjector {
             }
           }
 
+          final resolved = resolveProjectedScheduleAmount(
+            template: tmpl,
+            occurrences: paidBySchedule[sched.uuid] ?? const [],
+          );
+          if (resolved.amountMinor <= 0) continue;
+
           for (final dt in dates) {
             if (!dt.isAfter(today) || dt.isAfter(windowEnd)) continue;
             final converted = ForecastResult.convertToTargetMinor(
-              sourceMinor: tmpl.amountMinor,
+              sourceMinor: resolved.amountMinor,
               sourceCurrencyCode: tmpl.currencyCode,
               targetSpec: input.currencySpec,
               currencies: input.currencies,

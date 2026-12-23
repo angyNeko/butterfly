@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import '../models/enums.dart';
+import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 
 /// Structured payload stored inside `schedules.template_json`.
@@ -28,6 +29,15 @@ class ScheduleTemplate {
   final List<String> tagUuids;
   final String? memo;
 
+  /// When `true`, the bill amount varies per occurrence (e.g. weekly laundry,
+  /// utilities) and [amountMinor] is treated as an optional estimate (may be 0).
+  final bool isVariableAmount;
+
+  /// When `true` alongside [isVariableAmount], future projected occurrences
+  /// automatically estimate their amount from the rolling average of recent
+  /// paid occurrences (falling back to [amountMinor] when no history exists).
+  final bool useRollingAverage;
+
   const ScheduleTemplate({
     required this.amountMinor,
     this.currencyCode = 'PHP',
@@ -37,6 +47,8 @@ class ScheduleTemplate {
     this.interestExpenseAccountUuid,
     this.tagUuids = const [],
     this.memo,
+    this.isVariableAmount = false,
+    this.useRollingAverage = false,
   });
 
   factory ScheduleTemplate.fromJsonString(String raw) {
@@ -53,6 +65,12 @@ class ScheduleTemplate {
         final tags = rawTags is List
             ? rawTags.map((e) => e.toString()).toList(growable: false)
             : const <String>[];
+        final isVar = (decoded['isVariableAmount'] ??
+                decoded['is_variable_amount']) ==
+            true;
+        final useAvg = (decoded['useRollingAverage'] ??
+                decoded['use_rolling_average']) ==
+            true;
         return ScheduleTemplate(
           amountMinor: amount,
           currencyCode: ccy,
@@ -72,6 +90,8 @@ class ScheduleTemplate {
               ?.toString(),
           tagUuids: tags,
           memo: decoded['memo']?.toString(),
+          isVariableAmount: isVar,
+          useRollingAverage: useAvg,
         );
       }
     } catch (_) {}
@@ -91,7 +111,74 @@ class ScheduleTemplate {
           'interestExpenseAccountUuid': interestExpenseAccountUuid,
         if (tagUuids.isNotEmpty) 'tagUuids': tagUuids,
         if (memo != null && memo!.trim().isNotEmpty) 'memo': memo!.trim(),
+        if (isVariableAmount) 'isVariableAmount': true,
+        if (isVariableAmount && useRollingAverage) 'useRollingAverage': true,
       });
+}
+
+/// Rolling-average estimate derived from recent paid occurrences of a variable
+/// recurring schedule.
+class RollingAverageEstimate {
+  final int averageMinor;
+  final int sampleCount;
+
+  const RollingAverageEstimate({
+    required this.averageMinor,
+    required this.sampleCount,
+  });
+}
+
+/// Computes the rounded mean of up to [maxSamples] most recent paid
+/// occurrences with a positive amount, or returns `null` if none exist.
+RollingAverageEstimate? computeRollingAverageMinor(
+  Iterable<ScheduleOccurrence> occurrences, {
+  int maxSamples = 6,
+}) {
+  final paid = occurrences
+      .where((o) => o.isPaid && o.amountMinor > 0)
+      .toList(growable: false);
+  if (paid.isEmpty) return null;
+  paid.sort((a, b) {
+    final dateA = a.paidDate ?? a.dueDate;
+    final dateB = b.paidDate ?? b.dueDate;
+    return dateB.compareTo(dateA);
+  });
+  final takeCount = paid.length < maxSamples ? paid.length : maxSamples;
+  var sum = 0;
+  for (var i = 0; i < takeCount; i++) {
+    sum += paid[i].amountMinor;
+  }
+  return RollingAverageEstimate(
+    averageMinor: (sum / takeCount).round(),
+    sampleCount: takeCount,
+  );
+}
+
+/// Resolves the projected minor-unit amount for a static recurring schedule,
+/// using the rolling average of recent paid occurrences when
+/// `template.isVariableAmount && template.useRollingAverage` is enabled.
+({int amountMinor, int? rollingAverageSampleCount})
+    resolveProjectedScheduleAmount({
+  required ScheduleTemplate template,
+  Iterable<ScheduleOccurrence> occurrences = const [],
+  int maxSamples = 6,
+}) {
+  if (template.isVariableAmount && template.useRollingAverage) {
+    final avg = computeRollingAverageMinor(
+      occurrences,
+      maxSamples: maxSamples,
+    );
+    if (avg != null) {
+      return (
+        amountMinor: avg.averageMinor,
+        rollingAverageSampleCount: avg.sampleCount,
+      );
+    }
+  }
+  return (
+    amountMinor: template.amountMinor,
+    rollingAverageSampleCount: null,
+  );
 }
 
 /// Formats a [DateTime] as calendar ISO `YYYY-MM-DD`.

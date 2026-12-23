@@ -1,7 +1,7 @@
 name: butterfly_web
 description: "Flutter Web entrypoint for Butterfly (strictly isolated from Drift and mobile plugins)."
 publish_to: 'none'
-version: 1.0.13
+version: 1.0.14
 resolution: workspace
 
 environment:

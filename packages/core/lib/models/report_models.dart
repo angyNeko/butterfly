@@ -132,6 +132,7 @@ class ProjectedScheduleItem {
   final String scheduleUuid;
   final String? accountUuid;
   final String? merchantUuid;
+  final bool isVariableAmount;
 
   const ProjectedScheduleItem({
     required this.id,
@@ -145,6 +146,7 @@ class ProjectedScheduleItem {
     required this.scheduleUuid,
     this.accountUuid,
     this.merchantUuid,
+    this.isVariableAmount = false,
   });
 
   bool get isOutflow =>
@@ -166,7 +168,8 @@ class ProjectedScheduleItem {
           isSkipped == other.isSkipped &&
           scheduleUuid == other.scheduleUuid &&
           accountUuid == other.accountUuid &&
-          merchantUuid == other.merchantUuid;
+          merchantUuid == other.merchantUuid &&
+          isVariableAmount == other.isVariableAmount;
 
   @override
   int get hashCode => Object.hash(
@@ -181,6 +184,7 @@ class ProjectedScheduleItem {
         scheduleUuid,
         accountUuid,
         merchantUuid,
+        isVariableAmount,
       );
 }
 

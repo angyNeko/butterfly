@@ -129,5 +129,142 @@ void main() {
         ['2026-05-15', '2026-06-01', '2026-06-15', '2026-06-30'],
       );
     });
+
+    test('round-trips variable & rolling-average flags and computes rolling average', () {
+      const tpl = ScheduleTemplate(
+        amountMinor: 0,
+        currencyCode: 'PHP',
+        isVariableAmount: true,
+        useRollingAverage: true,
+        memo: 'Weekly Laundry',
+      );
+      final parsed = ScheduleTemplate.fromJsonString(tpl.toJsonString());
+      expect(parsed.amountMinor, 0);
+      expect(parsed.isVariableAmount, isTrue);
+      expect(parsed.useRollingAverage, isTrue);
+
+      // Without paid history, resolves to template estimate (0 for TBD).
+      final noHistory = resolveProjectedScheduleAmount(template: parsed);
+      expect(noHistory.amountMinor, 0);
+      expect(noHistory.rollingAverageSampleCount, isNull);
+
+      // With paid, skipped, and unpaid occurrences, averages only recent paid > 0.
+      final occs = [
+        const ScheduleOccurrence(
+          uuid: 'o1',
+          scheduleUuid: 's1',
+          sequence: 1,
+          dueDate: '2026-03-01',
+          amountMinor: 20000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-03-01',
+        ),
+        const ScheduleOccurrence(
+          uuid: 'o2',
+          scheduleUuid: 's1',
+          sequence: 2,
+          dueDate: '2026-03-08',
+          amountMinor: 30000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-03-08',
+        ),
+        const ScheduleOccurrence(
+          uuid: 'o3',
+          scheduleUuid: 's1',
+          sequence: 3,
+          dueDate: '2026-03-15',
+          amountMinor: 0,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.skipped,
+        ),
+        const ScheduleOccurrence(
+          uuid: 'o4',
+          scheduleUuid: 's1',
+          sequence: 4,
+          dueDate: '2026-03-22',
+          amountMinor: 25000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-03-22',
+        ),
+      ];
+
+      final resolved = resolveProjectedScheduleAmount(
+        template: parsed,
+        occurrences: occs,
+      );
+      expect(resolved.amountMinor, 25000);
+      expect(resolved.rollingAverageSampleCount, 3);
+
+      // Respects maxSamples (most recent 2: 25000 & 30000 -> 27500).
+      final recentTwo = resolveProjectedScheduleAmount(
+        template: parsed,
+        occurrences: occs,
+        maxSamples: 2,
+      );
+      expect(recentTwo.amountMinor, 27500);
+      expect(recentTwo.rollingAverageSampleCount, 2);
+    });
+
+    test('ReportCalculator projects weekly variable schedules using rolling average', () {
+      const weekly = ScheduleCadence(
+        uuid: 'c-wk',
+        name: 'Weekly',
+        intervalUnit: CadenceIntervalUnit.week,
+        intervalCount: 1,
+      );
+      final sched = LedgerSchedule(
+        uuid: 's-laundry',
+        name: 'Laundry',
+        kind: ScheduleKind.bill,
+        timingMode: ScheduleTimingMode.staticTiming,
+        cadenceUuid: 'c-wk',
+        nextRunDate: '2026-03-22',
+        templateJson: const ScheduleTemplate(
+          amountMinor: 0,
+          currencyCode: 'PHP',
+          isVariableAmount: true,
+          useRollingAverage: true,
+        ).toJsonString(),
+      );
+      final pastPaid = [
+        const ScheduleOccurrence(
+          uuid: 'o1',
+          scheduleUuid: 's-laundry',
+          sequence: 1,
+          dueDate: '2026-03-08',
+          amountMinor: 22000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-03-08',
+        ),
+        const ScheduleOccurrence(
+          uuid: 'o2',
+          scheduleUuid: 's-laundry',
+          sequence: 2,
+          dueDate: '2026-03-15',
+          amountMinor: 28000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-03-15',
+        ),
+      ];
+
+      final projected = ReportCalculator.projectScheduledItemsInRange(
+        range: const DateRange(startDate: '2026-03-22', endDate: '2026-03-31'),
+        schedules: [sched],
+        occurrences: pastPaid,
+        cadences: const [weekly],
+        currencyCode: 'PHP',
+      );
+      expect(projected.length, 2);
+      expect(projected[0].date, '2026-03-22');
+      expect(projected[0].amountMinor, 25000);
+      expect(projected[0].isVariableAmount, isTrue);
+      expect(projected[1].date, '2026-03-29');
+      expect(projected[1].amountMinor, 25000);
+    });
   });
 }

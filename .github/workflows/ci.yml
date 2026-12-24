@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   analyze-and-test:
+    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'release:') && !startsWith(github.event.head_commit.message, 'Release '))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,6 +36,7 @@ jobs:
           (cd apps/mobile && flutter test)
 
   build-android-dev:
+    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'release:') && !startsWith(github.event.head_commit.message, 'Release '))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

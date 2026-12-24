@@ -110,6 +110,7 @@ class DriftLedgerQueries {
           INNER JOIN accounts a
             ON a.uuid = p.account_uuid
           WHERE p.deleted_at IS NULL
+            AND UPPER(p.currency_code) = UPPER(a.currency_code)
           GROUP BY p.account_uuid
           ''',
         ).get();

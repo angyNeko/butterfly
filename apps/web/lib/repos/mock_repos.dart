@@ -3257,6 +3257,9 @@ class _MockLedgerRepo implements LedgerRepository {
           var bal = 0;
           for (final p in _db.postings.values) {
             if (p.accountUuid != a.uuid) continue;
+            if (p.currencyCode.toUpperCase() != a.currencyCode.toUpperCase()) {
+              continue;
+            }
             final e = _db.entries[p.entryUuid];
             if (e == null || e.status == EntryStatus.draft) continue;
             bal += a.nature.isDebitNormal

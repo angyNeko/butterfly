@@ -72,6 +72,45 @@ class PreferencesActions {
       ),
     );
   }
+
+  /// Atomically applies First-Time Setup preferences and marks onboarding
+  /// complete.
+  Future<AppPreferences> completeOnboarding({
+    String? appDisplayName,
+    AppThemePreference? themeMode,
+    String? activeCurrencyCode,
+    int? dailySpendLimitMinor,
+    DailySpendScope? dailySpendScope,
+    bool? notificationCaptureEnabled,
+    DateTime? effectiveDate,
+  }) {
+    return preferences.update((p) {
+      var next = p;
+      if (dailySpendLimitMinor != null && dailySpendLimitMinor >= 0) {
+        next = next.withDailySpendLimit(
+          dailySpendLimitMinor,
+          effectiveDate: effectiveDate,
+        );
+      }
+      final trimmedName = appDisplayName?.trim();
+      return next.copyWith(
+        appDisplayName: (trimmedName != null && trimmedName.isNotEmpty)
+            ? trimmedName
+            : next.appDisplayName,
+        themeMode: themeMode ?? next.themeMode,
+        activeCurrencyCode: activeCurrencyCode ?? next.activeCurrencyCode,
+        dailySpendScope: dailySpendScope ?? next.dailySpendScope,
+        notificationCaptureEnabled:
+            notificationCaptureEnabled ?? next.notificationCaptureEnabled,
+        hasCompletedOnboarding: true,
+      );
+    });
+  }
+
+  /// Re-opens the First-Time Setup wizard (e.g. from Settings).
+  Future<AppPreferences> resetOnboarding() {
+    return preferences.update((p) => p.copyWith(hasCompletedOnboarding: false));
+  }
 }
 
 final preferencesActionsProvider = Provider<PreferencesActions>(

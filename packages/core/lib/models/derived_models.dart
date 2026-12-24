@@ -672,6 +672,10 @@ class AppPreferences {
   /// (`cashFlow` by default).
   final ReportLedgerLens defaultReportLens;
 
+  /// Whether the user has completed (or auto-bypassed) the First-Time Setup
+  /// onboarding wizard.
+  final bool hasCompletedOnboarding;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -687,6 +691,7 @@ class AppPreferences {
     this.quickExpenseTemplates = const [],
     this.dailySpendScope = DailySpendScope.all,
     this.defaultReportLens = ReportLedgerLens.cashFlow,
+    this.hasCompletedOnboarding = false,
   });
 
   /// Resolves the daily spend limit in minor units that was effective on
@@ -743,6 +748,7 @@ class AppPreferences {
     List<QuickExpenseTemplate>? quickExpenseTemplates,
     DailySpendScope? dailySpendScope,
     ReportLedgerLens? defaultReportLens,
+    bool? hasCompletedOnboarding,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -767,6 +773,8 @@ class AppPreferences {
           quickExpenseTemplates ?? this.quickExpenseTemplates,
       dailySpendScope: dailySpendScope ?? this.dailySpendScope,
       defaultReportLens: defaultReportLens ?? this.defaultReportLens,
+      hasCompletedOnboarding:
+          hasCompletedOnboarding ?? this.hasCompletedOnboarding,
     );
   }
 
@@ -790,7 +798,8 @@ class AppPreferences {
             other.quickExpenseTemplates,
           ) &&
           dailySpendScope == other.dailySpendScope &&
-          defaultReportLens == other.defaultReportLens;
+          defaultReportLens == other.defaultReportLens &&
+          hasCompletedOnboarding == other.hasCompletedOnboarding;
 
   @override
   int get hashCode => Object.hash(
@@ -812,6 +821,7 @@ class AppPreferences {
         Object.hashAll(quickExpenseTemplates),
         dailySpendScope,
         defaultReportLens,
+        hasCompletedOnboarding,
       );
 }
 

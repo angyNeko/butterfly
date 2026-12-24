@@ -69,6 +69,7 @@ class MockButterflyBackend {
   AppPreferences preferences = const AppPreferences(
     appDisplayName: 'Red Cracker',
     dailySpendLimitMinor: 50000,
+    hasCompletedOnboarding: true,
   );
 
   late final CurrencyRepository currencyRepo = _MockCurrencyRepo(this);
@@ -147,6 +148,7 @@ class MockButterflyBackend {
     preferences = const AppPreferences(
       appDisplayName: 'Red Cracker',
       dailySpendLimitMinor: 50000,
+      hasCompletedOnboarding: true,
     );
   }
 

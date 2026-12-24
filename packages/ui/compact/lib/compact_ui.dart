@@ -16,6 +16,7 @@ export 'manage/manage_editors.dart';
 export 'manage/manage_hub.dart';
 export 'manage/manage_sections.dart';
 export 'navigation.dart';
+export 'onboarding/compact_onboarding_screen.dart';
 export 'payslips/compact_payslips_screen.dart';
 export 'payslips/payslip_sheets.dart';
 export 'people/collection_receipt_share_sheet.dart';

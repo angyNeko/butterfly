@@ -1383,3 +1383,32 @@ Future<CardLoanRepairResult> repairCardAndLoanPayments(AppDatabase db) async {
     unmatchedReset: unmatchedReset,
   );
 }
+
+/// Returns `true` if [db] already contains user-created financial data
+/// (any non-deleted journal entry, or any non-system liquid/liability account
+/// beyond the default seeded `Cash` account with code `1000`).
+///
+/// Used at startup to auto-bypass First-Time Setup on existing installs.
+Future<bool> hasExistingUserData(AppDatabase db) async {
+  final entryRow = await db
+      .customSelect(
+        'SELECT 1 AS hit FROM entries WHERE deleted_at IS NULL LIMIT 1',
+      )
+      .getSingleOrNull();
+  if (entryRow != null) return true;
+
+  final accRow = await db
+      .customSelect(
+        '''
+        SELECT 1 AS hit
+        FROM accounts
+        WHERE deleted_at IS NULL
+          AND is_system = 0
+          AND nature IN ('asset', 'liability')
+          AND (code IS NULL OR code != '1000')
+        LIMIT 1
+        ''',
+      )
+      .getSingleOrNull();
+  return accRow != null;
+}

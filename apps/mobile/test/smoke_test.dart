@@ -23,7 +23,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'butterfly.pref.has_completed_onboarding': true,
+    });
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.inMemory();
     addTearDown(db.close);
@@ -59,7 +61,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'butterfly.pref.has_completed_onboarding': true,
+    });
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.inMemory();
     addTearDown(db.close);

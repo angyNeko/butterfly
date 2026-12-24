@@ -21,7 +21,9 @@ void main() {
   });
 
   Future<({AppDatabase db, SharedPreferences prefs})> seedFullScenario() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'butterfly.pref.has_completed_onboarding': true,
+    });
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.inMemory();
     final ledger = DriftLedgerRepository(db);
@@ -401,7 +403,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final env = (await tester.runAsync(() async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+      'butterfly.pref.has_completed_onboarding': true,
+    });
       final prefs = await SharedPreferences.getInstance();
       final db = AppDatabase.inMemory();
       final ledger = DriftLedgerRepository(db);
@@ -496,7 +500,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final env = (await tester.runAsync(() async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+      'butterfly.pref.has_completed_onboarding': true,
+    });
       final prefs = await SharedPreferences.getInstance();
       final db = AppDatabase.inMemory();
       final ledger = DriftLedgerRepository(db);

@@ -147,8 +147,11 @@ class SafBackupService implements BackupBridge {
         importHistoricalPreAnchor: importHistoricalPreAnchor,
       );
       await repairDefaultCurrencies(db);
-    await repairCardAndLoanPayments(db);
+      await repairCardAndLoanPayments(db);
       await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
+      await preferencesRepo.update(
+        (p) => p.copyWith(hasCompletedOnboarding: true),
+      );
       try {
         await onDatabaseRestored?.call();
       } catch (_) {}
@@ -620,6 +623,9 @@ class SafBackupService implements BackupBridge {
     await repairDefaultCurrencies(db);
     await repairCardAndLoanPayments(db);
     await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
+    await preferencesRepo.update(
+      (p) => p.copyWith(hasCompletedOnboarding: true),
+    );
     db.markTablesUpdated(db.allTables);
     try {
       await onDatabaseRestored?.call();

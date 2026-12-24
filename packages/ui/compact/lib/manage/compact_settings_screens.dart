@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../onboarding/compact_onboarding_screen.dart';
 import '../shared/ui_helpers.dart';
 import 'compact_hyper_island_screen.dart';
 import 'compact_lan_sync_screen.dart';
@@ -81,6 +82,17 @@ class CompactSettingsScreen extends ConsumerWidget {
                               '$formattedLimit / day · ${activeSpec.code} · Week starts $weekStartShort',
                           onTap: () =>
                               open(const CompactLedgerSettingsScreen()),
+                        ),
+                        const _InsetDivider(),
+                        _SettingsCategoryTile(
+                          icon: Icons.checklist_rounded,
+                          color: const Color(0xFF10B981),
+                          title: 'Setup Checklist',
+                          subtitle:
+                              'Re-run first-time setup · skips configured steps',
+                          onTap: () => open(
+                            const CompactOnboardingScreen(isRerun: true),
+                          ),
                         ),
                       ],
                     ),

@@ -179,6 +179,17 @@ Future<void> main() async {
     debugPrint('repairCardAndLoanPayments failed: $e\n$st');
   }
 
+  // Existing installs upgrading to v1.2+ already have entries or accounts;
+  // auto-mark onboarding complete so they never see First-Time Setup.
+  try {
+    final currentPrefs = await prefsRepo.load();
+    if (!currentPrefs.hasCompletedOnboarding && await hasExistingUserData(db)) {
+      await prefsRepo.update((p) => p.copyWith(hasCompletedOnboarding: true));
+    }
+  } catch (e, st) {
+    debugPrint('hasExistingUserData check failed: $e\n$st');
+  }
+
   MobileNotificationCaptureService? notifService;
   if (capabilities.supportsNotificationCapture) {
     notifService = MobileNotificationCaptureService(
@@ -414,9 +425,11 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
 
     final themeMode = ref.watch(themeModeProvider);
     final darkTheme = ref.watch(darkThemeProvider);
-    final displayName =
-        ref.watch(appPreferencesProvider).asData?.value.appDisplayName ??
-            'Red Cracker';
+    final prefsAsync = ref.watch(appPreferencesProvider);
+    final prefs = prefsAsync.asData?.value;
+    final displayName = prefs?.appDisplayName ?? 'Red Cracker';
+    final needsOnboarding =
+        prefs != null && !prefs.hasCompletedOnboarding;
 
     return MaterialApp(
       navigatorKey: _navKey,
@@ -424,14 +437,16 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
       theme: AppTheme.lightTheme,
       darkTheme: darkTheme,
       themeMode: themeMode,
-      home: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= HyperTokens.wideBreakpoint) {
-            return const WideShell();
-          }
-          return const CompactShell();
-        },
-      ),
+      home: needsOnboarding
+          ? const CompactOnboardingScreen()
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= HyperTokens.wideBreakpoint) {
+                  return const WideShell();
+                }
+                return const CompactShell();
+              },
+            ),
     );
   }
 }

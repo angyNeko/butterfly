@@ -1920,6 +1920,8 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       'butterfly.pref.quick_expense_templates_json';
   static const _kDailySpendScope = 'butterfly.pref.daily_spend_scope';
   static const _kDefaultReportLens = 'butterfly.pref.default_report_lens';
+  static const _kHasCompletedOnboarding =
+      'butterfly.pref.has_completed_onboarding';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
@@ -1993,6 +1995,7 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       defaultReportLens: ReportLedgerLens.fromStorageValue(
         _prefs.getString(_kDefaultReportLens),
       ),
+      hasCompletedOnboarding: _prefs.getBool(_kHasCompletedOnboarding) ?? false,
     );
   }
 
@@ -2031,6 +2034,7 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
             quickExpenseTemplates: next.quickExpenseTemplates,
             dailySpendScope: next.dailySpendScope,
             defaultReportLens: next.defaultReportLens,
+            hasCompletedOnboarding: next.hasCompletedOnboarding,
           );
     }
     await _prefs.setString(_kThemeMode, next.themeMode.storageValue);
@@ -2042,6 +2046,10 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
     await _prefs.setString(
       _kDefaultReportLens,
       next.defaultReportLens.storageValue,
+    );
+    await _prefs.setBool(
+      _kHasCompletedOnboarding,
+      next.hasCompletedOnboarding,
     );
     if (next.dailyLimitHistory.isEmpty) {
       await _prefs.remove(_kDailyLimitHistoryJson);

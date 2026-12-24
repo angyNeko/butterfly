@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/wide_helpers.dart';
+import 'wide_convert_to_installment_dialog.dart';
 
 enum WideEntryMode { expense, income, payslip, transfer, refund, opening }
 
@@ -2035,7 +2036,65 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                         icon: const Icon(Icons.replay_rounded, size: 18),
                         label: const Text('Record Refund'),
                       ),
-                    if (entry.kind == EntryKind.expense)
+                    if (entry.kind == EntryKind.expense) ...[
+                      () {
+                        final liabCredit = details.postings
+                            .where(
+                              (p) =>
+                                  p.creditMinor > 0 &&
+                                  accById[p.accountUuid]?.nature ==
+                                      AccountNature.liability,
+                            )
+                            .firstOrNull;
+                        final liabAcc = liabCredit != null
+                            ? accById[liabCredit.accountUuid]
+                            : null;
+                        final expDebit = details.postings
+                            .where(
+                              (p) =>
+                                  p.debitMinor > 0 &&
+                                  accById[p.accountUuid]?.nature ==
+                                      AccountNature.expense,
+                            )
+                            .firstOrNull;
+                        if (liabAcc == null || liabCredit!.creditMinor <= 0) {
+                          return const SizedBox.shrink();
+                        }
+                        return FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            foregroundColor:
+                                ReportLensColors.cardAndLoanPayments,
+                            backgroundColor: ReportLensColors
+                                .cardAndLoanPayments
+                                .withValues(alpha: 0.14),
+                          ),
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final created =
+                                await showWideConvertToInstallmentDialog(
+                              context,
+                              details: details,
+                              liabilityAccount: liabAcc,
+                              principalMinor: liabCredit.creditMinor,
+                              expenseCategoryAccountUuid: expDebit?.accountUuid,
+                            );
+                            if (created == true && context.mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Installment plan created for ${liabAcc.name}.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(
+                            Icons.calendar_month_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Convert to Installment'),
+                        );
+                      }(),
                       FilledButton.tonalIcon(
                         onPressed: () => _linkToExistingReceipt(
                           details: details,
@@ -2046,6 +2105,7 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                         icon: const Icon(Icons.receipt_long_rounded, size: 18),
                         label: const Text('Link Receipt'),
                       ),
+                    ],
                     if (allStagedEvents.length > notifications.length)
                       FilledButton.tonalIcon(
                         onPressed: () => _linkNotification(

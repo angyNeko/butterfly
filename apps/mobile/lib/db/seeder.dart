@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:convert';
+
 import 'package:butterfly_core/core.dart';
 import 'package:drift/drift.dart';
 
@@ -1093,4 +1095,291 @@ Future<void> ensureBankFeesAccount(AppDatabase db) async {
           updatedAt: nowEpochMs(),
         ),
       );
+}
+
+/// Summary of repairs performed by [repairCardAndLoanPayments].
+typedef CardLoanRepairResult = ({
+  int schedulesRepaired,
+  int duplicatesRelinked,
+  int unmatchedReset,
+});
+
+/// Idempotently repairs two historical installment/card-payment issues:
+///
+/// 1. Installment schedules whose `template_json.paymentOrDepositAccountUuid`
+///    pointed to a liability account (typically the loan/BNPL account itself)
+///    instead of an asset wallet — clears that field so the Pay sheet defaults
+///    to an asset wallet.
+/// 2. Zero-effect `Liability DR / Same Liability CR` self-transfers posted by
+///    those misconfigured installment schedules:
+///    - If a matching real `Asset -> Same Liability` transfer for the exact
+///      same amount exists within ±1 day, re-links any paid
+///      `schedule_occurrences` to the real transfer and soft-deletes the ghost
+///      self-transfer (zero balance impact).
+///    - Otherwise, resets any linked `schedule_occurrences` back to `pending`
+///      so the user can record payment from the actual wallet, and soft-deletes
+///      the broken self-transfer (zero balance impact).
+Future<CardLoanRepairResult> repairCardAndLoanPayments(AppDatabase db) async {
+  final tableRows = await db
+      .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .get();
+  final tables = {for (final r in tableRows) r.read<String>('name')};
+  for (final requiredTable in const [
+    'accounts',
+    'schedules',
+    'schedule_occurrences',
+    'entries',
+    'postings',
+  ]) {
+    if (!tables.contains(requiredTable)) {
+      return (schedulesRepaired: 0, duplicatesRelinked: 0, unmatchedReset: 0);
+    }
+  }
+
+  final now = nowEpochMs();
+  var schedulesRepaired = 0;
+  var duplicatesRelinked = 0;
+  var unmatchedReset = 0;
+
+  await db.transaction(() async {
+    // 1. Repair installment schedules whose template payment account is a
+    //    liability account (e.g. pointing to the loan/BNPL account itself).
+    final liabRows = await db.customSelect(
+      '''
+      SELECT uuid
+      FROM accounts
+      WHERE deleted_at IS NULL
+        AND nature = 'liability'
+        AND is_system = 0
+      ''',
+    ).get();
+    final liabilityUuids = {for (final r in liabRows) r.read<String>('uuid')};
+
+    if (liabilityUuids.isNotEmpty) {
+      final schedRows = await db.customSelect(
+        '''
+        SELECT uuid, account_uuid, template_json
+        FROM schedules
+        WHERE deleted_at IS NULL
+          AND kind = 'installment'
+        ''',
+      ).get();
+
+      for (final s in schedRows) {
+        final rawJson = s.readNullable<String>('template_json');
+        if (rawJson == null || rawJson.trim().isEmpty) continue;
+        Map<String, dynamic> decoded;
+        try {
+          final parsed = jsonDecode(rawJson);
+          if (parsed is! Map<String, dynamic>) continue;
+          decoded = Map<String, dynamic>.from(parsed);
+        } catch (_) {
+          continue;
+        }
+        final payAcct = decoded['paymentOrDepositAccountUuid'] as String?;
+        if (payAcct != null && liabilityUuids.contains(payAcct)) {
+          decoded.remove('paymentOrDepositAccountUuid');
+          final schedAcct = s.readNullable<String>('account_uuid');
+          if ((decoded['liabilityAccountUuid'] == null ||
+                  (decoded['liabilityAccountUuid'] as String).isEmpty) &&
+              schedAcct != null &&
+              liabilityUuids.contains(schedAcct)) {
+            decoded['liabilityAccountUuid'] = schedAcct;
+          }
+          await db.customStatement(
+            '''
+            UPDATE schedules
+            SET template_json = ?, updated_at = ?
+            WHERE uuid = ?
+            ''',
+            [jsonEncode(decoded), now, s.read<String>('uuid')],
+          );
+          schedulesRepaired++;
+        }
+      }
+    }
+
+    // 2. Find broken self-transfers where all non-deleted postings debit and
+    //    credit the exact same non-system liability account.
+    final selfTransfers = await db.customSelect(
+      '''
+      SELECT
+        e.uuid AS entry_uuid,
+        e.date AS entry_date,
+        MIN(p.account_uuid) AS liability_uuid,
+        MIN(p.currency_code) AS currency_code,
+        SUM(p.debit_minor) AS amount_minor
+      FROM entries e
+      INNER JOIN postings p
+        ON p.entry_uuid = e.uuid
+       AND p.deleted_at IS NULL
+      INNER JOIN accounts a
+        ON a.uuid = p.account_uuid
+      WHERE e.deleted_at IS NULL
+        AND e.status = 'posted'
+        AND e.kind = 'transfer'
+        AND e.reversed_entry_uuid IS NULL
+        AND a.nature = 'liability'
+        AND a.is_system = 0
+      GROUP BY e.uuid
+      HAVING COUNT(DISTINCT p.account_uuid) = 1
+         AND SUM(p.debit_minor) > 0
+         AND SUM(p.debit_minor) = SUM(p.credit_minor)
+         AND COUNT(*) = (
+           SELECT COUNT(*)
+           FROM postings px
+           WHERE px.entry_uuid = e.uuid
+             AND px.deleted_at IS NULL
+         )
+      ORDER BY e.date DESC, e.updated_at DESC
+      ''',
+    ).get();
+
+    final claimedRealUuids = <String>{};
+
+    for (final row in selfTransfers) {
+      final badUuid = row.read<String>('entry_uuid');
+      final entryDate = row.read<String>('entry_date');
+      final liabUuid = row.read<String>('liability_uuid');
+      final currency = row.read<String>('currency_code');
+      final amountMinor = row.read<int>('amount_minor');
+
+      final parsedDate = parseIsoDate(entryDate);
+      final minDate = parsedDate != null
+          ? formatIsoDate(parsedDate.subtract(const Duration(days: 1)))
+          : entryDate;
+      final maxDate = parsedDate != null
+          ? formatIsoDate(parsedDate.add(const Duration(days: 1)))
+          : entryDate;
+
+      final candidates = await db.customSelect(
+        '''
+        SELECT DISTINCT e.uuid AS entry_uuid, e.date AS entry_date, e.updated_at
+        FROM entries e
+        INNER JOIN postings pl
+          ON pl.entry_uuid = e.uuid
+         AND pl.deleted_at IS NULL
+         AND pl.account_uuid = ?
+         AND pl.currency_code = ?
+         AND pl.debit_minor = ?
+        INNER JOIN postings pa
+          ON pa.entry_uuid = e.uuid
+         AND pa.deleted_at IS NULL
+         AND pa.currency_code = ?
+         AND pa.credit_minor = ?
+        INNER JOIN accounts aa
+          ON aa.uuid = pa.account_uuid
+         AND aa.nature = 'asset'
+         AND aa.is_system = 0
+        WHERE e.deleted_at IS NULL
+          AND e.status = 'posted'
+          AND e.kind = 'transfer'
+          AND e.reversed_entry_uuid IS NULL
+          AND e.uuid != ?
+          AND e.date >= ?
+          AND e.date <= ?
+          AND NOT EXISTS (
+            SELECT 1
+            FROM schedule_occurrences so
+            WHERE so.deleted_at IS NULL
+              AND so.linked_entry_uuid = e.uuid
+          )
+        ORDER BY CASE WHEN e.date = ? THEN 0 ELSE 1 END, e.updated_at DESC
+        ''',
+        variables: [
+          Variable.withString(liabUuid),
+          Variable.withString(currency),
+          Variable.withInt(amountMinor),
+          Variable.withString(currency),
+          Variable.withInt(amountMinor),
+          Variable.withString(badUuid),
+          Variable.withString(minDate),
+          Variable.withString(maxDate),
+          Variable.withString(entryDate),
+        ],
+      ).get();
+
+      String? matchedRealUuid;
+      for (final c in candidates) {
+        final candUuid = c.read<String>('entry_uuid');
+        if (!claimedRealUuids.contains(candUuid)) {
+          matchedRealUuid = candUuid;
+          break;
+        }
+      }
+
+      if (matchedRealUuid != null) {
+        claimedRealUuids.add(matchedRealUuid);
+        await db.customStatement(
+          '''
+          UPDATE schedule_occurrences
+          SET linked_entry_uuid = ?, updated_at = ?
+          WHERE linked_entry_uuid = ?
+            AND deleted_at IS NULL
+          ''',
+          [matchedRealUuid, now, badUuid],
+        );
+        duplicatesRelinked++;
+      } else {
+        await db.customStatement(
+          '''
+          UPDATE schedule_occurrences
+          SET status = ?,
+              paid_date = NULL,
+              linked_entry_uuid = NULL,
+              updated_at = ?
+          WHERE linked_entry_uuid = ?
+            AND deleted_at IS NULL
+          ''',
+          [ScheduleOccurrenceStatus.unpaid.dbValue, now, badUuid],
+        );
+        unmatchedReset++;
+      }
+
+      // Soft-delete the zero-effect self-transfer and its postings.
+      await db.customStatement(
+        '''
+        UPDATE postings
+        SET deleted_at = ?, updated_at = ?
+        WHERE entry_uuid = ?
+          AND deleted_at IS NULL
+        ''',
+        [now, now, badUuid],
+      );
+      await db.customStatement(
+        '''
+        UPDATE entries
+        SET deleted_at = ?, updated_at = ?
+        WHERE uuid = ?
+          AND deleted_at IS NULL
+        ''',
+        [now, now, badUuid],
+      );
+    }
+
+    // Heal any occurrences previously reset to the invalid 'pending' status.
+    await db.customStatement(
+      '''
+      UPDATE schedule_occurrences
+      SET status = ?, updated_at = ?
+      WHERE status = 'pending'
+        AND deleted_at IS NULL
+      ''',
+      [ScheduleOccurrenceStatus.unpaid.dbValue, now],
+    );
+
+    if ((duplicatesRelinked > 0 || unmatchedReset > 0) &&
+        tables.contains('daily_rollup_meta')) {
+      await db.customStatement(
+        'UPDATE daily_rollup_meta SET needs_full_rebuild = 1, updated_at = ?;',
+        [now],
+      );
+    }
+  });
+
+  return (
+    schedulesRepaired: schedulesRepaired,
+    duplicatesRelinked: duplicatesRelinked,
+    unmatchedReset: unmatchedReset,
+  );
 }

@@ -237,3 +237,52 @@ enum BalanceReconciliationReason {
   /// more wallets/banks (`EntryKind.transfer`).
   transfer,
 }
+
+/// Reporting lens controlling how liquid Cash Flow vs. Credit/BNPL activity is
+/// presented in Daily, Weekly, and Monthly reports.
+enum ReportLedgerLens {
+  /// Liquid cash perspective: Cash/E-Wallet/Bank expenses + Card/BNPL/Loan
+  /// payments (`debtPaymentMinor`) vs. net take-home cash inflows. Credit card
+  /// swipes are excluded because cash has not left a liquid account yet.
+  cashFlow('cash_flow', 'Cash Flow'),
+
+  /// Credit Card, BNPL & Loan perspective: new credit charges, repayments,
+  /// interest/fees, net debt change, and per-card/BNPL summaries.
+  creditCard('credit_card', 'Credit & BNPL'),
+
+  /// Accrual combined lifestyle view: all expenses across cash + credit,
+  /// excluding debt repayments so swipes and repayments never double-count.
+  combined('combined', 'All Spend');
+
+  final String storageValue;
+  final String label;
+  const ReportLedgerLens(this.storageValue, this.label);
+
+  static ReportLedgerLens fromStorageValue(String? value) => switch (value) {
+        'cash_flow' => ReportLedgerLens.cashFlow,
+        'credit_card' => ReportLedgerLens.creditCard,
+        'combined' => ReportLedgerLens.combined,
+        _ => ReportLedgerLens.cashFlow,
+      };
+}
+
+/// Controls which discretionary expenses count toward the Home Daily Spending
+/// gauge, HyperIsland badge, and daily budget adherence calculations.
+enum DailySpendScope {
+  /// Includes both Cash/E-Wallet/Bank expenses and Credit Card swipes.
+  /// Card/BNPL/Loan principal payments remain excluded.
+  all('all', 'Cash + Credit Swipes'),
+
+  /// Includes only Cash, E-Wallet, and Bank discretionary expenses.
+  /// Credit card swipes are surfaced separately in the companion status strip.
+  liquidOnly('liquid_only', 'Cash & E-Wallet Only');
+
+  final String storageValue;
+  final String label;
+  const DailySpendScope(this.storageValue, this.label);
+
+  static DailySpendScope fromStorageValue(String? value) => switch (value) {
+        'liquid_only' => DailySpendScope.liquidOnly,
+        _ => DailySpendScope.all,
+      };
+}

@@ -15,7 +15,6 @@ import 'dart:io';
 ///    0), the script fails with a reminder to tighten/remove that entry so the
 ///    allowlist monotonically shrinks to empty.
 const Map<String, int> _legacyAllowlist = {
-  'packages/ui/compact/lib/home/compact_dashboard_view.dart': 1,
   'packages/ui/compact/lib/manage/compact_notifications_screen.dart': 4,
   'packages/ui/compact/lib/manage/compact_settings_screens.dart': 18,
   'packages/ui/compact/lib/manage/compact_wallet_qr_screen.dart': 3,

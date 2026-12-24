@@ -1188,5 +1188,205 @@ void main() {
       expect(adherence.worstOverspendDay?.isoDate, '2026-12-19');
       expect(adherence.limitChanges, hasLength(2));
     });
+
+    test('Cash Flow lens counts debt repayments + net take-home cash and excludes credit swipes', () {
+      const cash = LedgerAccount(
+        uuid: 'asset-cash',
+        accountGroupUuid: 'g-asset',
+        currencyCode: 'PHP',
+        name: 'Cash',
+        nature: AccountNature.asset,
+        colorHex: '#10B981',
+      );
+      const wallet = LedgerAccount(
+        uuid: 'asset-maya',
+        accountGroupUuid: 'g-asset',
+        currencyCode: 'PHP',
+        name: 'Maya Wallet',
+        nature: AccountNature.asset,
+        colorHex: '#0EA5E9',
+      );
+      const card = LedgerAccount(
+        uuid: 'liab-landers',
+        accountGroupUuid: 'g-liab',
+        currencyCode: 'PHP',
+        name: 'Maya Landers',
+        nature: AccountNature.liability,
+        colorHex: '#F59E0B',
+        creditLimitMinor: 1200000,
+      );
+      const food = LedgerAccount(
+        uuid: 'exp-food',
+        accountGroupUuid: 'g-exp',
+        currencyCode: 'PHP',
+        name: 'Food & Dining',
+        nature: AccountNature.expense,
+        colorHex: '#F97316',
+      );
+      const groceries = LedgerAccount(
+        uuid: 'exp-groceries',
+        accountGroupUuid: 'g-exp',
+        currencyCode: 'PHP',
+        name: 'Groceries',
+        nature: AccountNature.expense,
+        colorHex: '#22C55E',
+      );
+      const fee = LedgerAccount(
+        uuid: 'exp-fee',
+        accountGroupUuid: 'g-exp',
+        currencyCode: 'PHP',
+        name: 'Interest & Finance Charges',
+        nature: AccountNature.expense,
+        colorHex: '#EF4444',
+      );
+      const salary = LedgerAccount(
+        uuid: 'inc-salary',
+        accountGroupUuid: 'g-inc',
+        currencyCode: 'PHP',
+        name: 'Gross Salary',
+        nature: AccountNature.income,
+        taxTag: TaxTag.taxableIncome,
+        colorHex: '#10B981',
+      );
+      const wtax = LedgerAccount(
+        uuid: 'exp-wtax',
+        accountGroupUuid: 'g-exp',
+        currencyCode: 'PHP',
+        name: 'Withholding Tax',
+        nature: AccountNature.expense,
+        taxTag: TaxTag.withholdingTax,
+        colorHex: '#EF4444',
+      );
+
+      final accounts = [cash, wallet, card, food, groceries, fee, salary, wtax];
+      final rollups = [
+        // Gross salary ₱100,000 - ₱20,000 tax = ₱80,000 net take-home cash
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'inc-salary',
+          incomeMinor: 10000000,
+          entryCount: 1,
+        ),
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-wtax',
+          taxWithholdingMinor: 2000000,
+          excludedFromDaily: true,
+          entryCount: 1,
+        ),
+        // Cash lunch ₱250
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-food',
+          paymentAccountUuid: 'asset-cash',
+          expenseMinor: 25000,
+          entryCount: 1,
+        ),
+        // Credit card groceries ₱1,500 (excluded from Cash Flow, included in Credit & Combined)
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-groceries',
+          paymentAccountUuid: 'liab-landers',
+          expenseMinor: 150000,
+          entryCount: 1,
+        ),
+        // Credit card finance charge ₱100
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'exp-fee',
+          paymentAccountUuid: 'liab-landers',
+          expenseMinor: 10000,
+          entryCount: 1,
+        ),
+        // Maya Landers payment ₱9,843.80 from Maya Wallet
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'liab-landers',
+          paymentAccountUuid: 'asset-maya',
+          debtPaymentMinor: 984380,
+          excludedFromDaily: true,
+          entryCount: 1,
+        ),
+      ];
+
+      final today = DateTime(2026, 12, 24);
+      final cashFlowDaily = ReportCalculator.buildDailyReport(
+        date: today,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: rollups,
+        baselineRollups: rollups,
+        accounts: accounts,
+        merchants: const [],
+        schedules: const [],
+        occurrences: const [],
+        cadences: const [],
+        lens: ReportLedgerLens.cashFlow,
+      );
+
+      // Net take-home = ₱80,000.00
+      expect(cashFlowDaily.actualIncomeMinor, 8000000);
+      // Outflows = ₱250 cash lunch + ₱9,843.80 card payment = ₱10,093.80 (credit swipes excluded!)
+      expect(cashFlowDaily.actualDiscretionaryMinor, 25000);
+      expect(cashFlowDaily.actualDebtPaymentsMinor, 984380);
+      expect(cashFlowDaily.actualTotalSpendMinor, 1009380);
+      expect(
+        cashFlowDaily.forecastNetCashflowMinor,
+        8000000 - 1009380,
+      );
+      expect(
+        cashFlowDaily.categories
+            .any((c) => c.accountUuid == cardAndLoanPaymentsCategoryUuid),
+        isTrue,
+      );
+      expect(cashFlowDaily.debtPaymentsByAccount.single.name, 'Maya Landers');
+      expect(cashFlowDaily.debtPaymentsByAccount.single.amountMinor, 984380);
+
+      // Combined lens never double-counts the card payment with credit swipes!
+      final combinedDaily = ReportCalculator.buildDailyReport(
+        date: today,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: rollups,
+        baselineRollups: rollups,
+        accounts: accounts,
+        merchants: const [],
+        schedules: const [],
+        occurrences: const [],
+        cadences: const [],
+        lens: ReportLedgerLens.combined,
+      );
+      expect(combinedDaily.actualDebtPaymentsMinor, 0);
+      expect(combinedDaily.actualTotalSpendMinor, 25000 + 150000 + 10000);
+      expect(combinedDaily.actualIncomeMinor, 10000000);
+
+      // Credit & BNPL lens (System 2)
+      final credit = ReportCalculator.buildCreditActivityReport(
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        currencyCode: 'PHP',
+        rollups: rollups,
+        accounts: accounts,
+        balances: const [
+          AccountBalance(account: card, balanceMinor: 480),
+        ],
+      );
+      expect(credit.totalChargedMinor, 160000);
+      expect(credit.totalRepaidMinor, 984380);
+      expect(credit.totalInterestFeesMinor, 10000);
+      expect(credit.netDebtChangeMinor, 160000 - 984380);
+      expect(credit.byAccount.single.name, 'Maya Landers');
+      expect(credit.byAccount.single.currentOwedMinor, 480);
+      expect(credit.byAccount.single.availableCreditMinor, 1199520);
+      expect(credit.categories.map((c) => c.name), contains('Groceries'));
+    });
   });
 }

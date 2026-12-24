@@ -533,6 +533,10 @@ class DailyLedgerRollups extends Table {
   IntColumn get taxWithholdingMinor =>
       integer().withDefault(const Constant(0))();
   IntColumn get statutoryMinor => integer().withDefault(const Constant(0))();
+
+  /// Principal repaid from a liquid asset account (`paymentAccountUuid`) toward
+  /// a liability account (`accountUuid` — Credit Card, BNPL, or Loan).
+  IntColumn get debtPaymentMinor => integer().withDefault(const Constant(0))();
   IntColumn get entryCount => integer().withDefault(const Constant(0))();
 
   @override

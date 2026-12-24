@@ -597,7 +597,7 @@ class _UnifiedCashForecastChartState extends State<UnifiedCashForecastChart> {
             children: [
               _LegendDot(color: ft.inflowsColor, label: 'Income'),
               _LegendDot(color: ft.fixedBillsColor, label: 'Bills'),
-              _LegendDot(color: ft.loansColor, label: 'Loans'),
+              _LegendDot(color: ft.loansColor, label: 'Cards & Loans'),
               _LegendDot(color: ft.oneOffsColor, label: 'Extras'),
               _LegendDot(color: ft.variableSpendColor, label: 'Daily'),
             ],
@@ -1040,7 +1040,7 @@ class CashFlowComboChart extends StatelessWidget {
                 isLine: true,
               ),
               _LegendDot(color: ft.fixedBillsColor, label: 'Bills'),
-              _LegendDot(color: ft.loansColor, label: 'Loans'),
+              _LegendDot(color: ft.loansColor, label: 'Cards & Loans'),
               _LegendDot(color: ft.oneOffsColor, label: 'Extras'),
               _LegendDot(color: ft.variableSpendColor, label: 'Daily Spend'),
             ],
@@ -1153,7 +1153,7 @@ class CashFlowComboChart extends StatelessWidget {
                             '${b.label}\n'
                             'Money In: ${CashFlowForecastTheme.formatCompact(b.totalInflowsMinor, spec)}\n'
                             'Bills: ${CashFlowForecastTheme.formatCompact(b.fixedBillsMinor, spec)}\n'
-                            'Loans: ${CashFlowForecastTheme.formatCompact(b.loansInstallmentsMinor + b.cardBalancesDueMinor, spec)}\n'
+                            'Cards & Loans: ${CashFlowForecastTheme.formatCompact(b.cardAndLoanPaymentsMinor, spec)}\n'
                             'Extras: ${CashFlowForecastTheme.formatCompact(b.whatIfOutflowsMinor, spec)}\n'
                             'Daily Spend: ${CashFlowForecastTheme.formatCompact(b.variableSpendMinor, spec)}\n'
                             'Left Over: $netSign${CashFlowForecastTheme.formatCompact(b.netFlowMinor, spec)}',

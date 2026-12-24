@@ -251,7 +251,7 @@ void main() {
         'Starting Balance',
         'Income',
         'Bills',
-        'Loans',
+        'Card & Loan Payments',
         'Extras',
         'Daily Spend Estimate',
         'Total Outflows',
@@ -282,10 +282,15 @@ void main() {
         }
       }
 
-      // Verify fractional centavos survive as exact numeric DoubleCellValue (₱3,500.25 + ₱6,000.00 = ₱9,500.25 in Month 0 Bills).
+      // Verify fractional centavos survive as exact numeric DoubleCellValue:
+      // Month 0 Bills = ₱3,500.25 (fixed bills only), Card & Loan Payments = loans + ₱6,000.00 card due.
       expect(
         requireNumeric(summary.rows[1][3]!.value, 'Month 0 Bills'),
-        closeTo(9500.25, 0.0001),
+        closeTo(3500.25, 0.0001),
+      );
+      expect(
+        requireNumeric(summary.rows[1][4]!.value, 'Month 0 Card & Loan Payments'),
+        closeTo((result.buckets.first.loansInstallmentsMinor + 600000) / 100.0, 0.0001),
       );
 
       // Check Totals row horizontal identities.
@@ -356,7 +361,7 @@ void main() {
         }
       }
 
-      expect(categoriesSeen, containsAll(['Income', 'Bill', 'Loan', 'Extra', 'Daily']));
+      expect(categoriesSeen, containsAll(['Income', 'Bill', 'Loan', 'Card & Loan Payments', 'Extra', 'Daily']));
       expect(sawLoanWithRemaining, isTrue);
       expect(sawBillWithPartner, isTrue);
 

@@ -172,7 +172,12 @@ abstract final class ReportGlance {
     if (report.dailyLimitMinor > 0) {
       detailParts.add('${fmt(report.dailyBudgetRemainingMinor)} left in daily budget');
     }
-    if (topCat != null) {
+    if (report.lens == ReportLedgerLens.cashFlow &&
+        report.actualDebtPaymentsMinor > 0) {
+      detailParts.add(
+        'Includes ${fmt(report.actualDebtPaymentsMinor)} card & loan payment${report.debtPaymentsByAccount.length == 1 ? '' : 's'}',
+      );
+    } else if (topCat != null) {
       detailParts.add('Top spend: ${topCat.name} (${fmt(topCat.amountMinor)})');
     }
     return ReportGlanceVerdict(
@@ -236,9 +241,12 @@ abstract final class ReportGlance {
             : 'On track for ${fmt(report.forecastTotalSpendMinor)} this week.');
     final detail = safePerDay != null
         ? 'Safe to spend ${fmt(safePerDay)}/day for the remaining ${report.futureDays} day${report.futureDays == 1 ? '' : 's'}.'
-        : (topCat != null
-            ? 'Top category: ${topCat.name} (${fmt(topCat.amountMinor)}).'
-            : 'Spending is steady compared to your daily average.');
+        : (report.lens == ReportLedgerLens.cashFlow &&
+                report.actualDebtPaymentsMinor > 0
+            ? 'Includes ${fmt(report.actualDebtPaymentsMinor)} in card & loan payments.'
+            : (topCat != null
+                ? 'Top category: ${topCat.name} (${fmt(topCat.amountMinor)}).'
+                : 'Spending is steady compared to your daily average.'));
 
     return ReportGlanceVerdict(
       status: ReportHealthStatus.onTrack,

@@ -147,6 +147,7 @@ class SafBackupService implements BackupBridge {
         importHistoricalPreAnchor: importHistoricalPreAnchor,
       );
       await repairDefaultCurrencies(db);
+    await repairCardAndLoanPayments(db);
       await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
       try {
         await onDatabaseRestored?.call();
@@ -617,6 +618,7 @@ class SafBackupService implements BackupBridge {
     // Heal essential masterdata if the restored snapshot predated the UNIQUE
     // sync fix, then notify all active Drift table streams to refresh.
     await repairDefaultCurrencies(db);
+    await repairCardAndLoanPayments(db);
     await repairDefaultProviderPackages(db, restoreInactiveOrOrphaned: false);
     db.markTablesUpdated(db.allTables);
     try {

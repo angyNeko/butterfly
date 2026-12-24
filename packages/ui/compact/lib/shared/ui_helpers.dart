@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 
 /// Shared currency, date, and visual formatting helpers for Compact UI views.
@@ -125,6 +126,30 @@ String entryKindLabel(EntryKind kind) => switch (kind) {
       EntryKind.opening => 'Starting',
       EntryKind.adjustment => 'Reconcile',
     };
+
+IconData entryDisplayIcon(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? Icons.credit_score_rounded
+        : entryKindIcon(details.entry.kind);
+
+Color entryDisplayColor(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? ReportLensColors.cardAndLoanPayments
+        : entryKindColor(details.entry.kind);
+
+String entryDisplayLabel(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? 'Debt Payment'
+        : entryKindLabel(details.entry.kind);
 
 String scheduleKindLabel(ScheduleKind kind) => switch (kind) {
       ScheduleKind.bill => 'Bill',

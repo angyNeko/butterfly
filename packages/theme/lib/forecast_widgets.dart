@@ -1371,7 +1371,7 @@ class _MonthBreakdownTile extends StatelessWidget {
                         color: ft.positiveTextColor,
                       ),
                       _ColCell(
-                        label: 'Bills & Loans',
+                        label: 'Bills & Cards',
                         value: CashFlowForecastTheme.formatCompact(
                           bucket.fixedAndLoansMinor,
                           spec,

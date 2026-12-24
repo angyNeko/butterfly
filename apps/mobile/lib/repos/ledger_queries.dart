@@ -139,6 +139,7 @@ class DriftLedgerQueries {
   Stream<DailySpendSummary> watchDailySpend(
     DateRange range, {
     String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
   }) {
     return _watchTables(
       [db.entries, db.postings, db.postingTags, db.ledgerTags, db.accounts],
@@ -149,7 +150,20 @@ class DriftLedgerQueries {
           '''
           SELECT e.date AS entry_date,
                  p.account_uuid AS account_uuid,
-                 (p.debit_minor - p.credit_minor) AS net_minor
+                 (p.debit_minor - p.credit_minor) AS net_minor,
+                 CASE
+                   WHEN EXISTS (
+                     SELECT 1
+                     FROM postings p2
+                     INNER JOIN accounts a2 ON a2.uuid = p2.account_uuid
+                     WHERE p2.entry_uuid = e.uuid
+                       AND p2.deleted_at IS NULL
+                       AND a2.nature = 'liability'
+                       AND a2.is_system = 0
+                       AND p2.credit_minor > 0
+                   ) THEN 1
+                   ELSE 0
+                 END AS is_credit_spend
           FROM postings p
           INNER JOIN entries e
             ON e.uuid = p.entry_uuid
@@ -182,7 +196,48 @@ class DriftLedgerQueries {
           ],
         ).get();
 
+        // Also sum principal repayments from liquid assets toward liabilities
+        // (posted, non-voided, non-reversal) for the Home companion strip.
+        final debtRows = await db.customSelect(
+          '''
+          SELECT COALESCE(SUM(p.debit_minor), 0) AS repaid_minor
+          FROM postings p
+          INNER JOIN entries e
+            ON e.uuid = p.entry_uuid
+           AND e.status = 'posted'
+           AND e.reversed_entry_uuid IS NULL
+           AND e.deleted_at IS NULL
+          INNER JOIN accounts a
+            ON a.uuid = p.account_uuid
+          WHERE p.deleted_at IS NULL
+            AND p.currency_code = ?
+            AND e.date >= ?
+            AND e.date <= ?
+            AND a.nature = 'liability'
+            AND a.is_system = 0
+            AND p.debit_minor > 0
+            AND EXISTS (
+              SELECT 1
+              FROM postings p2
+              INNER JOIN accounts a2 ON a2.uuid = p2.account_uuid
+              WHERE p2.entry_uuid = e.uuid
+                AND p2.deleted_at IS NULL
+                AND p2.currency_code = p.currency_code
+                AND a2.nature = 'asset'
+                AND a2.is_system = 0
+                AND p2.credit_minor > 0
+            )
+          ''',
+          variables: [
+            Variable.withString(targetCurrency),
+            Variable.withString(range.startDate),
+            Variable.withString(range.endDate),
+          ],
+        ).getSingleOrNull();
+        final debtPaymentsMinor = debtRows?.read<int>('repaid_minor') ?? 0;
+
         var total = 0;
+        var creditSpendMinor = 0;
         final byDate = <String, int>{};
         final byAccount = <String, int>{};
 
@@ -190,6 +245,13 @@ class DriftLedgerQueries {
           final date = row.read<String>('entry_date');
           final accUuid = row.read<String>('account_uuid');
           final net = row.read<int>('net_minor');
+          final isCredit = row.read<int>('is_credit_spend') == 1;
+          if (isCredit) {
+            creditSpendMinor += net;
+          }
+          if (scope == DailySpendScope.liquidOnly && isCredit) {
+            continue;
+          }
           total += net;
           byDate[date] = (byDate[date] ?? 0) + net;
           byAccount[accUuid] = (byAccount[accUuid] ?? 0) + net;
@@ -205,6 +267,9 @@ class DriftLedgerQueries {
           totalMinor: total,
           byDateMinor: Map.unmodifiable(byDate),
           byAccountUuidMinor: Map.unmodifiable(byAccount),
+          creditSpendMinor: creditSpendMinor > 0 ? creditSpendMinor : 0,
+          debtPaymentsMinor: debtPaymentsMinor > 0 ? debtPaymentsMinor : 0,
+          scope: scope,
         );
       },
     );
@@ -1096,6 +1161,7 @@ class DriftLedgerQueries {
                 incomeMinor: r.incomeMinor,
                 taxWithholdingMinor: r.taxWithholdingMinor,
                 statutoryMinor: r.statutoryMinor,
+                debtPaymentMinor: r.debtPaymentMinor,
                 entryCount: r.entryCount,
               ),
             );
@@ -1127,6 +1193,7 @@ class DriftLedgerQueries {
                 incomeMinor: c.incomeMinor.value,
                 taxWithholdingMinor: c.taxWithholdingMinor.value,
                 statutoryMinor: c.statutoryMinor.value,
+                debtPaymentMinor: c.debtPaymentMinor.value,
                 entryCount: c.entryCount.value,
               ),
             );
@@ -1254,10 +1321,201 @@ class DriftLedgerQueries {
           incomeMinor: Value(inc),
           taxWithholdingMinor: Value(wht),
           statutoryMinor: Value(stat),
+          debtPaymentMinor: const Value(0),
           entryCount: Value(r.read<int>('entry_count')),
         ),
       );
     }
+
+    // 2. Asset -> Liability debt repayments (Credit Card payments, BNPL & Loan
+    //    principal payments). Interest/fee lines on the same entry remain in
+    //    the expense query above, so principal and fees never double-count.
+    final debtWhere = <String>[
+      "e.status = 'posted'",
+      'e.reversed_entry_uuid IS NULL',
+      'e.deleted_at IS NULL',
+      'p.deleted_at IS NULL',
+      "a.nature IN ('asset', 'liability')",
+      'a.is_system = 0',
+      '''EXISTS (
+        SELECT 1
+        FROM postings pl
+        INNER JOIN accounts al ON al.uuid = pl.account_uuid
+        WHERE pl.entry_uuid = e.uuid
+          AND pl.deleted_at IS NULL
+          AND al.nature = 'liability'
+          AND al.is_system = 0
+          AND pl.debit_minor > 0
+      )''',
+      '''EXISTS (
+        SELECT 1
+        FROM postings pa
+        INNER JOIN accounts aa ON aa.uuid = pa.account_uuid
+        WHERE pa.entry_uuid = e.uuid
+          AND pa.deleted_at IS NULL
+          AND aa.nature = 'asset'
+          AND aa.is_system = 0
+          AND pa.credit_minor > 0
+      )''',
+    ];
+    final debtVars = <Variable<Object>>[];
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      debtWhere.add('p.currency_code = ?');
+      debtVars.add(Variable.withString(currencyCode.toUpperCase()));
+    }
+    if (startDate != null && startDate.isNotEmpty) {
+      debtWhere.add('e.date >= ?');
+      debtVars.add(Variable.withString(startDate));
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      debtWhere.add('e.date <= ?');
+      debtVars.add(Variable.withString(endDate));
+    }
+
+    final debtPostRows = await db.customSelect(
+      '''
+      SELECT
+        e.uuid AS entry_uuid,
+        e.date AS entry_date,
+        COALESCE(e.merchant_uuid, '') AS merchant_uuid,
+        p.currency_code AS currency_code,
+        p.account_uuid AS account_uuid,
+        a.nature AS nature,
+        p.debit_minor AS debit_minor,
+        p.credit_minor AS credit_minor
+      FROM postings p
+      INNER JOIN entries e ON e.uuid = p.entry_uuid
+      INNER JOIN accounts a ON a.uuid = p.account_uuid
+      WHERE ${debtWhere.join(' AND ')}
+      ''',
+      variables: debtVars,
+    ).get();
+
+    final byEntryCcy = <({String entryUuid, String currencyCode}),
+        ({
+          String date,
+          String merchantUuid,
+          Map<String, int> liabDebits,
+          Map<String, int> assetCredits,
+        })>{};
+    for (final r in debtPostRows) {
+      final key = (
+        entryUuid: r.read<String>('entry_uuid'),
+        currencyCode: r.read<String>('currency_code'),
+      );
+      final bucket = byEntryCcy.putIfAbsent(
+        key,
+        () => (
+          date: r.read<String>('entry_date'),
+          merchantUuid: r.read<String>('merchant_uuid'),
+          liabDebits: <String, int>{},
+          assetCredits: <String, int>{},
+        ),
+      );
+      final nature = r.read<String>('nature');
+      final accUuid = r.read<String>('account_uuid');
+      final dr = r.read<int>('debit_minor');
+      final cr = r.read<int>('credit_minor');
+      if (nature == 'liability' && dr > 0) {
+        bucket.liabDebits[accUuid] = (bucket.liabDebits[accUuid] ?? 0) + dr;
+      } else if (nature == 'asset' && cr > 0) {
+        bucket.assetCredits[accUuid] = (bucket.assetCredits[accUuid] ?? 0) + cr;
+      }
+    }
+
+    final debtAgg = <
+        ({
+          String date,
+          String currencyCode,
+          String liabilityUuid,
+          String merchantUuid,
+          String assetUuid,
+        }),
+        ({int amount, Set<String> entryIds})>{};
+
+    for (final entry in byEntryCcy.entries) {
+      final data = entry.value;
+      if (data.liabDebits.isEmpty || data.assetCredits.isEmpty) continue;
+      final totalAssetCredits =
+          data.assetCredits.values.fold<int>(0, (s, v) => s + v);
+      if (totalAssetCredits <= 0) continue;
+      final assetEntries = data.assetCredits.entries.toList(growable: false)
+        ..sort((a, b) => a.key.compareTo(b.key));
+      final totalLiabDebits =
+          data.liabDebits.values.fold<int>(0, (s, v) => s + v);
+      final remainingCap = totalLiabDebits <= totalAssetCredits
+          ? totalLiabDebits
+          : totalAssetCredits;
+      var allocatedSoFar = 0;
+
+      final liabEntries = data.liabDebits.entries.toList(growable: false)
+        ..sort((a, b) => a.key.compareTo(b.key));
+      for (final liab in liabEntries) {
+        if (allocatedSoFar >= remainingCap) break;
+        final liabAmount =
+            (liab.value <= remainingCap - allocatedSoFar)
+                ? liab.value
+                : (remainingCap - allocatedSoFar);
+        allocatedSoFar += liabAmount;
+
+        // Distribute liabAmount proportionally across credited asset wallets
+        // using exact largest-remainder integer rounding.
+        final shares = <int>[];
+        final rems = <({int idx, int rem})>[];
+        var sumShares = 0;
+        for (var i = 0; i < assetEntries.length; i++) {
+          final num = liabAmount * assetEntries[i].value;
+          final q = num ~/ totalAssetCredits;
+          shares.add(q);
+          sumShares += q;
+          rems.add((idx: i, rem: num % totalAssetCredits));
+        }
+        var leftover = liabAmount - sumShares;
+        rems.sort((a, b) => b.rem.compareTo(a.rem));
+        for (var i = 0; i < leftover && i < rems.length; i++) {
+          shares[rems[i].idx]++;
+        }
+
+        for (var i = 0; i < assetEntries.length; i++) {
+          final amt = shares[i];
+          if (amt <= 0) continue;
+          final k = (
+            date: data.date,
+            currencyCode: entry.key.currencyCode,
+            liabilityUuid: liab.key,
+            merchantUuid: data.merchantUuid,
+            assetUuid: assetEntries[i].key,
+          );
+          final prev = debtAgg[k];
+          if (prev == null) {
+            debtAgg[k] = (amount: amt, entryIds: {entry.key.entryUuid});
+          } else {
+            prev.entryIds.add(entry.key.entryUuid);
+            debtAgg[k] = (amount: prev.amount + amt, entryIds: prev.entryIds);
+          }
+        }
+      }
+    }
+
+    for (final e in debtAgg.entries) {
+      out.add(
+        DailyLedgerRollupsCompanion(
+          date: Value(e.key.date),
+          currencyCode: Value(e.key.currencyCode),
+          accountUuid: Value(e.key.liabilityUuid),
+          merchantUuid: Value(e.key.merchantUuid),
+          paymentAccountUuid: Value(e.key.assetUuid),
+          excludedFromDaily: const Value(true),
+          expenseMinor: const Value(0),
+          incomeMinor: const Value(0),
+          taxWithholdingMinor: const Value(0),
+          statutoryMinor: const Value(0),
+          debtPaymentMinor: Value(e.value.amount),
+          entryCount: Value(e.value.entryIds.length),
+        ),
+      );
+    }
+
     return out;
   }
 

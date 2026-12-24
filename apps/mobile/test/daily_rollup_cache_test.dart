@@ -121,4 +121,151 @@ void main() {
     expect(twoDaysRow.expenseMinor, 25000);
     expect(twoDaysRow.entryCount, 1);
   });
+
+  test('captures debtPaymentMinor for card payments, split wallets, and filters watchDailySpend by DailySpendScope', () async {
+    final accounts = await accountRepo.watchAll().first;
+    final groups = await DriftAccountGroupRepository(db).watchAll().first;
+    final cash = accounts.firstWhere((a) => a.code == '1000');
+    final food = accounts.firstWhere((a) => a.name == 'Food & Dining');
+    final interestExp = accounts.firstWhere((a) => a.name == 'Bills & Utilities');
+    final liabGroup =
+        groups.firstWhere((g) => g.nature == AccountNature.liability);
+    final assetGroup =
+        groups.firstWhere((g) => g.nature == AccountNature.asset);
+
+    final wallet2 = LedgerAccount(
+      uuid: newUuidV7(),
+      accountGroupUuid: assetGroup.uuid,
+      currencyCode: 'PHP',
+      name: 'Maya Wallet Test',
+      nature: AccountNature.asset,
+      colorHex: '#0EA5E9',
+    );
+    final card = LedgerAccount(
+      uuid: newUuidV7(),
+      accountGroupUuid: liabGroup.uuid,
+      currencyCode: 'PHP',
+      name: 'Maya Landers Test',
+      nature: AccountNature.liability,
+      creditLimitMinor: 1200000,
+      colorHex: '#F59E0B',
+    );
+    await accountRepo.upsert(wallet2);
+    await accountRepo.upsert(card);
+
+    final today = ReportCalculator.dateOnly(DateTime.now());
+    final yesterday = today.subtract(const Duration(days: 1));
+    final todayIso = formatIsoDate(today);
+    final yesterdayIso = formatIsoDate(yesterday);
+
+    // 1. Cash lunch ₱250 today
+    await ledgerRepo.postExpense(
+      date: todayIso,
+      expenseAccountUuid: food.uuid,
+      paymentAccountUuid: cash.uuid,
+      amountMinor: 25000,
+      currencyCode: 'PHP',
+      memo: 'Cash lunch',
+    );
+    // 2. Credit card groceries ₱1,500 today
+    await ledgerRepo.postExpense(
+      date: todayIso,
+      expenseAccountUuid: food.uuid,
+      paymentAccountUuid: card.uuid,
+      amountMinor: 150000,
+      currencyCode: 'PHP',
+      memo: 'Card groceries',
+    );
+    // 3. Card payment with interest/fee today (principal ₱9,843.80 + fee ₱100.00)
+    await ledgerRepo.postCardPayment(
+      date: todayIso,
+      fromAccountUuid: wallet2.uuid,
+      cardAccountUuid: card.uuid,
+      principalMinor: 984380,
+      interestFeeMinor: 10000,
+      interestExpenseAccountUuid: interestExp.uuid,
+      currencyCode: 'PHP',
+      memo: 'Pay Maya Landers',
+    );
+    // 4. Split-wallet payment yesterday: ₱600 cash + ₱400 wallet2 -> card ₱1,000
+    await ledgerRepo.postEntry(
+      EntryDraft(
+        date: yesterdayIso,
+        kind: EntryKind.transfer,
+        memo: 'Split card payment',
+        postings: [
+          PostingDraft.debit(
+            accountUuid: card.uuid,
+            amountMinor: 100000,
+            currencyCode: 'PHP',
+          ),
+          PostingDraft.credit(
+            accountUuid: cash.uuid,
+            amountMinor: 60000,
+            currencyCode: 'PHP',
+          ),
+          PostingDraft.credit(
+            accountUuid: wallet2.uuid,
+            amountMinor: 40000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      ),
+    );
+
+    // Check DailySpendScope.all vs DailySpendScope.liquidOnly on today
+    final allScope = await ledgerRepo
+        .watchDailySpend(
+          DateRange(startDate: todayIso, endDate: todayIso),
+          scope: DailySpendScope.all,
+        )
+        .first;
+    expect(allScope.totalMinor, 25000 + 150000 + 10000);
+    expect(allScope.creditSpendMinor, 150000);
+    expect(allScope.debtPaymentsMinor, 984380);
+
+    final liquidScope = await ledgerRepo
+        .watchDailySpend(
+          DateRange(startDate: todayIso, endDate: todayIso),
+          scope: DailySpendScope.liquidOnly,
+        )
+        .first;
+    expect(liquidScope.totalMinor, 25000 + 10000);
+    expect(liquidScope.creditSpendMinor, 150000);
+    expect(liquidScope.debtPaymentsMinor, 984380);
+
+    // Check debtPaymentMinor rollups for both cached yesterday (split wallet) and live today (principal only)
+    final rollups = await ledgerRepo
+        .watchDailyRollups(DateRange(startDate: yesterdayIso, endDate: todayIso))
+        .first;
+
+    final todayDebtRows = rollups
+        .where((r) => r.date == todayIso && r.debtPaymentMinor > 0)
+        .toList();
+    expect(todayDebtRows.length, 1);
+    expect(todayDebtRows.single.accountUuid, card.uuid);
+    expect(todayDebtRows.single.paymentAccountUuid, wallet2.uuid);
+    expect(todayDebtRows.single.debtPaymentMinor, 984380);
+
+    final yesterdayDebtRows = rollups
+        .where((r) => r.date == yesterdayIso && r.debtPaymentMinor > 0)
+        .toList();
+    expect(yesterdayDebtRows.length, 2);
+    expect(
+      yesterdayDebtRows.fold<int>(0, (s, r) => s + r.debtPaymentMinor),
+      100000,
+    );
+    expect(
+      yesterdayDebtRows
+          .firstWhere((r) => r.paymentAccountUuid == cash.uuid)
+          .debtPaymentMinor,
+      60000,
+    );
+    expect(
+      yesterdayDebtRows
+          .firstWhere((r) => r.paymentAccountUuid == wallet2.uuid)
+          .debtPaymentMinor,
+      40000,
+    );
+  });
 }

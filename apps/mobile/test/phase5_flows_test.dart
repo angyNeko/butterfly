@@ -198,7 +198,6 @@ void main() {
     expect(find.textContaining('My Spending'), findsOneWidget);
     expect(find.textContaining('Daily Avg'), findsOneWidget);
     expect(find.text('Activities'), findsNothing);
-    expect(find.text('BILLS & DUES'), findsOneWidget);
     expect(find.text('ACTIVITY & TRENDS'), findsOneWidget);
     expect(find.text('Daily'), findsOneWidget);
     expect(find.text('Weekly'), findsOneWidget);
@@ -209,6 +208,12 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
+    await tester.scrollUntilVisible(
+      find.text('BILLS & DUES'),
+      200,
+      scrollable: financeList,
+    );
+    expect(find.text('BILLS & DUES'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Converge Fiber 1500'),
       200,

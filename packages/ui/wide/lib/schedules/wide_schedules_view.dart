@@ -813,6 +813,9 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
   bool _init = false;
   bool _rateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
+  late bool _keepRemainingUnpaid =
+      widget.schedule?.kind == ScheduleKind.installment;
+  late String _remainingDueDate = widget.due.dueDate;
   bool _submitted = false;
   bool _saving = false;
 
@@ -858,7 +861,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
 
   static String? _defaultInterestExpenseUuid(List<LedgerAccount> expenses) {
     if (expenses.isEmpty) return null;
-    const keywords = ['interest', 'fee', 'finance', 'bank', 'charge'];
+    const keywords = ['interest', 'finance', 'bank', 'fees', 'charge'];
     for (final kw in keywords) {
       final hit = expenses
           .where((a) => a.name.toLowerCase().contains(kw))
@@ -882,10 +885,21 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         : null;
     final isIncome = widget.schedule?.kind == ScheduleKind.income;
     final accById = {for (final a in accounts) a.uuid: a};
+    final groups = ref.watch(accountGroupsProvider).asData?.value ?? const [];
+    final groupById = {for (final g in groups) g.uuid: g};
     final isCardPayment = widget.schedule?.kind == ScheduleKind.cardPayment ||
         (tpl?.expenseOrIncomeAccountUuid != null &&
             accById[tpl!.expenseOrIncomeAccountUuid!]?.nature ==
                 AccountNature.liability);
+    final isStandaloneLoanInstallment =
+        widget.schedule?.kind == ScheduleKind.installment &&
+            tpl?.liabilityAccountUuid != null &&
+            accById.containsKey(tpl!.liabilityAccountUuid) &&
+            !isRevolvingCreditCardAccount(
+              accById[tpl.liabilityAccountUuid!]!,
+              groupById,
+            );
+    final mustPayFromAsset = isCardPayment || isStandaloneLoanInstallment;
     final user = accounts.where((a) => !a.isSystem && !a.archived).toList();
     final expenseAccounts = user
         .where(
@@ -895,7 +909,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               a.code != SystemAccountCodes.roundingVariance,
         )
         .toList();
-    final liquid = isCardPayment
+    final liquid = mustPayFromAsset
         ? user.where((a) => a.nature == AccountNature.asset).toList()
         : user
             .where(
@@ -914,12 +928,34 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         )
         .toList();
 
+    final occList = widget.schedule != null
+        ? ref
+                .watch(scheduleOccurrencesProvider(widget.schedule!.uuid))
+                .asData
+                ?.value ??
+            const <ScheduleOccurrence>[]
+        : const <ScheduleOccurrence>[];
+    final currentOcc = widget.due.occurrenceUuid != null
+        ? occList
+            .where((o) => o.uuid == widget.due.occurrenceUuid)
+            .firstOrNull
+        : null;
+
     if (!_init && accounts.isNotEmpty) {
       _init = true;
-      _amountCtrl.text =
-          (widget.due.isVariableAmount && widget.due.amountMinor <= 0)
-              ? ''
-              : wideEditableMajor(widget.due.amountMinor, spec);
+      final splitInterest = currentOcc?.effectiveFinanceChargeMinor ?? 0;
+      if (splitInterest > 0 && currentOcc != null) {
+        _amountCtrl.text = wideEditableMajor(
+          currentOcc.effectivePrincipalMinor,
+          spec,
+        );
+        _feeCtrl.text = wideEditableMajor(splitInterest, spec);
+      } else {
+        _amountCtrl.text =
+            (widget.due.isVariableAmount && widget.due.amountMinor <= 0)
+                ? ''
+                : wideEditableMajor(widget.due.amountMinor, spec);
+      }
       _paymentAccountUuid = liquid
               .any((a) => a.uuid == tpl?.paymentOrDepositAccountUuid)
           ? tpl?.paymentOrDepositAccountUuid
@@ -930,7 +966,10 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               .any((a) => a.uuid == tpl?.expenseOrIncomeAccountUuid)
           ? tpl?.expenseOrIncomeAccountUuid
           : cats.firstOrNull?.uuid;
-      _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
+      _interestExpenseUuid = expenseAccounts
+              .any((a) => a.uuid == tpl?.interestExpenseAccountUuid)
+          ? tpl?.interestExpenseAccountUuid
+          : _defaultInterestExpenseUuid(expenseAccounts);
       if (isCardPayment && _catAccountUuid != null) {
         final card = accById[_catAccountUuid!];
         if (card?.interestRateBps != null && card!.interestRateBps! > 0) {
@@ -1053,6 +1092,68 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
               ),
             ],
           ),
+          if (!isIncome &&
+              widget.due.occurrenceUuid != null &&
+              widget.due.amountMinor > 0 &&
+              (amountMinor + feeMinor) > 0 &&
+              (amountMinor + feeMinor) < widget.due.amountMinor) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 8, 8),
+              decoration: BoxDecoration(
+                color: ReportLensColors.cardAndLoanPayments
+                    .withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: ReportLensColors.cardAndLoanPayments
+                      .withValues(alpha: 0.30),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _keepRemainingUnpaid,
+                    onChanged: (v) =>
+                        setState(() => _keepRemainingUnpaid = v),
+                    title: Text(
+                      'Partial payment · keep ${wideFormatMinor(widget.due.amountMinor - (amountMinor + feeMinor), spec)} unpaid',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    subtitle: Text(
+                      _keepRemainingUnpaid
+                          ? 'Splits this installment so projections only include the remaining balance.'
+                          : 'Marks this entire installment as settled with the lower amount.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (_keepRemainingUnpaid) ...[
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ActionChip(
+                        avatar: const Icon(Icons.event_rounded, size: 15),
+                        label: Text('Remaining due: $_remainingDueDate'),
+                        onPressed: () async {
+                          final picked = await widePickDate(
+                            context,
+                            _remainingDueDate,
+                          );
+                          if (picked != null) {
+                            setState(() => _remainingDueDate = picked);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           if (selectedCardBalance != null &&
               selectedCardBalance.balanceMinor > 0) ...[
             const SizedBox(height: 8),
@@ -1443,12 +1544,28 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                         final paidTotalMinor = minor + fee;
                         final schedRepo = ref.read(scheduleRepositoryProvider);
                         if (widget.due.occurrenceUuid != null) {
-                          await schedRepo.markOccurrencePaid(
-                            widget.due.occurrenceUuid!,
-                            paidDate: _date,
-                            linkedEntryUuid: entryUuid,
-                            paidAmountMinor: paidTotalMinor,
-                          );
+                          final isPartialSplit = !isIncome &&
+                              _keepRemainingUnpaid &&
+                              widget.due.amountMinor > 0 &&
+                              paidTotalMinor < widget.due.amountMinor;
+                          if (isPartialSplit) {
+                            await schedRepo.recordPartialOccurrencePayment(
+                              widget.due.occurrenceUuid!,
+                              paidDate: _date,
+                              linkedEntryUuid: entryUuid,
+                              paidAmountMinor: paidTotalMinor,
+                              remainingAmountMinor:
+                                  widget.due.amountMinor - paidTotalMinor,
+                              remainingDueDate: _remainingDueDate,
+                            );
+                          } else {
+                            await schedRepo.markOccurrencePaid(
+                              widget.due.occurrenceUuid!,
+                              paidDate: _date,
+                              linkedEntryUuid: entryUuid,
+                              paidAmountMinor: paidTotalMinor,
+                            );
+                          }
                         } else if (widget.schedule != null) {
                           final sched = widget.schedule!;
                           final cadence = cadences
@@ -1570,6 +1687,8 @@ class _WideScheduleEditorBodyState
   String? _merchantUuid;
   String? _paymentAccountUuid;
   String? _catAccountUuid;
+  String? _liabilityAccountUuid;
+  String? _interestExpenseAccountUuid;
   final Set<String> _tagUuids = {};
   bool _isVariableAmount = false;
   bool _useRollingAverage = true;
@@ -1652,6 +1771,8 @@ class _WideScheduleEditorBodyState
         ref.watch(providersListProvider).asData?.value ?? const [];
     final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final groups = ref.watch(accountGroupsProvider).asData?.value ?? const [];
+    final groupById = {for (final g in groups) g.uuid: g};
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final prefs =
@@ -1659,8 +1780,19 @@ class _WideScheduleEditorBodyState
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
 
     final user = accounts.where((a) => !a.isSystem && !a.archived).toList();
+    final accById = {for (final a in user) a.uuid: a};
+    final liabilityAccounts =
+        user.where((a) => a.nature == AccountNature.liability).toList();
     final isCardPayment = _kind == ScheduleKind.cardPayment;
-    final liquid = isCardPayment
+    final isInstallment = _kind == ScheduleKind.installment;
+    final linkedLiability =
+        isInstallment && _liabilityAccountUuid != null
+            ? accById[_liabilityAccountUuid!]
+            : null;
+    final isStandaloneLoan = linkedLiability != null &&
+        !isRevolvingCreditCardAccount(linkedLiability, groupById);
+    final mustPayFromAsset = isCardPayment || isStandaloneLoan;
+    final liquid = mustPayFromAsset
         ? user.where((a) => a.nature == AccountNature.asset).toList()
         : user
             .where(
@@ -1696,6 +1828,8 @@ class _WideScheduleEditorBodyState
         _paymentAccountUuid =
             tpl.paymentOrDepositAccountUuid ?? existing.accountUuid;
         _catAccountUuid = tpl.expenseOrIncomeAccountUuid;
+        _liabilityAccountUuid = tpl.liabilityAccountUuid;
+        _interestExpenseAccountUuid = tpl.interestExpenseAccountUuid;
         _tagUuids.addAll(tpl.tagUuids);
       } else {
         _cadenceUuid = cadences.first.uuid;
@@ -2185,6 +2319,44 @@ class _WideScheduleEditorBodyState
                     onChanged: (v) => setState(() => _providerUuid = v),
                   ),
                 ],
+                if (isInstallment) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    isExpanded: true,
+                    initialValue: liabilityAccounts
+                            .any((a) => a.uuid == _liabilityAccountUuid)
+                        ? _liabilityAccountUuid
+                        : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Linked Loan / BNPL / Card (optional)',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None (direct expense)'),
+                      ),
+                      for (final a in liabilityAccounts)
+                        DropdownMenuItem<String?>(
+                          value: a.uuid,
+                          child: Text(a.name),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _liabilityAccountUuid = v;
+                      if (v != null) {
+                        final target = accById[v];
+                        final standalone = target != null &&
+                            !isRevolvingCreditCardAccount(target, groupById);
+                        if (standalone &&
+                            _paymentAccountUuid != null &&
+                            accById[_paymentAccountUuid!]?.nature !=
+                                AccountNature.asset) {
+                          _paymentAccountUuid = null;
+                        }
+                      }
+                    }),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -2220,7 +2392,7 @@ class _WideScheduleEditorBodyState
                                 ? _paymentAccountUuid
                                 : null,
                         decoration: InputDecoration(
-                          labelText: isCardPayment
+                          labelText: mustPayFromAsset
                               ? 'Pay From Wallet'
                               : 'Default Wallet / Card',
                         ),
@@ -2355,6 +2527,11 @@ class _WideScheduleEditorBodyState
                             currencyCode: spec.code,
                             expenseOrIncomeAccountUuid: _catAccountUuid,
                             paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            liabilityAccountUuid:
+                                isInstallment ? _liabilityAccountUuid : null,
+                            interestExpenseAccountUuid: isInstallment
+                                ? _interestExpenseAccountUuid
+                                : null,
                             tagUuids: _tagUuids.toList(),
                             memo: name,
                           );
@@ -2406,6 +2583,11 @@ class _WideScheduleEditorBodyState
                             currencyCode: spec.code,
                             expenseOrIncomeAccountUuid: _catAccountUuid,
                             paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            liabilityAccountUuid:
+                                isInstallment ? _liabilityAccountUuid : null,
+                            interestExpenseAccountUuid: isInstallment
+                                ? _interestExpenseAccountUuid
+                                : null,
                             tagUuids: _tagUuids.toList(),
                             memo: name,
                           );
@@ -2449,6 +2631,11 @@ class _WideScheduleEditorBodyState
                             currencyCode: spec.code,
                             expenseOrIncomeAccountUuid: _catAccountUuid,
                             paymentOrDepositAccountUuid: _paymentAccountUuid,
+                            liabilityAccountUuid:
+                                isInstallment ? _liabilityAccountUuid : null,
+                            interestExpenseAccountUuid: isInstallment
+                                ? _interestExpenseAccountUuid
+                                : null,
                             tagUuids: _tagUuids.toList(),
                             memo: name,
                             isVariableAmount: _isVariableAmount,

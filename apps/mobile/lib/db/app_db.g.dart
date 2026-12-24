@@ -18502,6 +18502,18 @@ class $DailyLedgerRollupsTable extends DailyLedgerRollups
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _debtPaymentMinorMeta = const VerificationMeta(
+    'debtPaymentMinor',
+  );
+  @override
+  late final GeneratedColumn<int> debtPaymentMinor = GeneratedColumn<int>(
+    'debt_payment_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _entryCountMeta = const VerificationMeta(
     'entryCount',
   );
@@ -18526,6 +18538,7 @@ class $DailyLedgerRollupsTable extends DailyLedgerRollups
     incomeMinor,
     taxWithholdingMinor,
     statutoryMinor,
+    debtPaymentMinor,
     entryCount,
   ];
   @override
@@ -18633,6 +18646,15 @@ class $DailyLedgerRollupsTable extends DailyLedgerRollups
         ),
       );
     }
+    if (data.containsKey('debt_payment_minor')) {
+      context.handle(
+        _debtPaymentMinorMeta,
+        debtPaymentMinor.isAcceptableOrUnknown(
+          data['debt_payment_minor']!,
+          _debtPaymentMinorMeta,
+        ),
+      );
+    }
     if (data.containsKey('entry_count')) {
       context.handle(
         _entryCountMeta,
@@ -18695,6 +18717,10 @@ class $DailyLedgerRollupsTable extends DailyLedgerRollups
         DriftSqlType.int,
         data['${effectivePrefix}statutory_minor'],
       )!,
+      debtPaymentMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}debt_payment_minor'],
+      )!,
       entryCount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}entry_count'],
@@ -18724,6 +18750,10 @@ class DailyLedgerRollupRow extends DataClass
   final int incomeMinor;
   final int taxWithholdingMinor;
   final int statutoryMinor;
+
+  /// Principal repaid from a liquid asset account (`paymentAccountUuid`) toward
+  /// a liability account (`accountUuid` — Credit Card, BNPL, or Loan).
+  final int debtPaymentMinor;
   final int entryCount;
   const DailyLedgerRollupRow({
     required this.date,
@@ -18736,6 +18766,7 @@ class DailyLedgerRollupRow extends DataClass
     required this.incomeMinor,
     required this.taxWithholdingMinor,
     required this.statutoryMinor,
+    required this.debtPaymentMinor,
     required this.entryCount,
   });
   @override
@@ -18751,6 +18782,7 @@ class DailyLedgerRollupRow extends DataClass
     map['income_minor'] = Variable<int>(incomeMinor);
     map['tax_withholding_minor'] = Variable<int>(taxWithholdingMinor);
     map['statutory_minor'] = Variable<int>(statutoryMinor);
+    map['debt_payment_minor'] = Variable<int>(debtPaymentMinor);
     map['entry_count'] = Variable<int>(entryCount);
     return map;
   }
@@ -18767,6 +18799,7 @@ class DailyLedgerRollupRow extends DataClass
       incomeMinor: Value(incomeMinor),
       taxWithholdingMinor: Value(taxWithholdingMinor),
       statutoryMinor: Value(statutoryMinor),
+      debtPaymentMinor: Value(debtPaymentMinor),
       entryCount: Value(entryCount),
     );
   }
@@ -18791,6 +18824,7 @@ class DailyLedgerRollupRow extends DataClass
         json['taxWithholdingMinor'],
       ),
       statutoryMinor: serializer.fromJson<int>(json['statutoryMinor']),
+      debtPaymentMinor: serializer.fromJson<int>(json['debtPaymentMinor']),
       entryCount: serializer.fromJson<int>(json['entryCount']),
     );
   }
@@ -18808,6 +18842,7 @@ class DailyLedgerRollupRow extends DataClass
       'incomeMinor': serializer.toJson<int>(incomeMinor),
       'taxWithholdingMinor': serializer.toJson<int>(taxWithholdingMinor),
       'statutoryMinor': serializer.toJson<int>(statutoryMinor),
+      'debtPaymentMinor': serializer.toJson<int>(debtPaymentMinor),
       'entryCount': serializer.toJson<int>(entryCount),
     };
   }
@@ -18823,6 +18858,7 @@ class DailyLedgerRollupRow extends DataClass
     int? incomeMinor,
     int? taxWithholdingMinor,
     int? statutoryMinor,
+    int? debtPaymentMinor,
     int? entryCount,
   }) => DailyLedgerRollupRow(
     date: date ?? this.date,
@@ -18835,6 +18871,7 @@ class DailyLedgerRollupRow extends DataClass
     incomeMinor: incomeMinor ?? this.incomeMinor,
     taxWithholdingMinor: taxWithholdingMinor ?? this.taxWithholdingMinor,
     statutoryMinor: statutoryMinor ?? this.statutoryMinor,
+    debtPaymentMinor: debtPaymentMinor ?? this.debtPaymentMinor,
     entryCount: entryCount ?? this.entryCount,
   );
   DailyLedgerRollupRow copyWithCompanion(DailyLedgerRollupsCompanion data) {
@@ -18867,6 +18904,9 @@ class DailyLedgerRollupRow extends DataClass
       statutoryMinor: data.statutoryMinor.present
           ? data.statutoryMinor.value
           : this.statutoryMinor,
+      debtPaymentMinor: data.debtPaymentMinor.present
+          ? data.debtPaymentMinor.value
+          : this.debtPaymentMinor,
       entryCount: data.entryCount.present
           ? data.entryCount.value
           : this.entryCount,
@@ -18886,6 +18926,7 @@ class DailyLedgerRollupRow extends DataClass
           ..write('incomeMinor: $incomeMinor, ')
           ..write('taxWithholdingMinor: $taxWithholdingMinor, ')
           ..write('statutoryMinor: $statutoryMinor, ')
+          ..write('debtPaymentMinor: $debtPaymentMinor, ')
           ..write('entryCount: $entryCount')
           ..write(')'))
         .toString();
@@ -18903,6 +18944,7 @@ class DailyLedgerRollupRow extends DataClass
     incomeMinor,
     taxWithholdingMinor,
     statutoryMinor,
+    debtPaymentMinor,
     entryCount,
   );
   @override
@@ -18919,6 +18961,7 @@ class DailyLedgerRollupRow extends DataClass
           other.incomeMinor == this.incomeMinor &&
           other.taxWithholdingMinor == this.taxWithholdingMinor &&
           other.statutoryMinor == this.statutoryMinor &&
+          other.debtPaymentMinor == this.debtPaymentMinor &&
           other.entryCount == this.entryCount);
 }
 
@@ -18934,6 +18977,7 @@ class DailyLedgerRollupsCompanion
   final Value<int> incomeMinor;
   final Value<int> taxWithholdingMinor;
   final Value<int> statutoryMinor;
+  final Value<int> debtPaymentMinor;
   final Value<int> entryCount;
   final Value<int> rowid;
   const DailyLedgerRollupsCompanion({
@@ -18947,6 +18991,7 @@ class DailyLedgerRollupsCompanion
     this.incomeMinor = const Value.absent(),
     this.taxWithholdingMinor = const Value.absent(),
     this.statutoryMinor = const Value.absent(),
+    this.debtPaymentMinor = const Value.absent(),
     this.entryCount = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -18961,6 +19006,7 @@ class DailyLedgerRollupsCompanion
     this.incomeMinor = const Value.absent(),
     this.taxWithholdingMinor = const Value.absent(),
     this.statutoryMinor = const Value.absent(),
+    this.debtPaymentMinor = const Value.absent(),
     this.entryCount = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : date = Value(date),
@@ -18977,6 +19023,7 @@ class DailyLedgerRollupsCompanion
     Expression<int>? incomeMinor,
     Expression<int>? taxWithholdingMinor,
     Expression<int>? statutoryMinor,
+    Expression<int>? debtPaymentMinor,
     Expression<int>? entryCount,
     Expression<int>? rowid,
   }) {
@@ -18993,6 +19040,7 @@ class DailyLedgerRollupsCompanion
       if (taxWithholdingMinor != null)
         'tax_withholding_minor': taxWithholdingMinor,
       if (statutoryMinor != null) 'statutory_minor': statutoryMinor,
+      if (debtPaymentMinor != null) 'debt_payment_minor': debtPaymentMinor,
       if (entryCount != null) 'entry_count': entryCount,
       if (rowid != null) 'rowid': rowid,
     });
@@ -19009,6 +19057,7 @@ class DailyLedgerRollupsCompanion
     Value<int>? incomeMinor,
     Value<int>? taxWithholdingMinor,
     Value<int>? statutoryMinor,
+    Value<int>? debtPaymentMinor,
     Value<int>? entryCount,
     Value<int>? rowid,
   }) {
@@ -19023,6 +19072,7 @@ class DailyLedgerRollupsCompanion
       incomeMinor: incomeMinor ?? this.incomeMinor,
       taxWithholdingMinor: taxWithholdingMinor ?? this.taxWithholdingMinor,
       statutoryMinor: statutoryMinor ?? this.statutoryMinor,
+      debtPaymentMinor: debtPaymentMinor ?? this.debtPaymentMinor,
       entryCount: entryCount ?? this.entryCount,
       rowid: rowid ?? this.rowid,
     );
@@ -19061,6 +19111,9 @@ class DailyLedgerRollupsCompanion
     if (statutoryMinor.present) {
       map['statutory_minor'] = Variable<int>(statutoryMinor.value);
     }
+    if (debtPaymentMinor.present) {
+      map['debt_payment_minor'] = Variable<int>(debtPaymentMinor.value);
+    }
     if (entryCount.present) {
       map['entry_count'] = Variable<int>(entryCount.value);
     }
@@ -19083,6 +19136,7 @@ class DailyLedgerRollupsCompanion
           ..write('incomeMinor: $incomeMinor, ')
           ..write('taxWithholdingMinor: $taxWithholdingMinor, ')
           ..write('statutoryMinor: $statutoryMinor, ')
+          ..write('debtPaymentMinor: $debtPaymentMinor, ')
           ..write('entryCount: $entryCount, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -41708,6 +41762,7 @@ typedef $$DailyLedgerRollupsTableCreateCompanionBuilder =
       Value<int> incomeMinor,
       Value<int> taxWithholdingMinor,
       Value<int> statutoryMinor,
+      Value<int> debtPaymentMinor,
       Value<int> entryCount,
       Value<int> rowid,
     });
@@ -41723,6 +41778,7 @@ typedef $$DailyLedgerRollupsTableUpdateCompanionBuilder =
       Value<int> incomeMinor,
       Value<int> taxWithholdingMinor,
       Value<int> statutoryMinor,
+      Value<int> debtPaymentMinor,
       Value<int> entryCount,
       Value<int> rowid,
     });
@@ -41783,6 +41839,11 @@ class $$DailyLedgerRollupsTableFilterComposer
 
   ColumnFilters<int> get statutoryMinor => $composableBuilder(
     column: $table.statutoryMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get debtPaymentMinor => $composableBuilder(
+    column: $table.debtPaymentMinor,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -41851,6 +41912,11 @@ class $$DailyLedgerRollupsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get debtPaymentMinor => $composableBuilder(
+    column: $table.debtPaymentMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get entryCount => $composableBuilder(
     column: $table.entryCount,
     builder: (column) => ColumnOrderings(column),
@@ -41914,6 +41980,11 @@ class $$DailyLedgerRollupsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get debtPaymentMinor => $composableBuilder(
+    column: $table.debtPaymentMinor,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get entryCount => $composableBuilder(
     column: $table.entryCount,
     builder: (column) => column,
@@ -41970,6 +42041,7 @@ class $$DailyLedgerRollupsTableTableManager
                 Value<int> incomeMinor = const Value.absent(),
                 Value<int> taxWithholdingMinor = const Value.absent(),
                 Value<int> statutoryMinor = const Value.absent(),
+                Value<int> debtPaymentMinor = const Value.absent(),
                 Value<int> entryCount = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyLedgerRollupsCompanion(
@@ -41983,6 +42055,7 @@ class $$DailyLedgerRollupsTableTableManager
                 incomeMinor: incomeMinor,
                 taxWithholdingMinor: taxWithholdingMinor,
                 statutoryMinor: statutoryMinor,
+                debtPaymentMinor: debtPaymentMinor,
                 entryCount: entryCount,
                 rowid: rowid,
               ),
@@ -41998,6 +42071,7 @@ class $$DailyLedgerRollupsTableTableManager
                 Value<int> incomeMinor = const Value.absent(),
                 Value<int> taxWithholdingMinor = const Value.absent(),
                 Value<int> statutoryMinor = const Value.absent(),
+                Value<int> debtPaymentMinor = const Value.absent(),
                 Value<int> entryCount = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyLedgerRollupsCompanion.insert(
@@ -42011,6 +42085,7 @@ class $$DailyLedgerRollupsTableTableManager
                 incomeMinor: incomeMinor,
                 taxWithholdingMinor: taxWithholdingMinor,
                 statutoryMinor: statutoryMinor,
+                debtPaymentMinor: debtPaymentMinor,
                 entryCount: entryCount,
                 rowid: rowid,
               ),

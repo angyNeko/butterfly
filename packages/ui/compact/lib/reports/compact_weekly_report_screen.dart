@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ledger/compact_ledger_view.dart';
 import '../shared/ui_helpers.dart';
+import 'compact_credit_activity_screen.dart';
 import 'report_glance_widgets.dart';
 
 const List<String> _shortWeekdays = [
@@ -52,6 +53,7 @@ class _CompactWeeklyReportScreenState
     widget.initialWeekDate ?? DateTime.now(),
   );
   ReportSpendMode _spendMode = ReportSpendMode.discretionary;
+  ReportLedgerLens? _lensOverride;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
 
@@ -132,6 +134,10 @@ class _CompactWeeklyReportScreenState
             ?.value ??
         const <DailyRollupBucket>[];
 
+    final activeLens = _lensOverride ?? prefs.defaultReportLens;
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+
     final report = ReportCalculator.buildWeeklyReport(
       weekStart: weekStart,
       today: today,
@@ -146,9 +152,24 @@ class _CompactWeeklyReportScreenState
       occurrences: occurrences,
       cadences: cadences,
       spendMode: _spendMode,
+      lens: activeLens == ReportLedgerLens.creditCard
+          ? ReportLedgerLens.cashFlow
+          : activeLens,
       projectionBasis: _projectionBasis,
       weekStartDay: weekStartDay,
     );
+
+    final creditReport = activeLens == ReportLedgerLens.creditCard
+        ? ReportCalculator.buildCreditActivityReport(
+            startDate: formatIsoDate(weekStart),
+            endDate: formatIsoDate(weekEnd),
+            currencyCode: spec.code,
+            rollups: rollups,
+            accounts: accounts,
+            balances: balances,
+            merchants: merchants,
+          )
+        : null;
 
     final rangeLabel = _formatWeekRangeLabel(report.weekStart, report.weekEnd);
     final periodBadge = switch (report.periodState) {
@@ -329,8 +350,23 @@ class _CompactWeeklyReportScreenState
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+
+                  // 1b. Reporting Lens Switcher (Cash Flow | Credit & BNPL | All Spend)
+                  HyperReportLensSwitcher(
+                    selected: activeLens,
+                    onChanged: (lens) => setState(() => _lensOverride = lens),
+                  ),
                   const SizedBox(height: 14),
 
+                  if (activeLens == ReportLedgerLens.creditCard &&
+                      creditReport != null)
+                    CreditActivityReportBody(
+                      report: creditReport,
+                      spec: spec,
+                      periodLabel: rangeLabel,
+                    )
+                  else ...[
                   // 2. Plain-English At-a-Glance Verdict
                   ReportVerdictBanner(
                     verdict: ReportGlance.forWeekly(report, spec),
@@ -514,6 +550,19 @@ class _CompactWeeklyReportScreenState
                     const SizedBox(height: 14),
                   ],
 
+                  if (activeLens == ReportLedgerLens.cashFlow &&
+                      report.debtPaymentsByAccount.isNotEmpty) ...[
+                    HyperDebtPaymentsBreakdownCard(
+                      totalMinor: report.actualDebtPaymentsMinor,
+                      items: report.debtPaymentsByAccount,
+                      spec: spec,
+                      onOpenCreditActivity: () => setState(
+                        () => _lensOverride = ReportLedgerLens.creditCard,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
                   // 8. Category Breakdown (with WoW deltas)
                   if (report.periodState != ReportPeriodState.future) ...[
                     const HyperSectionLabel('CATEGORY BREAKDOWN'),
@@ -554,14 +603,26 @@ class _CompactWeeklyReportScreenState
                                     slice: report.categories[i],
                                     color: donutItems[i].item.color,
                                     spec: spec,
-                                    onTap: () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => CompactActivitiesScreen(
-                                          initialAccountUuid:
-                                              report.categories[i].accountUuid,
+                                    onTap: () {
+                                      final catUuid =
+                                          report.categories[i].accountUuid;
+                                      if (catUuid ==
+                                          cardAndLoanPaymentsCategoryUuid) {
+                                        setState(
+                                          () => _lensOverride =
+                                              ReportLedgerLens.creditCard,
+                                        );
+                                        return;
+                                      }
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              CompactActivitiesScreen(
+                                            initialAccountUuid: catUuid,
+                                          ),
                                         ),
-                                      ),
-                                    ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ],
@@ -700,6 +761,7 @@ class _CompactWeeklyReportScreenState
                         ),
                       ),
                     ),
+                  ],
                   ],
                 ],
               ),

@@ -261,7 +261,17 @@ final pendingStagedCountProvider = StreamProvider<int>(
 
 final dailySpendProvider =
     StreamProvider.family<DailySpendSummary, DateRange>(
-  (ref, range) => ref.watch(ledgerRepositoryProvider).watchDailySpend(range),
+  (ref, range) {
+    final scope = ref.watch(
+      appPreferencesProvider.select(
+        (a) => a.asData?.value.dailySpendScope ?? DailySpendScope.all,
+      ),
+    );
+    return ref.watch(ledgerRepositoryProvider).watchDailySpend(
+          range,
+          scope: scope,
+        );
+  },
 );
 
 final monthlyDuesProvider =

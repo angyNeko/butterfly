@@ -49,6 +49,7 @@ WideWeeklyReportBundle watchWideWeeklyReport(
   WidgetRef ref, {
   required DateTime anchorDate,
   ReportSpendMode spendMode = ReportSpendMode.discretionary,
+  ReportLedgerLens? lens,
   ReportProjectionBasis projectionBasis =
       ReportProjectionBasis.historicalDailyAvg,
 }) {
@@ -120,6 +121,10 @@ WideWeeklyReportBundle watchWideWeeklyReport(
     occurrences: occurrences,
     cadences: cadences,
     spendMode: spendMode,
+    lens: lens ??
+        (prefs.defaultReportLens == ReportLedgerLens.creditCard
+            ? ReportLedgerLens.cashFlow
+            : prefs.defaultReportLens),
     projectionBasis: projectionBasis,
     weekStartDay: weekStartDay,
   );

@@ -190,18 +190,18 @@ class DailySpendGaugeChart extends StatelessWidget {
             ? 'Close · ${_fmtMoney(deltaMinor, currency)} left'
             : '${_fmtMoney(deltaMinor, currency)} left today';
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         SizedBox(
-          width: 248,
-          height: 138,
+          width: 118,
+          height: 118,
           child: Stack(
-            alignment: Alignment.bottomCenter,
+            alignment: Alignment.center,
             children: [
               CustomPaint(
-                size: const Size(248, 138),
-                painter: _HalfCircleGaugePainter(
+                size: const Size(118, 118),
+                painter: _RingGaugePainter(
                   fraction: sweepFraction,
                   arcColor: arcColor,
                   trackColor: trackColor,
@@ -209,103 +209,119 @@ class DailySpendGaugeChart extends StatelessWidget {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.only(bottom: 4, left: 26, right: 26),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        _fmtMoney(spentTodayMinor, currency),
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: primaryText,
-                          letterSpacing: -0.6,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    pctLabel,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: primaryText,
+                      letterSpacing: -0.4,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                    const SizedBox(height: 2),
-                    InkWell(
-                      onTap: onEditLimit,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'of ${_fmtMoney(safeLimit, currency)} · $pctLabel',
-                                maxLines: 1,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: secondaryText,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                              if (onEditLimit != null) ...[
-                                const SizedBox(width: 4),
-                                Icon(
-                                  Icons.edit_outlined,
-                                  size: 12,
-                                  color: secondaryText,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(
-            color: arcColor.withValues(alpha: onDarkHero ? 0.22 : 0.14),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: arcColor.withValues(alpha: onDarkHero ? 0.65 : 0.45),
-            ),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isOver
-                      ? Icons.warning_amber_rounded
-                      : (ratio >= 0.70
-                          ? Icons.trending_up_rounded
-                          : Icons.check_circle_outline_rounded),
-                  size: 14,
-                  color: onDarkHero ? Colors.white : arcColor,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  statusText,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: onDarkHero ? Colors.white : arcColor,
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _fmtMoney(spentTodayMinor, currency),
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: primaryText,
+                    letterSpacing: -0.6,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 2),
+              InkWell(
+                onTap: onEditLimit,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'of ${_fmtMoney(safeLimit, currency)} daily limit',
+                          maxLines: 1,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: secondaryText,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (onEditLimit != null) ...[
+                          const SizedBox(width: 5),
+                          Icon(
+                            Icons.edit_outlined,
+                            size: 13,
+                            color: secondaryText,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: arcColor.withValues(alpha: onDarkHero ? 0.22 : 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: arcColor.withValues(alpha: onDarkHero ? 0.65 : 0.45),
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isOver
+                            ? Icons.warning_amber_rounded
+                            : (ratio >= 0.70
+                                ? Icons.trending_up_rounded
+                                : Icons.check_circle_outline_rounded),
+                        size: 14,
+                        color: onDarkHero ? Colors.white : arcColor,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        statusText,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: onDarkHero ? Colors.white : arcColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -313,13 +329,16 @@ class DailySpendGaugeChart extends StatelessWidget {
   }
 }
 
-class _HalfCircleGaugePainter extends CustomPainter {
+/// Luminous 270° circular daily spend ring matching the home-screen widget
+/// (`renderRingGaugeBitmap`): frosted track, soft outer halo glow, solid
+/// threshold accent color, and crisp white tip indicator dot.
+class _RingGaugePainter extends CustomPainter {
   final double fraction;
   final Color arcColor;
   final Color trackColor;
   final bool isOver;
 
-  const _HalfCircleGaugePainter({
+  const _RingGaugePainter({
     required this.fraction,
     required this.arcColor,
     required this.trackColor,
@@ -328,12 +347,12 @@ class _HalfCircleGaugePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const strokeWidth = 18.0;
-    final radius = math.min(
-      size.width / 2 - strokeWidth,
-      size.height - strokeWidth,
-    );
-    final center = Offset(size.width / 2, size.height - strokeWidth * 0.65);
+    const strokeWidth = 12.0;
+    const startAngle = 135.0 * math.pi / 180.0;
+    const totalSweep = 270.0 * math.pi / 180.0;
+
+    final radius = math.min(size.width, size.height) / 2 - strokeWidth * 0.9;
+    final center = Offset(size.width / 2, size.height / 2);
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final trackPaint = Paint()
@@ -341,70 +360,39 @@ class _HalfCircleGaugePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, math.pi, math.pi, false, trackPaint);
+    canvas.drawArc(rect, startAngle, totalSweep, false, trackPaint);
 
     if (fraction > 0.002) {
-      if (isOver) {
-        final glowPaint = Paint()
-          ..color = DailySpendGaugeChart.gradientDarkRed.withValues(alpha: 0.42)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth + 8
-          ..strokeCap = StrokeCap.round;
-        canvas.drawArc(rect, math.pi, math.pi, false, glowPaint);
-      }
+      final activeSweep = totalSweep * fraction;
 
-      final gradient = SweepGradient(
-        startAngle: 0.0,
-        endAngle: math.pi * 2,
-        transform: const GradientRotation(math.pi / 2),
-        colors: isOver
-            ? const [
-                DailySpendGaugeChart.gradientGreen,
-                DailySpendGaugeChart.gradientGreen,
-                DailySpendGaugeChart.gradientYellow,
-                DailySpendGaugeChart.gradientRed,
-                DailySpendGaugeChart.gradientDarkRed,
-                DailySpendGaugeChart.gradientDeepDarkRed,
-                DailySpendGaugeChart.gradientDeepDarkRed,
-              ]
-            : const [
-                DailySpendGaugeChart.gradientGreen,
-                DailySpendGaugeChart.gradientGreen,
-                DailySpendGaugeChart.gradientYellow,
-                DailySpendGaugeChart.gradientRed,
-                DailySpendGaugeChart.gradientRed,
-              ],
-        stops: isOver
-            ? const [0.0, 0.25, 0.40, 0.56, 0.68, 0.75, 1.0]
-            : const [0.0, 0.25, 0.50, 0.75, 1.0],
-      );
+      final glowPaint = Paint()
+        ..color = arcColor.withValues(alpha: isOver ? 0.45 : 0.30)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth + 6.0
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(rect, startAngle, activeSweep, false, glowPaint);
 
       final arcPaint = Paint()
-        ..shader = gradient.createShader(rect)
+        ..color = arcColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round;
-      canvas.drawArc(rect, math.pi, math.pi * fraction, false, arcPaint);
-    }
+      canvas.drawArc(rect, startAngle, activeSweep, false, arcPaint);
 
-    const warnAngle = math.pi + math.pi * 0.70;
-    final innerTick = Offset(
-      center.dx + (radius - strokeWidth * 0.55) * math.cos(warnAngle),
-      center.dy + (radius - strokeWidth * 0.55) * math.sin(warnAngle),
-    );
-    final outerTick = Offset(
-      center.dx + (radius + strokeWidth * 0.55) * math.cos(warnAngle),
-      center.dy + (radius + strokeWidth * 0.55) * math.sin(warnAngle),
-    );
-    final tickPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.45)
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(innerTick, outerTick, tickPaint);
+      final tipAngle = startAngle + activeSweep;
+      final tipCenter = Offset(
+        center.dx + radius * math.cos(tipAngle),
+        center.dy + radius * math.sin(tipAngle),
+      );
+      final dotPaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(tipCenter, strokeWidth * 0.26, dotPaint);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _HalfCircleGaugePainter oldDelegate) =>
+  bool shouldRepaint(covariant _RingGaugePainter oldDelegate) =>
       oldDelegate.fraction != fraction ||
       oldDelegate.arcColor != arcColor ||
       oldDelegate.trackColor != trackColor ||

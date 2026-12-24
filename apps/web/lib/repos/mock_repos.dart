@@ -1591,6 +1591,55 @@ class _MockScheduleRepo implements ScheduleRepository {
   }
 
   @override
+  Future<String?> recordPartialOccurrencePayment(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    required int paidAmountMinor,
+    required int remainingAmountMinor,
+    String? remainingDueDate,
+    String? remainingMemo,
+  }) async {
+    if (remainingAmountMinor <= 0) {
+      await markOccurrencePaid(
+        occurrenceUuid,
+        paidDate: paidDate,
+        linkedEntryUuid: linkedEntryUuid,
+        paidAmountMinor: paidAmountMinor,
+      );
+      return null;
+    }
+    final occ = _db.scheduleOccurrences[occurrenceUuid];
+    if (occ == null) return null;
+    final baseLabel = occ.memo?.trim().isNotEmpty == true
+        ? occ.memo!.trim()
+        : 'Payment #${occ.sequence}';
+    _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
+      status: ScheduleOccurrenceStatus.paid,
+      paidDate: paidDate,
+      linkedEntryUuid: linkedEntryUuid,
+      amountMinor: paidAmountMinor,
+      memo: baseLabel.contains('(Partial)')
+          ? baseLabel
+          : '$baseLabel (Partial)',
+    );
+    final newOccUuid = newUuidV7();
+    _db.scheduleOccurrences[newOccUuid] = ScheduleOccurrence(
+      uuid: newOccUuid,
+      scheduleUuid: occ.scheduleUuid,
+      sequence: occ.sequence,
+      dueDate: remainingDueDate ?? occ.dueDate,
+      amountMinor: remainingAmountMinor,
+      currencyCode: occ.currencyCode,
+      status: ScheduleOccurrenceStatus.unpaid,
+      memo: remainingMemo ?? 'Remaining balance (#${occ.sequence})',
+    );
+    _syncManualHeader(occ.scheduleUuid);
+    _db._signal.notify();
+    return newOccUuid;
+  }
+
+  @override
   Future<void> markStaticOccurrencePaid({
     required String scheduleUuid,
     required String dueDate,
@@ -3220,13 +3269,48 @@ class _MockLedgerRepo implements LedgerRepository {
   Stream<DailySpendSummary> watchDailySpend(
     DateRange range, {
     String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
   }) =>
       _db._signal.watch(() {
         final ccy = (currencyCode ?? _db.preferences.activeCurrencyCode)
             .toUpperCase();
         var total = 0;
+        var creditSpendMinor = 0;
+        var debtPaymentsMinor = 0;
         final byDate = <String, int>{};
         final byAcc = <String, int>{};
+        final postingsByEntry = <String, List<LedgerPosting>>{};
+        for (final p in _db.postings.values) {
+          postingsByEntry.putIfAbsent(p.entryUuid, () => []).add(p);
+        }
+
+        for (final e in _db.entries.values) {
+          if (e.status != EntryStatus.posted || e.reversedEntryUuid != null) {
+            continue;
+          }
+          if (e.date.compareTo(range.startDate) < 0 ||
+              e.date.compareTo(range.endDate) > 0) {
+            continue;
+          }
+          final eps = postingsByEntry[e.uuid] ?? const [];
+          final hasAssetCredit = eps.any((p2) {
+            final a2 = _db.accounts[p2.accountUuid];
+            return p2.currencyCode == ccy &&
+                p2.creditMinor > 0 &&
+                a2 != null &&
+                !a2.isSystem &&
+                a2.nature == AccountNature.asset;
+          });
+          if (!hasAssetCredit) continue;
+          for (final p in eps) {
+            if (p.currencyCode != ccy || p.debitMinor <= 0) continue;
+            final a = _db.accounts[p.accountUuid];
+            if (a != null && !a.isSystem && a.nature == AccountNature.liability) {
+              debtPaymentsMinor += p.debitMinor;
+            }
+          }
+        }
+
         for (final p in _db.postings.values) {
           if (p.currencyCode != ccy) continue;
           final e = _db.entries[p.entryUuid];
@@ -3246,7 +3330,17 @@ class _MockLedgerRepo implements LedgerRepository {
             (id) => _db.ledgerTags[id]?.excludeFromDailyGauge ?? false,
           );
           if (excluded) continue;
+          final eps = postingsByEntry[e.uuid] ?? const [];
+          final isCredit = eps.any((p2) {
+            final a2 = _db.accounts[p2.accountUuid];
+            return p2.creditMinor > 0 &&
+                a2 != null &&
+                !a2.isSystem &&
+                a2.nature == AccountNature.liability;
+          });
           final net = p.debitMinor - p.creditMinor;
+          if (isCredit) creditSpendMinor += net;
+          if (scope == DailySpendScope.liquidOnly && isCredit) continue;
           total += net;
           byDate[e.date] = (byDate[e.date] ?? 0) + net;
           byAcc[acc.uuid] = (byAcc[acc.uuid] ?? 0) + net;
@@ -3258,6 +3352,9 @@ class _MockLedgerRepo implements LedgerRepository {
           totalMinor: total,
           byDateMinor: byDate,
           byAccountUuidMinor: byAcc,
+          creditSpendMinor: creditSpendMinor > 0 ? creditSpendMinor : 0,
+          debtPaymentsMinor: debtPaymentsMinor > 0 ? debtPaymentsMinor : 0,
+          scope: scope,
         );
       });
 
@@ -3721,8 +3818,109 @@ class _MockLedgerRepo implements LedgerRepository {
                 entryCount: e.value.entryIds.length,
               ),
             )
-            .toList()
-          ..sort((a, b) => a.date.compareTo(b.date));
+            .toList();
+
+        // Append Asset -> Liability debt repayment buckets.
+        final debtAgg = <
+            ({
+              String date,
+              String liabilityUuid,
+              String merchantUuid,
+              String assetUuid,
+            }),
+            ({int amount, Set<String> entryIds})>{};
+        for (final entry in _db.entries.values) {
+          if (entry.status != EntryStatus.posted ||
+              entry.reversedEntryUuid != null) {
+            continue;
+          }
+          if (entry.date.compareTo(range.startDate) < 0 ||
+              entry.date.compareTo(range.endDate) > 0) {
+            continue;
+          }
+          final liabDebits = <String, int>{};
+          final assetCredits = <String, int>{};
+          for (final p in _db.postings.values) {
+            if (p.entryUuid != entry.uuid ||
+                p.currencyCode.toUpperCase() != targetCcy) {
+              continue;
+            }
+            final acc = _db.accounts[p.accountUuid];
+            if (acc == null || acc.isSystem) continue;
+            if (acc.nature == AccountNature.liability && p.debitMinor > 0) {
+              liabDebits[acc.uuid] = (liabDebits[acc.uuid] ?? 0) + p.debitMinor;
+            } else if (acc.nature == AccountNature.asset && p.creditMinor > 0) {
+              assetCredits[acc.uuid] =
+                  (assetCredits[acc.uuid] ?? 0) + p.creditMinor;
+            }
+          }
+          if (liabDebits.isEmpty || assetCredits.isEmpty) continue;
+          final totalAsset =
+              assetCredits.values.fold<int>(0, (s, v) => s + v);
+          if (totalAsset <= 0) continue;
+          final assetEntries = assetCredits.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key));
+          final totalLiab = liabDebits.values.fold<int>(0, (s, v) => s + v);
+          final cap = totalLiab <= totalAsset ? totalLiab : totalAsset;
+          var allocated = 0;
+          final liabEntries = liabDebits.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key));
+          for (final liab in liabEntries) {
+            if (allocated >= cap) break;
+            final amtLiab =
+                liab.value <= cap - allocated ? liab.value : cap - allocated;
+            allocated += amtLiab;
+            var sumShares = 0;
+            final shares = <int>[];
+            final rems = <({int idx, int rem})>[];
+            for (var i = 0; i < assetEntries.length; i++) {
+              final num = amtLiab * assetEntries[i].value;
+              final q = num ~/ totalAsset;
+              shares.add(q);
+              sumShares += q;
+              rems.add((idx: i, rem: num % totalAsset));
+            }
+            final leftover = amtLiab - sumShares;
+            rems.sort((a, b) => b.rem.compareTo(a.rem));
+            for (var i = 0; i < leftover && i < rems.length; i++) {
+              shares[rems[i].idx]++;
+            }
+            for (var i = 0; i < assetEntries.length; i++) {
+              if (shares[i] <= 0) continue;
+              final k = (
+                date: entry.date,
+                liabilityUuid: liab.key,
+                merchantUuid: entry.merchantUuid ?? '',
+                assetUuid: assetEntries[i].key,
+              );
+              final prev = debtAgg[k];
+              if (prev == null) {
+                debtAgg[k] = (amount: shares[i], entryIds: {entry.uuid});
+              } else {
+                prev.entryIds.add(entry.uuid);
+                debtAgg[k] =
+                    (amount: prev.amount + shares[i], entryIds: prev.entryIds);
+              }
+            }
+          }
+        }
+        for (final d in debtAgg.entries) {
+          out.add(
+            DailyRollupBucket(
+              date: d.key.date,
+              currencyCode: targetCcy,
+              accountUuid: d.key.liabilityUuid,
+              merchantUuid:
+                  d.key.merchantUuid.isEmpty ? null : d.key.merchantUuid,
+              paymentAccountUuid: d.key.assetUuid,
+              excludedFromDaily: true,
+              debtPaymentMinor: d.value.amount,
+              entryCount: d.value.entryIds.length,
+            ),
+          );
+        }
+
+        out.sort((a, b) => a.date.compareTo(b.date));
         return List.unmodifiable(out);
       });
 

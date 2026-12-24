@@ -45,6 +45,15 @@ abstract final class ReportCalculator {
   /// Last day of the calendar month `(year, month)`.
   static DateTime endOfMonth(int year, int month) => DateTime(year, month + 1, 0);
 
+  static bool _isLiabilityPayment(
+    DailyRollupBucket b,
+    Map<String, LedgerAccount> accById,
+  ) {
+    final payId = b.paymentAccountUuid;
+    if (payId == null || payId.isEmpty) return false;
+    return accById[payId]?.nature == AccountNature.liability;
+  }
+
   /// Computes a rolling historical daily discretionary spend average over the
   /// trailing [lookbackDays] ending at [today] (inclusive).
   ///
@@ -57,12 +66,15 @@ abstract final class ReportCalculator {
     required DateTime today,
     required String currencyCode,
     int lookbackDays = 30,
+    ReportLedgerLens lens = ReportLedgerLens.combined,
+    Map<String, LedgerAccount> accountsById = const {},
   }) {
     final upperCcy = currencyCode.toUpperCase();
     final todayDate = dateOnly(today);
     final windowStart = todayDate.subtract(Duration(days: lookbackDays - 1));
     final startIso = formatIsoDate(windowStart);
     final endIso = formatIsoDate(todayDate);
+    final cashFlowOnly = lens == ReportLedgerLens.cashFlow;
 
     var totalDiscretionary = 0;
     String? earliestIso;
@@ -72,10 +84,12 @@ abstract final class ReportCalculator {
       if (b.date.compareTo(startIso) < 0 || b.date.compareTo(endIso) > 0) {
         continue;
       }
-      if (!b.excludedFromDaily && b.expenseMinor != 0) {
+      final skipAsCredit =
+          cashFlowOnly && _isLiabilityPayment(b, accountsById);
+      if (!b.excludedFromDaily && b.expenseMinor != 0 && !skipAsCredit) {
         totalDiscretionary += b.expenseMinor;
       }
-      if (b.expenseMinor != 0 || b.incomeMinor != 0) {
+      if (b.expenseMinor != 0 || b.incomeMinor != 0 || b.debtPaymentMinor != 0) {
         if (earliestIso == null || b.date.compareTo(earliestIso) < 0) {
           earliestIso = b.date;
         }
@@ -256,6 +270,7 @@ abstract final class ReportCalculator {
     required List<ScheduleOccurrence> occurrences,
     required List<ScheduleCadence> cadences,
     ReportSpendMode spendMode = ReportSpendMode.actual,
+    ReportLedgerLens lens = ReportLedgerLens.combined,
     ReportProjectionBasis projectionBasis =
         ReportProjectionBasis.historicalDailyAvg,
     int weekStartDay = DateTime.monday,
@@ -266,6 +281,7 @@ abstract final class ReportCalculator {
     final prevEnd = start.subtract(const Duration(days: 1));
     final todayDate = dateOnly(today);
     final upperCcy = currencyCode.toUpperCase();
+    final isCashFlow = lens == ReportLedgerLens.cashFlow;
 
     final startIso = formatIsoDate(start);
     final endIso = formatIsoDate(end);
@@ -279,10 +295,15 @@ abstract final class ReportCalculator {
             ? ReportPeriodState.future
             : ReportPeriodState.current);
 
+    final accById = {for (final a in accounts) a.uuid: a};
+    final merchantById = {for (final m in merchants) m.uuid: m};
+
     final historicalDailyAvg = computeRollingDailyBaseline(
       buckets: baselineRollups,
       today: todayDate,
       currencyCode: upperCcy,
+      lens: lens,
+      accountsById: accById,
     );
     final projectionRate = projectionBasis == ReportProjectionBasis.dailyLimit
         ? dailyLimitMinor
@@ -294,14 +315,13 @@ abstract final class ReportCalculator {
       occurrences: occurrences,
       cadences: cadences,
       currencyCode: upperCcy,
+      includeCardPayments: isCashFlow,
     );
-
-    final accById = {for (final a in accounts) a.uuid: a};
-    final merchantById = {for (final m in merchants) m.uuid: m};
 
     // Index daily actuals + breakdowns for current & prior week.
     final actualDiscByDay = <String, int>{};
     final actualExclByDay = <String, int>{};
+    final actualDebtByDay = <String, int>{};
     final actualIncByDay = <String, int>{};
 
     final catCurr = <String, int>{};
@@ -309,6 +329,8 @@ abstract final class ReportCalculator {
     final catPrev = <String, int>{};
     final paySourceCurr = <String, int>{};
     final paySourceCount = <String, int>{};
+    final debtByAcc = <String, int>{};
+    final debtCountByAcc = <String, int>{};
     final merchantCurr = <String, int>{};
     final merchantCount = <String, int>{};
 
@@ -324,11 +346,12 @@ abstract final class ReportCalculator {
           b.date.compareTo(prevEndIso) <= 0;
       if (!inCurrent && !inPrev) continue;
 
+      final skipAsCredit = isCashFlow && _isLiabilityPayment(b, accById);
       final includeExpenseInMode =
           spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
 
       if (inCurrent) {
-        if (b.expenseMinor != 0) {
+        if (b.expenseMinor != 0 && !skipAsCredit) {
           if (b.excludedFromDaily) {
             actualExclByDay[b.date] =
                 (actualExclByDay[b.date] ?? 0) + b.expenseMinor;
@@ -357,18 +380,55 @@ abstract final class ReportCalculator {
             }
           }
         }
-        if (b.incomeMinor != 0) {
-          actualIncByDay[b.date] =
-              (actualIncByDay[b.date] ?? 0) + b.incomeMinor;
+        if (isCashFlow && b.debtPaymentMinor > 0) {
+          actualDebtByDay[b.date] =
+              (actualDebtByDay[b.date] ?? 0) + b.debtPaymentMinor;
+          if (spendMode == ReportSpendMode.actual) {
+            catCurr[cardAndLoanPaymentsCategoryUuid] =
+                (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                    b.debtPaymentMinor;
+            catCurrCount[cardAndLoanPaymentsCategoryUuid] =
+                (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                    b.entryCount;
+            debtByAcc[b.accountUuid] =
+                (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
+            debtCountByAcc[b.accountUuid] =
+                (debtCountByAcc[b.accountUuid] ?? 0) + b.entryCount;
+            if (b.paymentAccountUuid != null &&
+                b.paymentAccountUuid!.isNotEmpty) {
+              paySourceCurr[b.paymentAccountUuid!] =
+                  (paySourceCurr[b.paymentAccountUuid!] ?? 0) +
+                      b.debtPaymentMinor;
+              paySourceCount[b.paymentAccountUuid!] =
+                  (paySourceCount[b.paymentAccountUuid!] ?? 0) + b.entryCount;
+            }
+          }
+        }
+        final incDelta = isCashFlow
+            ? (b.incomeMinor - b.taxWithholdingMinor - b.statutoryMinor)
+            : b.incomeMinor;
+        if (incDelta != 0) {
+          actualIncByDay[b.date] = (actualIncByDay[b.date] ?? 0) + incDelta;
         }
       } else if (inPrev) {
-        if (b.expenseMinor != 0 && includeExpenseInMode) {
+        if (b.expenseMinor != 0 && !skipAsCredit && includeExpenseInMode) {
           prevWeekSpend += b.expenseMinor;
           catPrev[b.accountUuid] =
               (catPrev[b.accountUuid] ?? 0) + b.expenseMinor;
         }
-        if (b.incomeMinor != 0) {
-          prevWeekIncome += b.incomeMinor;
+        if (isCashFlow &&
+            b.debtPaymentMinor > 0 &&
+            spendMode == ReportSpendMode.actual) {
+          prevWeekSpend += b.debtPaymentMinor;
+          catPrev[cardAndLoanPaymentsCategoryUuid] =
+              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                  b.debtPaymentMinor;
+        }
+        final prevIncDelta = isCashFlow
+            ? (b.incomeMinor - b.taxWithholdingMinor - b.statutoryMinor)
+            : b.incomeMinor;
+        if (prevIncDelta != 0) {
+          prevWeekIncome += prevIncDelta;
         }
       }
     }
@@ -379,7 +439,7 @@ abstract final class ReportCalculator {
     for (final s in scheduledItems) {
       if (!s.isPending) continue;
       if (s.date.compareTo(todayIso) < 0) continue;
-      if (s.isOutflow) {
+      if (s.isOutflow || (isCashFlow && s.kind == ScheduleKind.cardPayment)) {
         schedBillsByDay[s.date] = (schedBillsByDay[s.date] ?? 0) + s.amountMinor;
       } else if (s.isInflow) {
         schedIncByDay[s.date] = (schedIncByDay[s.date] ?? 0) + s.amountMinor;
@@ -389,6 +449,7 @@ abstract final class ReportCalculator {
     final days = <ReportDayPoint>[];
     var actualDiscTotal = 0;
     var actualBillsTotal = 0;
+    var actualDebtTotal = 0;
     var actualIncTotal = 0;
     var projDiscTotal = 0;
     var projBillsTotal = 0;
@@ -407,6 +468,7 @@ abstract final class ReportCalculator {
 
       final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, 1 << 60);
       final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, 1 << 60);
       final aInc = (actualIncByDay[iso] ?? 0).clamp(0, 1 << 60);
 
       // For future days: project full daily discretionary rate + pending scheduled bills/income.
@@ -420,6 +482,7 @@ abstract final class ReportCalculator {
 
       actualDiscTotal += aDisc;
       actualBillsTotal += aExcl;
+      actualDebtTotal += aDebt;
       actualIncTotal += aInc;
       projDiscTotal += pDisc;
       projBillsTotal += pBills;
@@ -429,7 +492,7 @@ abstract final class ReportCalculator {
         futureDays++;
       } else {
         elapsedDays++;
-        if (aDisc == 0 && aExcl == 0) {
+        if (aDisc == 0 && aExcl == 0 && aDebt == 0) {
           noSpendDays++;
         }
         final dayLimit = resolveDailyLimitForDate(
@@ -452,6 +515,7 @@ abstract final class ReportCalculator {
           isoDate: iso,
           actualDiscretionaryMinor: aDisc,
           actualExcludedMinor: aExcl,
+          actualDebtPaymentsMinor: aDebt,
           actualIncomeMinor: aInc,
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
@@ -471,6 +535,11 @@ abstract final class ReportCalculator {
     final paymentSources = _buildPaymentSourceStats(
       amountByAcc: paySourceCurr,
       countByAcc: paySourceCount,
+      accById: accById,
+    );
+    final debtPaymentsByAccount = _buildPaymentSourceStats(
+      amountByAcc: debtByAcc,
+      countByAcc: debtCountByAcc,
       accById: accById,
     );
     final topMerchants = _buildMerchantStats(
@@ -498,12 +567,14 @@ abstract final class ReportCalculator {
       currencyCode: upperCcy,
       periodState: periodState,
       spendMode: spendMode,
+      lens: lens,
       projectionBasis: projectionBasis,
       historicalDailyAvgMinor: historicalDailyAvg,
       projectionDailyRateMinor: projectionRate,
       dailyLimitMinor: dailyLimitMinor,
       actualDiscretionaryMinor: actualDiscTotal,
       actualBillsMinor: actualBillsTotal,
+      actualDebtPaymentsMinor: actualDebtTotal,
       actualIncomeMinor: actualIncTotal,
       projectedDiscretionaryMinor: projDiscTotal,
       projectedBillsMinor: projBillsTotal,
@@ -518,6 +589,7 @@ abstract final class ReportCalculator {
       days: List.unmodifiable(days),
       categories: categories,
       paymentSources: paymentSources,
+      debtPaymentsByAccount: debtPaymentsByAccount,
       topMerchants: topMerchants,
       scheduledItems: scheduledItems,
       insights: insights,
@@ -543,6 +615,7 @@ abstract final class ReportCalculator {
     required List<ScheduleOccurrence> occurrences,
     required List<ScheduleCadence> cadences,
     ReportSpendMode spendMode = ReportSpendMode.actual,
+    ReportLedgerLens lens = ReportLedgerLens.combined,
     ReportProjectionBasis projectionBasis =
         ReportProjectionBasis.historicalDailyAvg,
   }) {
@@ -563,6 +636,7 @@ abstract final class ReportCalculator {
     final todayDate = dateOnly(today);
     final todayIso = formatIsoDate(todayDate);
     final upperCcy = currencyCode.toUpperCase();
+    final isCashFlow = lens == ReportLedgerLens.cashFlow;
 
     final windowStartIso = formatIsoDate(startMonth);
     final windowEndIso = formatIsoDate(endOfMonth(endMonth.year, endMonth.month));
@@ -570,10 +644,15 @@ abstract final class ReportCalculator {
     final prevEndIso =
         formatIsoDate(endOfMonth(prevWindowEnd.year, prevWindowEnd.month));
 
+    final accById = {for (final a in accounts) a.uuid: a};
+    final merchantById = {for (final m in merchants) m.uuid: m};
+
     final historicalDailyAvg = computeRollingDailyBaseline(
       buckets: baselineRollups,
       today: todayDate,
       currencyCode: upperCcy,
+      lens: lens,
+      accountsById: accById,
     );
     final projectionRate = projectionBasis == ReportProjectionBasis.dailyLimit
         ? dailyLimitMinor
@@ -586,18 +665,18 @@ abstract final class ReportCalculator {
       occurrences: occurrences,
       cadences: cadences,
       currencyCode: upperCcy,
+      includeCardPayments: isCashFlow,
     );
-
-    final accById = {for (final a in accounts) a.uuid: a};
-    final merchantById = {for (final m in merchants) m.uuid: m};
 
     // Aggregate actuals by month key `YYYY-MM`, by day `YYYY-MM-DD`, and breakdowns.
     final monthActualDisc = <String, int>{};
     final monthActualBills = <String, int>{};
+    final monthActualDebt = <String, int>{};
     final monthActualInc = <String, int>{};
 
     final dayActualDisc = <String, int>{};
     final dayActualExcl = <String, int>{};
+    final dayActualDebt = <String, int>{};
     final dayActualInc = <String, int>{};
 
     final catCurr = <String, int>{};
@@ -605,6 +684,8 @@ abstract final class ReportCalculator {
     final catPrev = <String, int>{};
     final paySourceCurr = <String, int>{};
     final paySourceCount = <String, int>{};
+    final debtByAcc = <String, int>{};
+    final debtCountByAcc = <String, int>{};
     final merchantCurr = <String, int>{};
     final merchantCount = <String, int>{};
 
@@ -621,12 +702,13 @@ abstract final class ReportCalculator {
           b.date.compareTo(prevEndIso) <= 0;
       if (!inWindow && !inPrev) continue;
 
+      final skipAsCredit = isCashFlow && _isLiabilityPayment(b, accById);
       final includeExpenseInMode =
           spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
 
       if (inWindow) {
         final ymKey = b.date.length >= 7 ? b.date.substring(0, 7) : b.date;
-        if (b.expenseMinor != 0) {
+        if (b.expenseMinor != 0 && !skipAsCredit) {
           if (b.excludedFromDaily) {
             monthActualBills[ymKey] =
                 (monthActualBills[ymKey] ?? 0) + b.expenseMinor;
@@ -660,17 +742,54 @@ abstract final class ReportCalculator {
             }
           }
         }
-        if (b.incomeMinor != 0) {
-          monthActualInc[ymKey] = (monthActualInc[ymKey] ?? 0) + b.incomeMinor;
-          dayActualInc[b.date] = (dayActualInc[b.date] ?? 0) + b.incomeMinor;
+        if (isCashFlow && b.debtPaymentMinor > 0) {
+          monthActualDebt[ymKey] =
+              (monthActualDebt[ymKey] ?? 0) + b.debtPaymentMinor;
+          dayActualDebt[b.date] =
+              (dayActualDebt[b.date] ?? 0) + b.debtPaymentMinor;
+          if (spendMode == ReportSpendMode.actual) {
+            catCurr[cardAndLoanPaymentsCategoryUuid] =
+                (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                    b.debtPaymentMinor;
+            catCurrCount[cardAndLoanPaymentsCategoryUuid] =
+                (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                    b.entryCount;
+            debtByAcc[b.accountUuid] =
+                (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
+            debtCountByAcc[b.accountUuid] =
+                (debtCountByAcc[b.accountUuid] ?? 0) + b.entryCount;
+            if (b.paymentAccountUuid != null &&
+                b.paymentAccountUuid!.isNotEmpty) {
+              paySourceCurr[b.paymentAccountUuid!] =
+                  (paySourceCurr[b.paymentAccountUuid!] ?? 0) +
+                      b.debtPaymentMinor;
+              paySourceCount[b.paymentAccountUuid!] =
+                  (paySourceCount[b.paymentAccountUuid!] ?? 0) + b.entryCount;
+            }
+          }
+        }
+        final incDelta = isCashFlow
+            ? (b.incomeMinor - b.taxWithholdingMinor - b.statutoryMinor)
+            : b.incomeMinor;
+        if (incDelta != 0) {
+          monthActualInc[ymKey] = (monthActualInc[ymKey] ?? 0) + incDelta;
+          dayActualInc[b.date] = (dayActualInc[b.date] ?? 0) + incDelta;
         }
         taxWithholding += b.taxWithholdingMinor;
         statutory += b.statutoryMinor;
       } else if (inPrev) {
-        if (b.expenseMinor != 0 && includeExpenseInMode) {
+        if (b.expenseMinor != 0 && !skipAsCredit && includeExpenseInMode) {
           prevWindowSpend += b.expenseMinor;
           catPrev[b.accountUuid] =
               (catPrev[b.accountUuid] ?? 0) + b.expenseMinor;
+        }
+        if (isCashFlow &&
+            b.debtPaymentMinor > 0 &&
+            spendMode == ReportSpendMode.actual) {
+          prevWindowSpend += b.debtPaymentMinor;
+          catPrev[cardAndLoanPaymentsCategoryUuid] =
+              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                  b.debtPaymentMinor;
         }
       }
     }
@@ -685,7 +804,7 @@ abstract final class ReportCalculator {
       if (!s.isPending) continue;
       if (s.date.compareTo(todayIso) < 0) continue;
       final ymKey = s.date.length >= 7 ? s.date.substring(0, 7) : s.date;
-      if (s.isOutflow) {
+      if (s.isOutflow || (isCashFlow && s.kind == ScheduleKind.cardPayment)) {
         schedBillsByMonth[ymKey] =
             (schedBillsByMonth[ymKey] ?? 0) + s.amountMinor;
         schedBillsByDay[s.date] = (schedBillsByDay[s.date] ?? 0) + s.amountMinor;
@@ -699,6 +818,7 @@ abstract final class ReportCalculator {
     final months = <MonthlyBucketPoint>[];
     var winActualDisc = 0;
     var winActualBills = 0;
+    var winActualDebt = 0;
     var winActualInc = 0;
     var winProjDisc = 0;
     var winProjBills = 0;
@@ -716,6 +836,7 @@ abstract final class ReportCalculator {
 
       final aDisc = (monthActualDisc[ymKey] ?? 0).clamp(0, 1 << 60);
       final aBills = (monthActualBills[ymKey] ?? 0).clamp(0, 1 << 60);
+      final aDebt = (monthActualDebt[ymKey] ?? 0).clamp(0, 1 << 60);
       final aInc = (monthActualInc[ymKey] ?? 0).clamp(0, 1 << 60);
 
       final remainingFutureDays = isFuture
@@ -728,6 +849,7 @@ abstract final class ReportCalculator {
 
       winActualDisc += aDisc;
       winActualBills += aBills;
+      winActualDebt += aDebt;
       winActualInc += aInc;
       winProjDisc += pDisc;
       winProjBills += pBills;
@@ -739,6 +861,7 @@ abstract final class ReportCalculator {
           month: m.month,
           actualDiscretionaryMinor: aDisc,
           actualBillsMinor: aBills,
+          actualDebtPaymentsMinor: aDebt,
           actualIncomeMinor: aInc,
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
@@ -765,13 +888,14 @@ abstract final class ReportCalculator {
 
       final aDisc = (dayActualDisc[iso] ?? 0).clamp(0, 1 << 60);
       final aExcl = (dayActualExcl[iso] ?? 0).clamp(0, 1 << 60);
+      final aDebt = (dayActualDebt[iso] ?? 0).clamp(0, 1 << 60);
       final aInc = (dayActualInc[iso] ?? 0).clamp(0, 1 << 60);
       final pDisc = isFuture ? projectionRate : 0;
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
 
       if (!isFuture) {
-        if (aDisc == 0 && aExcl == 0) focusedNoSpend++;
+        if (aDisc == 0 && aExcl == 0 && aDebt == 0) focusedNoSpend++;
         final dayLimit = resolveDailyLimitForDate(
           isoDate: iso,
           currentLimitMinor: dailyLimitMinor,
@@ -792,6 +916,7 @@ abstract final class ReportCalculator {
           isoDate: iso,
           actualDiscretionaryMinor: aDisc,
           actualExcludedMinor: aExcl,
+          actualDebtPaymentsMinor: aDebt,
           actualIncomeMinor: aInc,
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
@@ -879,6 +1004,11 @@ abstract final class ReportCalculator {
       countByAcc: paySourceCount,
       accById: accById,
     );
+    final debtPaymentsByAccount = _buildPaymentSourceStats(
+      amountByAcc: debtByAcc,
+      countByAcc: debtCountByAcc,
+      accById: accById,
+    );
     final topMerchants = _buildMerchantStats(
       amountByMerchant: merchantCurr,
       countByMerchant: merchantCount,
@@ -895,8 +1025,11 @@ abstract final class ReportCalculator {
       winProjDisc: winProjDisc,
       winProjBills: winProjBills,
       winForecastIncome: winActualInc + winProjInc,
-      winForecastSpend:
-          winActualDisc + winActualBills + winProjDisc + winProjBills,
+      winForecastSpend: winActualDisc +
+          winActualBills +
+          winActualDebt +
+          winProjDisc +
+          winProjBills,
     );
 
     return MonthlyReportData(
@@ -906,12 +1039,14 @@ abstract final class ReportCalculator {
       focusedMonth: focus,
       currencyCode: upperCcy,
       spendMode: spendMode,
+      lens: lens,
       projectionBasis: projectionBasis,
       historicalDailyAvgMinor: historicalDailyAvg,
       projectionDailyRateMinor: projectionRate,
       dailyLimitMinor: dailyLimitMinor,
       windowActualDiscretionaryMinor: winActualDisc,
       windowActualBillsMinor: winActualBills,
+      windowActualDebtPaymentsMinor: winActualDebt,
       windowActualIncomeMinor: winActualInc,
       windowProjectedDiscretionaryMinor: winProjDisc,
       windowProjectedBillsMinor: winProjBills,
@@ -928,6 +1063,7 @@ abstract final class ReportCalculator {
       focusedMonthDaysOverLimit: focusedOverLimit,
       categories: categories,
       paymentSources: paymentSources,
+      debtPaymentsByAccount: debtPaymentsByAccount,
       topMerchants: topMerchants,
       weekdayPattern: weekdayPattern,
       windowScheduledItems: List.unmodifiable(allWindowSchedules),
@@ -954,8 +1090,12 @@ abstract final class ReportCalculator {
       for (final e in entries)
         ReportCategorySlice(
           accountUuid: e.key,
-          name: accById[e.key]?.name ?? 'Other',
-          colorHex: accById[e.key]?.colorHex,
+          name: e.key == cardAndLoanPaymentsCategoryUuid
+              ? 'Card & Loan Payments'
+              : (accById[e.key]?.name ?? 'Other'),
+          colorHex: e.key == cardAndLoanPaymentsCategoryUuid
+              ? '#0EA5E9'
+              : accById[e.key]?.colorHex,
           amountMinor: e.value,
           previousAmountMinor: (prevByAcc[e.key] ?? 0).clamp(0, 1 << 60),
           shareFraction: total > 0 ? e.value / total : 0.0,
@@ -1218,12 +1358,14 @@ abstract final class ReportCalculator {
     required List<ScheduleOccurrence> occurrences,
     required List<ScheduleCadence> cadences,
     ReportSpendMode spendMode = ReportSpendMode.actual,
+    ReportLedgerLens lens = ReportLedgerLens.combined,
     ReportProjectionBasis projectionBasis =
         ReportProjectionBasis.historicalDailyAvg,
   }) {
     final targetDate = dateOnly(date);
     final todayDate = dateOnly(today);
     final upperCcy = currencyCode.toUpperCase();
+    final isCashFlow = lens == ReportLedgerLens.cashFlow;
 
     final targetIso = formatIsoDate(targetDate);
     final prevIso = formatIsoDate(targetDate.subtract(const Duration(days: 1)));
@@ -1237,10 +1379,15 @@ abstract final class ReportCalculator {
             ? ReportPeriodState.future
             : ReportPeriodState.current);
 
+    final accById = {for (final a in accounts) a.uuid: a};
+    final merchantById = {for (final m in merchants) m.uuid: m};
+
     final historicalDailyAvg = computeRollingDailyBaseline(
       buckets: baselineRollups,
       today: todayDate,
       currencyCode: upperCcy,
+      lens: lens,
+      accountsById: accById,
     );
     final projectionRate = projectionBasis == ReportProjectionBasis.dailyLimit
         ? dailyLimitMinor
@@ -1262,9 +1409,16 @@ abstract final class ReportCalculator {
       if (spendMode == ReportSpendMode.discretionary && b.excludedFromDaily) {
         continue;
       }
-      if (b.expenseMinor != 0) {
+      final skipAsCredit = isCashFlow && _isLiabilityPayment(b, accById);
+      if (b.expenseMinor != 0 && !skipAsCredit) {
         weekdaySpendByDay[b.date] =
             (weekdaySpendByDay[b.date] ?? 0) + b.expenseMinor;
+      }
+      if (isCashFlow &&
+          b.debtPaymentMinor > 0 &&
+          spendMode == ReportSpendMode.actual) {
+        weekdaySpendByDay[b.date] =
+            (weekdaySpendByDay[b.date] ?? 0) + b.debtPaymentMinor;
       }
     }
     var matchingWeekdays = 0;
@@ -1289,6 +1443,7 @@ abstract final class ReportCalculator {
       occurrences: occurrences,
       cadences: cadences,
       currencyCode: upperCcy,
+      includeCardPayments: isCashFlow,
     );
     final dayScheduled = contextScheduled
         .where((s) => s.date == targetIso)
@@ -1298,7 +1453,8 @@ abstract final class ReportCalculator {
     final schedIncByDay = <String, int>{};
     for (final item in contextScheduled) {
       if (!item.isPending) continue;
-      if (item.isOutflow) {
+      if (item.isOutflow ||
+          (isCashFlow && item.kind == ScheduleKind.cardPayment)) {
         schedBillsByDay[item.date] =
             (schedBillsByDay[item.date] ?? 0) + item.amountMinor;
       } else if (item.isInflow) {
@@ -1307,11 +1463,9 @@ abstract final class ReportCalculator {
       }
     }
 
-    final accById = {for (final a in accounts) a.uuid: a};
-    final merchantById = {for (final m in merchants) m.uuid: m};
-
     final actualDiscByDay = <String, int>{};
     final actualExclByDay = <String, int>{};
+    final actualDebtByDay = <String, int>{};
     final actualIncByDay = <String, int>{};
 
     final catCurr = <String, int>{};
@@ -1319,6 +1473,8 @@ abstract final class ReportCalculator {
     final catPrev = <String, int>{};
     final paySourceCurr = <String, int>{};
     final paySourceCount = <String, int>{};
+    final debtByAcc = <String, int>{};
+    final debtCountByAcc = <String, int>{};
     final merchantCurr = <String, int>{};
     final merchantCount = <String, int>{};
 
@@ -1329,9 +1485,14 @@ abstract final class ReportCalculator {
     for (final b in rollups) {
       if (b.currencyCode.toUpperCase() != upperCcy) continue;
 
+      final skipAsCredit = isCashFlow && _isLiabilityPayment(b, accById);
+      final incDelta = isCashFlow
+          ? (b.incomeMinor - b.taxWithholdingMinor - b.statutoryMinor)
+          : b.incomeMinor;
+
       if (b.date.compareTo(last30StartIso) >= 0 &&
           b.date.compareTo(targetIso) <= 0) {
-        if (b.expenseMinor != 0) {
+        if (b.expenseMinor != 0 && !skipAsCredit) {
           if (b.excludedFromDaily) {
             actualExclByDay[b.date] =
                 (actualExclByDay[b.date] ?? 0) + b.expenseMinor;
@@ -1340,16 +1501,19 @@ abstract final class ReportCalculator {
                 (actualDiscByDay[b.date] ?? 0) + b.expenseMinor;
           }
         }
-        if (b.incomeMinor != 0) {
-          actualIncByDay[b.date] =
-              (actualIncByDay[b.date] ?? 0) + b.incomeMinor;
+        if (isCashFlow && b.debtPaymentMinor > 0) {
+          actualDebtByDay[b.date] =
+              (actualDebtByDay[b.date] ?? 0) + b.debtPaymentMinor;
+        }
+        if (incDelta != 0) {
+          actualIncByDay[b.date] = (actualIncByDay[b.date] ?? 0) + incDelta;
         }
       }
 
       if (b.date == targetIso) {
         final includeInMode =
             spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
-        if (b.expenseMinor != 0 && includeInMode) {
+        if (b.expenseMinor != 0 && !skipAsCredit && includeInMode) {
           dayEntryCount += b.entryCount;
           catCurr[b.accountUuid] =
               (catCurr[b.accountUuid] ?? 0) + b.expenseMinor;
@@ -1369,16 +1533,47 @@ abstract final class ReportCalculator {
                 (merchantCount[b.merchantUuid!] ?? 0) + b.entryCount;
           }
         }
+        if (isCashFlow &&
+            b.debtPaymentMinor > 0 &&
+            spendMode == ReportSpendMode.actual) {
+          dayEntryCount += b.entryCount;
+          catCurr[cardAndLoanPaymentsCategoryUuid] =
+              (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                  b.debtPaymentMinor;
+          catCurrCount[cardAndLoanPaymentsCategoryUuid] =
+              (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                  b.entryCount;
+          debtByAcc[b.accountUuid] =
+              (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
+          debtCountByAcc[b.accountUuid] =
+              (debtCountByAcc[b.accountUuid] ?? 0) + b.entryCount;
+          if (b.paymentAccountUuid != null &&
+              b.paymentAccountUuid!.isNotEmpty) {
+            paySourceCurr[b.paymentAccountUuid!] =
+                (paySourceCurr[b.paymentAccountUuid!] ?? 0) +
+                    b.debtPaymentMinor;
+            paySourceCount[b.paymentAccountUuid!] =
+                (paySourceCount[b.paymentAccountUuid!] ?? 0) + b.entryCount;
+          }
+        }
       } else if (b.date == prevIso) {
         final includeInMode =
             spendMode == ReportSpendMode.actual || !b.excludedFromDaily;
-        if (b.expenseMinor != 0 && includeInMode) {
+        if (b.expenseMinor != 0 && !skipAsCredit && includeInMode) {
           prevDaySpend += b.expenseMinor;
           catPrev[b.accountUuid] =
               (catPrev[b.accountUuid] ?? 0) + b.expenseMinor;
         }
-        if (b.incomeMinor != 0) {
-          prevDayIncome += b.incomeMinor;
+        if (isCashFlow &&
+            b.debtPaymentMinor > 0 &&
+            spendMode == ReportSpendMode.actual) {
+          prevDaySpend += b.debtPaymentMinor;
+          catPrev[cardAndLoanPaymentsCategoryUuid] =
+              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
+                  b.debtPaymentMinor;
+        }
+        if (incDelta != 0) {
+          prevDayIncome += incDelta;
         }
       }
     }
@@ -1393,6 +1588,7 @@ abstract final class ReportCalculator {
 
       final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, 1 << 60);
       final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, 1 << 60);
       final aInc = (actualIncByDay[iso] ?? 0).clamp(0, 1 << 60);
       final pDisc = isFuture ? projectionRate : 0;
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
@@ -1404,6 +1600,7 @@ abstract final class ReportCalculator {
           isoDate: iso,
           actualDiscretionaryMinor: aDisc,
           actualExcludedMinor: aExcl,
+          actualDebtPaymentsMinor: aDebt,
           actualIncomeMinor: aInc,
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
@@ -1427,6 +1624,11 @@ abstract final class ReportCalculator {
       countByAcc: paySourceCount,
       accById: accById,
     );
+    final debtPaymentsByAccount = _buildPaymentSourceStats(
+      amountByAcc: debtByAcc,
+      countByAcc: debtCountByAcc,
+      accById: accById,
+    );
     final topMerchants = _buildMerchantStats(
       amountByMerchant: merchantCurr,
       countByMerchant: merchantCount,
@@ -1446,7 +1648,8 @@ abstract final class ReportCalculator {
       historicalDailyAvg: historicalDailyAvg,
       sameWeekdayAvg: sameWeekdayAvg,
       actualDisc: targetPoint.actualDiscretionaryMinor,
-      actualBills: targetPoint.actualExcludedMinor,
+      actualBills: targetPoint.actualExcludedMinor +
+          targetPoint.actualDebtPaymentsMinor,
       projDisc: targetPoint.projectedDiscretionaryMinor,
       projBills: targetPoint.projectedBillsMinor,
       categories: categories,
@@ -1459,6 +1662,7 @@ abstract final class ReportCalculator {
       currencyCode: upperCcy,
       periodState: periodState,
       spendMode: spendMode,
+      lens: lens,
       projectionBasis: projectionBasis,
       dailyLimitMinor: effectiveDayLimit,
       historicalDailyAvgMinor: historicalDailyAvg,
@@ -1466,6 +1670,7 @@ abstract final class ReportCalculator {
       sameWeekdayAvgMinor: sameWeekdayAvg,
       actualDiscretionaryMinor: targetPoint.actualDiscretionaryMinor,
       actualBillsMinor: targetPoint.actualExcludedMinor,
+      actualDebtPaymentsMinor: targetPoint.actualDebtPaymentsMinor,
       actualIncomeMinor: targetPoint.actualIncomeMinor,
       entryCount: dayEntryCount,
       projectedDiscretionaryMinor: targetPoint.projectedDiscretionaryMinor,
@@ -1477,6 +1682,7 @@ abstract final class ReportCalculator {
       last30Days: List.unmodifiable(last30Days),
       categories: categories,
       paymentSources: paymentSources,
+      debtPaymentsByAccount: debtPaymentsByAccount,
       topMerchants: topMerchants,
       scheduledItems: dayScheduled,
       insights: insights,
@@ -1684,6 +1890,217 @@ abstract final class ReportCalculator {
       longestOnTrackStreak: longestStreak,
       currentOnTrackStreak: runningStreak,
       worstOverspendDay: worstDay,
+    );
+  }
+
+  static bool _isInterestOrFeeAccount(LedgerAccount? acc) {
+    if (acc == null) return false;
+    final lower = acc.name.toLowerCase();
+    return lower.contains('interest') ||
+        lower.contains('finance') ||
+        lower.contains('bank fee') ||
+        lower.contains('late fee') ||
+        lower.contains('annual fee') ||
+        lower.contains('service fee') ||
+        lower.contains('charge');
+  }
+
+  /// Builds System 2: **Credit Cards, BNPL & Loans** activity report for
+  /// `[startDate, endDate]` (inclusive ISO dates).
+  static CreditActivityReportData buildCreditActivityReport({
+    required String startDate,
+    required String endDate,
+    required String currencyCode,
+    required List<DailyRollupBucket> rollups,
+    required List<LedgerAccount> accounts,
+    List<AccountBalance> balances = const [],
+    List<Merchant> merchants = const [],
+    bool groupByMonth = false,
+  }) {
+    final upperCcy = currencyCode.toUpperCase();
+    final accById = {for (final a in accounts) a.uuid: a};
+    final merchantById = {for (final m in merchants) m.uuid: m};
+    final balanceById = {for (final b in balances) b.account.uuid: b};
+
+    final chargedByAcc = <String, int>{};
+    final repaidByAcc = <String, int>{};
+    final feesByAcc = <String, int>{};
+    final chargeCountByAcc = <String, int>{};
+    final payCountByAcc = <String, int>{};
+
+    final catCurr = <String, int>{};
+    final catCount = <String, int>{};
+    final merchantCurr = <String, int>{};
+    final merchantCount = <String, int>{};
+
+    final seriesCharged = <String, int>{};
+    final seriesRepaid = <String, int>{};
+
+    var totalCharged = 0;
+    var totalRepaid = 0;
+    var totalFees = 0;
+
+    for (final b in rollups) {
+      if (b.currencyCode.toUpperCase() != upperCcy) continue;
+      if (b.date.compareTo(startDate) < 0 || b.date.compareTo(endDate) > 0) {
+        continue;
+      }
+      final key =
+          groupByMonth && b.date.length >= 7 ? b.date.substring(0, 7) : b.date;
+
+      // Credit charges / swipes (expense paid using a liability account).
+      if (b.expenseMinor != 0 && _isLiabilityPayment(b, accById)) {
+        final liabUuid = b.paymentAccountUuid!;
+        final expAcc = accById[b.accountUuid];
+        totalCharged += b.expenseMinor;
+        chargedByAcc[liabUuid] = (chargedByAcc[liabUuid] ?? 0) + b.expenseMinor;
+        chargeCountByAcc[liabUuid] =
+            (chargeCountByAcc[liabUuid] ?? 0) + b.entryCount;
+        seriesCharged[key] = (seriesCharged[key] ?? 0) + b.expenseMinor;
+
+        if (_isInterestOrFeeAccount(expAcc)) {
+          totalFees += b.expenseMinor;
+          feesByAcc[liabUuid] = (feesByAcc[liabUuid] ?? 0) + b.expenseMinor;
+        }
+
+        catCurr[b.accountUuid] = (catCurr[b.accountUuid] ?? 0) + b.expenseMinor;
+        catCount[b.accountUuid] = (catCount[b.accountUuid] ?? 0) + b.entryCount;
+        if (b.merchantUuid != null && b.merchantUuid!.isNotEmpty) {
+          merchantCurr[b.merchantUuid!] =
+              (merchantCurr[b.merchantUuid!] ?? 0) + b.expenseMinor;
+          merchantCount[b.merchantUuid!] =
+              (merchantCount[b.merchantUuid!] ?? 0) + b.entryCount;
+        }
+      }
+
+      // Principal repayments from liquid assets toward liabilities.
+      if (b.debtPaymentMinor > 0) {
+        final liabUuid = b.accountUuid;
+        totalRepaid += b.debtPaymentMinor;
+        repaidByAcc[liabUuid] =
+            (repaidByAcc[liabUuid] ?? 0) + b.debtPaymentMinor;
+        payCountByAcc[liabUuid] =
+            (payCountByAcc[liabUuid] ?? 0) + b.entryCount;
+        seriesRepaid[key] = (seriesRepaid[key] ?? 0) + b.debtPaymentMinor;
+      }
+    }
+
+    // Build per-account summaries across all active non-system liabilities + any
+    // historical liability that had activity in this window.
+    final liabilityIds = <String>{
+      for (final a in accounts)
+        if (!a.isSystem &&
+            !a.archived &&
+            a.nature == AccountNature.liability &&
+            a.currencyCode.toUpperCase() == upperCcy)
+          a.uuid,
+      ...chargedByAcc.keys,
+      ...repaidByAcc.keys,
+    };
+
+    var totalOwed = 0;
+    var totalLimit = 0;
+    var totalAvail = 0;
+    final byAccount = <CreditAccountPeriodSummary>[];
+    for (final id in liabilityIds) {
+      final acc = accById[id];
+      if (acc == null || acc.isSystem) continue;
+      final bal = balanceById[id];
+      final owed = bal?.balanceMinor ?? 0;
+      final limit = acc.creditLimitMinor;
+      final avail = bal?.availableCreditMinor;
+      if (owed > 0) totalOwed += owed;
+      if (limit != null && limit > 0) totalLimit += limit;
+      if (avail != null && avail > 0) totalAvail += avail;
+
+      byAccount.add(
+        CreditAccountPeriodSummary(
+          accountUuid: id,
+          name: acc.name,
+          colorHex: acc.colorHex,
+          chargedMinor: chargedByAcc[id] ?? 0,
+          repaidMinor: repaidByAcc[id] ?? 0,
+          interestFeesMinor: feesByAcc[id] ?? 0,
+          currentOwedMinor: owed,
+          creditLimitMinor: limit,
+          availableCreditMinor: avail,
+          chargeCount: chargeCountByAcc[id] ?? 0,
+          paymentCount: payCountByAcc[id] ?? 0,
+        ),
+      );
+    }
+
+    byAccount.sort((a, b) {
+      final activityA = a.chargedMinor + a.repaidMinor + a.currentOwedMinor;
+      final activityB = b.chargedMinor + b.repaidMinor + b.currentOwedMinor;
+      return activityB.compareTo(activityA);
+    });
+
+    final categories = _buildCategorySlices(
+      currentByAcc: catCurr,
+      currentCountByAcc: catCount,
+      prevByAcc: const {},
+      accById: accById,
+    );
+    final topMerchants = _buildMerchantStats(
+      amountByMerchant: merchantCurr,
+      countByMerchant: merchantCount,
+      merchantById: merchantById,
+    );
+
+    final allKeys = {...seriesCharged.keys, ...seriesRepaid.keys}.toList()
+      ..sort();
+    final series = <CreditPeriodPoint>[
+      for (final key in allKeys)
+        CreditPeriodPoint(
+          label: key.length >= 10
+              ? key.substring(5)
+              : (key.length >= 7 ? key.substring(2) : key),
+          isoKey: key,
+          chargedMinor: seriesCharged[key] ?? 0,
+          repaidMinor: seriesRepaid[key] ?? 0,
+        ),
+    ];
+
+    final insights = <String>[];
+    final netDelta = totalCharged - totalRepaid;
+    if (totalCharged == 0 && totalRepaid == 0) {
+      insights.add('No credit card, BNPL, or loan activity in this period.');
+    } else if (netDelta < 0) {
+      insights.add(
+        'Net debt decreased — you paid back more than you charged in this period.',
+      );
+    } else if (netDelta > 0) {
+      insights.add(
+        'Net credit balance grew — charges exceeded repayments in this period.',
+      );
+    } else {
+      insights.add('Charges and repayments balanced out exactly in this period.');
+    }
+    if (categories.isNotEmpty) {
+      insights.add(
+        'Top credit category: ${categories.first.name} (${(categories.first.shareFraction * 100).round()}% of charges).',
+      );
+    }
+    if (totalFees > 0) {
+      insights.add('Interest & finance charges were tracked inside this period.');
+    }
+
+    return CreditActivityReportData(
+      startDate: startDate,
+      endDate: endDate,
+      currencyCode: upperCcy,
+      totalChargedMinor: totalCharged,
+      totalRepaidMinor: totalRepaid,
+      totalInterestFeesMinor: totalFees,
+      totalCurrentOwedMinor: totalOwed,
+      totalCreditLimitMinor: totalLimit,
+      totalAvailableCreditMinor: totalAvail,
+      byAccount: List.unmodifiable(byAccount),
+      categories: categories,
+      topMerchants: topMerchants,
+      series: List.unmodifiable(series),
+      insights: List.unmodifiable(insights),
     );
   }
 }

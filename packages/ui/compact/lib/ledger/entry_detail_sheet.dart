@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../payslips/payslip_sheets.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../shared/ui_helpers.dart';
+import 'convert_to_installment_sheet.dart';
 import 'entry_composer_sheet.dart';
 
 /// Shows a swipeable detail sheet for [entryUuid]:
@@ -925,35 +926,105 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                             }
 
                             if (entry.kind == EntryKind.expense) {
-                              return Row(
+                              final liabCreditPosting = details.postings
+                                  .where(
+                                    (p) =>
+                                        p.creditMinor > 0 &&
+                                        accById[p.accountUuid]?.nature ==
+                                            AccountNature.liability,
+                                  )
+                                  .firstOrNull;
+                              final liabAccount = liabCreditPosting != null
+                                  ? accById[liabCreditPosting.accountUuid]
+                                  : null;
+                              final expDebitPosting = details.postings
+                                  .where(
+                                    (p) =>
+                                        p.debitMinor > 0 &&
+                                        accById[p.accountUuid]?.nature ==
+                                            AccountNature.expense,
+                                  )
+                                  .firstOrNull;
+
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(
-                                    child: FilledButton.tonalIcon(
-                                      icon: const Icon(
-                                        Icons.repeat_rounded,
-                                        size: 18,
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: FilledButton.tonalIcon(
+                                          icon: const Icon(
+                                            Icons.repeat_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text('Log Again'),
+                                          onPressed: openLogAgain,
+                                        ),
                                       ),
-                                      label: const Text('Log Again'),
-                                      onPressed: openLogAgain,
-                                    ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: FilledButton.tonalIcon(
+                                          style: FilledButton.styleFrom(
+                                            foregroundColor:
+                                                const Color(0xFF06B6D4),
+                                            backgroundColor:
+                                                const Color(0xFF06B6D4)
+                                                    .withValues(alpha: 0.14),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.replay_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text('Record Refund'),
+                                          onPressed: openRecordRefund,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: FilledButton.tonalIcon(
+                                  if (liabAccount != null &&
+                                      liabCreditPosting!.creditMinor > 0) ...[
+                                    const SizedBox(height: 8),
+                                    FilledButton.tonalIcon(
                                       style: FilledButton.styleFrom(
-                                        foregroundColor:
-                                            const Color(0xFF06B6D4),
-                                        backgroundColor: const Color(0xFF06B6D4)
+                                        foregroundColor: ReportLensColors
+                                            .cardAndLoanPayments,
+                                        backgroundColor: ReportLensColors
+                                            .cardAndLoanPayments
                                             .withValues(alpha: 0.14),
                                       ),
                                       icon: const Icon(
-                                        Icons.replay_rounded,
+                                        Icons.calendar_month_rounded,
                                         size: 18,
                                       ),
-                                      label: const Text('Record Refund'),
-                                      onPressed: openRecordRefund,
+                                      label: const Text(
+                                        'Convert to Installment',
+                                      ),
+                                      onPressed: () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
+                                        final created =
+                                            await showConvertToInstallmentSheet(
+                                          context,
+                                          details: details,
+                                          liabilityAccount: liabAccount,
+                                          principalMinor:
+                                              liabCreditPosting.creditMinor,
+                                          expenseCategoryAccountUuid:
+                                              expDebitPosting?.accountUuid,
+                                        );
+                                        if (created == true &&
+                                            context.mounted) {
+                                          messenger.showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Installment plan created for ${liabAccount.name}.',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
                                     ),
-                                  ),
+                                  ],
                                 ],
                               );
                             }
@@ -1676,7 +1747,7 @@ class _SummaryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final kindColor = entryKindColor(details.entry.kind);
+    final kindColor = entryDisplayColor(details, accById);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
@@ -1691,7 +1762,7 @@ class _SummaryPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    entryKindLabel(details.entry.kind).toUpperCase(),
+                    entryDisplayLabel(details, accById).toUpperCase(),
                     style: theme.textTheme.labelSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.7,

@@ -255,6 +255,19 @@ class DailySpendSummary {
   final Map<String, int> byDateMinor;
   final Map<String, int> byAccountUuidMinor;
 
+  /// Discretionary expenses paid via a liability account (e.g. Credit Card
+  /// swipes) during [startDate]..[endDate] (independent of [scope]).
+  final int creditSpendMinor;
+
+  /// Principal payments from liquid assets toward liabilities (Credit Cards,
+  /// BNPL, Loans) during [startDate]..[endDate] (always excluded from daily
+  /// limit, surfaced in the companion status strip).
+  final int debtPaymentsMinor;
+
+  /// Scope applied when computing [totalMinor], [byDateMinor], and
+  /// [byAccountUuidMinor].
+  final DailySpendScope scope;
+
   const DailySpendSummary({
     required this.startDate,
     required this.endDate,
@@ -262,6 +275,9 @@ class DailySpendSummary {
     required this.totalMinor,
     this.byDateMinor = const {},
     this.byAccountUuidMinor = const {},
+    this.creditSpendMinor = 0,
+    this.debtPaymentsMinor = 0,
+    this.scope = DailySpendScope.all,
   });
 
   @override
@@ -273,7 +289,10 @@ class DailySpendSummary {
           currencyCode == other.currencyCode &&
           totalMinor == other.totalMinor &&
           _mapEquals(byDateMinor, other.byDateMinor) &&
-          _mapEquals(byAccountUuidMinor, other.byAccountUuidMinor);
+          _mapEquals(byAccountUuidMinor, other.byAccountUuidMinor) &&
+          creditSpendMinor == other.creditSpendMinor &&
+          debtPaymentsMinor == other.debtPaymentsMinor &&
+          scope == other.scope;
 
   @override
   int get hashCode => Object.hash(
@@ -283,6 +302,9 @@ class DailySpendSummary {
         totalMinor,
         Object.hashAll(byDateMinor.entries),
         Object.hashAll(byAccountUuidMinor.entries),
+        creditSpendMinor,
+        debtPaymentsMinor,
+        scope,
       );
 }
 
@@ -447,6 +469,25 @@ class EntryWithDetails {
   int get totalDebitMinor =>
       postings.fold(0, (sum, p) => sum + p.debitMinor);
 
+  /// Returns true when this entry is a card, BNPL, or loan principal repayment
+  /// (a transfer that credits at least one non-system asset wallet and debits
+  /// at least one non-system liability account).
+  bool isDebtPayment(Map<String, LedgerAccount> accountsById) {
+    if (entry.kind != EntryKind.transfer) return false;
+    var hasAssetCredit = false;
+    var hasLiabilityDebit = false;
+    for (final p in postings) {
+      final acc = accountsById[p.accountUuid];
+      if (acc == null || acc.isSystem) continue;
+      if (acc.nature == AccountNature.asset && p.creditMinor > 0) {
+        hasAssetCredit = true;
+      } else if (acc.nature == AccountNature.liability && p.debitMinor > 0) {
+        hasLiabilityDebit = true;
+      }
+    }
+    return hasAssetCredit && hasLiabilityDebit;
+  }
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -602,6 +643,14 @@ class AppPreferences {
   /// Saved 1-tap quick-log expense presets (e.g., cash-only PUV fares).
   final List<QuickExpenseTemplate> quickExpenseTemplates;
 
+  /// Controls whether the Home Daily Spending gauge and HyperIsland count
+  /// Cash + Credit swipes (`all`, default) or Cash & E-Wallet only (`liquidOnly`).
+  final DailySpendScope dailySpendScope;
+
+  /// Default reporting lens for Daily, Weekly, and Monthly reports
+  /// (`cashFlow` by default).
+  final ReportLedgerLens defaultReportLens;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -615,6 +664,8 @@ class AppPreferences {
     this.weekStartDay = DateTime.monday,
     this.lastUsedPaymentAccountUuid,
     this.quickExpenseTemplates = const [],
+    this.dailySpendScope = DailySpendScope.all,
+    this.defaultReportLens = ReportLedgerLens.cashFlow,
   });
 
   /// Resolves the daily spend limit in minor units that was effective on
@@ -669,6 +720,8 @@ class AppPreferences {
     String? lastUsedPaymentAccountUuid,
     bool clearLastUsedPaymentAccountUuid = false,
     List<QuickExpenseTemplate>? quickExpenseTemplates,
+    DailySpendScope? dailySpendScope,
+    ReportLedgerLens? defaultReportLens,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -691,6 +744,8 @@ class AppPreferences {
           : (lastUsedPaymentAccountUuid ?? this.lastUsedPaymentAccountUuid),
       quickExpenseTemplates:
           quickExpenseTemplates ?? this.quickExpenseTemplates,
+      dailySpendScope: dailySpendScope ?? this.dailySpendScope,
+      defaultReportLens: defaultReportLens ?? this.defaultReportLens,
     );
   }
 
@@ -712,7 +767,9 @@ class AppPreferences {
           _quickTemplateListEquals(
             quickExpenseTemplates,
             other.quickExpenseTemplates,
-          );
+          ) &&
+          dailySpendScope == other.dailySpendScope &&
+          defaultReportLens == other.defaultReportLens;
 
   @override
   int get hashCode => Object.hash(
@@ -732,6 +789,8 @@ class AppPreferences {
         weekStartDay,
         lastUsedPaymentAccountUuid,
         Object.hashAll(quickExpenseTemplates),
+        dailySpendScope,
+        defaultReportLens,
       );
 }
 

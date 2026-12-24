@@ -173,6 +173,11 @@ Future<void> main() async {
   } catch (e, st) {
     debugPrint('repairDefaultCurrencies failed: $e\n$st');
   }
+  try {
+    await repairCardAndLoanPayments(db);
+  } catch (e, st) {
+    debugPrint('repairCardAndLoanPayments failed: $e\n$st');
+  }
 
   MobileNotificationCaptureService? notifService;
   if (capabilities.supportsNotificationCapture) {

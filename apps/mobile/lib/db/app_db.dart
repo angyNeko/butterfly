@@ -58,7 +58,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -284,6 +284,33 @@ class AppDatabase extends _$AppDatabase {
                   projectionScenarios.weekdayCapsMinorJson,
                 );
               }
+            }
+          }
+          if (from < 14) {
+            final existingTables = (await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get())
+                .map((r) => r.read<String>('name'))
+                .toSet();
+            if (existingTables.contains('daily_ledger_rollups')) {
+              final rollupCols = (await customSelect(
+                'PRAGMA table_info(daily_ledger_rollups)',
+              ).get())
+                  .map((r) => r.read<String>('name'))
+                  .toSet();
+              if (!rollupCols.contains('debt_payment_minor')) {
+                await m.addColumn(
+                  dailyLedgerRollups,
+                  dailyLedgerRollups.debtPaymentMinor,
+                );
+              }
+            }
+            if (existingTables.contains('daily_rollup_meta')) {
+              await customStatement(
+                'UPDATE daily_rollup_meta '
+                'SET needs_full_rebuild = 1, materialized_through_date = NULL '
+                'WHERE id = 1;',
+              );
             }
           }
         },

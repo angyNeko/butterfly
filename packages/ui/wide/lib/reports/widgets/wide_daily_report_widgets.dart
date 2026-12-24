@@ -65,6 +65,7 @@ WideDailyReportBundle watchWideDailyReport(
   WidgetRef ref, {
   required DateTime selectedDate,
   ReportSpendMode spendMode = ReportSpendMode.actual,
+  ReportLedgerLens? lens,
   ReportProjectionBasis projectionBasis =
       ReportProjectionBasis.historicalDailyAvg,
 }) {
@@ -145,6 +146,10 @@ WideDailyReportBundle watchWideDailyReport(
     occurrences: occurrences,
     cadences: cadences,
     spendMode: spendMode,
+    lens: lens ??
+        (prefs.defaultReportLens == ReportLedgerLens.creditCard
+            ? ReportLedgerLens.cashFlow
+            : prefs.defaultReportLens),
     projectionBasis: projectionBasis,
   );
 

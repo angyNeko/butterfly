@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../ledger/compact_ledger_view.dart';
 import '../ledger/entry_detail_sheet.dart';
 import '../shared/ui_helpers.dart';
+import 'compact_credit_activity_screen.dart';
 import 'report_glance_widgets.dart';
 
 const List<Color> _dailyPalette = [
@@ -53,6 +54,7 @@ class _CompactDailyReportScreenState
     widget.initialDate ?? DateTime.now(),
   );
   ReportSpendMode _spendMode = ReportSpendMode.actual;
+  ReportLedgerLens? _lensOverride;
   ReportProjectionBasis _projectionBasis =
       ReportProjectionBasis.historicalDailyAvg;
   int _activityWindowDays = 30;
@@ -162,6 +164,10 @@ class _CompactDailyReportScreenState
         )
         .toList();
 
+    final activeLens = _lensOverride ?? prefs.defaultReportLens;
+    final balances =
+        ref.watch(accountBalancesProvider).asData?.value ?? const [];
+
     final report = ReportCalculator.buildDailyReport(
       date: _selectedDate,
       today: today,
@@ -176,8 +182,23 @@ class _CompactDailyReportScreenState
       occurrences: occurrences,
       cadences: cadences,
       spendMode: _spendMode,
+      lens: activeLens == ReportLedgerLens.creditCard
+          ? ReportLedgerLens.cashFlow
+          : activeLens,
       projectionBasis: _projectionBasis,
     );
+
+    final creditReport = activeLens == ReportLedgerLens.creditCard
+        ? ReportCalculator.buildCreditActivityReport(
+            startDate: selectedIso,
+            endDate: selectedIso,
+            currencyCode: spec.code,
+            rollups: rollups,
+            accounts: accounts,
+            balances: balances,
+            merchants: merchants,
+          )
+        : null;
 
     final periodBadge = switch (report.periodState) {
       ReportPeriodState.past => ('Completed', theme.colorScheme.secondary),
@@ -339,8 +360,23 @@ class _CompactDailyReportScreenState
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+
+                  // 1b. Reporting Lens Switcher (Cash Flow | Credit & BNPL | All Spend)
+                  HyperReportLensSwitcher(
+                    selected: activeLens,
+                    onChanged: (lens) => setState(() => _lensOverride = lens),
+                  ),
                   const SizedBox(height: 14),
 
+                  if (activeLens == ReportLedgerLens.creditCard &&
+                      creditReport != null)
+                    CreditActivityReportBody(
+                      report: creditReport,
+                      spec: spec,
+                      periodLabel: _formatDateLabel(_selectedDate, today),
+                    )
+                  else ...[
                   // 2. Plain-English At-a-Glance Verdict
                   ReportVerdictBanner(
                     verdict: ReportGlance.forDaily(report, spec),
@@ -394,6 +430,20 @@ class _CompactDailyReportScreenState
                   ),
                   const SizedBox(height: 18),
 
+                  if (activeLens == ReportLedgerLens.cashFlow &&
+                      report.debtPaymentsByAccount.isNotEmpty &&
+                      report.periodState != ReportPeriodState.future) ...[
+                    HyperDebtPaymentsBreakdownCard(
+                      totalMinor: report.actualDebtPaymentsMinor,
+                      items: report.debtPaymentsByAccount,
+                      spec: spec,
+                      onOpenCreditActivity: () => setState(
+                        () => _lensOverride = ReportLedgerLens.creditCard,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
                   // 4. Category Breakdown (donut + list)
                   if (report.periodState != ReportPeriodState.future) ...[
                     const HyperSectionLabel('CATEGORY BREAKDOWN'),
@@ -434,14 +484,26 @@ class _CompactDailyReportScreenState
                                     slice: report.categories[i],
                                     color: donutItems[i].item.color,
                                     spec: spec,
-                                    onTap: () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => CompactActivitiesScreen(
-                                          initialAccountUuid:
-                                              report.categories[i].accountUuid,
+                                    onTap: () {
+                                      final catUuid =
+                                          report.categories[i].accountUuid;
+                                      if (catUuid ==
+                                          cardAndLoanPaymentsCategoryUuid) {
+                                        setState(
+                                          () => _lensOverride =
+                                              ReportLedgerLens.creditCard,
+                                        );
+                                        return;
+                                      }
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              CompactActivitiesScreen(
+                                            initialAccountUuid: catUuid,
+                                          ),
                                         ),
-                                      ),
-                                    ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ],
@@ -495,8 +557,13 @@ class _CompactDailyReportScreenState
                                               spec.code;
                                       final eSpec =
                                           resolveCurrencySpec(currencies, eCcy);
+                                      final accById = {
+                                        for (final a in accounts) a.uuid: a,
+                                      };
                                       final kindColor =
-                                          entryKindColor(e.entry.kind);
+                                          entryDisplayColor(e, accById);
+                                      final displayLabel =
+                                          entryDisplayLabel(e, accById);
                                       return ListTile(
                                         dense: true,
                                         contentPadding: EdgeInsets.zero,
@@ -511,14 +578,14 @@ class _CompactDailyReportScreenState
                                               .withValues(alpha: 0.16),
                                           foregroundColor: kindColor,
                                           child: Icon(
-                                            entryKindIcon(e.entry.kind),
+                                            entryDisplayIcon(e, accById),
                                             size: 17,
                                           ),
                                         ),
                                         title: Text(
                                           e.entry.memo ??
                                               e.merchantName ??
-                                              entryKindLabel(e.entry.kind),
+                                              displayLabel,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -527,7 +594,7 @@ class _CompactDailyReportScreenState
                                         ),
                                         subtitle: Text(
                                           [
-                                            entryKindLabel(e.entry.kind),
+                                            displayLabel,
                                             if (e.merchantName != null &&
                                                 e.merchantName != e.entry.memo)
                                               e.merchantName!,
@@ -830,6 +897,7 @@ class _CompactDailyReportScreenState
                         ),
                       ),
                     ),
+                  ],
                   ],
                 ],
               ),

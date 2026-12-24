@@ -14,6 +14,7 @@ import '../manage/manage_sections.dart';
 import '../navigation.dart';
 import '../people/compact_people_view.dart';
 import '../receipts/compact_receipts_view.dart';
+import '../reports/compact_credit_activity_screen.dart';
 import '../reports/compact_daily_report_screen.dart';
 import '../reports/compact_weekly_report_screen.dart';
 import '../shared/ui_helpers.dart';
@@ -366,7 +367,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
               child: Column(
                 children: [
                   SizedBox(
-                    height: 332,
+                    height: 296,
                     child: PageView(
                       controller: _heroPageCtrl,
                       onPageChanged: (idx) => setState(() => _heroPage = idx),
@@ -575,6 +576,26 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                     ],
                                   ),
                                 ),
+                                if ((todaySpend?.creditSpendMinor ?? 0) > 0 ||
+                                    (todaySpend?.debtPaymentsMinor ?? 0) > 0) ...[
+                                  const SizedBox(height: 8),
+                                  HyperDailyCompanionStrip(
+                                    creditSpendLabel:
+                                        (todaySpend?.creditSpendMinor ?? 0) > 0
+                                            ? 'Credit: ${formatMinor(todaySpend!.creditSpendMinor, spec)}'
+                                            : null,
+                                    debtPaymentsLabel:
+                                        (todaySpend?.debtPaymentsMinor ?? 0) > 0
+                                            ? 'Card/Loan paid: ${formatMinor(todaySpend!.debtPaymentsMinor, spec)}'
+                                            : null,
+                                    onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const CompactCreditActivityScreen(),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -1399,27 +1420,33 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     AppPreferences prefs,
     CurrencySpec spec,
   ) async {
-    final minor = await showDialog<int>(
+    final result = await showDialog<({int? limitMinor, DailySpendScope scope})>(
       context: context,
       builder: (_) => _DailyLimitDialog(
         initialMinor: prefs.dailySpendLimitMinor,
+        initialScope: prefs.dailySpendScope,
         spec: spec,
       ),
     );
-    if (minor != null && minor > 0) {
-      await ref
-          .read(appPreferencesRepositoryProvider)
-          .update((p) => p.copyWith(dailySpendLimitMinor: minor));
+    if (result == null) return;
+    final actions = ref.read(preferencesActionsProvider);
+    if (result.limitMinor != null && result.limitMinor! > 0) {
+      await actions.setDailySpendLimit(result.limitMinor!);
+    }
+    if (result.scope != prefs.dailySpendScope) {
+      await actions.setDailySpendScope(result.scope);
     }
   }
 }
 
 class _DailyLimitDialog extends StatefulWidget {
   final int initialMinor;
+  final DailySpendScope initialScope;
   final CurrencySpec spec;
 
   const _DailyLimitDialog({
     required this.initialMinor,
+    required this.initialScope,
     required this.spec,
   });
 
@@ -1429,6 +1456,7 @@ class _DailyLimitDialog extends StatefulWidget {
 
 class _DailyLimitDialogState extends State<_DailyLimitDialog> {
   late final TextEditingController _ctrl;
+  late DailySpendScope _scope = widget.initialScope;
 
   @override
   void initState() {
@@ -1446,15 +1474,52 @@ class _DailyLimitDialogState extends State<_DailyLimitDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return AlertDialog(
       title: const Text('Daily Spend Limit'),
-      content: TextField(
-        controller: _ctrl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: 'Daily Limit (${widget.spec.code})',
-          prefixText: '${widget.spec.symbol} ',
-        ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _ctrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Daily Limit (${widget.spec.code})',
+              prefixText: '${widget.spec.symbol} ',
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Count toward daily limit',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SegmentedButton<DailySpendScope>(
+            segments: const [
+              ButtonSegment(
+                value: DailySpendScope.all,
+                label: Text('Cash + Credit'),
+              ),
+              ButtonSegment(
+                value: DailySpendScope.liquidOnly,
+                label: Text('Cash/E-Wallet'),
+              ),
+            ],
+            selected: {_scope},
+            onSelectionChanged: (sel) => setState(() => _scope = sel.first),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Card/BNPL/Loan repayments stay excluded from the daily cap and show in the status strip.',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -1464,7 +1529,7 @@ class _DailyLimitDialogState extends State<_DailyLimitDialog> {
         FilledButton(
           onPressed: () {
             final minor = parseMinorInput(_ctrl.text, widget.spec);
-            Navigator.pop(context, minor);
+            Navigator.pop(context, (limitMinor: minor, scope: _scope));
           },
           child: const Text('Save'),
         ),

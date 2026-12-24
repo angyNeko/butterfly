@@ -11,5 +11,6 @@ export 'form_field_styles.dart';
 export 'hyper_glass.dart';
 export 'qr_auto_cropper.dart';
 export 'report_charts.dart';
+export 'report_lens_theme.dart';
 export 'spending_charts.dart';
 export 'theme_providers.dart';

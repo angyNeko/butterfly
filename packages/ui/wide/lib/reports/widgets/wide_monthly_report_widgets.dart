@@ -54,6 +54,7 @@ WideMonthlyReportBundle watchWideMonthlyReport(
   required DateTime windowEndMonth,
   DateTime? focusedMonth,
   ReportSpendMode spendMode = ReportSpendMode.actual,
+  ReportLedgerLens? lens,
   ReportProjectionBasis projectionBasis =
       ReportProjectionBasis.historicalDailyAvg,
 }) {
@@ -135,6 +136,10 @@ WideMonthlyReportBundle watchWideMonthlyReport(
     occurrences: occurrences,
     cadences: cadences,
     spendMode: spendMode,
+    lens: lens ??
+        (prefs.defaultReportLens == ReportLedgerLens.creditCard
+            ? ReportLedgerLens.cashFlow
+            : prefs.defaultReportLens),
     projectionBasis: projectionBasis,
   );
 

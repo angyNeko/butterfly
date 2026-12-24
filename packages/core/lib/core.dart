@@ -40,6 +40,7 @@ export 'usecases/forecast_actions.dart';
 export 'usecases/master_data_actions.dart';
 export 'usecases/preferences_actions.dart';
 export 'usecases/receipt_actions.dart';
+export 'usecases/schedule_actions.dart';
 export 'utils/emv_qr_codec.dart';
 export 'utils/merchant_matcher.dart';
 export 'utils/schedule_template.dart';

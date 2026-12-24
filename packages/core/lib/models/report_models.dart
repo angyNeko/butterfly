@@ -34,6 +34,10 @@ enum ReportPeriodState {
   future,
 }
 
+/// Synthetic category UUID used in **Cash Flow** mode to group principal
+/// payments made from liquid accounts toward Credit Cards, BNPL, and Loans.
+const String cardAndLoanPaymentsCategoryUuid = '__card_and_loan_payments__';
+
 /// Aggregated daily ledger fact row derived from posted/non-voided postings.
 ///
 /// On mobile (`apps/mobile`), rows for completed past days (`date < today`) are
@@ -67,6 +71,10 @@ class DailyRollupBucket {
   /// `TaxTag.statutory` accounts (SSS, PhilHealth, Pag-IBIG).
   final int statutoryMinor;
 
+  /// Principal repaid from a liquid asset account (`paymentAccountUuid`) toward
+  /// a liability account (`accountUuid` — Credit Card, BNPL, or Loan).
+  final int debtPaymentMinor;
+
   /// Number of distinct posted entries contributing to this bucket.
   final int entryCount;
 
@@ -81,6 +89,7 @@ class DailyRollupBucket {
     this.incomeMinor = 0,
     this.taxWithholdingMinor = 0,
     this.statutoryMinor = 0,
+    this.debtPaymentMinor = 0,
     this.entryCount = 0,
   });
 
@@ -98,6 +107,7 @@ class DailyRollupBucket {
           incomeMinor == other.incomeMinor &&
           taxWithholdingMinor == other.taxWithholdingMinor &&
           statutoryMinor == other.statutoryMinor &&
+          debtPaymentMinor == other.debtPaymentMinor &&
           entryCount == other.entryCount;
 
   @override
@@ -112,6 +122,7 @@ class DailyRollupBucket {
         incomeMinor,
         taxWithholdingMinor,
         statutoryMinor,
+        debtPaymentMinor,
         entryCount,
       );
 }
@@ -260,6 +271,7 @@ class ReportDayPoint {
   final String isoDate;
   final int actualDiscretionaryMinor;
   final int actualExcludedMinor;
+  final int actualDebtPaymentsMinor;
   final int actualIncomeMinor;
   final int projectedDiscretionaryMinor;
   final int projectedBillsMinor;
@@ -272,6 +284,7 @@ class ReportDayPoint {
     required this.isoDate,
     this.actualDiscretionaryMinor = 0,
     this.actualExcludedMinor = 0,
+    this.actualDebtPaymentsMinor = 0,
     this.actualIncomeMinor = 0,
     this.projectedDiscretionaryMinor = 0,
     this.projectedBillsMinor = 0,
@@ -281,7 +294,7 @@ class ReportDayPoint {
   });
 
   int get actualTotalSpendMinor =>
-      actualDiscretionaryMinor + actualExcludedMinor;
+      actualDiscretionaryMinor + actualExcludedMinor + actualDebtPaymentsMinor;
 
   int get projectedTotalSpendMinor =>
       projectedDiscretionaryMinor + projectedBillsMinor;
@@ -307,6 +320,7 @@ class WeeklyReportData {
   final String currencyCode;
   final ReportPeriodState periodState;
   final ReportSpendMode spendMode;
+  final ReportLedgerLens lens;
   final ReportProjectionBasis projectionBasis;
 
   /// Historical rolling daily discretionary baseline in minor units.
@@ -319,6 +333,7 @@ class WeeklyReportData {
   // Actual totals recorded in this week
   final int actualDiscretionaryMinor;
   final int actualBillsMinor;
+  final int actualDebtPaymentsMinor;
   final int actualIncomeMinor;
 
   // Projected totals for remaining/future days in this week
@@ -340,6 +355,7 @@ class WeeklyReportData {
   final List<ReportDayPoint> days;
   final List<ReportCategorySlice> categories;
   final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportPaymentSourceStat> debtPaymentsByAccount;
   final List<ReportMerchantStat> topMerchants;
   final List<ProjectedScheduleItem> scheduledItems;
   final List<String> insights;
@@ -350,12 +366,14 @@ class WeeklyReportData {
     required this.currencyCode,
     required this.periodState,
     required this.spendMode,
+    this.lens = ReportLedgerLens.combined,
     required this.projectionBasis,
     required this.historicalDailyAvgMinor,
     required this.projectionDailyRateMinor,
     required this.dailyLimitMinor,
     required this.actualDiscretionaryMinor,
     required this.actualBillsMinor,
+    this.actualDebtPaymentsMinor = 0,
     required this.actualIncomeMinor,
     required this.projectedDiscretionaryMinor,
     required this.projectedBillsMinor,
@@ -370,12 +388,14 @@ class WeeklyReportData {
     required this.days,
     required this.categories,
     required this.paymentSources,
+    this.debtPaymentsByAccount = const [],
     required this.topMerchants,
     required this.scheduledItems,
     required this.insights,
   });
 
-  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get actualTotalSpendMinor =>
+      actualDiscretionaryMinor + actualBillsMinor + actualDebtPaymentsMinor;
   int get projectedTotalSpendMinor =>
       projectedDiscretionaryMinor + projectedBillsMinor;
 
@@ -437,6 +457,7 @@ class MonthlyBucketPoint {
   final int month;
   final int actualDiscretionaryMinor;
   final int actualBillsMinor;
+  final int actualDebtPaymentsMinor;
   final int actualIncomeMinor;
   final int projectedDiscretionaryMinor;
   final int projectedBillsMinor;
@@ -450,6 +471,7 @@ class MonthlyBucketPoint {
     required this.month,
     this.actualDiscretionaryMinor = 0,
     this.actualBillsMinor = 0,
+    this.actualDebtPaymentsMinor = 0,
     this.actualIncomeMinor = 0,
     this.projectedDiscretionaryMinor = 0,
     this.projectedBillsMinor = 0,
@@ -459,7 +481,8 @@ class MonthlyBucketPoint {
     this.isFutureMonth = false,
   });
 
-  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get actualTotalSpendMinor =>
+      actualDiscretionaryMinor + actualBillsMinor + actualDebtPaymentsMinor;
   int get projectedTotalSpendMinor =>
       projectedDiscretionaryMinor + projectedBillsMinor;
   int get combinedBillsMinor => actualBillsMinor + projectedBillsMinor;
@@ -523,6 +546,7 @@ class MonthlyReportData {
   final DateTime focusedMonth;
   final String currencyCode;
   final ReportSpendMode spendMode;
+  final ReportLedgerLens lens;
   final ReportProjectionBasis projectionBasis;
 
   final int historicalDailyAvgMinor;
@@ -532,6 +556,7 @@ class MonthlyReportData {
   // Totals across the full 3/6/9/12-month window
   final int windowActualDiscretionaryMinor;
   final int windowActualBillsMinor;
+  final int windowActualDebtPaymentsMinor;
   final int windowActualIncomeMinor;
   final int windowProjectedDiscretionaryMinor;
   final int windowProjectedBillsMinor;
@@ -556,6 +581,7 @@ class MonthlyReportData {
   // Window-wide breakdowns
   final List<ReportCategorySlice> categories;
   final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportPaymentSourceStat> debtPaymentsByAccount;
   final List<ReportMerchantStat> topMerchants;
   final List<WeekdayAvgPoint> weekdayPattern;
   final List<ProjectedScheduleItem> windowScheduledItems;
@@ -569,12 +595,14 @@ class MonthlyReportData {
     required this.focusedMonth,
     required this.currencyCode,
     required this.spendMode,
+    this.lens = ReportLedgerLens.combined,
     required this.projectionBasis,
     required this.historicalDailyAvgMinor,
     required this.projectionDailyRateMinor,
     required this.dailyLimitMinor,
     required this.windowActualDiscretionaryMinor,
     required this.windowActualBillsMinor,
+    this.windowActualDebtPaymentsMinor = 0,
     required this.windowActualIncomeMinor,
     required this.windowProjectedDiscretionaryMinor,
     required this.windowProjectedBillsMinor,
@@ -591,6 +619,7 @@ class MonthlyReportData {
     required this.focusedMonthDaysOverLimit,
     required this.categories,
     required this.paymentSources,
+    this.debtPaymentsByAccount = const [],
     required this.topMerchants,
     required this.weekdayPattern,
     this.windowScheduledItems = const [],
@@ -599,7 +628,9 @@ class MonthlyReportData {
   });
 
   int get windowActualTotalSpendMinor =>
-      windowActualDiscretionaryMinor + windowActualBillsMinor;
+      windowActualDiscretionaryMinor +
+      windowActualBillsMinor +
+      windowActualDebtPaymentsMinor;
 
   int get windowProjectedTotalSpendMinor =>
       windowProjectedDiscretionaryMinor + windowProjectedBillsMinor;
@@ -696,6 +727,7 @@ class DailyReportData {
   final String currencyCode;
   final ReportPeriodState periodState;
   final ReportSpendMode spendMode;
+  final ReportLedgerLens lens;
   final ReportProjectionBasis projectionBasis;
 
   final int dailyLimitMinor;
@@ -706,6 +738,7 @@ class DailyReportData {
   // Actual totals recorded on [date]
   final int actualDiscretionaryMinor;
   final int actualBillsMinor;
+  final int actualDebtPaymentsMinor;
   final int actualIncomeMinor;
   final int entryCount;
 
@@ -725,6 +758,7 @@ class DailyReportData {
   final List<ReportDayPoint> last30Days;
   final List<ReportCategorySlice> categories;
   final List<ReportPaymentSourceStat> paymentSources;
+  final List<ReportPaymentSourceStat> debtPaymentsByAccount;
   final List<ReportMerchantStat> topMerchants;
   final List<ProjectedScheduleItem> scheduledItems;
   final List<String> insights;
@@ -735,6 +769,7 @@ class DailyReportData {
     required this.currencyCode,
     required this.periodState,
     required this.spendMode,
+    this.lens = ReportLedgerLens.combined,
     required this.projectionBasis,
     required this.dailyLimitMinor,
     required this.historicalDailyAvgMinor,
@@ -742,6 +777,7 @@ class DailyReportData {
     required this.sameWeekdayAvgMinor,
     required this.actualDiscretionaryMinor,
     required this.actualBillsMinor,
+    this.actualDebtPaymentsMinor = 0,
     required this.actualIncomeMinor,
     required this.entryCount,
     required this.projectedDiscretionaryMinor,
@@ -753,12 +789,14 @@ class DailyReportData {
     this.last30Days = const [],
     required this.categories,
     required this.paymentSources,
+    this.debtPaymentsByAccount = const [],
     required this.topMerchants,
     required this.scheduledItems,
     required this.insights,
   });
 
-  int get actualTotalSpendMinor => actualDiscretionaryMinor + actualBillsMinor;
+  int get actualTotalSpendMinor =>
+      actualDiscretionaryMinor + actualBillsMinor + actualDebtPaymentsMinor;
   int get projectedTotalSpendMinor =>
       projectedDiscretionaryMinor + projectedBillsMinor;
 
@@ -927,4 +965,102 @@ class DailyLimitAdherenceReportData {
 
   int get averageOverspendOnOverDaysMinor =>
       daysOverLimit > 0 ? (totalOverspendMinor / daysOverLimit).round() : 0;
+}
+
+/// Per-card / BNPL / loan activity summary for the Credit & BNPL lens.
+class CreditAccountPeriodSummary {
+  final String accountUuid;
+  final String name;
+  final String? colorHex;
+  final int chargedMinor;
+  final int repaidMinor;
+  final int interestFeesMinor;
+  final int currentOwedMinor;
+  final int? creditLimitMinor;
+  final int? availableCreditMinor;
+  final int chargeCount;
+  final int paymentCount;
+
+  const CreditAccountPeriodSummary({
+    required this.accountUuid,
+    required this.name,
+    this.colorHex,
+    this.chargedMinor = 0,
+    this.repaidMinor = 0,
+    this.interestFeesMinor = 0,
+    this.currentOwedMinor = 0,
+    this.creditLimitMinor,
+    this.availableCreditMinor,
+    this.chargeCount = 0,
+    this.paymentCount = 0,
+  });
+
+  /// Positive means balance owed grew; negative means paid down more than charged.
+  int get netDebtChangeMinor => chargedMinor - repaidMinor;
+
+  double? get utilizationFraction {
+    final limit = creditLimitMinor;
+    if (limit == null || limit <= 0) return null;
+    return (currentOwedMinor / limit).clamp(0.0, 1.5);
+  }
+}
+
+/// Single day or month point in a Credit & BNPL activity series.
+class CreditPeriodPoint {
+  final String label;
+  final String isoKey;
+  final int chargedMinor;
+  final int repaidMinor;
+
+  const CreditPeriodPoint({
+    required this.label,
+    required this.isoKey,
+    this.chargedMinor = 0,
+    this.repaidMinor = 0,
+  });
+
+  int get netDebtChangeMinor => chargedMinor - repaidMinor;
+}
+
+/// Complete analytics payload for System 2: Credit Cards, BNPL & Loans.
+class CreditActivityReportData {
+  final String startDate;
+  final String endDate;
+  final String currencyCode;
+  final int totalChargedMinor;
+  final int totalRepaidMinor;
+  final int totalInterestFeesMinor;
+  final int totalCurrentOwedMinor;
+  final int totalCreditLimitMinor;
+  final int totalAvailableCreditMinor;
+  final List<CreditAccountPeriodSummary> byAccount;
+  final List<ReportCategorySlice> categories;
+  final List<ReportMerchantStat> topMerchants;
+  final List<CreditPeriodPoint> series;
+  final List<String> insights;
+
+  const CreditActivityReportData({
+    required this.startDate,
+    required this.endDate,
+    required this.currencyCode,
+    required this.totalChargedMinor,
+    required this.totalRepaidMinor,
+    this.totalInterestFeesMinor = 0,
+    this.totalCurrentOwedMinor = 0,
+    this.totalCreditLimitMinor = 0,
+    this.totalAvailableCreditMinor = 0,
+    this.byAccount = const [],
+    this.categories = const [],
+    this.topMerchants = const [],
+    this.series = const [],
+    this.insights = const [],
+  });
+
+  /// Positive means total credit/BNPL debt grew; negative means debt decreased.
+  int get netDebtChangeMinor => totalChargedMinor - totalRepaidMinor;
+
+  double? get overallUtilizationFraction {
+    if (totalCreditLimitMinor <= 0) return null;
+    return (totalCurrentOwedMinor / totalCreditLimitMinor).clamp(0.0, 1.5);
+  }
 }

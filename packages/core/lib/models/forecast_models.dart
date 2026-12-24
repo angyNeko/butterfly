@@ -530,8 +530,12 @@ class MonthlyForecastBucket {
 
   int get totalInflowsMinor => regularIncomeMinor + whatIfInflowsMinor;
 
-  int get fixedAndLoansMinor =>
-      fixedBillsMinor + loansInstallmentsMinor + cardBalancesDueMinor;
+  /// Unified **Card & Loan Payments** outflow (`loansInstallmentsMinor` +
+  /// one-off `cardBalancesDueMinor`), keeping Reports and Projection aligned.
+  int get cardAndLoanPaymentsMinor =>
+      loansInstallmentsMinor + cardBalancesDueMinor;
+
+  int get fixedAndLoansMinor => fixedBillsMinor + cardAndLoanPaymentsMinor;
 
   int get totalExpensesMinor =>
       fixedBillsMinor +

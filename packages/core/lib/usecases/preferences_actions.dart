@@ -4,6 +4,7 @@
 import 'package:riverpod/riverpod.dart';
 
 import '../models/derived_models.dart';
+import '../models/enums.dart';
 import '../repos/providers.dart';
 import '../repos/repositories.dart';
 
@@ -30,6 +31,17 @@ class PreferencesActions {
     return preferences.update(
       (p) => p.withDailySpendLimit(safeMinor, effectiveDate: effectiveDate),
     );
+  }
+
+  /// Updates whether the daily spend limit counts Cash + Credit swipes (`all`)
+  /// or Cash & E-Wallet only (`liquidOnly`).
+  Future<AppPreferences> setDailySpendScope(DailySpendScope scope) {
+    return preferences.update((p) => p.copyWith(dailySpendScope: scope));
+  }
+
+  /// Updates the default lens opened by Daily, Weekly, and Monthly reports.
+  Future<AppPreferences> setDefaultReportLens(ReportLedgerLens lens) {
+    return preferences.update((p) => p.copyWith(defaultReportLens: lens));
   }
 
   /// Persists the most recently used payment wallet/card UUID for quick logging.

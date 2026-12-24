@@ -110,6 +110,21 @@ abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
     int? paidAmountMinor,
   });
 
+  /// Records a partial payment on an existing child occurrence by marking the
+  /// current occurrence paid for [paidAmountMinor] (linked to [linkedEntryUuid])
+  /// and inserting a new unpaid child occurrence on the same schedule for
+  /// [remainingAmountMinor] due on [remainingDueDate] (defaults to the
+  /// occurrence's existing `dueDate`). Returns the new unpaid occurrence UUID.
+  Future<String?> recordPartialOccurrencePayment(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    required int paidAmountMinor,
+    required int remainingAmountMinor,
+    String? remainingDueDate,
+    String? remainingMemo,
+  });
+
   /// Materializes a paid occurrence row for a static recurring schedule and
   /// advances the parent header's `nextRunDate` / `remainingCycles`.
   Future<void> markStaticOccurrencePaid({
@@ -432,6 +447,7 @@ abstract class LedgerRepository {
   Stream<DailySpendSummary> watchDailySpend(
     DateRange range, {
     String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
   });
 
   /// Reactive stream of derived AR/AP balances per person.

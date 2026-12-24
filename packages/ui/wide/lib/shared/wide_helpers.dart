@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'package:butterfly_core/core.dart';
+import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 
 /// Shared currency, date, and visual helpers for Wide (`>= 840dp`) UI views.
@@ -120,6 +121,30 @@ String wideEntryLabel(EntryKind kind) => switch (kind) {
       EntryKind.opening => 'Starting',
       EntryKind.adjustment => 'Reconcile',
     };
+
+IconData wideEntryDisplayIcon(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? Icons.credit_score_rounded
+        : wideEntryIcon(details.entry.kind);
+
+Color wideEntryDisplayColor(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? ReportLensColors.cardAndLoanPayments
+        : wideEntryColor(details.entry.kind);
+
+String wideEntryDisplayLabel(
+  EntryWithDetails details,
+  Map<String, LedgerAccount> accountsById,
+) =>
+    details.isDebtPayment(accountsById)
+        ? 'Debt Payment'
+        : wideEntryLabel(details.entry.kind);
 
 String wideScheduleKindLabel(ScheduleKind kind) => switch (kind) {
       ScheduleKind.bill => 'Bill',

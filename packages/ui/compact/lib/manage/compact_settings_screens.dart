@@ -796,6 +796,81 @@ class _CompactLedgerSettingsScreenState
                     ),
                   ),
                   const SizedBox(height: 22),
+                  const HyperSectionLabel('REPORTS & DAILY LIMIT SCOPE'),
+                  HyperGlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Daily Spend Limit Scope',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Choose whether your Home daily gauge and HyperIsland count Cash + Credit swipes or Cash & E-Wallet only.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final scope in DailySpendScope.values)
+                              ChoiceChip(
+                                label: Text(scope.label),
+                                selected: prefs.dailySpendScope == scope,
+                                onSelected: (selected) async {
+                                  if (!selected) return;
+                                  HapticFeedback.selectionClick();
+                                  await ref
+                                      .read(preferencesActionsProvider)
+                                      .setDailySpendScope(scope);
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Default Report View',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Choose which view opens first in Daily, Weekly, and Monthly reports.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final lens in ReportLedgerLens.values)
+                              ChoiceChip(
+                                label: Text(lens.label),
+                                selected: prefs.defaultReportLens == lens,
+                                onSelected: (selected) async {
+                                  if (!selected) return;
+                                  HapticFeedback.selectionClick();
+                                  await ref
+                                      .read(preferencesActionsProvider)
+                                      .setDefaultReportLens(lens);
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
                   const HyperSectionLabel('DEFAULT CURRENCY'),
                   HyperGlassCard(
                     child: currencies.isEmpty

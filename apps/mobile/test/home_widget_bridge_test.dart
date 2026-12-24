@@ -362,7 +362,8 @@ void main() {
       );
 
       expect(find.text('₱2,450.00'), findsOneWidget);
-      expect(find.text('of ₱700.00 · 350%'), findsOneWidget);
+      expect(find.text('350%'), findsOneWidget);
+      expect(find.text('of ₱700.00 daily limit'), findsOneWidget);
       expect(find.text('Over by ₱1,750.00'), findsOneWidget);
     },
   );

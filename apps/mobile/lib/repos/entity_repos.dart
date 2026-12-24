@@ -1479,6 +1479,76 @@ class DriftScheduleRepository
   }
 
   @override
+  Future<String?> recordPartialOccurrencePayment(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    required int paidAmountMinor,
+    required int remainingAmountMinor,
+    String? remainingDueDate,
+    String? remainingMemo,
+  }) async {
+    if (remainingAmountMinor <= 0) {
+      await markOccurrencePaid(
+        occurrenceUuid,
+        paidDate: paidDate,
+        linkedEntryUuid: linkedEntryUuid,
+        paidAmountMinor: paidAmountMinor,
+      );
+      return null;
+    }
+    return db.transaction(() async {
+      final row = await (db.select(db.scheduleOccurrences)
+            ..where(
+              (t) => t.uuid.equals(occurrenceUuid) & t.deletedAt.isNull(),
+            ))
+          .getSingleOrNull();
+      if (row == null) return null;
+      final now = nowEpochMs();
+      final baseLabel = row.memo?.trim().isNotEmpty == true
+          ? row.memo!.trim()
+          : 'Payment #${row.sequence}';
+      await (db.update(db.scheduleOccurrences)
+            ..where((t) => t.uuid.equals(occurrenceUuid)))
+          .write(
+        ScheduleOccurrencesCompanion(
+          status: Value(ScheduleOccurrenceStatus.paid.dbValue),
+          paidDate: Value(paidDate),
+          linkedEntryUuid: Value(linkedEntryUuid),
+          amountMinor: Value(paidAmountMinor),
+          principalMinor: const Value(null),
+          interestMinor: const Value(null),
+          feeMinor: const Value(null),
+          memo: Value(
+            baseLabel.contains('(Partial)')
+                ? baseLabel
+                : '$baseLabel (Partial)',
+          ),
+          updatedAt: Value(now),
+        ),
+      );
+      final newOccUuid = newUuidV7();
+      await db.into(db.scheduleOccurrences).insert(
+            ScheduleOccurrencesCompanion.insert(
+              uuid: newOccUuid,
+              scheduleUuid: row.scheduleUuid,
+              sequence: Value(row.sequence),
+              dueDate: remainingDueDate ?? row.dueDate,
+              amountMinor: remainingAmountMinor,
+              currencyCode: row.currencyCode,
+              status: Value(ScheduleOccurrenceStatus.unpaid.dbValue),
+              memo: Value(
+                remainingMemo ?? 'Remaining balance (#${row.sequence})',
+              ),
+              updatedAt: now,
+            ),
+          );
+      await _syncManualHeaderFromOccurrences(row.scheduleUuid, now);
+      return newOccUuid;
+    });
+  }
+
+  @override
   Future<void> markStaticOccurrencePaid({
     required String scheduleUuid,
     required String dueDate,
@@ -1848,6 +1918,8 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       'butterfly.pref.last_used_payment_account_uuid';
   static const _kQuickExpenseTemplatesJson =
       'butterfly.pref.quick_expense_templates_json';
+  static const _kDailySpendScope = 'butterfly.pref.daily_spend_scope';
+  static const _kDefaultReportLens = 'butterfly.pref.default_report_lens';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
@@ -1915,6 +1987,12 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       quickExpenseTemplates: QuickExpenseTemplate.decodeList(
         _prefs.getString(_kQuickExpenseTemplatesJson),
       ),
+      dailySpendScope: DailySpendScope.fromStorageValue(
+        _prefs.getString(_kDailySpendScope),
+      ),
+      defaultReportLens: ReportLedgerLens.fromStorageValue(
+        _prefs.getString(_kDefaultReportLens),
+      ),
     );
   }
 
@@ -1951,10 +2029,20 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
             clearLastUsedPaymentAccountUuid:
                 next.lastUsedPaymentAccountUuid == null,
             quickExpenseTemplates: next.quickExpenseTemplates,
+            dailySpendScope: next.dailySpendScope,
+            defaultReportLens: next.defaultReportLens,
           );
     }
     await _prefs.setString(_kThemeMode, next.themeMode.storageValue);
     await _prefs.setInt(_kDailySpendLimitMinor, next.dailySpendLimitMinor);
+    await _prefs.setString(
+      _kDailySpendScope,
+      next.dailySpendScope.storageValue,
+    );
+    await _prefs.setString(
+      _kDefaultReportLens,
+      next.defaultReportLens.storageValue,
+    );
     if (next.dailyLimitHistory.isEmpty) {
       await _prefs.remove(_kDailyLimitHistoryJson);
     } else {

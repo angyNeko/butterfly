@@ -910,6 +910,11 @@ class DriftLedgerRepository implements LedgerRepository {
         }
         if (loanLiabilityAccountUuid != null &&
             loanLiabilityAccountUuid.isNotEmpty) {
+          if (paymentAccountUuid == loanLiabilityAccountUuid) {
+            throw const InvalidPostingException(
+              'Paying wallet and loan/BNPL liability account must differ.',
+            );
+          }
           final loanAcc = await _requireAccountByUuid(loanLiabilityAccountUuid);
           if (AccountNature.fromDbValue(loanAcc.nature) !=
               AccountNature.liability) {
@@ -1483,8 +1488,13 @@ class DriftLedgerRepository implements LedgerRepository {
   Stream<DailySpendSummary> watchDailySpend(
     DateRange range, {
     String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
   }) =>
-      _queries.watchDailySpend(range, currencyCode: currencyCode);
+      _queries.watchDailySpend(
+        range,
+        currencyCode: currencyCode,
+        scope: scope,
+      );
 
   @override
   Stream<List<PersonBalance>> watchPeopleBalances({String? currencyCode}) =>

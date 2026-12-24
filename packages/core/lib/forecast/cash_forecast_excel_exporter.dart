@@ -178,7 +178,7 @@ abstract final class CashForecastExcelExporter {
       'Starting Balance',
       'Income',
       'Bills',
-      'Loans',
+      'Card & Loan Payments',
       'Extras',
       'Daily Spend Estimate',
       'Total Outflows',
@@ -213,8 +213,8 @@ abstract final class CashForecastExcelExporter {
       final row = i + 1;
       final b = buckets[i];
       final incomeMinor = b.totalInflowsMinor;
-      final billsMinor = b.fixedBillsMinor + b.cardBalancesDueMinor;
-      final loansMinor = b.loansInstallmentsMinor;
+      final billsMinor = b.fixedBillsMinor;
+      final loansMinor = b.cardAndLoanPaymentsMinor;
       final extrasMinor = b.whatIfOutflowsMinor;
       final dailyMinor = b.variableSpendMinor;
       final totalOutflowsMinor = b.totalExpensesMinor;
@@ -670,7 +670,7 @@ abstract final class CashForecastExcelExporter {
     addTextRow(
       'Reconciliation Rule (Sheets 1 & 2)',
       'SUMIFS(Itemized Breakdown Amount by Month) = Monthly Summary Net Cash Flow',
-      'Sheet 1 Income includes regular paydays + Extra Income What-If items; Sheet 1 Bills includes fixed bills + one-off existing revolving card balances due; Sheet 2 uses signed amounts (+ inflow, - outflow).',
+      'Sheet 1 Income includes regular paydays + Extra Income What-If items; Sheet 1 Bills includes fixed recurring bills only; Sheet 1 Card & Loan Payments combines loan/BNPL installments + one-off existing revolving card balances due; Sheet 2 uses signed amounts (+ inflow, - outflow).',
     );
 
     final unprojectedStaticInstallments = data.schedulesByUuid.values
@@ -850,7 +850,7 @@ abstract final class CashForecastExcelExporter {
             ? ' — ${item.subtitle!.trim()}'
             : '';
         return _ItemizedRowData(
-          category: 'Bill',
+          category: 'Card & Loan Payments',
           description: '${item.title}$subtitlePart (Due ${item.date})$fxTag',
           sourceAccountOrPartner: sourceParts.join(' · '),
           ruleType: 'One-time',

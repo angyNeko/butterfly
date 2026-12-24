@@ -13,6 +13,7 @@ import '../payslips/compact_payslips_screen.dart';
 import '../payslips/payslip_sheets.dart';
 import '../receipts/compact_receipts_view.dart';
 import '../reports/compact_budget_adherence_screen.dart';
+import '../reports/compact_credit_activity_screen.dart';
 import '../reports/compact_daily_report_screen.dart';
 import '../reports/compact_monthly_report_screen.dart';
 import '../reports/compact_weekly_report_screen.dart';
@@ -765,6 +766,18 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const CompactBudgetAdherenceScreen(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _FinanceReportShortcutCard(
+                  icon: Icons.credit_card_rounded,
+                  color: ReportLensColors.creditAndBnpl,
+                  title: 'Credit & BNPL Activity',
+                  subtitle: 'Charges, repayments, interest & net debt trend',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactCreditActivityScreen(),
                     ),
                   ),
                 ),
@@ -1705,7 +1718,7 @@ class _CompactActivitiesScreenState
 
 /// Reusable activity list row shared across Home, Activities, Transactions,
 /// and per-wallet history sheets.
-class CompactActivityTile extends StatelessWidget {
+class CompactActivityTile extends ConsumerWidget {
   final EntryWithDetails details;
   final List<CurrencyRecord> currencies;
   final String? focusAccountUuid;
@@ -1722,10 +1735,13 @@ class CompactActivityTile extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final entry = details.entry;
-    final color = entryKindColor(entry.kind);
+    final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final accById = {for (final a in accounts) a.uuid: a};
+    final color = entryDisplayColor(details, accById);
+    final displayLabel = entryDisplayLabel(details, accById);
     final isVoid = entry.status == EntryStatus.voided;
     final ccy = details.postings.firstOrNull?.currencyCode ?? 'PHP';
     final spec = resolveCurrencySpec(currencies, ccy);
@@ -1750,10 +1766,10 @@ class CompactActivityTile extends StatelessWidget {
       leading: CircleAvatar(
         backgroundColor: color.withValues(alpha: isVoid ? 0.08 : 0.16),
         foregroundColor: isVoid ? theme.colorScheme.outline : color,
-        child: Icon(entryKindIcon(entry.kind), size: 20),
+        child: Icon(entryDisplayIcon(details, accById), size: 20),
       ),
       title: Text(
-        entry.memo ?? details.merchantName ?? entryKindLabel(entry.kind),
+        entry.memo ?? details.merchantName ?? displayLabel,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
@@ -1764,7 +1780,7 @@ class CompactActivityTile extends StatelessWidget {
       subtitle: Text(
         [
           formatHumanDate(entry.date),
-          entryKindLabel(entry.kind),
+          displayLabel,
           if (details.merchantName != null) details.merchantName!,
           if (isVoid) 'CANCELLED',
           if (entry.reversedEntryUuid != null) 'REVERSAL',

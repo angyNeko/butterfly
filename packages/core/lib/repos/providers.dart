@@ -536,6 +536,11 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
     }
   }
 
+  final receivedPaydayDates = <String>{
+    for (final p in payslips)
+      if (p.paydayDate.isNotEmpty) p.paydayDate,
+  };
+
   final result = CashFlowProjector.project(
     ForecastInputSnapshot(
       asOfDate: asOfDate,
@@ -552,6 +557,7 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
       runRate: runRate,
       scenario: scenario,
       adjustments: adjustments,
+      receivedPaydayDates: receivedPaydayDates,
     ),
   );
 

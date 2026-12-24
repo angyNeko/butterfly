@@ -829,5 +829,53 @@ void main() {
         expect(b.breakEvenEndingCashMinor, greaterThanOrEqualTo(0));
       }
     });
+
+    test('skips upcoming current-month payday already received early (holiday/weekend)', () {
+      const testProfile = PayrollProfile(
+        uuid: 'prof_early',
+        employerName: 'Acme Corp',
+        firstPaydayDay: 10,
+        secondPaydayDay: 25,
+        basicPayPerCutoffMinor: 2500000,
+      );
+      // Today = Dec 24, 2026; 2nd cutoff payday = Dec 25, but salary arrived
+      // early on Dec 24 (already reflected in opening cash).
+      final earlyResult = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: DateTime(2026, 12, 24),
+          ledgerLiquidCashMinor: 4712386,
+          latestCompletedPayslipNetMinor: 1789200,
+          payrollProfile: testProfile,
+          receivedPaydayDates: const {'2026-12-24'},
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.flatDaily,
+            flatDailyCapMinor: 0,
+          ),
+        ),
+      );
+      expect(earlyResult.buckets[0].regularIncomeMinor, 0);
+      expect(earlyResult.buckets[0].endingCashMinor, 4712386);
+      // Jan 2027 still projects both cutoffs (10th & 25th).
+      expect(earlyResult.buckets[1].startingCashMinor, 4712386);
+      expect(earlyResult.buckets[1].regularIncomeMinor, 1789200 * 2);
+
+      // Earlier cutoff received on Dec 15 must NOT suppress Dec 25 (10 days away).
+      final midMonthResult = CashFlowProjector.project(
+        ForecastInputSnapshot(
+          asOfDate: DateTime(2026, 12, 16),
+          ledgerLiquidCashMinor: 2000000,
+          latestCompletedPayslipNetMinor: 1789200,
+          payrollProfile: testProfile,
+          receivedPaydayDates: const {'2026-12-15'},
+          scenario: const ProjectionScenario(
+            horizonMonths: 3,
+            variableMode: VariableSpendMode.flatDaily,
+            flatDailyCapMinor: 0,
+          ),
+        ),
+      );
+      expect(midMonthResult.buckets[0].regularIncomeMinor, 1789200);
+    });
   });
 }

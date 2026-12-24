@@ -64,6 +64,11 @@ abstract final class CashFlowProjector {
     final secondPaydayDay =
         (scenario.secondPaydayDay ?? profile?.secondPaydayDay ?? 25)
             .clamp(1, 31);
+    final receivedPaydays = <DateTime>[
+      for (final iso in input.receivedPaydayDates)
+        if (parseIsoDate(iso) case final dt?)
+          DateTime(dt.year, dt.month, dt.day),
+    ];
 
     final cadenceByUuid = <String, ScheduleCadence>{
       for (final c in input.cadences) c.uuid: c,
@@ -207,7 +212,14 @@ abstract final class CashFlowProjector {
           ..sort();
 
         for (final pd in paydayDates) {
-          if (pd.isAfter(today) && !pd.isAfter(windowEnd)) {
+          final alreadyReceivedEarly = isFirst &&
+              receivedPaydays.any((r) {
+                final daysEarly = pd.difference(r).inDays;
+                return daysEarly >= 0 && daysEarly <= 5;
+              });
+          if (pd.isAfter(today) &&
+              !pd.isAfter(windowEnd) &&
+              !alreadyReceivedEarly) {
             regularIncomeMinor += effectiveNetPayPerCutoff;
             items.add(
               ForecastLineItem(

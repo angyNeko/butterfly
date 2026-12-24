@@ -636,6 +636,12 @@ class ForecastInputSnapshot {
   final ProjectionScenario scenario;
   final List<ProjectionAdjustment> adjustments;
 
+  /// ISO dates (`YYYY-MM-DD`) of payslips / salary deposits already received
+  /// (both pending and completed) so early holiday/weekend paydays landed on
+  /// or before [asOfDate] are not double-counted when projecting the current
+  /// month's remaining paydays.
+  final Set<String> receivedPaydayDates;
+
   const ForecastInputSnapshot({
     required this.asOfDate,
     this.currencySpec = CurrencySpec.php,
@@ -651,6 +657,7 @@ class ForecastInputSnapshot {
     this.runRate = VariableSpendRunRate.empty,
     this.scenario = const ProjectionScenario(),
     this.adjustments = const [],
+    this.receivedPaydayDates = const {},
   });
 }
 

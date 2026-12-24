@@ -207,15 +207,23 @@ class WideDailySpendingHeroCard extends ConsumerWidget {
               ],
             ),
           ),
-          if ((todaySpend?.creditSpendMinor ?? 0) > 0 ||
-              (todaySpend?.debtPaymentsMinor ?? 0) > 0) ...[
+          if ((todaySpend?.cashSpendMinor ?? 0) > 0 ||
+              (todaySpend?.eWalletSpendMinor ?? 0) > 0 ||
+              (todaySpend?.bankSpendMinor ?? 0) > 0 ||
+              (todaySpend?.creditSpendMinor ?? 0) > 0) ...[
             const SizedBox(height: 10),
             HyperDailyCompanionStrip(
+              cashSpendLabel: (todaySpend?.cashSpendMinor ?? 0) > 0
+                  ? 'Cash: ${wideFormatMinor(todaySpend!.cashSpendMinor, spec)}'
+                  : null,
+              eWalletSpendLabel: (todaySpend?.eWalletSpendMinor ?? 0) > 0
+                  ? 'E-Wallet: ${wideFormatMinor(todaySpend!.eWalletSpendMinor, spec)}'
+                  : null,
+              bankSpendLabel: (todaySpend?.bankSpendMinor ?? 0) > 0
+                  ? 'Bank: ${wideFormatMinor(todaySpend!.bankSpendMinor, spec)}'
+                  : null,
               creditSpendLabel: (todaySpend?.creditSpendMinor ?? 0) > 0
                   ? 'Credit: ${wideFormatMinor(todaySpend!.creditSpendMinor, spec)}'
-                  : null,
-              debtPaymentsLabel: (todaySpend?.debtPaymentsMinor ?? 0) > 0
-                  ? 'Card/Loan paid: ${wideFormatMinor(todaySpend!.debtPaymentsMinor, spec)}'
                   : null,
             ),
           ],

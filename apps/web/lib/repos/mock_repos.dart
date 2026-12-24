@@ -3276,6 +3276,9 @@ class _MockLedgerRepo implements LedgerRepository {
             .toUpperCase();
         var total = 0;
         var creditSpendMinor = 0;
+        var cashSpendMinor = 0;
+        var eWalletSpendMinor = 0;
+        var bankSpendMinor = 0;
         var debtPaymentsMinor = 0;
         final byDate = <String, int>{};
         final byAcc = <String, int>{};
@@ -3331,15 +3334,49 @@ class _MockLedgerRepo implements LedgerRepository {
           );
           if (excluded) continue;
           final eps = postingsByEntry[e.uuid] ?? const [];
+          final net = p.debitMinor - p.creditMinor;
+          final isReversalOrRefund = net < 0;
           final isCredit = eps.any((p2) {
             final a2 = _db.accounts[p2.accountUuid];
-            return p2.creditMinor > 0 &&
+            final matchesDir =
+                isReversalOrRefund ? p2.debitMinor > 0 : p2.creditMinor > 0;
+            return matchesDir &&
                 a2 != null &&
                 !a2.isSystem &&
                 a2.nature == AccountNature.liability;
           });
-          final net = p.debitMinor - p.creditMinor;
-          if (isCredit) creditSpendMinor += net;
+          if (isCredit) {
+            creditSpendMinor += net;
+          } else {
+            final payAsset = eps
+                .where((p2) {
+                  final a2 = _db.accounts[p2.accountUuid];
+                  final matchesDir = isReversalOrRefund
+                      ? p2.debitMinor > 0
+                      : p2.creditMinor > 0;
+                  return matchesDir &&
+                      a2 != null &&
+                      !a2.isSystem &&
+                      a2.nature == AccountNature.asset;
+                })
+                .map((p2) => _db.accounts[p2.accountUuid]!)
+                .firstOrNull;
+            if (payAsset != null) {
+              final bucket = _db
+                  .accountGroups[payAsset.accountGroupUuid]
+                  ?.liquidMoneyBucket;
+              switch (bucket) {
+                case LiquidMoneyBucket.cash:
+                  cashSpendMinor += net;
+                case LiquidMoneyBucket.eWallet:
+                  eWalletSpendMinor += net;
+                case LiquidMoneyBucket.bank:
+                  bankSpendMinor += net;
+                case null:
+                  break;
+              }
+            }
+          }
           if (scope == DailySpendScope.liquidOnly && isCredit) continue;
           total += net;
           byDate[e.date] = (byDate[e.date] ?? 0) + net;
@@ -3353,6 +3390,9 @@ class _MockLedgerRepo implements LedgerRepository {
           byDateMinor: byDate,
           byAccountUuidMinor: byAcc,
           creditSpendMinor: creditSpendMinor > 0 ? creditSpendMinor : 0,
+          cashSpendMinor: cashSpendMinor > 0 ? cashSpendMinor : 0,
+          eWalletSpendMinor: eWalletSpendMinor > 0 ? eWalletSpendMinor : 0,
+          bankSpendMinor: bankSpendMinor > 0 ? bankSpendMinor : 0,
           debtPaymentsMinor: debtPaymentsMinor > 0 ? debtPaymentsMinor : 0,
           scope: scope,
         );

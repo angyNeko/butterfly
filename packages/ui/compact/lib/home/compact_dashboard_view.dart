@@ -576,17 +576,28 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                                     ],
                                   ),
                                 ),
-                                if ((todaySpend?.creditSpendMinor ?? 0) > 0 ||
-                                    (todaySpend?.debtPaymentsMinor ?? 0) > 0) ...[
+                                if ((todaySpend?.cashSpendMinor ?? 0) > 0 ||
+                                    (todaySpend?.eWalletSpendMinor ?? 0) > 0 ||
+                                    (todaySpend?.bankSpendMinor ?? 0) > 0 ||
+                                    (todaySpend?.creditSpendMinor ?? 0) >
+                                        0) ...[
                                   const SizedBox(height: 8),
                                   HyperDailyCompanionStrip(
+                                    cashSpendLabel:
+                                        (todaySpend?.cashSpendMinor ?? 0) > 0
+                                            ? 'Cash: ${formatMinor(todaySpend!.cashSpendMinor, spec)}'
+                                            : null,
+                                    eWalletSpendLabel:
+                                        (todaySpend?.eWalletSpendMinor ?? 0) > 0
+                                            ? 'E-Wallet: ${formatMinor(todaySpend!.eWalletSpendMinor, spec)}'
+                                            : null,
+                                    bankSpendLabel:
+                                        (todaySpend?.bankSpendMinor ?? 0) > 0
+                                            ? 'Bank: ${formatMinor(todaySpend!.bankSpendMinor, spec)}'
+                                            : null,
                                     creditSpendLabel:
                                         (todaySpend?.creditSpendMinor ?? 0) > 0
                                             ? 'Credit: ${formatMinor(todaySpend!.creditSpendMinor, spec)}'
-                                            : null,
-                                    debtPaymentsLabel:
-                                        (todaySpend?.debtPaymentsMinor ?? 0) > 0
-                                            ? 'Card/Loan paid: ${formatMinor(todaySpend!.debtPaymentsMinor, spec)}'
                                             : null,
                                     onTap: () => Navigator.of(context).push(
                                       MaterialPageRoute<void>(

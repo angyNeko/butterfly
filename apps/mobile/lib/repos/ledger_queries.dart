@@ -160,10 +160,28 @@ class DriftLedgerQueries {
                        AND p2.deleted_at IS NULL
                        AND a2.nature = 'liability'
                        AND a2.is_system = 0
-                       AND p2.credit_minor > 0
+                       AND (
+                         (p.debit_minor > p.credit_minor AND p2.credit_minor > 0)
+                         OR (p.credit_minor > p.debit_minor AND p2.debit_minor > 0)
+                       )
                    ) THEN 1
                    ELSE 0
-                 END AS is_credit_spend
+                 END AS is_credit_spend,
+                 (
+                   SELECT ag2.name
+                   FROM postings p2
+                   INNER JOIN accounts a2 ON a2.uuid = p2.account_uuid
+                   INNER JOIN account_groups ag2 ON ag2.uuid = a2.account_group_uuid
+                   WHERE p2.entry_uuid = e.uuid
+                     AND p2.deleted_at IS NULL
+                     AND a2.nature = 'asset'
+                     AND a2.is_system = 0
+                     AND (
+                       (p.debit_minor > p.credit_minor AND p2.credit_minor > 0)
+                       OR (p.credit_minor > p.debit_minor AND p2.debit_minor > 0)
+                     )
+                   LIMIT 1
+                 ) AS pay_asset_group_name
           FROM postings p
           INNER JOIN entries e
             ON e.uuid = p.entry_uuid
@@ -238,6 +256,9 @@ class DriftLedgerQueries {
 
         var total = 0;
         var creditSpendMinor = 0;
+        var cashSpendMinor = 0;
+        var eWalletSpendMinor = 0;
+        var bankSpendMinor = 0;
         final byDate = <String, int>{};
         final byAccount = <String, int>{};
 
@@ -248,6 +269,25 @@ class DriftLedgerQueries {
           final isCredit = row.read<int>('is_credit_spend') == 1;
           if (isCredit) {
             creditSpendMinor += net;
+          } else {
+            final groupName = row.readNullable<String>('pay_asset_group_name');
+            if (groupName != null) {
+              final bucket = AccountGroup(
+                uuid: '',
+                name: groupName,
+                nature: AccountNature.asset,
+              ).liquidMoneyBucket;
+              switch (bucket) {
+                case LiquidMoneyBucket.cash:
+                  cashSpendMinor += net;
+                case LiquidMoneyBucket.eWallet:
+                  eWalletSpendMinor += net;
+                case LiquidMoneyBucket.bank:
+                  bankSpendMinor += net;
+                case null:
+                  break;
+              }
+            }
           }
           if (scope == DailySpendScope.liquidOnly && isCredit) {
             continue;
@@ -268,6 +308,9 @@ class DriftLedgerQueries {
           byDateMinor: Map.unmodifiable(byDate),
           byAccountUuidMinor: Map.unmodifiable(byAccount),
           creditSpendMinor: creditSpendMinor > 0 ? creditSpendMinor : 0,
+          cashSpendMinor: cashSpendMinor > 0 ? cashSpendMinor : 0,
+          eWalletSpendMinor: eWalletSpendMinor > 0 ? eWalletSpendMinor : 0,
+          bankSpendMinor: bankSpendMinor > 0 ? bankSpendMinor : 0,
           debtPaymentsMinor: debtPaymentsMinor > 0 ? debtPaymentsMinor : 0,
           scope: scope,
         );

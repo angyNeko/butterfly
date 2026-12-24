@@ -259,6 +259,18 @@ class DailySpendSummary {
   /// swipes) during [startDate]..[endDate] (independent of [scope]).
   final int creditSpendMinor;
 
+  /// Discretionary expenses paid from physical Cash accounts during
+  /// [startDate]..[endDate].
+  final int cashSpendMinor;
+
+  /// Discretionary expenses paid from E-Wallet accounts during
+  /// [startDate]..[endDate].
+  final int eWalletSpendMinor;
+
+  /// Discretionary expenses paid from Bank accounts during
+  /// [startDate]..[endDate].
+  final int bankSpendMinor;
+
   /// Principal payments from liquid assets toward liabilities (Credit Cards,
   /// BNPL, Loans) during [startDate]..[endDate] (always excluded from daily
   /// limit, surfaced in the companion status strip).
@@ -276,6 +288,9 @@ class DailySpendSummary {
     this.byDateMinor = const {},
     this.byAccountUuidMinor = const {},
     this.creditSpendMinor = 0,
+    this.cashSpendMinor = 0,
+    this.eWalletSpendMinor = 0,
+    this.bankSpendMinor = 0,
     this.debtPaymentsMinor = 0,
     this.scope = DailySpendScope.all,
   });
@@ -291,6 +306,9 @@ class DailySpendSummary {
           _mapEquals(byDateMinor, other.byDateMinor) &&
           _mapEquals(byAccountUuidMinor, other.byAccountUuidMinor) &&
           creditSpendMinor == other.creditSpendMinor &&
+          cashSpendMinor == other.cashSpendMinor &&
+          eWalletSpendMinor == other.eWalletSpendMinor &&
+          bankSpendMinor == other.bankSpendMinor &&
           debtPaymentsMinor == other.debtPaymentsMinor &&
           scope == other.scope;
 
@@ -303,6 +321,9 @@ class DailySpendSummary {
         Object.hashAll(byDateMinor.entries),
         Object.hashAll(byAccountUuidMinor.entries),
         creditSpendMinor,
+        cashSpendMinor,
+        eWalletSpendMinor,
+        bankSpendMinor,
         debtPaymentsMinor,
         scope,
       );

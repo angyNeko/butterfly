@@ -132,48 +132,84 @@ class _LensPillSegment extends StatelessWidget {
   }
 }
 
-/// Compact companion status strip shown on the Home Daily Spending card when
-/// today has credit charges or card/BNPL/loan principal repayments.
+/// Compact companion status strip shown on the Home Daily Spending card
+/// showing today's spend breakdown by payment source (Cash, E-Wallet, Bank,
+/// Credit) in a single horizontally scrollable row.
 class HyperDailyCompanionStrip extends StatelessWidget {
+  final String? cashSpendLabel;
+  final String? eWalletSpendLabel;
+  final String? bankSpendLabel;
   final String? creditSpendLabel;
   final String? debtPaymentsLabel;
   final VoidCallback? onTap;
 
   const HyperDailyCompanionStrip({
     super.key,
+    this.cashSpendLabel,
+    this.eWalletSpendLabel,
+    this.bankSpendLabel,
     this.creditSpendLabel,
     this.debtPaymentsLabel,
     this.onTap,
   });
 
+  static const Color _cashColor = Color(0xFF10B981);
+  static const Color _eWalletColor = Color(0xFF0EA5E9);
+  static const Color _bankColor = Color(0xFF6366F1);
+
   @override
   Widget build(BuildContext context) {
-    final hasCredit = creditSpendLabel != null && creditSpendLabel!.isNotEmpty;
-    final hasDebt = debtPaymentsLabel != null && debtPaymentsLabel!.isNotEmpty;
-    if (!hasCredit && !hasDebt) return const SizedBox.shrink();
+    final badges = <Widget>[
+      if (cashSpendLabel != null && cashSpendLabel!.isNotEmpty)
+        _CompanionBadge(
+          icon: Icons.payments_outlined,
+          color: _cashColor,
+          label: cashSpendLabel!,
+        ),
+      if (eWalletSpendLabel != null && eWalletSpendLabel!.isNotEmpty)
+        _CompanionBadge(
+          icon: Icons.smartphone_rounded,
+          color: _eWalletColor,
+          label: eWalletSpendLabel!,
+        ),
+      if (bankSpendLabel != null && bankSpendLabel!.isNotEmpty)
+        _CompanionBadge(
+          icon: Icons.account_balance_rounded,
+          color: _bankColor,
+          label: bankSpendLabel!,
+        ),
+      if (creditSpendLabel != null && creditSpendLabel!.isNotEmpty)
+        _CompanionBadge(
+          icon: Icons.credit_card_rounded,
+          color: ReportLensColors.creditAndBnpl,
+          label: creditSpendLabel!,
+        ),
+      if (debtPaymentsLabel != null && debtPaymentsLabel!.isNotEmpty)
+        _CompanionBadge(
+          icon: Icons.payments_rounded,
+          color: ReportLensColors.cardAndLoanPayments,
+          label: debtPaymentsLabel!,
+        ),
+    ];
+    if (badges.isEmpty) return const SizedBox.shrink();
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            if (hasCredit)
-              _CompanionBadge(
-                icon: Icons.credit_card_rounded,
-                color: ReportLensColors.creditAndBnpl,
-                label: creditSpendLabel!,
-              ),
-            if (hasDebt)
-              _CompanionBadge(
-                icon: Icons.payments_rounded,
-                color: ReportLensColors.cardAndLoanPayments,
-                label: debtPaymentsLabel!,
-              ),
-          ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < badges.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                badges[i],
+              ],
+            ],
+          ),
         ),
       ),
     );

@@ -167,6 +167,45 @@ class _CompactPayslipsScreenState extends ConsumerState<CompactPayslipsScreen> {
                         const Expanded(
                           child: HyperSectionLabel('PENDING PAYSLIPS'),
                         ),
+                        if (pendingPayslips.length >= 2) ...[
+                          TextButton.icon(
+                            onPressed: () {
+                              final primary = pendingPayslips.first;
+                              final sameCcyIds = pendingPayslips
+                                  .skip(1)
+                                  .where(
+                                    (p) =>
+                                        p.currencyCode.toUpperCase() ==
+                                        primary.currencyCode.toUpperCase(),
+                                  )
+                                  .map((p) => p.uuid)
+                                  .toList();
+                              showPayslipEditorSheet(
+                                context,
+                                ref,
+                                existing: primary,
+                                initialMergePendingPayslipUuids: sameCcyIds,
+                              );
+                            },
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            icon: const Icon(
+                              Icons.call_merge_rounded,
+                              size: 15,
+                            ),
+                            label: const Text(
+                              'Combine',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,

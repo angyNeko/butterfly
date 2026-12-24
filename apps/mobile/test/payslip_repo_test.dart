@@ -455,4 +455,106 @@ void main() {
       expect(saved.netPayMinor, 1650000);
     },
   );
+
+  test(
+    'saveCompletedPayslip combines multiple pending deposits and standalone income into one payslip with zero wallet drift',
+    () async {
+      final wallet = await findAccount(nameContains: 'cash');
+      final grossAcc = await findAccount(code: '4000');
+      final allowAcc = await findAccount(code: '4100');
+      final wtaxAcc = await findAccount(code: '5900');
+
+      // 1. Two pending payslips on Dec 24 (salary + bonus split across 2 deposits).
+      final pending1 = await payslipRepo.recordProvisionalSalary(
+        paydayDate: '2026-12-24',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 3156231, // ₱31,562.31
+        currencyCode: 'PHP',
+        periodLabel: 'Dec 2nd Half 2026',
+      );
+      final pending2 = await payslipRepo.recordProvisionalSalary(
+        paydayDate: '2026-12-24',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: 4843800, // ₱48,438.00
+        currencyCode: 'PHP',
+        periodLabel: 'Dec Bonus',
+      );
+      // 2. Plus an extra standalone income deposit (e.g. VL payout) logged separately.
+      final extraEntryUuid = await ledger.postEntry(
+        EntryDraft(
+          date: '2026-12-24',
+          kind: EntryKind.income,
+          memo: 'VL Payout',
+          postings: [
+            PostingDraft.debit(
+              accountUuid: wallet.uuid,
+              amountMinor: 500000, // ₱5,000.00
+              currencyCode: 'PHP',
+            ),
+            PostingDraft.credit(
+              accountUuid: grossAcc.uuid,
+              amountMinor: 500000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+      );
+
+      // Total deposited in wallet before payslip arrives: ₱85,000.31.
+      const combinedNet = 3156231 + 4843800 + 500000;
+      expect(await getBalanceMinor(wallet.uuid), combinedNet);
+
+      // 3. Reconcile all 3 deposits into 1 itemized payslip.
+      final completedId = await payslipRepo.saveCompletedPayslip(
+        payslipUuid: pending1,
+        paydayDate: '2026-12-24',
+        payslipReceivedDate: '2026-12-26',
+        depositAccountUuid: wallet.uuid,
+        netPayMinor: combinedNet,
+        currencyCode: 'PHP',
+        periodLabel: 'Dec 2nd Half 2026 + Bonus',
+        mergePendingPayslipUuids: [pending2],
+        additionalExistingEntryUuids: [extraEntryUuid],
+        lines: [
+          PayslipLineItem(
+            id: 'l1',
+            label: 'Basic Pay',
+            category: PayslipLineCategory.earningTaxable,
+            amountMinor: 4000031,
+            accountUuid: grossAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: 'l2',
+            label: 'Bonus / 13th Month',
+            category: PayslipLineCategory.earningNonTaxable,
+            amountMinor: 5000000,
+            accountUuid: allowAcc.uuid,
+          ),
+          PayslipLineItem(
+            id: 'l3',
+            label: 'Withholding Tax',
+            category: PayslipLineCategory.deductionTax,
+            amountMinor: 500000,
+            accountUuid: wtaxAcc.uuid,
+          ),
+        ],
+      );
+
+      expect(completedId, pending1);
+      // Wallet balance must remain EXACTLY ₱85,000.31 (zero drift).
+      expect(await getBalanceMinor(wallet.uuid), combinedNet);
+
+      // Merged pending payslip must be soft-deleted; only 1 completed payslip remains.
+      final allPayslips = await payslipRepo.watchAll().first;
+      expect(allPayslips.length, 1);
+      expect(allPayslips.single.uuid, pending1);
+      expect(allPayslips.single.isCompleted, isTrue);
+      expect(allPayslips.single.netPayMinor, combinedNet);
+
+      // Income & tax accounts reflect ONLY the single itemized payslip.
+      expect(await getBalanceMinor(grossAcc.uuid), 4000031);
+      expect(await getBalanceMinor(allowAcc.uuid), 5000000);
+      expect(await getBalanceMinor(wtaxAcc.uuid), 500000);
+    },
+  );
 }

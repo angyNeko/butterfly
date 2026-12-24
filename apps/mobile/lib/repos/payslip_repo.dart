@@ -290,6 +290,8 @@ class DriftPayslipRepository implements PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    List<String> mergePendingPayslipUuids = const [],
+    List<String> additionalExistingEntryUuids = const [],
     bool affectWalletBalance = true,
   }) async {
     if (netPayMinor <= 0) {
@@ -397,12 +399,43 @@ class DriftPayslipRepository implements PayslipRepository {
         postings: postings,
       );
 
-      final oldEntryUuid = existingRecord?.linkedEntryUuid ?? existingEntryUuid;
+      final targetUuid = existingRecord?.uuid ?? payslipUuid ?? newUuidV7();
+      final mergeIds = mergePendingPayslipUuids
+          .where((id) => id.isNotEmpty && id != targetUuid)
+          .toSet();
+      final extraEntryUuids = <String>{
+        for (final id in additionalExistingEntryUuids)
+          if (id.isNotEmpty) id,
+      };
+      if (mergeIds.isNotEmpty) {
+        final mergedRows = await (db.select(db.payslips)
+              ..where(
+                (t) => t.uuid.isIn(mergeIds.toList()) & t.deletedAt.isNull(),
+              ))
+            .get();
+        for (final row in mergedRows) {
+          final linked = row.linkedEntryUuid;
+          if (linked != null && linked.isNotEmpty) {
+            extraEntryUuids.add(linked);
+          }
+        }
+      }
+
+      String? oldEntryUuid =
+          existingRecord?.linkedEntryUuid ?? existingEntryUuid;
+      if ((oldEntryUuid == null || oldEntryUuid.isEmpty) &&
+          extraEntryUuids.isNotEmpty) {
+        oldEntryUuid = extraEntryUuids.first;
+      }
+      if (oldEntryUuid != null) {
+        extraEntryUuids.remove(oldEntryUuid);
+      }
+
       String newEntryUuid;
       if (oldEntryUuid != null && oldEntryUuid.isNotEmpty) {
         final oldRow = await (db.select(db.entries)
               ..where(
-                (t) => t.uuid.equals(oldEntryUuid) & t.deletedAt.isNull(),
+                (t) => t.uuid.equals(oldEntryUuid!) & t.deletedAt.isNull(),
               )
               ..limit(1))
             .getSingleOrNull();
@@ -421,9 +454,37 @@ class DriftPayslipRepository implements PayslipRepository {
         newEntryUuid = await ledgerRepo.postEntry(draft);
       }
 
+      // Void any additional linked deposit entries absorbed into this payslip.
+      for (final extraUuid in extraEntryUuids) {
+        final extraRow = await (db.select(db.entries)
+              ..where(
+                (t) => t.uuid.equals(extraUuid) & t.deletedAt.isNull(),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+        if (extraRow != null &&
+            extraRow.status == EntryStatus.posted.dbValue) {
+          await ledgerRepo.voidAndRepost(extraUuid);
+          if (stagedEventRepo != null) {
+            await stagedEventRepo!.relinkEntry(extraUuid, newEntryUuid);
+          }
+        }
+      }
+
       final now = nowEpochMs();
+      // Soft-delete merged pending payslips so they leave the pending queue.
+      if (mergeIds.isNotEmpty) {
+        await (db.update(db.payslips)
+              ..where((t) => t.uuid.isIn(mergeIds.toList())))
+            .write(
+          PayslipsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+
       final encodedLines = PayslipLineItem.encodeList(activeLines);
-      final targetUuid = existingRecord?.uuid ?? payslipUuid ?? newUuidV7();
 
       if (existingRecord == null) {
         await db.into(db.payslips).insert(

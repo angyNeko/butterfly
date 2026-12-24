@@ -129,6 +129,7 @@ Future<String?> showPayslipEditorSheet(
   WidgetRef ref, {
   PayslipRecord? existing,
   String? linkExistingEntryUuid,
+  List<String> initialMergePendingPayslipUuids = const [],
   String? prefillPaydayDate,
   String? prefillDepositAccountUuid,
   int? prefillNetPayMinor,
@@ -142,6 +143,7 @@ Future<String?> showPayslipEditorSheet(
     builder: (ctx) => _PayslipEditorSheet(
       existing: existing,
       linkExistingEntryUuid: linkExistingEntryUuid,
+      initialMergePendingPayslipUuids: initialMergePendingPayslipUuids,
       prefillPaydayDate: prefillPaydayDate,
       prefillDepositAccountUuid: prefillDepositAccountUuid,
       prefillNetPayMinor: prefillNetPayMinor,
@@ -699,6 +701,7 @@ class _EditablePayslipLine {
 class _PayslipEditorSheet extends ConsumerStatefulWidget {
   final PayslipRecord? existing;
   final String? linkExistingEntryUuid;
+  final List<String> initialMergePendingPayslipUuids;
   final String? prefillPaydayDate;
   final String? prefillDepositAccountUuid;
   final int? prefillNetPayMinor;
@@ -708,6 +711,7 @@ class _PayslipEditorSheet extends ConsumerStatefulWidget {
   const _PayslipEditorSheet({
     this.existing,
     this.linkExistingEntryUuid,
+    this.initialMergePendingPayslipUuids = const [],
     this.prefillPaydayDate,
     this.prefillDepositAccountUuid,
     this.prefillNetPayMinor,
@@ -741,10 +745,20 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
   bool _saving = false;
   String? _error;
 
-  bool get _isCompletingPending =>
+  /// Additional pending payslips and/or standalone income deposit entries
+  /// selected to be merged into this single payslip (for split-deposit paydays
+  /// such as salary + separate bonus deposit on one payslip).
+  final Set<String> _mergePendingPayslipUuids = {};
+  final Set<String> _extraEntryUuids = {};
+
+  bool get _hasPrimaryDeposit =>
       widget.existing?.isPending == true ||
       (widget.linkExistingEntryUuid != null &&
           widget.prefillNetPayMinor != null);
+  bool get _isCompletingPending =>
+      _hasPrimaryDeposit ||
+      _mergePendingPayslipUuids.isNotEmpty ||
+      _extraEntryUuids.isNotEmpty;
   bool get _isEditingCompleted => widget.existing?.isCompleted == true;
   int? get _targetDepositNetMinor => widget.existing?.isPending == true
       ? widget.existing!.netPayMinor
@@ -763,6 +777,11 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
         ex?.periodLabel ?? PayslipCalculator.suggestPeriodLabel(_paydayDate);
     _employerCtrl.text = ex?.employerName ?? '';
     _notesCtrl.text = ex?.notes ?? '';
+    for (final id in widget.initialMergePendingPayslipUuids) {
+      if (id.isNotEmpty && id != ex?.uuid) {
+        _mergePendingPayslipUuids.add(id);
+      }
+    }
     final linkedUuid = ex?.linkedEntryUuid;
     if (linkedUuid != null && linkedUuid.isNotEmpty) {
       _detectInitialAffectWalletBalance(linkedUuid);
@@ -1453,6 +1472,7 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
     CurrencySpec spec, {
     PayrollProfileChangeSuggestion? profileChange,
     required bool shouldUpdateProfile,
+    int? expectedDepositNetMinor,
   }) async {
     final depositUuid = _depositAccountUuid;
     if (depositUuid == null) {
@@ -1488,7 +1508,7 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
       return;
     }
 
-    final expectedNet = _targetDepositNetMinor;
+    final expectedNet = expectedDepositNetMinor ?? _targetDepositNetMinor;
     if (_isCompletingPending && expectedNet != null) {
       if (totals.computedNetMinor != expectedNet && !_allowNetUpdateOnPending) {
         final diff = totals.computedNetMinor - expectedNet;
@@ -1527,6 +1547,8 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
         employerTaxWithheldYtdMinor: empTaxYtd,
         notes: _notesCtrl.text,
         existingEntryUuid: widget.linkExistingEntryUuid,
+        mergePendingPayslipUuids: _mergePendingPayslipUuids.toList(),
+        additionalExistingEntryUuids: _extraEntryUuids.toList(),
         affectWalletBalance: _affectWalletBalance,
       );
       if (shouldUpdateProfile && profileChange != null) {
@@ -1613,7 +1635,91 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
         .toList();
     final deductionRows = _lines.where((l) => l.category.isDeduction).toList();
 
-    final pendingNet = _targetDepositNetMinor;
+    // Candidate additional deposits (other pending payslips + unlinked recent
+    // income entries) that can be combined into this single payslip.
+    final nowDt = DateTime.now();
+    final recentIncome = !_isEditingCompleted
+        ? (ref
+                .watch(
+                  activityFeedProvider(
+                    ActivityFilter(
+                      kind: EntryKind.income,
+                      startDate: formatIsoDate(
+                        nowDt.subtract(const Duration(days: 60)),
+                      ),
+                      endDate: formatIsoDate(
+                        nowDt.add(const Duration(days: 1)),
+                      ),
+                      limit: 40,
+                    ),
+                  ),
+                )
+                .asData
+                ?.value ??
+            const <EntryWithDetails>[])
+        : const <EntryWithDetails>[];
+    final linkedEntryIds = {
+      for (final p in allPayslips)
+        if (p.linkedEntryUuid != null) p.linkedEntryUuid!,
+      if (widget.linkExistingEntryUuid != null) widget.linkExistingEntryUuid!,
+    };
+    final assetById = {for (final a in assetAccounts) a.uuid: a};
+    final otherPendingPayslips = !_isEditingCompleted
+        ? allPayslips
+            .where(
+              (p) =>
+                  p.isPending &&
+                  p.uuid != widget.existing?.uuid &&
+                  p.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+            )
+            .toList()
+        : const <PayslipRecord>[];
+    final unlinkedDeposits =
+        <({EntryWithDetails details, int amountMinor, String accountName})>[];
+    if (!_isEditingCompleted) {
+      for (final e in recentIncome) {
+        if (e.entry.status != EntryStatus.posted ||
+            e.entry.reversedEntryUuid != null ||
+            linkedEntryIds.contains(e.entry.uuid)) {
+          continue;
+        }
+        final dep = e.postings
+            .where(
+              (p) =>
+                  p.debitMinor > 0 &&
+                  assetById.containsKey(p.accountUuid) &&
+                  p.currencyCode.toUpperCase() == spec.code.toUpperCase(),
+            )
+            .firstOrNull;
+        if (dep == null) continue;
+        unlinkedDeposits.add((
+          details: e,
+          amountMinor: dep.debitMinor,
+          accountName: assetById[dep.accountUuid]?.name ?? 'Wallet',
+        ));
+      }
+    }
+
+    var combinedDepositNet = widget.existing?.isPending == true
+        ? widget.existing!.netPayMinor
+        : (widget.prefillNetPayMinor ?? 0);
+    var combinedDepositCount = _hasPrimaryDeposit ? 1 : 0;
+    for (final p in otherPendingPayslips) {
+      if (_mergePendingPayslipUuids.contains(p.uuid)) {
+        combinedDepositNet += p.netPayMinor;
+        combinedDepositCount++;
+      }
+    }
+    for (final d in unlinkedDeposits) {
+      if (_extraEntryUuids.contains(d.details.entry.uuid)) {
+        combinedDepositNet += d.amountMinor;
+        combinedDepositCount++;
+      }
+    }
+
+    final int? pendingNet = combinedDepositCount > 0
+        ? combinedDepositNet
+        : _scannedTargetNetMinor;
     final pendingDiff =
         pendingNet == null ? 0 : totals.computedNetMinor - pendingNet;
     final primarySolveIdx = (pendingNet != null && pendingDiff != 0)
@@ -1672,9 +1778,11 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
                               letterSpacing: -0.3,
                             ),
                           ),
-                          if (_isCompletingPending)
+                          if (_isCompletingPending && pendingNet != null)
                             Text(
-                              'Reconciles against deposited ${formatMinor(pendingNet!, spec)} on ${formatHumanDate(_paydayDate)}',
+                              combinedDepositCount > 1
+                                  ? 'Reconciles $combinedDepositCount deposits totaling ${formatMinor(pendingNet, spec)}'
+                                  : 'Reconciles against deposited ${formatMinor(pendingNet, spec)} on ${formatHumanDate(_paydayDate)}',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: const Color(0xFFF59E0B),
                                 fontWeight: FontWeight.w600,
@@ -1767,6 +1875,37 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
                             ],
                           ),
                         ),
+                      ],
+                      if (!_isEditingCompleted &&
+                          (otherPendingPayslips.isNotEmpty ||
+                              unlinkedDeposits.isNotEmpty)) ...[
+                        _CombineDepositsCard(
+                          primaryLabel: _hasPrimaryDeposit
+                              ? '${formatHumanDate(_paydayDate)} · ${formatMinor(widget.existing?.netPayMinor ?? widget.prefillNetPayMinor ?? 0, spec)}'
+                              : null,
+                          otherPendingPayslips: otherPendingPayslips,
+                          unlinkedDeposits: unlinkedDeposits,
+                          selectedPendingUuids: _mergePendingPayslipUuids,
+                          selectedEntryUuids: _extraEntryUuids,
+                          spec: spec,
+                          accountNameFor: (uuid) =>
+                              assetById[uuid]?.name ?? 'Wallet',
+                          onTogglePending: (uuid, selected) => setState(() {
+                            if (selected) {
+                              _mergePendingPayslipUuids.add(uuid);
+                            } else {
+                              _mergePendingPayslipUuids.remove(uuid);
+                            }
+                          }),
+                          onToggleEntry: (uuid, selected) => setState(() {
+                            if (selected) {
+                              _extraEntryUuids.add(uuid);
+                            } else {
+                              _extraEntryUuids.remove(uuid);
+                            }
+                          }),
+                        ),
+                        const SizedBox(height: 12),
                       ],
                       // Dates row: Payday Date vs Payslip Received Date
                       Row(
@@ -2387,6 +2526,7 @@ class _PayslipEditorSheetState extends ConsumerState<_PayslipEditorSheet> {
                                 spec,
                                 profileChange: profileChange,
                                 shouldUpdateProfile: shouldUpdateProfile,
+                                expectedDepositNetMinor: pendingNet,
                               ),
                       icon: _saving
                           ? const SizedBox(
@@ -3255,6 +3395,224 @@ class _DetailKeyVal extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Expandable card inside [_PayslipEditorSheet] allowing users to link or
+/// combine multiple bank deposits (other pending payslips and/or standalone
+/// recent income entries) into one itemized payslip without shifting wallet
+/// balances.
+class _CombineDepositsCard extends StatefulWidget {
+  final String? primaryLabel;
+  final List<PayslipRecord> otherPendingPayslips;
+  final List<({EntryWithDetails details, int amountMinor, String accountName})>
+      unlinkedDeposits;
+  final Set<String> selectedPendingUuids;
+  final Set<String> selectedEntryUuids;
+  final CurrencySpec spec;
+  final String Function(String accountUuid) accountNameFor;
+  final void Function(String uuid, bool selected) onTogglePending;
+  final void Function(String uuid, bool selected) onToggleEntry;
+
+  const _CombineDepositsCard({
+    required this.primaryLabel,
+    required this.otherPendingPayslips,
+    required this.unlinkedDeposits,
+    required this.selectedPendingUuids,
+    required this.selectedEntryUuids,
+    required this.spec,
+    required this.accountNameFor,
+    required this.onTogglePending,
+    required this.onToggleEntry,
+  });
+
+  @override
+  State<_CombineDepositsCard> createState() => _CombineDepositsCardState();
+}
+
+class _CombineDepositsCardState extends State<_CombineDepositsCard> {
+  late bool _expanded = widget.selectedPendingUuids.isNotEmpty ||
+      widget.selectedEntryUuids.isNotEmpty ||
+      widget.otherPendingPayslips.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final extraCount =
+        widget.selectedPendingUuids.length + widget.selectedEntryUuids.length;
+    const accent = Color(0xFF0EA5E9);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: accent.withValues(alpha: extraCount > 0 ? 0.45 : 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.call_merge_rounded,
+                    size: 18,
+                    color: accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          extraCount > 0
+                              ? 'Combined Deposits (+$extraCount linked)'
+                              : 'Combine Multiple Bank Deposits',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: accent,
+                          ),
+                        ),
+                        Text(
+                          'Split payday (e.g. salary + bonus)? Link deposits into this 1 payslip.',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    _expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.primaryLabel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 16,
+                            color: Color(0xFF10B981),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Primary: ${widget.primaryLabel}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (widget.otherPendingPayslips.isNotEmpty) ...[
+                    Text(
+                      'OTHER PENDING PAYSLIPS',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final p in widget.otherPendingPayslips)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: widget.selectedPendingUuids.contains(p.uuid),
+                        onChanged: (v) =>
+                            widget.onTogglePending(p.uuid, v ?? false),
+                        title: Text(
+                          '${formatMinor(p.netPayMinor, widget.spec)} · ${formatHumanDate(p.paydayDate)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        subtitle: Text(
+                          [
+                            widget.accountNameFor(p.depositAccountUuid),
+                            if (p.periodLabel != null &&
+                                p.periodLabel!.trim().isNotEmpty)
+                              p.periodLabel!.trim(),
+                          ].join(' · '),
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ),
+                  ],
+                  if (widget.unlinkedDeposits.isNotEmpty) ...[
+                    if (widget.otherPendingPayslips.isNotEmpty)
+                      const SizedBox(height: 6),
+                    Text(
+                      'RECENT UNLINKED INCOME DEPOSITS',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final d in widget.unlinkedDeposits.take(8))
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: widget.selectedEntryUuids
+                            .contains(d.details.entry.uuid),
+                        onChanged: (v) => widget.onToggleEntry(
+                          d.details.entry.uuid,
+                          v ?? false,
+                        ),
+                        title: Text(
+                          '${formatMinor(d.amountMinor, widget.spec)} · ${formatHumanDate(d.details.entry.date)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        subtitle: Text(
+                          [
+                            d.accountName,
+                            if (d.details.entry.memo != null &&
+                                d.details.entry.memo!.trim().isNotEmpty)
+                              d.details.entry.memo!.trim(),
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

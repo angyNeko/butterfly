@@ -515,6 +515,13 @@ abstract class PayslipRepository {
   /// `voidAndRepost` so the deposit account balance stays intact when
   /// [netPayMinor] matches.
   ///
+  /// When [mergePendingPayslipUuids] or [additionalExistingEntryUuids] are
+  /// supplied (for employers who pay one payslip across multiple bank deposits,
+  /// e.g. salary + separate bonus deposit), those additional provisional
+  /// deposits are atomically voided (and any merged pending payslips
+  /// soft-deleted) in the same transaction so the combined net reconciles with
+  /// zero wallet balance drift.
+  ///
   /// Returns the persisted [PayslipRecord.uuid].
   Future<String> saveCompletedPayslip({
     String? payslipUuid,
@@ -530,6 +537,8 @@ abstract class PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    List<String> mergePendingPayslipUuids = const [],
+    List<String> additionalExistingEntryUuids = const [],
     bool affectWalletBalance = true,
   });
 

@@ -3970,6 +3970,8 @@ class _MockPayslipRepo implements PayslipRepository {
     int? employerTaxWithheldYtdMinor,
     String? notes,
     String? existingEntryUuid,
+    List<String> mergePendingPayslipUuids = const [],
+    List<String> additionalExistingEntryUuids = const [],
     bool affectWalletBalance = true,
   }) async {
     final activeLines = lines.where((l) => l.amountMinor != 0).toList();
@@ -4044,7 +4046,30 @@ class _MockPayslipRepo implements PayslipRepository {
     );
 
     final existing = payslipUuid == null ? null : db.payslips[payslipUuid];
-    final oldEntryUuid = existing?.linkedEntryUuid ?? existingEntryUuid;
+    final targetId = existing?.uuid ?? payslipUuid ?? newUuidV7();
+    final mergeIds = mergePendingPayslipUuids
+        .where((id) => id.isNotEmpty && id != targetId)
+        .toSet();
+    final extraEntryUuids = <String>{
+      for (final id in additionalExistingEntryUuids)
+        if (id.isNotEmpty) id,
+    };
+    for (final mid in mergeIds) {
+      final linked = db.payslips[mid]?.linkedEntryUuid;
+      if (linked != null && linked.isNotEmpty) {
+        extraEntryUuids.add(linked);
+      }
+    }
+
+    String? oldEntryUuid = existing?.linkedEntryUuid ?? existingEntryUuid;
+    if ((oldEntryUuid == null || oldEntryUuid.isEmpty) &&
+        extraEntryUuids.isNotEmpty) {
+      oldEntryUuid = extraEntryUuids.first;
+    }
+    if (oldEntryUuid != null) {
+      extraEntryUuids.remove(oldEntryUuid);
+    }
+
     String newEntryUuid;
     if (oldEntryUuid != null &&
         db.entries[oldEntryUuid]?.status == EntryStatus.posted) {
@@ -4056,7 +4081,22 @@ class _MockPayslipRepo implements PayslipRepository {
       newEntryUuid = await db.ledgerRepo.postEntry(draft);
     }
 
-    final targetId = existing?.uuid ?? payslipUuid ?? newUuidV7();
+    for (final extraUuid in extraEntryUuids) {
+      if (db.entries[extraUuid]?.status == EntryStatus.posted) {
+        await db.ledgerRepo.voidAndRepost(extraUuid);
+      }
+    }
+    for (final mid in mergeIds) {
+      final m = db.payslips[mid];
+      if (m != null) {
+        db.payslips[mid] = m.copyWith(
+          sync: m.sync.copyWith(
+            deletedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+    }
+
     db.payslips[targetId] = PayslipRecord(
       uuid: targetId,
       paydayDate: paydayDate,

@@ -1,7 +1,7 @@
 name: butterfly_theme
 description: "HyperOS 4 inspired theme, glassmorphic tokens, and typography for Butterfly."
 publish_to: 'none'
-version: 1.1.4
+version: 1.1.5
 resolution: workspace
 
 environment:

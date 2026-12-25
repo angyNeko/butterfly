@@ -81,10 +81,15 @@ class MobileHomeWidgetBridge {
 
     final todayMinor = last7DaysSummary.byDateMinor[todayIso] ?? 0;
     final todayAmount = todayMinor / currencySpec.minorUnitFactor;
-    final safeLimitMinor =
-        prefs.dailySpendLimitMinor > 0 ? prefs.dailySpendLimitMinor : 50000;
+    final actualLimitMinor = prefs.actualDailyLimitForDate(
+      refNow,
+      useBudgetCycleOffset: true,
+    );
+    final safeLimitMinor = actualLimitMinor;
     final safeLimit = safeLimitMinor / currencySpec.minorUnitFactor;
-    final ratio = todayMinor <= 0 ? 0.0 : todayMinor / safeLimitMinor;
+    final ratio = todayMinor <= 0
+        ? 0.0
+        : (safeLimitMinor <= 0 ? 1.0 : todayMinor / safeLimitMinor);
     final dailyPercent = (ratio * 100).round();
     final isOver = todayMinor > safeLimitMinor;
     final delta = (safeLimit - todayAmount).abs();

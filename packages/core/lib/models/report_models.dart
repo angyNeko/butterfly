@@ -876,19 +876,22 @@ class DailyLimitDayStatus {
   int get varianceMinor => spentMinor - limitMinor;
 
   /// Positive amount overspent on this date (`0` if on track).
+  /// Supports `limitMinor == 0` silent days: any spend > 0 on a ₱0 day counts
+  /// as overspend.
   int get overspendMinor =>
-      limitMinor > 0 && spentMinor > limitMinor ? spentMinor - limitMinor : 0;
+      limitMinor >= 0 && spentMinor > limitMinor ? spentMinor - limitMinor : 0;
 
   /// Positive amount saved under limit on this date (`0` if over limit).
   int get savedMinor =>
       limitMinor > 0 && spentMinor < limitMinor ? limitMinor - spentMinor : 0;
 
-  bool get isOverLimit => limitMinor > 0 && spentMinor > limitMinor;
+  bool get isOverLimit => limitMinor >= 0 && spentMinor > limitMinor;
   bool get isOnTrack => !isOverLimit;
   bool get isNoSpend => spentMinor == 0;
 
-  double get usedFraction =>
-      limitMinor > 0 ? (spentMinor / limitMinor).clamp(0.0, 2.0) : 0.0;
+  double get usedFraction => limitMinor > 0
+      ? (spentMinor / limitMinor).clamp(0.0, 2.0)
+      : (spentMinor > 0 ? 2.0 : 0.0);
 
   const DailyLimitDayStatus({
     required this.date,

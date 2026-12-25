@@ -4,6 +4,7 @@
 import '../models/derived_models.dart';
 import '../models/enums.dart';
 import '../models/forecast_models.dart';
+import '../models/granular_forecast_models.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../models/report_models.dart';
@@ -745,6 +746,110 @@ abstract final class ReportGlance {
           'You stay above $zero for the next $months months, ending at ${fmt(result.horizonEndingCashMinor)}.',
       detail:
           'Lowest point is ${fmt(trough.endingCashMinor)} in ${trough.label}. You can spend up to ${fmt(be.dailyCapMinor)}/day$capSuffix without running short.',
+    );
+  }
+
+  /// Plain-English verdict for the Weekly & Daily Cash Forecast report,
+  /// highlighting hidden mid-month dips and exact daily/weekly limit
+  /// adjustments vs. the monthly Cash Forecast safe limit.
+  static ReportGlanceVerdict forGranularForecast(
+    GranularForecastResult result,
+  ) {
+    final spec = result.currencySpec;
+    String fmt(int minor) => Money(minor, spec.code).format(spec);
+    String fmtSigned(int minor) {
+      final sign = minor > 0 ? '+' : (minor < 0 ? '-' : '');
+      return '$sign${fmt(minor.abs())}';
+    }
+
+    if (result.days.isEmpty || result.lowestDay == null) {
+      return const ReportGlanceVerdict(
+        status: ReportHealthStatus.onTrack,
+        badge: 'Weekly & Daily',
+        headline: 'Add accounts or bills to see your weekly & daily outlook.',
+        detail: 'Your day-by-day and week-by-week cash flow will appear here.',
+      );
+    }
+
+    final adj = result.limitAdjustment;
+    final lowestDay = result.lowestDay!;
+    final zero = fmt(0);
+
+    if (!adj.hasFeasibleUniformDailyCap) {
+      final dateLabel = adj.lowestFixedOnlyIsoDate ?? lowestDay.isoDate;
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Mid-month shortfall',
+        headline:
+            'Bills exceed cash by ${fmt(-adj.lowestFixedOnlyCashMinor)} on $dateLabel even at $zero/day.',
+        detail:
+            'Adjusting daily spending alone cannot cover bills before payday. Add extra cash/income or move due dates.',
+      );
+    }
+
+    if (adj.needsUniformFallback) {
+      final fallback = adj.dailyUniformFallbackCapMinor ?? 0;
+      final deltaDay = adj.dailyDeltaVsMonthlySafeMinor;
+      final deltaWk = adj.weeklyDeltaVsMonthlySafeMinor;
+      final bnDate = adj.dailyBottleneckIsoDate ?? lowestDay.isoDate;
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.overBudget,
+        badge: 'Lower all days',
+        headline:
+            'Quiet-day budget alone dips below $zero on $bnDate — cap all days at ${fmt(fallback)}/day (${fmt(fallback * 7)}/wk).',
+        detail:
+            'That is ${fmtSigned(deltaDay)}/day (${fmtSigned(deltaWk)}/wk) vs. your monthly safe limit so every day stays above $zero.',
+      );
+    }
+
+    if (result.hasNegativeDay || adj.monthlySafeHasHiddenMidMonthDip) {
+      final deltaDay = adj.dailyDeltaVsMonthlySafeMinor;
+      final deltaWk = adj.weeklyDeltaVsMonthlySafeMinor;
+      final bnDate = adj.dailyBottleneckIsoDate ?? lowestDay.isoDate;
+      final capKind = adj.dailySafe.isWeekdaySplitHighCap
+          ? 'busy days'
+          : 'everyday spending';
+      final dipText = result.hasNegativeDay
+          ? 'Balance dips to ${fmt(lowestDay.endingCashMinor)} on ${lowestDay.isoDate} (${result.negativeWeekCount} ${result.negativeWeekCount == 1 ? 'week' : 'weeks'} affected).'
+          : 'Monthly safe limit still dips to ${fmt(adj.monthlySafeLowestDailyCashMinor)} on ${adj.monthlySafeLowestIsoDate ?? bnDate}.';
+
+      final vsMonthly = deltaDay < 0
+          ? 'Trim ${fmt(-deltaDay)}/day (${fmt(-deltaWk)}/wk) below the monthly safe cap → ${fmt(adj.recommendedDailyCapMinor)}/day on $capKind.'
+          : 'Keep $capKind under ${fmt(adj.recommendedDailyCapMinor)}/day (${fmt(adj.recommendedWeeklySpendMinor)}/wk) to stay above $zero on $bnDate.';
+
+      return ReportGlanceVerdict(
+        status: result.hasNegativeDay
+            ? ReportHealthStatus.overBudget
+            : ReportHealthStatus.watchOut,
+        badge: result.hasNegativeDay ? 'Mid-month dip' : 'Hidden dip alert',
+        headline: dipText,
+        detail: vsMonthly,
+      );
+    }
+
+    final isTight = lowestDay.endingCashMinor == 0 ||
+        (result.openingCashMinor > 0 &&
+            lowestDay.endingCashMinor < result.openingCashMinor * 0.15);
+    final capSuffix = adj.dailySafe.isWeekdaySplitHighCap ? ' on busy days' : '';
+
+    if (isTight) {
+      return ReportGlanceVerdict(
+        status: ReportHealthStatus.watchOut,
+        badge: 'Tight day ahead',
+        headline:
+            'Every day stays above $zero, with a low of ${fmt(lowestDay.endingCashMinor)} on ${lowestDay.isoDate}.',
+        detail:
+            'True daily-safe limit: ${fmt(adj.recommendedDailyCapMinor)}/day$capSuffix (${fmt(adj.recommendedWeeklySpendMinor)}/wk).',
+      );
+    }
+
+    return ReportGlanceVerdict(
+      status: ReportHealthStatus.onTrack,
+      badge: 'Safe every day',
+      headline:
+          'You stay above $zero every single day, lowest at ${fmt(lowestDay.endingCashMinor)} on ${lowestDay.isoDate}.',
+      detail:
+          'Safe up to ${fmt(adj.recommendedDailyCapMinor)}/day$capSuffix (${fmt(adj.recommendedWeeklySpendMinor)}/wk) across all ${result.weeks.length} weeks.',
     );
   }
 }

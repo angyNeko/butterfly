@@ -24,6 +24,65 @@ const List<Color> _wideHomeCategoryPalette = [
 
 DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
+/// Plug-and-play Projection-Based Daily Budget Check-In & Weekly/Monthly
+/// Budget card for the Wide Home dashboard.
+class WideDailyBudgetSuggestionCard extends ConsumerWidget {
+  final VoidCallback? onOpenForecast;
+
+  const WideDailyBudgetSuggestionCard({
+    super.key,
+    this.onOpenForecast,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final suggestion =
+        ref.watch(dailyBudgetSuggestionProvider).asData?.value;
+    if (suggestion == null) return const SizedBox.shrink();
+
+    return DailyBudgetSuggestionCard(
+      suggestion: suggestion,
+      onOpenForecast: onOpenForecast,
+      onAcceptSuggested: () async {
+        await ref.read(preferencesActionsProvider).confirmDailyLimitForCycle(
+              dailyLimitMinor: suggestion.suggestedTodayLimitMinor,
+              cycleIsoDate: suggestion.cycleIsoDate,
+            );
+      },
+      onKeepCurrent: () async {
+        await ref.read(preferencesActionsProvider).keepCurrentDailyLimitForCycle(
+              suggestion.cycleIsoDate,
+              userLimitMinor: suggestion.userLimitTodayMinor,
+            );
+      },
+      onAdjust: () async {
+        final updated = await showDailyBudgetAdjustSheet(
+          context,
+          suggestion: suggestion,
+        );
+        if (updated == null) return;
+        final prefsActions = ref.read(preferencesActionsProvider);
+        await prefsActions.setWeekdayBudgetCaps(updated.weekdayCapsMinor);
+        await prefsActions.setDailyLimitResetHour(updated.resetHour);
+        await prefsActions.confirmDailyLimitForCycle(
+          dailyLimitMinor: updated.todayLimitMinor,
+          cycleIsoDate: suggestion.cycleIsoDate,
+        );
+        if (updated.syncToForecastScenario) {
+          final scenario = ref.read(projectionScenarioProvider).asData?.value ??
+              const ProjectionScenario();
+          await ref.read(forecastActionsProvider).saveScenario(
+                scenario.copyWith(
+                  variableMode: VariableSpendMode.dayByDay,
+                  weekdayCapsMinor: updated.weekdayCapsMinor,
+                ),
+              );
+        }
+      },
+    );
+  }
+}
+
 /// Plug-and-play header bar for the Wide Home dashboard with title, subtitle,
 /// and quick actions (`Log Expense` and `Transactions`).
 class WideHomeHeaderBar extends ConsumerWidget {
@@ -124,7 +183,10 @@ class WideDailySpendingHeroCard extends ConsumerWidget {
         ?.value;
 
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
-    final limitMinor = prefs.dailySpendLimitMinor;
+    final limitMinor = prefs.actualDailyLimitForDate(
+      now,
+      useBudgetCycleOffset: true,
+    );
     final remainingMinor = limitMinor - spentTodayMinor;
     final weekTotal =
         weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
@@ -1263,7 +1325,7 @@ class _WideDailyLimitDialogState extends State<_WideDailyLimitDialog> {
             segments: const [
               ButtonSegment(
                 value: DailySpendScope.all,
-                label: Text('Cash + Credit'),
+                label: Text('All + Credit'),
               ),
               ButtonSegment(
                 value: DailySpendScope.liquidOnly,
@@ -1275,7 +1337,9 @@ class _WideDailyLimitDialogState extends State<_WideDailyLimitDialog> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Card/BNPL/Loan repayments stay excluded from the daily cap and show in the status strip.',
+            _scope == DailySpendScope.all
+                ? 'Counts Cash, Bank, E-Wallet & Credit Card swipes. Card/BNPL/Loan repayments stay excluded.'
+                : 'Counts Cash, Bank & E-Wallet only. Credit swipes & repayments stay excluded and show in the status strip.',
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

@@ -269,13 +269,13 @@ enum ReportLedgerLens {
 /// Controls which discretionary expenses count toward the Home Daily Spending
 /// gauge, HyperIsland badge, and daily budget adherence calculations.
 enum DailySpendScope {
-  /// Includes both Cash/E-Wallet/Bank expenses and Credit Card swipes.
+  /// Includes Cash, Bank, E-Wallet, and Credit Card discretionary swipes.
   /// Card/BNPL/Loan principal payments remain excluded.
-  all('all', 'Cash + Credit Swipes'),
+  all('all', 'All (Cash, E-Wallet & Credit)'),
 
   /// Includes only Cash, E-Wallet, and Bank discretionary expenses.
   /// Credit card swipes are surfaced separately in the companion status strip.
-  liquidOnly('liquid_only', 'Cash & E-Wallet Only');
+  liquidOnly('liquid_only', 'Cash, Bank & E-Wallet Only');
 
   final String storageValue;
   final String label;

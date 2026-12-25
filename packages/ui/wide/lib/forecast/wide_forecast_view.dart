@@ -8,7 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Wide (>= 840dp) Desktop/Web Cash Forecast workspace.
 class WideForecastView extends ConsumerStatefulWidget {
-  const WideForecastView({super.key});
+  final VoidCallback? onOpenGranularForecast;
+
+  const WideForecastView({
+    super.key,
+    this.onOpenGranularForecast,
+  });
 
   @override
   ConsumerState<WideForecastView> createState() => _WideForecastViewState();
@@ -44,6 +49,7 @@ class _WideForecastViewState extends ConsumerState<WideForecastView> {
   @override
   Widget build(BuildContext context) {
     final forecastAsync = ref.watch(cashFlowForecastProvider);
+    final granular = ref.watch(granularCashForecastProvider).asData?.value;
     final scenario =
         ref.watch(projectionScenarioProvider).asData?.value ??
             const ProjectionScenario();
@@ -133,6 +139,13 @@ class _WideForecastViewState extends ConsumerState<WideForecastView> {
                 ForecastVerdictBanner(verdict: verdict, isWide: true),
                 const SizedBox(height: 14),
                 ForecastKpiStrip(result: result, isWide: true),
+                if (widget.onOpenGranularForecast != null) ...[
+                  const SizedBox(height: 12),
+                  _WideGranularForecastBanner(
+                    granular: granular,
+                    onTap: widget.onOpenGranularForecast!,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (twoColumn)
                   Row(
@@ -155,6 +168,84 @@ class _WideForecastViewState extends ConsumerState<WideForecastView> {
           },
         );
       },
+    );
+  }
+}
+
+class _WideGranularForecastBanner extends StatelessWidget {
+  final GranularForecastResult? granular;
+  final VoidCallback onTap;
+
+  const _WideGranularForecastBanner({
+    required this.granular,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ft = CashFlowForecastTheme.of(context);
+    final hasDip = granular?.hasHiddenMidMonthDip ?? false;
+    final adj = granular?.limitAdjustment;
+    final spec = granular?.currencySpec ?? CurrencySpec.php;
+    final accent = hasDip ? ft.breakEvenColor : const Color(0xFF0EA5E9);
+
+    final subtitle = (granular == null || adj == null)
+        ? 'View week-by-week and day-by-day balance dips & safe limit adjustments'
+        : !adj.hasFeasibleUniformDailyCap
+            ? 'Pre-payday bills dip to ${CashFlowForecastTheme.formatMoney(adj.lowestFixedOnlyCashMinor, spec)} even at ${spec.symbol}0/day.'
+            : hasDip
+                ? 'Monthly safe limit still dips to ${CashFlowForecastTheme.formatMoney(adj.monthlySafeLowestDailyCashMinor, spec)} mid-month — true daily-safe cap is ${CashFlowForecastTheme.formatMoney(adj.recommendedDailyCapMinor, spec)}/day (${CashFlowForecastTheme.formatCompact(adj.recommendedWeeklySpendMinor, spec)}/wk).'
+                : 'Inspect weekly & daily running balances and compare safe limit adjustments.';
+
+    return HyperGlassCard(
+      tintColor: hasDip ? accent : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 17,
+            backgroundColor: accent.withValues(alpha: 0.16),
+            foregroundColor: accent,
+            child: Icon(
+              hasDip
+                  ? Icons.warning_amber_rounded
+                  : Icons.calendar_view_week_rounded,
+              size: 19,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasDip
+                      ? 'Mid-Month Dip Alert · Weekly & Daily Cash Forecast'
+                      : 'Weekly & Daily Cash Forecast',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton.tonalIcon(
+            onPressed: onTap,
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            label: const Text('Open Weekly & Daily'),
+          ),
+        ],
+      ),
     );
   }
 }

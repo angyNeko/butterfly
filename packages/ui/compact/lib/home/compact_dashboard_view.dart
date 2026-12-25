@@ -6,6 +6,8 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../forecast/compact_daily_budget_planner_screen.dart';
+import '../forecast/compact_granular_forecast_screen.dart';
 import '../ledger/compact_ledger_view.dart';
 import '../ledger/entry_composer_sheet.dart';
 import '../ledger/entry_detail_sheet.dart';
@@ -80,6 +82,38 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     );
   }
 
+  Future<void> _acceptSuggestedDailyLimit(
+    DailyBudgetSuggestion suggestion,
+  ) async {
+    await ref.read(preferencesActionsProvider).confirmDailyLimitForCycle(
+          dailyLimitMinor: suggestion.suggestedTodayLimitMinor,
+          cycleIsoDate: suggestion.cycleIsoDate,
+        );
+    if (!mounted) return;
+    final money = CashFlowForecastTheme.formatMoney(
+      suggestion.suggestedTodayLimitMinor,
+      suggestion.currencySpec,
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Confirmed today’s daily limit: $money')),
+    );
+  }
+
+  Future<void> _keepCurrentDailyLimit(DailyBudgetSuggestion suggestion) async {
+    await ref.read(preferencesActionsProvider).keepCurrentDailyLimitForCycle(
+          suggestion.cycleIsoDate,
+          userLimitMinor: suggestion.userLimitTodayMinor,
+        );
+  }
+
+  void _openDailyBudgetPlanner() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const CompactDailyBudgetPlannerScreen(),
+      ),
+    );
+  }
+
   Future<void> _scanStatusBar() async {
     if (_scanning) return;
     setState(() => _scanning = true);
@@ -136,6 +170,8 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             .asData
             ?.value ??
         const [];
+    final dailySuggestion =
+        ref.watch(dailyBudgetSuggestionProvider).asData?.value;
     final people = ref.watch(peopleProvider).asData?.value ?? const [];
     final selfPersonUuid = people.where((p) => p.isSelf).firstOrNull?.uuid;
     final peopleBalances =
@@ -208,9 +244,14 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             .asData
             ?.value;
 
-    // Daily spending derived stats (filtered by daily-budget rules)
+    // Daily spending derived stats (filtered by daily-budget rules).
+    // Uses Variable 3 (Actual Limit for Today): approved limit for today if
+    // confirmed, otherwise falls back to Variable 1 (User Limit).
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
-    final limitMinor = prefs.dailySpendLimitMinor;
+    final limitMinor = prefs.actualDailyLimitForDate(
+      now,
+      useBudgetCycleOffset: true,
+    );
     final remainingMinor = limitMinor - spentTodayMinor;
     final weekTotal =
         weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;
@@ -966,6 +1007,34 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                             ),
                           ),
                         ),
+                        // Slide 2: Projection Budgets & Daily 5 AM Check-In
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                            decoration: heroCardDecoration(),
+                            child: _HeroProjectionBudgetSlide(
+                              suggestion: dailySuggestion,
+                              isOled: isOled,
+                              onAcceptSuggested: dailySuggestion == null
+                                  ? null
+                                  : () => _acceptSuggestedDailyLimit(
+                                        dailySuggestion,
+                                      ),
+                              onAdjust: _openDailyBudgetPlanner,
+                              onKeepCurrent: dailySuggestion == null
+                                  ? null
+                                  : () =>
+                                      _keepCurrentDailyLimit(dailySuggestion),
+                              onOpenForecast: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      const CompactGranularForecastScreen(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -987,6 +1056,13 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
                           selected: _heroPage == 1,
                           onTap: () => _goToHeroPage(1),
                         ),
+                        _HeroPagerChip(
+                          label: 'Budgets',
+                          selected: _heroPage == 2,
+                          showAlertDot:
+                              dailySuggestion?.needsConfirmation ?? false,
+                          onTap: () => _goToHeroPage(2),
+                        ),
                       ],
                     ),
                   ),
@@ -1003,8 +1079,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             ),
             sliver: SliverList.list(
               children: [
-
-                // 3. TRANSACTION CONFIRMATION (captured alerts waiting review)
+                // 2. TRANSACTION CONFIRMATION (captured alerts waiting review)
                 if (capabilities.supportsNotificationCapture ||
                     pendingAlerts.isNotEmpty) ...[
                   Row(
@@ -1431,7 +1506,8 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
     AppPreferences prefs,
     CurrencySpec spec,
   ) async {
-    final result = await showDialog<({int? limitMinor, DailySpendScope scope})>(
+    final result = await showDialog<
+        ({int? limitMinor, DailySpendScope scope, bool openPlanner})>(
       context: context,
       builder: (_) => _DailyLimitDialog(
         initialMinor: prefs.dailySpendLimitMinor,
@@ -1440,8 +1516,12 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
       ),
     );
     if (result == null) return;
+    if (result.openPlanner) {
+      if (context.mounted) _openDailyBudgetPlanner();
+      return;
+    }
     final actions = ref.read(preferencesActionsProvider);
-    if (result.limitMinor != null && result.limitMinor! > 0) {
+    if (result.limitMinor != null && result.limitMinor! >= 0) {
       await actions.setDailySpendLimit(result.limitMinor!);
     }
     if (result.scope != prefs.dailySpendScope) {
@@ -1513,7 +1593,7 @@ class _DailyLimitDialogState extends State<_DailyLimitDialog> {
             segments: const [
               ButtonSegment(
                 value: DailySpendScope.all,
-                label: Text('Cash + Credit'),
+                label: Text('All + Credit'),
               ),
               ButtonSegment(
                 value: DailySpendScope.liquidOnly,
@@ -1525,10 +1605,21 @@ class _DailyLimitDialogState extends State<_DailyLimitDialog> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Card/BNPL/Loan repayments stay excluded from the daily cap and show in the status strip.',
+            _scope == DailySpendScope.all
+                ? 'Counts Cash, Bank, E-Wallet & Credit Card swipes. Card/BNPL/Loan repayments stay excluded.'
+                : 'Counts Cash, Bank & E-Wallet only. Credit swipes & repayments stay excluded and show in the status strip.',
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.pop(
+              context,
+              (limitMinor: null, scope: _scope, openPlanner: true),
+            ),
+            icon: const Icon(Icons.calendar_view_week_rounded, size: 17),
+            label: const Text('Weekday Limits & Reanalyze'),
           ),
         ],
       ),
@@ -1540,7 +1631,10 @@ class _DailyLimitDialogState extends State<_DailyLimitDialog> {
         FilledButton(
           onPressed: () {
             final minor = parseMinorInput(_ctrl.text, widget.spec);
-            Navigator.pop(context, (limitMinor: minor, scope: _scope));
+            Navigator.pop(
+              context,
+              (limitMinor: minor, scope: _scope, openPlanner: false),
+            );
           },
           child: const Text('Save'),
         ),
@@ -2146,11 +2240,13 @@ class _CompactLiquidDistributionCard extends StatelessWidget {
 class _HeroPagerChip extends StatelessWidget {
   final String label;
   final bool selected;
+  final bool showAlertDot;
   final VoidCallback onTap;
 
   const _HeroPagerChip({
     required this.label,
     required this.selected,
+    this.showAlertDot = false,
     required this.onTap,
   });
 
@@ -2187,7 +2283,9 @@ class _HeroPagerChip extends StatelessWidget {
                 width: selected ? 14 : 6,
                 height: 6,
                 decoration: BoxDecoration(
-                  color: fgColor,
+                  color: showAlertDot && !selected
+                      ? const Color(0xFFF59E0B)
+                      : fgColor,
                   borderRadius: BorderRadius.circular(99),
                 ),
               ),
@@ -2203,6 +2301,451 @@ class _HeroPagerChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HeroProjectionBudgetSlide extends StatelessWidget {
+  final DailyBudgetSuggestion? suggestion;
+  final bool isOled;
+  final VoidCallback? onAcceptSuggested;
+  final VoidCallback onAdjust;
+  final VoidCallback? onKeepCurrent;
+  final VoidCallback onOpenForecast;
+
+  const _HeroProjectionBudgetSlide({
+    required this.suggestion,
+    required this.isOled,
+    required this.onAcceptSuggested,
+    required this.onAdjust,
+    required this.onKeepCurrent,
+    required this.onOpenForecast,
+  });
+
+  static String _formatResetHour(int hour) {
+    final h = hour.clamp(0, 23);
+    if (h == 0) return '12 AM';
+    if (h == 12) return '12 PM';
+    return h < 12 ? '$h AM' : '${h - 12} PM';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = suggestion;
+    final pillBg =
+        isOled ? const Color(0xFF2C2C30) : Colors.white.withValues(alpha: 0.14);
+    final cellBg =
+        isOled ? const Color(0xFF1A1A1E) : Colors.white.withValues(alpha: 0.08);
+    final cellBorder = Colors.white.withValues(alpha: 0.12);
+
+    if (s == null) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.auto_awesome_rounded,
+            color: Colors.white.withValues(alpha: 0.65),
+            size: 28,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Loading projection budgets…',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: Colors.white.withValues(alpha: 0.80),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final spec = s.currencySpec;
+    final resetLabel = _formatResetHour(s.resetHour);
+    final actualAccent = s.hasApprovedLimitForToday
+        ? const Color(0xFF34D399)
+        : const Color(0xFF60A5FA);
+
+    Widget varTile({
+      required String label,
+      required String value,
+      required String sub,
+      Color? highlight,
+    }) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: highlight != null
+                ? highlight.withValues(alpha: 0.16)
+                : cellBg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: highlight != null
+                  ? highlight.withValues(alpha: 0.45)
+                  : cellBorder,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: highlight ?? Colors.white.withValues(alpha: 0.68),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.60),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget periodTile(ProjectionPeriodBudget period) {
+      final frac = period.usedFraction.clamp(0.0, 1.0);
+      final barColor = period.isOverBudget
+          ? const Color(0xFFF87171)
+          : (frac >= 0.85
+              ? const Color(0xFFFBBF24)
+              : const Color(0xFF34D399));
+      final remText = period.remainingMinor >= 0
+          ? '${CashFlowForecastTheme.formatCompact(period.remainingMinor, spec)} left'
+          : '${CashFlowForecastTheme.formatCompact(-period.remainingMinor, spec)} over';
+
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: cellBg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: cellBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      period.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.68),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    remText,
+                    style: TextStyle(
+                      color: barColor,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${CashFlowForecastTheme.formatCompact(period.spentMinor, spec)} / ${CashFlowForecastTheme.formatCompact(period.budgetMinor, spec)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 5),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: frac,
+                  minHeight: 4,
+                  backgroundColor: Colors.white.withValues(alpha: 0.14),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(
+              s.needsConfirmation
+                  ? Icons.auto_awesome_rounded
+                  : (s.isBeforeResetCutoff
+                      ? Icons.nights_stay_rounded
+                      : Icons.check_circle_rounded),
+              size: 14,
+              color: s.needsConfirmation
+                  ? const Color(0xFFFBBF24)
+                  : (s.isBeforeResetCutoff
+                      ? const Color(0xFF93C5FD)
+                      : const Color(0xFF34D399)),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                s.needsConfirmation
+                    ? 'DAILY $resetLabel CHECK-IN'
+                    : 'PROJECTION BUDGETS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: Colors.white.withValues(alpha: 0.74),
+                  letterSpacing: 0.8,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: onOpenForecast,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Forecast',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 14,
+                      color: Colors.white,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: onAdjust,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: const Text(
+                  'Edit',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            varTile(
+              label: '1. User Limit',
+              value: CashFlowForecastTheme.formatCompact(
+                s.userLimitTodayMinor,
+                spec,
+              ),
+              sub: 'Baseline',
+            ),
+            const SizedBox(width: 6),
+            varTile(
+              label: '2. Suggested',
+              value: CashFlowForecastTheme.formatCompact(
+                s.suggestedTodayLimitMinor,
+                spec,
+              ),
+              sub: s.isSilentDay ? 'Silent day' : 'Projection',
+            ),
+            const SizedBox(width: 6),
+            varTile(
+              label: '3. Actual Today',
+              value: CashFlowForecastTheme.formatCompact(
+                s.actualTodayLimitMinor,
+                spec,
+              ),
+              sub: s.hasApprovedLimitForToday ? 'Approved' : 'User Limit',
+              highlight: actualAccent,
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            periodTile(s.weeklyBudget),
+            const SizedBox(width: 8),
+            periodTile(s.monthlyBudget),
+          ],
+        ),
+        if (s.needsConfirmation)
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 34),
+                  ),
+                  onPressed: onAcceptSuggested,
+                  child: Text(
+                    s.isSilentDay
+                        ? 'Approve ${spec.symbol}0'
+                        : 'Approve ${CashFlowForecastTheme.formatCompact(s.suggestedTodayLimitMinor, spec)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: Colors.white,
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.28),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 34),
+                  ),
+                  onPressed: onAdjust,
+                  child: const Text(
+                    'Adjust',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: Colors.white.withValues(alpha: 0.85),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 34),
+                ),
+                onPressed: onKeepCurrent,
+                child: Text(
+                  'Use ${CashFlowForecastTheme.formatCompact(s.userLimitTodayMinor, spec)}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          )
+        else
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.isBeforeResetCutoff
+                      ? 'OT window · next check-in at $resetLabel'
+                      : 'Confirmed for today · resets $resetLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: onAdjust,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3B82F6).withValues(alpha: 0.24),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: const Color(0xFF60A5FA).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.refresh_rounded,
+                        size: 13,
+                        color: Color(0xFF93C5FD),
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        'Edit / Reanalyze',
+                        style: TextStyle(
+                          color: Color(0xFFBFDBFE),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

@@ -652,7 +652,7 @@ class _CompactOnboardingScreenState
           segments: const [
             ButtonSegment(
               value: DailySpendScope.all,
-              label: Text('Cash + Credit'),
+              label: Text('All + Credit'),
             ),
             ButtonSegment(
               value: DailySpendScope.liquidOnly,
@@ -665,7 +665,9 @@ class _CompactOnboardingScreenState
         ),
         const SizedBox(height: 6),
         Text(
-          'Card, BNPL, and loan payments stay excluded from your daily cap.',
+          _dailySpendScope == DailySpendScope.all
+              ? 'Counts Cash, Bank, E-Wallet, and Credit Card swipes. Card, BNPL, and loan payments stay excluded.'
+              : 'Counts Cash, Bank, and E-Wallet only. Credit Card swipes and repayments stay excluded.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

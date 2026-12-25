@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../forecast/compact_forecast_screen.dart';
+import '../forecast/compact_granular_forecast_screen.dart';
 import '../manage/manage_editors.dart';
 import '../manage/manage_sections.dart';
 import '../payslips/compact_payslips_screen.dart';
@@ -853,6 +854,19 @@ class _CompactFinanceViewState extends ConsumerState<CompactFinanceView> {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const CompactForecastScreen(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _FinanceReportShortcutCard(
+                  icon: Icons.calendar_view_week_rounded,
+                  color: const Color(0xFF0EA5E9),
+                  title: 'Weekly & Daily Cash Forecast',
+                  subtitle:
+                      'Intra-month cash dips & weekly/daily limit adjustments',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactGranularForecastScreen(),
                     ),
                   ),
                 ),

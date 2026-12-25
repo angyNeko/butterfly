@@ -262,6 +262,8 @@ abstract final class ReportCalculator {
     required String currencyCode,
     required int dailyLimitMinor,
     Map<String, int> dailyLimitHistory = const {},
+    Map<int, int> weekdayBudgetCapsMinor = const {},
+    Map<String, int> approvedDailyLimitsByDate = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -499,8 +501,10 @@ abstract final class ReportCalculator {
           isoDate: iso,
           currentLimitMinor: dailyLimitMinor,
           history: dailyLimitHistory,
+          weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+          approvedDailyLimitsByDate: approvedDailyLimitsByDate,
         );
-        if (dayLimit > 0) {
+        if (dayLimit >= 0) {
           if (aDisc <= dayLimit) {
             daysOnTrack++;
           } else {
@@ -607,6 +611,8 @@ abstract final class ReportCalculator {
     required String currencyCode,
     required int dailyLimitMinor,
     Map<String, int> dailyLimitHistory = const {},
+    Map<int, int> weekdayBudgetCapsMinor = const {},
+    Map<String, int> approvedDailyLimitsByDate = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -900,8 +906,10 @@ abstract final class ReportCalculator {
           isoDate: iso,
           currentLimitMinor: dailyLimitMinor,
           history: dailyLimitHistory,
+          weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+          approvedDailyLimitsByDate: approvedDailyLimitsByDate,
         );
-        if (dayLimit > 0) {
+        if (dayLimit >= 0) {
           if (aDisc <= dayLimit) {
             focusedOnTrack++;
           } else {
@@ -1350,6 +1358,8 @@ abstract final class ReportCalculator {
     required String currencyCode,
     required int dailyLimitMinor,
     Map<String, int> dailyLimitHistory = const {},
+    Map<int, int> weekdayBudgetCapsMinor = const {},
+    Map<String, int> approvedDailyLimitsByDate = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -1639,6 +1649,8 @@ abstract final class ReportCalculator {
       isoDate: targetIso,
       currentLimitMinor: dailyLimitMinor,
       history: dailyLimitHistory,
+      weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+      approvedDailyLimitsByDate: approvedDailyLimitsByDate,
     );
     final insights = _buildDailyInsights(
       periodState: periodState,
@@ -1795,6 +1807,8 @@ abstract final class ReportCalculator {
     required String currencyCode,
     required int currentDailyLimitMinor,
     Map<String, int> dailyLimitHistory = const {},
+    Map<int, int> weekdayBudgetCapsMinor = const {},
+    Map<String, int> approvedDailyLimitsByDate = const {},
     required List<DailyRollupBucket> rollups,
   }) {
     final safeWindow = windowDays < 1 ? 1 : windowDays;
@@ -1831,6 +1845,8 @@ abstract final class ReportCalculator {
         isoDate: iso,
         currentLimitMinor: currentDailyLimitMinor,
         history: dailyLimitHistory,
+        weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+        approvedDailyLimitsByDate: approvedDailyLimitsByDate,
       );
       final status = DailyLimitDayStatus(
         date: d,
@@ -1862,7 +1878,11 @@ abstract final class ReportCalculator {
       }
     }
 
-    final sortedHistory = dailyLimitHistory.entries.toList()
+    final mergedHistory = <String, int>{
+      ...dailyLimitHistory,
+      ...approvedDailyLimitsByDate,
+    };
+    final sortedHistory = mergedHistory.entries.toList()
       ..sort((a, b) => b.key.compareTo(a.key));
     final limitChanges = <DailyLimitChangeEntry>[
       for (final e in sortedHistory)

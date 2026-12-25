@@ -1922,6 +1922,13 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
   static const _kDefaultReportLens = 'butterfly.pref.default_report_lens';
   static const _kHasCompletedOnboarding =
       'butterfly.pref.has_completed_onboarding';
+  static const _kWeekdayBudgetCapsJson =
+      'butterfly.pref.weekday_budget_caps_json';
+  static const _kDailyLimitResetHour = 'butterfly.pref.daily_limit_reset_hour';
+  static const _kLastDailyLimitConfirmedCycleDate =
+      'butterfly.pref.last_daily_limit_confirmed_cycle_date';
+  static const _kApprovedDailyLimitsJson =
+      'butterfly.pref.approved_daily_limits_json';
 
   final SharedPreferences _prefs;
   final StreamController<AppPreferences> _controller =
@@ -1969,6 +1976,50 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
     }
   }
 
+  Map<int, int> _readWeekdayBudgetCaps() {
+    final raw = _prefs.getString(_kWeekdayBudgetCapsJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <int, int>{};
+      for (final entry in decoded.entries) {
+        final wd = int.tryParse(entry.key?.toString() ?? '');
+        final val = entry.value;
+        if (wd != null &&
+            wd >= DateTime.monday &&
+            wd <= DateTime.sunday &&
+            val is num &&
+            val >= 0) {
+          result[wd] = val.toInt();
+        }
+      }
+      return Map<int, int>.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Map<String, int> _readApprovedDailyLimits() {
+    final raw = _prefs.getString(_kApprovedDailyLimitsJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <String, int>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key?.toString() ?? '';
+        final val = entry.value;
+        if (key.isNotEmpty && val is num && val >= 0) {
+          result[key] = val.toInt();
+        }
+      }
+      return Map<String, int>.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
+  }
+
   AppPreferences _readCurrent() {
     return AppPreferences(
       themeMode: AppThemePreference.fromStorageValue(
@@ -1996,6 +2047,12 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
         _prefs.getString(_kDefaultReportLens),
       ),
       hasCompletedOnboarding: _prefs.getBool(_kHasCompletedOnboarding) ?? false,
+      weekdayBudgetCapsMinor: _readWeekdayBudgetCaps(),
+      dailyLimitResetHour:
+          (_prefs.getInt(_kDailyLimitResetHour) ?? 5).clamp(0, 23),
+      lastDailyLimitConfirmedCycleDate:
+          _prefs.getString(_kLastDailyLimitConfirmedCycleDate),
+      approvedDailyLimitsByDate: _readApprovedDailyLimits(),
     );
   }
 
@@ -2035,6 +2092,13 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
             dailySpendScope: next.dailySpendScope,
             defaultReportLens: next.defaultReportLens,
             hasCompletedOnboarding: next.hasCompletedOnboarding,
+            weekdayBudgetCapsMinor: next.weekdayBudgetCapsMinor,
+            dailyLimitResetHour: next.dailyLimitResetHour,
+            lastDailyLimitConfirmedCycleDate:
+                next.lastDailyLimitConfirmedCycleDate,
+            clearLastDailyLimitConfirmedCycleDate:
+                next.lastDailyLimitConfirmedCycleDate == null,
+            approvedDailyLimitsByDate: next.approvedDailyLimitsByDate,
           );
     }
     await _prefs.setString(_kThemeMode, next.themeMode.storageValue);
@@ -2096,6 +2160,36 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
       await _prefs.setString(
         _kQuickExpenseTemplatesJson,
         QuickExpenseTemplate.encodeList(next.quickExpenseTemplates),
+      );
+    }
+    if (next.weekdayBudgetCapsMinor.isEmpty) {
+      await _prefs.remove(_kWeekdayBudgetCapsJson);
+    } else {
+      final encoded = {
+        for (final e in next.weekdayBudgetCapsMinor.entries)
+          e.key.toString(): e.value,
+      };
+      await _prefs.setString(_kWeekdayBudgetCapsJson, jsonEncode(encoded));
+    }
+    await _prefs.setInt(
+      _kDailyLimitResetHour,
+      next.dailyLimitResetHour.clamp(0, 23),
+    );
+    if (next.lastDailyLimitConfirmedCycleDate == null ||
+        next.lastDailyLimitConfirmedCycleDate!.isEmpty) {
+      await _prefs.remove(_kLastDailyLimitConfirmedCycleDate);
+    } else {
+      await _prefs.setString(
+        _kLastDailyLimitConfirmedCycleDate,
+        next.lastDailyLimitConfirmedCycleDate!,
+      );
+    }
+    if (next.approvedDailyLimitsByDate.isEmpty) {
+      await _prefs.remove(_kApprovedDailyLimitsJson);
+    } else {
+      await _prefs.setString(
+        _kApprovedDailyLimitsJson,
+        jsonEncode(next.approvedDailyLimitsByDate),
       );
     }
     if (!_controller.isClosed) {

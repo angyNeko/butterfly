@@ -5,16 +5,20 @@ import 'package:riverpod/riverpod.dart';
 
 import '../cards/credit_card_cycle_calculator.dart';
 import '../forecast/cash_flow_projector.dart';
+import '../forecast/daily_budget_advisor.dart';
+import '../forecast/granular_cash_forecast_projector.dart';
 import '../models/ai_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
 import '../models/forecast_models.dart';
+import '../models/granular_forecast_models.dart';
 import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../models/payslip_models.dart';
 import '../models/report_models.dart';
 import '../money/currency_converter.dart';
+import '../reports/report_calculator.dart';
 import '../sync/capabilities.dart';
 import '../sync/lan_sync_bridge.dart';
 import '../sync/lan_sync_protocol.dart';
@@ -352,6 +356,41 @@ final currentLocalDateProvider =
   CurrentLocalDateNotifier.new,
 );
 
+/// Tracks the current local budget-cycle date (`YYYY-MM-DD`) offset by the
+/// user's configured [AppPreferences.dailyLimitResetHour] (default `5` = 5:00 AM)
+/// so the daily limit check-in flips right at 5:00 AM instead of midnight.
+class CurrentBudgetCycleDateNotifier extends Notifier<String> {
+  @override
+  String build() {
+    final resetHour =
+        ref.watch(appPreferencesProvider).asData?.value.dailyLimitResetHour ??
+            5;
+    return DailyBudgetAdvisor.budgetCycleIsoDate(
+      DateTime.now(),
+      resetHour: resetHour,
+    );
+  }
+
+  bool refreshIfChanged([DateTime? now]) {
+    final resetHour =
+        ref.read(appPreferencesProvider).asData?.value.dailyLimitResetHour ?? 5;
+    final latest = DailyBudgetAdvisor.budgetCycleIsoDate(
+      now ?? DateTime.now(),
+      resetHour: resetHour,
+    );
+    if (latest != state) {
+      state = latest;
+      return true;
+    }
+    return false;
+  }
+}
+
+final currentBudgetCycleDateProvider =
+    NotifierProvider<CurrentBudgetCycleDateNotifier, String>(
+  CurrentBudgetCycleDateNotifier.new,
+);
+
 // ---------------------------------------------------------------------------
 // Cash Flow Forecast Providers (shared by Compact & Wide UI packages)
 // ---------------------------------------------------------------------------
@@ -562,4 +601,93 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
   );
 
   return AsyncValue.data(result);
+});
+
+/// Synchronous, side-effect-free Weekly & Daily Cash Forecast derived directly
+/// from [cashFlowForecastProvider], [projectionScenarioProvider], and
+/// [appPreferencesProvider] so month-end balances reconcile 100% with the
+/// monthly Cash Forecast while exposing intra-month dips and true weekly/daily
+/// safe limits.
+final granularCashForecastProvider =
+    Provider<AsyncValue<GranularForecastResult>>((ref) {
+  final monthlyAsync = ref.watch(cashFlowForecastProvider);
+  final scenario =
+      ref.watch(projectionScenarioProvider).asData?.value ??
+          const ProjectionScenario();
+  final prefs =
+      ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+
+  return monthlyAsync.whenData(
+    (monthly) => GranularCashForecastProjector.projectFromMonthly(
+      monthly: monthly,
+      scenario: scenario,
+      weekStartDay: prefs.weekStartDay,
+      appDailyLimitMinor: prefs.dailySpendLimitMinor,
+    ),
+  );
+});
+
+/// Projection-based Daily Limit suggestion (recalculated per 5:00 AM budget
+/// cycle) plus current Weekly & Monthly projection-derived budget progress.
+final dailyBudgetSuggestionProvider =
+    Provider<AsyncValue<DailyBudgetSuggestion>>((ref) {
+  final granularAsync = ref.watch(granularCashForecastProvider);
+  final prefs =
+      ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+  ref.watch(currentLocalDateProvider);
+  ref.watch(currentBudgetCycleDateProvider);
+
+  final now = DateTime.now();
+  final todayIso = formatIsoDate(now);
+  final cycleDate = DailyBudgetAdvisor.budgetCycleDate(
+    now,
+    resetHour: prefs.dailyLimitResetHour,
+  );
+  final weekStart = ReportCalculator.startOfWeek(
+    cycleDate,
+    weekStartDay: prefs.weekStartDay,
+  );
+  final weekEnd = weekStart.add(const Duration(days: 6));
+  final monthStart = DateTime(cycleDate.year, cycleDate.month, 1);
+  final monthEnd = DateTime(cycleDate.year, cycleDate.month + 1, 0);
+
+  final todaySpend = ref
+      .watch(
+        dailySpendProvider(DateRange(startDate: todayIso, endDate: todayIso)),
+      )
+      .asData
+      ?.value;
+  final weekSpend = ref
+      .watch(
+        dailySpendProvider(
+          DateRange(
+            startDate: formatIsoDate(weekStart),
+            endDate: formatIsoDate(weekEnd),
+          ),
+        ),
+      )
+      .asData
+      ?.value;
+  final monthSpend = ref
+      .watch(
+        dailySpendProvider(
+          DateRange(
+            startDate: formatIsoDate(monthStart),
+            endDate: formatIsoDate(monthEnd),
+          ),
+        ),
+      )
+      .asData
+      ?.value;
+
+  return granularAsync.whenData(
+    (granular) => DailyBudgetAdvisor.compute(
+      granular: granular,
+      prefs: prefs,
+      now: now,
+      spentTodayMinor: todaySpend?.totalMinor ?? 0,
+      spentThisWeekMinor: weekSpend?.totalMinor ?? 0,
+      spentThisMonthMinor: monthSpend?.totalMinor ?? 0,
+    ),
+  );
 });

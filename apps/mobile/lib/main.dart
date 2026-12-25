@@ -237,6 +237,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   Timer? _midnightTimer;
+  Timer? _budgetResetTimer;
   DateTime? _lastResumeNotificationScanAt;
 
   @override
@@ -246,6 +247,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     MobileShareIntentBridge.setOnSharedImage(_handleSharedReceiptImage);
     MobileHomeWidgetBridge.setOnWidgetAction(_handleWidgetAction);
     _scheduleMidnightRollover();
+    _scheduleBudgetResetRollover();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_drainColdStartIntents());
     });
@@ -254,6 +256,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
   @override
   void dispose() {
     _midnightTimer?.cancel();
+    _budgetResetTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     MobileShareIntentBridge.clearOnSharedImage();
     MobileHomeWidgetBridge.clearOnWidgetAction();
@@ -264,7 +267,9 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
+      ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
       _scheduleMidnightRollover();
+      _scheduleBudgetResetRollover();
       _catchUpNotificationsOnResume();
     }
   }
@@ -298,6 +303,24 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
         if (!mounted) return;
         ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
         _scheduleMidnightRollover();
+      },
+    );
+  }
+
+  void _scheduleBudgetResetRollover() {
+    _budgetResetTimer?.cancel();
+    final resetHour =
+        ref.read(appPreferencesProvider).asData?.value.dailyLimitResetHour ?? 5;
+    final now = DateTime.now();
+    final nextReset =
+        DailyBudgetAdvisor.nextResetTime(now, resetHour: resetHour);
+    final delay = nextReset.difference(now);
+    _budgetResetTimer = Timer(
+      delay.isNegative ? const Duration(seconds: 5) : delay,
+      () {
+        if (!mounted) return;
+        ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
+        _scheduleBudgetResetRollover();
       },
     );
   }

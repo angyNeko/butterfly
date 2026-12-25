@@ -676,6 +676,31 @@ class AppPreferences {
   /// onboarding wizard.
   final bool hasCompletedOnboarding;
 
+  /// Optional per-ISO-weekday (`1 = Mon .. 7 = Sun`) daily discretionary spend
+  /// budgets in minor units (e.g. `1: 0` and `6: 0` for silent Mon/Sat days).
+  /// When empty, falls back to the active Cash Forecast scenario / flat daily
+  /// limit.
+  final Map<int, int> weekdayBudgetCapsMinor;
+
+  /// Local hour of day (`0..23`, default `5` = 5:00 AM) when the daily
+  /// projection-based limit suggestion cycle resets and recalculates.
+  /// Keeps midnight–4:59 AM OT spending on the previous check-in cycle.
+  final int dailyLimitResetHour;
+
+  /// Budget-cycle ISO date (`YYYY-MM-DD`, computed using [dailyLimitResetHour])
+  /// on which the user last confirmed (`Accept`, `Adjust`, or `Keep`) their
+  /// daily limit, ensuring the prompt appears at most once per day.
+  final String? lastDailyLimitConfirmedCycleDate;
+
+  /// Explicit per-day approved/actual daily limits (`YYYY-MM-DD` -> minor units)
+  /// representing **Variable 3 (Actual Limit for the Day)**.
+  ///
+  /// When a date is present here, it takes precedence over Variable 1 (User
+  /// Limit: [weekdayBudgetCapsMinor] / [dailySpendLimitMinor]) for that exact
+  /// day — and is logged/used for the Home gauge, widgets, and Overspend Report.
+  /// When absent, the day automatically falls back to Variable 1 (User Limit).
+  final Map<String, int> approvedDailyLimitsByDate;
+
   const AppPreferences({
     this.themeMode = AppThemePreference.system,
     this.dailySpendLimitMinor = 50000,
@@ -692,16 +717,52 @@ class AppPreferences {
     this.dailySpendScope = DailySpendScope.all,
     this.defaultReportLens = ReportLedgerLens.cashFlow,
     this.hasCompletedOnboarding = false,
+    this.weekdayBudgetCapsMinor = const {},
+    this.dailyLimitResetHour = 5,
+    this.lastDailyLimitConfirmedCycleDate,
+    this.approvedDailyLimitsByDate = const {},
   });
 
-  /// Resolves the daily spend limit in minor units that was effective on
-  /// [isoDate] (`YYYY-MM-DD`). Falls back to the earliest recorded limit or
-  /// [dailySpendLimitMinor] when no entry precedes [isoDate].
+  /// **Variable 1 (User Limit)** for [date]: resolves the user's configured
+  /// baseline limit for that weekday (`weekdayBudgetCapsMinor[date.weekday]`)
+  /// when per-weekday limits are set, or [dailySpendLimitMinor] otherwise.
+  /// Never overwritten by daily suggestion approvals.
+  int userDailyLimitForDate(DateTime date) {
+    if (weekdayBudgetCapsMinor.isNotEmpty) {
+      return weekdayBudgetCapsMinor[date.weekday] ?? 0;
+    }
+    return dailySpendLimitMinor;
+  }
+
+  /// **Variable 3 (Actual Limit for the Day)** for [date]: returns the
+  /// explicitly approved limit for that date if present in
+  /// [approvedDailyLimitsByDate], otherwise falls back to **Variable 1
+  /// (User Limit)** ([userDailyLimitForDate]).
+  ///
+  /// When [useBudgetCycleOffset] is true (default), respects
+  /// [dailyLimitResetHour] (e.g. 5:00 AM) when matching today's approved cycle.
+  int actualDailyLimitForDate(DateTime date, {bool useBudgetCycleOffset = false}) {
+    final target = useBudgetCycleOffset && date.hour < dailyLimitResetHour
+        ? DateTime(date.year, date.month, date.day - 1)
+        : DateTime(date.year, date.month, date.day);
+    final iso =
+        '${target.year.toString().padLeft(4, '0')}-${target.month.toString().padLeft(2, '0')}-${target.day.toString().padLeft(2, '0')}';
+    return dailyLimitForDate(iso);
+  }
+
+  /// Resolves the **Actual Daily Limit (Variable 3)** in minor units effective
+  /// on [isoDate] (`YYYY-MM-DD`):
+  /// 1. Explicit per-day approved limit ([approvedDailyLimitsByDate])
+  /// 2. Per-weekday User Limit ([weekdayBudgetCapsMinor]) if configured
+  /// 3. Effective-dated flat User Limit history ([dailyLimitHistory] /
+  ///    [dailySpendLimitMinor]).
   int dailyLimitForDate(String isoDate) {
     return resolveDailyLimitForDate(
       isoDate: isoDate,
       currentLimitMinor: dailySpendLimitMinor,
       history: dailyLimitHistory,
+      weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+      approvedDailyLimitsByDate: approvedDailyLimitsByDate,
     );
   }
 
@@ -749,6 +810,11 @@ class AppPreferences {
     DailySpendScope? dailySpendScope,
     ReportLedgerLens? defaultReportLens,
     bool? hasCompletedOnboarding,
+    Map<int, int>? weekdayBudgetCapsMinor,
+    int? dailyLimitResetHour,
+    String? lastDailyLimitConfirmedCycleDate,
+    bool clearLastDailyLimitConfirmedCycleDate = false,
+    Map<String, int>? approvedDailyLimitsByDate,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -775,6 +841,16 @@ class AppPreferences {
       defaultReportLens: defaultReportLens ?? this.defaultReportLens,
       hasCompletedOnboarding:
           hasCompletedOnboarding ?? this.hasCompletedOnboarding,
+      weekdayBudgetCapsMinor:
+          weekdayBudgetCapsMinor ?? this.weekdayBudgetCapsMinor,
+      dailyLimitResetHour:
+          (dailyLimitResetHour ?? this.dailyLimitResetHour).clamp(0, 23),
+      lastDailyLimitConfirmedCycleDate: clearLastDailyLimitConfirmedCycleDate
+          ? null
+          : (lastDailyLimitConfirmedCycleDate ??
+              this.lastDailyLimitConfirmedCycleDate),
+      approvedDailyLimitsByDate:
+          approvedDailyLimitsByDate ?? this.approvedDailyLimitsByDate,
     );
   }
 
@@ -799,7 +875,15 @@ class AppPreferences {
           ) &&
           dailySpendScope == other.dailySpendScope &&
           defaultReportLens == other.defaultReportLens &&
-          hasCompletedOnboarding == other.hasCompletedOnboarding;
+          hasCompletedOnboarding == other.hasCompletedOnboarding &&
+          _intMapEquals(weekdayBudgetCapsMinor, other.weekdayBudgetCapsMinor) &&
+          dailyLimitResetHour == other.dailyLimitResetHour &&
+          lastDailyLimitConfirmedCycleDate ==
+              other.lastDailyLimitConfirmedCycleDate &&
+          _mapEquals(
+            approvedDailyLimitsByDate,
+            other.approvedDailyLimitsByDate,
+          );
 
   @override
   int get hashCode => Object.hash(
@@ -822,16 +906,60 @@ class AppPreferences {
         dailySpendScope,
         defaultReportLens,
         hasCompletedOnboarding,
+        Object.hashAll(
+          weekdayBudgetCapsMinor.entries
+              .map((e) => Object.hash(e.key, e.value)),
+        ),
+        dailyLimitResetHour,
+        lastDailyLimitConfirmedCycleDate,
+        Object.hashAll(
+          approvedDailyLimitsByDate.entries
+              .map((e) => Object.hash(e.key, e.value)),
+        ),
       );
 }
 
-/// Resolves the daily spend limit in minor units effective on [isoDate]
-/// (`YYYY-MM-DD`) from [history], falling back to [currentLimitMinor].
+bool _intMapEquals(Map<int, int> a, Map<int, int> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
+DateTime? _tryParseIsoDateSimple(String isoDate) {
+  final parts = isoDate.split('-');
+  if (parts.length != 3) return null;
+  final y = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  final d = int.tryParse(parts[2]);
+  if (y == null || m == null || d == null) return null;
+  return DateTime(y, m, d);
+}
+
+/// Resolves the **Actual Daily Limit (Variable 3)** in minor units effective on
+/// [isoDate] (`YYYY-MM-DD`):
+/// 1. Explicit per-day approved/logged limit ([approvedDailyLimitsByDate])
+/// 2. Per-weekday User Limit ([weekdayBudgetCapsMinor]) if configured
+/// 3. Effective-dated flat User Limit history ([history] / [currentLimitMinor]).
 int resolveDailyLimitForDate({
   required String isoDate,
   required int currentLimitMinor,
   Map<String, int> history = const {},
+  Map<int, int> weekdayBudgetCapsMinor = const {},
+  Map<String, int> approvedDailyLimitsByDate = const {},
 }) {
+  final approved = approvedDailyLimitsByDate[isoDate];
+  if (approved != null) return approved;
+
+  if (weekdayBudgetCapsMinor.isNotEmpty) {
+    final dt = _tryParseIsoDateSimple(isoDate);
+    if (dt != null) {
+      return weekdayBudgetCapsMinor[dt.weekday] ?? 0;
+    }
+  }
+
   if (history.isEmpty) return currentLimitMinor;
   String? bestDate;
   int? bestLimit;

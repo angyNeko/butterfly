@@ -6,6 +6,8 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'compact_granular_forecast_screen.dart';
+
 /// Mobile (< 840dp) Cash Forecast screen.
 class CompactForecastScreen extends ConsumerStatefulWidget {
   const CompactForecastScreen({super.key});
@@ -45,6 +47,7 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
   @override
   Widget build(BuildContext context) {
     final forecastAsync = ref.watch(cashFlowForecastProvider);
+    final granular = ref.watch(granularCashForecastProvider).asData?.value;
     final scenario =
         ref.watch(projectionScenarioProvider).asData?.value ??
             const ProjectionScenario();
@@ -126,6 +129,17 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
                 ForecastVerdictBanner(verdict: verdict, isWide: false),
                 const SizedBox(height: 14),
                 ForecastKpiStrip(result: result, isWide: false),
+                const SizedBox(height: 12),
+                _GranularForecastShortcutCard(
+                  granular: granular,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CompactGranularForecastScreen(
+                        openedFromMonthlyForecast: true,
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 UnifiedCashForecastChart(
                   result: result,
@@ -158,6 +172,92 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _GranularForecastShortcutCard extends StatelessWidget {
+  final GranularForecastResult? granular;
+  final VoidCallback onTap;
+
+  const _GranularForecastShortcutCard({
+    required this.granular,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ft = CashFlowForecastTheme.of(context);
+    final hasDip = granular?.hasHiddenMidMonthDip ?? false;
+    final adj = granular?.limitAdjustment;
+    final spec = granular?.currencySpec ?? CurrencySpec.php;
+    final accent = hasDip ? ft.breakEvenColor : const Color(0xFF0EA5E9);
+
+    String subtitle;
+    if (granular == null || adj == null) {
+      subtitle = 'Check week-by-week & day-by-day balance dips and limit adjustments';
+    } else if (!adj.hasFeasibleUniformDailyCap) {
+      subtitle =
+          'Pre-payday bills dip to ${CashFlowForecastTheme.formatMoney(adj.lowestFixedOnlyCashMinor, spec)} — view weekly & daily breakdown';
+    } else if (hasDip) {
+      subtitle =
+          'Monthly safe cap still dips to ${CashFlowForecastTheme.formatMoney(adj.monthlySafeLowestDailyCashMinor, spec)} mid-month · True safe: ${CashFlowForecastTheme.formatMoney(adj.recommendedDailyCapMinor, spec)}/day';
+    } else if (adj.dailyDeltaVsMonthlySafeMinor < 0) {
+      subtitle =
+          'True daily-safe cap: ${CashFlowForecastTheme.formatMoney(adj.recommendedDailyCapMinor, spec)}/day (${CashFlowForecastTheme.formatCompact(adj.recommendedWeeklySpendMinor, spec)}/wk)';
+    } else {
+      subtitle =
+          'Inspect week-by-week & day-by-day balances and safe limit adjustments';
+    }
+
+    return HyperGlassCard(
+      tintColor: hasDip ? accent : null,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              hasDip
+                  ? Icons.warning_amber_rounded
+                  : Icons.calendar_view_week_rounded,
+              size: 19,
+              color: accent,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasDip
+                      ? 'Mid-Month Dip Alert · Weekly & Daily Forecast'
+                      : 'Weekly & Daily Cash Forecast',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Icon(Icons.chevron_right_rounded),
+        ],
       ),
     );
   }

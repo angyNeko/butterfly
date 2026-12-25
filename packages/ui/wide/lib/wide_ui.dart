@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 export 'forecast/wide_forecast_view.dart';
+export 'forecast/wide_granular_forecast_view.dart';
 export 'home/wide_dashboard_view.dart';
 export 'home/widgets/wide_home_widgets.dart';
 export 'ledger/wide_entry_dialogs.dart';

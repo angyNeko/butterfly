@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../forecast/wide_forecast_view.dart';
+import '../forecast/wide_granular_forecast_view.dart';
 import '../manage/wide_editors.dart';
 import '../payslips/wide_payslips_view.dart';
 import '../reports/wide_daily_report_view.dart';
@@ -19,6 +20,7 @@ import 'wide_entry_dialogs.dart';
 enum _WideFinanceSection {
   overview,
   forecast,
+  granularForecast,
   bills,
   payslips,
   activities,
@@ -133,7 +135,9 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                       ? _WideFinanceSection.bills
                       : (_section == _WideFinanceSection.payslips
                           ? _WideFinanceSection.payslips
-                          : (_section == _WideFinanceSection.forecast
+                          : (_section == _WideFinanceSection.forecast ||
+                                  _section ==
+                                      _WideFinanceSection.granularForecast
                               ? _WideFinanceSection.forecast
                               : _WideFinanceSection.overview)),
                   onChanged: (v) => setState(() => _section = v),
@@ -171,7 +175,19 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
           Expanded(
             child: switch (_section) {
               _WideFinanceSection.overview => _buildOverview(context, theme),
-              _WideFinanceSection.forecast => const WideForecastView(),
+              _WideFinanceSection.forecast => WideForecastView(
+                  onOpenGranularForecast: () => setState(
+                    () => _section = _WideFinanceSection.granularForecast,
+                  ),
+                ),
+              _WideFinanceSection.granularForecast => WideGranularForecastView(
+                  onBack: () => setState(
+                    () => _section = _WideFinanceSection.forecast,
+                  ),
+                  onOpenMonthlyForecast: () => setState(
+                    () => _section = _WideFinanceSection.forecast,
+                  ),
+                ),
               _WideFinanceSection.bills => const WideSchedulesView(),
               _WideFinanceSection.payslips => const WidePayslipsView(),
               _WideFinanceSection.activities => _buildActivities(context, theme),
@@ -511,6 +527,27 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => setState(
                         () => _section = _WideFinanceSection.monthlyReport,
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            const Color(0xFF2563EB).withValues(alpha: 0.16),
+                        foregroundColor: const Color(0xFF2563EB),
+                        child: const Icon(Icons.show_chart_rounded, size: 18),
+                      ),
+                      title: const Text(
+                        'Weekly & Daily Cash Forecast',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text(
+                        'Intra-month dips & safe limit adjustments',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => setState(
+                        () => _section = _WideFinanceSection.granularForecast,
                       ),
                     ),
                   ],

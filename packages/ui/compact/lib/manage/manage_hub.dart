@@ -6,6 +6,7 @@ import 'package:butterfly_theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../forecast/compact_daily_budget_planner_screen.dart';
 import '../schedules/compact_schedules_view.dart';
 import 'compact_notifications_screen.dart';
 import 'compact_wallet_qr_screen.dart';
@@ -224,6 +225,16 @@ class CompactManageHub extends ConsumerWidget {
                         ),
                         const Divider(height: 1),
                       ],
+                      _HubTile(
+                        icon: Icons.event_repeat_rounded,
+                        color: const Color(0xFFF59E0B),
+                        title: 'Daily & Weekday Budget',
+                        subtitle:
+                            'Mon–Sun limits, silent days, 5 AM reset & reanalyze',
+                        onTap: () =>
+                            push(const CompactDailyBudgetPlannerScreen()),
+                      ),
+                      const Divider(height: 1),
                       _HubTile(
                         icon: Icons.backup_rounded,
                         color: const Color(0xFF10B981),

@@ -59,6 +59,8 @@ WideBudgetAdherenceBundle watchWideBudgetAdherenceReport(
     currencyCode: spec.code,
     currentDailyLimitMinor: prefs.dailySpendLimitMinor,
     dailyLimitHistory: prefs.dailyLimitHistory,
+    weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
+    approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
     rollups: rollups,
   );
 

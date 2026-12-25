@@ -33,6 +33,92 @@ class PreferencesActions {
     );
   }
 
+  /// Approves/sets **Variable 3 (Actual Limit for the Day)** for
+  /// [cycleIsoDate] without overwriting **Variable 1 (User Limit)**
+  /// (`dailySpendLimitMinor` / `weekdayBudgetCapsMinor`), and marks
+  /// [cycleIsoDate] as confirmed so the check-in prompt will not reappear
+  /// until the next reset hour.
+  ///
+  /// The approved per-day actual limit is stored in
+  /// [AppPreferences.approvedDailyLimitsByDate] and is used for the Home
+  /// gauge, widgets, HyperIsland, and Daily Limit & Overspend History report.
+  Future<AppPreferences> confirmDailyLimitForCycle({
+    required int dailyLimitMinor,
+    required String cycleIsoDate,
+    DateTime? effectiveDate,
+  }) {
+    final safeMinor = dailyLimitMinor < 0 ? 0 : dailyLimitMinor;
+    return preferences.update((p) {
+      final nextApproved = Map<String, int>.from(p.approvedDailyLimitsByDate);
+      nextApproved[cycleIsoDate] = safeMinor;
+      return p.copyWith(
+        approvedDailyLimitsByDate: Map<String, int>.unmodifiable(nextApproved),
+        lastDailyLimitConfirmedCycleDate: cycleIsoDate,
+      );
+    });
+  }
+
+  /// Dismisses the daily check-in for [cycleIsoDate] without approving the
+  /// suggested limit, logging **Variable 1 (User Limit)** as today's actual
+  /// limit in [AppPreferences.approvedDailyLimitsByDate] for the overspend
+  /// report (or falling back cleanly to Variable 1 if omitted).
+  Future<AppPreferences> keepCurrentDailyLimitForCycle(
+    String cycleIsoDate, {
+    int? userLimitMinor,
+  }) {
+    return preferences.update((p) {
+      final nextApproved = Map<String, int>.from(p.approvedDailyLimitsByDate);
+      if (userLimitMinor != null && userLimitMinor >= 0) {
+        nextApproved[cycleIsoDate] = userLimitMinor;
+      } else {
+        nextApproved.remove(cycleIsoDate);
+      }
+      return p.copyWith(
+        approvedDailyLimitsByDate: Map<String, int>.unmodifiable(nextApproved),
+        lastDailyLimitConfirmedCycleDate: cycleIsoDate,
+      );
+    });
+  }
+
+  /// Clears today's confirmation flag (and optionally removes [cycleIsoDate]'s
+  /// explicit approved override so **Variable 3 (Actual Limit)** falls back to
+  /// **Variable 1 (User Limit)** until re-approved).
+  Future<AppPreferences> clearDailyLimitConfirmation({String? cycleIsoDate}) {
+    return preferences.update((p) {
+      final nextApproved = Map<String, int>.from(p.approvedDailyLimitsByDate);
+      if (cycleIsoDate != null) {
+        nextApproved.remove(cycleIsoDate);
+      }
+      return p.copyWith(
+        approvedDailyLimitsByDate: Map<String, int>.unmodifiable(nextApproved),
+        clearLastDailyLimitConfirmedCycleDate: true,
+      );
+    });
+  }
+
+  /// Saves per-ISO-weekday (`1 = Mon .. 7 = Sun`) daily budget targets in
+  /// minor units (`0` marks a silent day).
+  Future<AppPreferences> setWeekdayBudgetCaps(Map<int, int> capsMinor) {
+    final normalized = <int, int>{
+      for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++)
+        wd: (capsMinor[wd] ?? 0) < 0 ? 0 : (capsMinor[wd] ?? 0),
+    };
+    return preferences.update(
+      (p) => p.copyWith(
+        weekdayBudgetCapsMinor: Map<int, int>.unmodifiable(normalized),
+      ),
+    );
+  }
+
+  /// Updates the local hour (`0..23`, default `5` = 5:00 AM) at which the
+  /// daily projection-based budget suggestion resets.
+  Future<AppPreferences> setDailyLimitResetHour(int hour) {
+    final clamped = hour.clamp(0, 23);
+    return preferences.update(
+      (p) => p.copyWith(dailyLimitResetHour: clamped),
+    );
+  }
+
   /// Updates whether the daily spend limit counts Cash + Credit swipes (`all`)
   /// or Cash & E-Wallet only (`liquidOnly`).
   Future<AppPreferences> setDailySpendScope(DailySpendScope scope) {

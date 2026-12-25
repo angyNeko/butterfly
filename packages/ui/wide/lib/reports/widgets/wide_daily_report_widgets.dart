@@ -138,6 +138,8 @@ WideDailyReportBundle watchWideDailyReport(
     currencyCode: spec.code,
     dailyLimitMinor: prefs.dailySpendLimitMinor,
     dailyLimitHistory: prefs.dailyLimitHistory,
+    weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
+    approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
     rollups: rollups,
     baselineRollups: baselineRollups,
     accounts: accounts,

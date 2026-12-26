@@ -44,6 +44,7 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
   int _serverCursor = 0;
 
   web.WebSocket? _ws;
+  String? _webSessionToken;
   Timer? _pushDebounce;
   Timer? _reconnectTimer;
   bool _syncInFlight = false;
@@ -194,8 +195,12 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
     final wsUrl = _hostBaseUrl
         .replaceFirst('https://', 'wss://')
         .replaceFirst('http://', 'ws://');
+    final token = _webSessionToken;
+    final tokenQuery = (token != null && token.isNotEmpty)
+        ? '?token=${Uri.encodeQueryComponent(token)}'
+        : '';
     try {
-      final socket = web.WebSocket('$wsUrl/api/web/ws');
+      final socket = web.WebSocket('$wsUrl/api/web/ws$tokenQuery');
       _ws = socket;
 
       socket.onmessage = (web.MessageEvent event) {
@@ -239,6 +244,12 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
     }
   }
 
+  Map<String, String> _webJsonHeaders() => {
+        'Content-Type': 'application/json',
+        if (_webSessionToken != null && _webSessionToken!.isNotEmpty)
+          'X-Butterfly-Web-Token': _webSessionToken!,
+      };
+
   Future<Map<String, Object?>> _fetchHostStatus() async {
     final res = await http
         .get(Uri.parse('$_hostBaseUrl/api/web/status'))
@@ -246,7 +257,12 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
     if (res.statusCode != 200) {
       throw Exception('Sync Host returned HTTP ${res.statusCode}');
     }
-    return (jsonDecode(res.body) as Map).cast<String, Object?>();
+    final data = (jsonDecode(res.body) as Map).cast<String, Object?>();
+    final token = data['webSessionToken']?.toString();
+    if (token != null && token.isNotEmpty) {
+      _webSessionToken = token;
+    }
+    return data;
   }
 
   Future<void> _refreshStatusOnly() async {
@@ -409,7 +425,7 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
       final res = await http
           .post(
             Uri.parse('$_hostBaseUrl/api/web/sync'),
-            headers: {'Content-Type': 'application/json'},
+            headers: _webJsonHeaders(),
             body: jsonEncode(req.toJson()),
           )
           .timeout(const Duration(seconds: 15));
@@ -530,8 +546,15 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
 
   @override
   Future<LanSyncHostPairingSession> startPairingSession() async {
+    if (_webSessionToken == null) {
+      await _fetchHostStatus();
+    }
     final res = await http
-        .post(Uri.parse('$_hostBaseUrl/api/web/pair/start'))
+        .post(
+          Uri.parse('$_hostBaseUrl/api/web/pair/start'),
+          headers: _webJsonHeaders(),
+          body: '{}',
+        )
         .timeout(const Duration(seconds: 5));
     if (res.statusCode != 200) {
       throw Exception('Failed to start pairing session (HTTP ${res.statusCode})');
@@ -547,7 +570,11 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
   Future<void> cancelPairingSession() async {
     try {
       await http
-          .post(Uri.parse('$_hostBaseUrl/api/web/pair/cancel'))
+          .post(
+            Uri.parse('$_hostBaseUrl/api/web/pair/cancel'),
+            headers: _webJsonHeaders(),
+            body: '{}',
+          )
           .timeout(const Duration(seconds: 5));
     } finally {
       _emitState(_state.copyWith(clearActivePairing: true));
@@ -559,7 +586,7 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
     await http
         .post(
           Uri.parse('$_hostBaseUrl/api/web/devices/revoke'),
-          headers: {'Content-Type': 'application/json'},
+          headers: _webJsonHeaders(),
           body: jsonEncode({'deviceId': deviceId}),
         )
         .timeout(const Duration(seconds: 5));
@@ -583,8 +610,15 @@ class WebLanSyncController implements LanSyncBridge, SyncDriver {
 
   @override
   Future<void> resetHostData() async {
+    if (_webSessionToken == null) {
+      await _fetchHostStatus();
+    }
     final res = await http
-        .post(Uri.parse('$_hostBaseUrl/api/web/reset'))
+        .post(
+          Uri.parse('$_hostBaseUrl/api/web/reset'),
+          headers: _webJsonHeaders(),
+          body: '{}',
+        )
         .timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) {
       throw Exception('Failed to clear host cache (HTTP ${res.statusCode})');

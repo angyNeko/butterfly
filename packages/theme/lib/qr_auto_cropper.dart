@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:butterfly_core/core.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 
 /// Result of automatic QR code localization on an image.
@@ -421,27 +422,27 @@ Future<({ui.Image image, DetectedQrBounds? detected})> decodeAndDetectQrImage(
     if (byteData == null) {
       return (image: fullImage, detected: null);
     }
-    final local = detectQrBoundsFromRgba(
-      byteData.buffer.asUint8List(),
-      detectImage.width,
-      detectImage.height,
+    final rgbaCopy = Uint8List.fromList(byteData.buffer.asUint8List());
+    final rawDetected = await compute(
+      _detectQrBoundsIsolate,
+      (rgba: rgbaCopy, width: detectImage.width, height: detectImage.height),
     );
-    if (local == null) {
+    if (rawDetected == null) {
       return (image: fullImage, detected: null);
     }
     final scaleX = fullImage.width / detectImage.width;
     final scaleY = fullImage.height / detectImage.height;
     final mappedRect = Rect.fromLTRB(
-      local.cropRect.left * scaleX,
-      local.cropRect.top * scaleY,
-      local.cropRect.right * scaleX,
-      local.cropRect.bottom * scaleY,
+      rawDetected.left * scaleX,
+      rawDetected.top * scaleY,
+      rawDetected.right * scaleX,
+      rawDetected.bottom * scaleY,
     );
     return (
       image: fullImage,
       detected: DetectedQrBounds(
         cropRect: mappedRect,
-        moduleSize: local.moduleSize * ((scaleX + scaleY) / 2.0),
+        moduleSize: rawDetected.moduleSize * ((scaleX + scaleY) / 2.0),
       ),
     );
   } finally {
@@ -449,6 +450,21 @@ Future<({ui.Image image, DetectedQrBounds? detected})> decodeAndDetectQrImage(
       detectImage.dispose();
     }
   }
+}
+
+({double left, double top, double right, double bottom, double moduleSize})?
+    _detectQrBoundsIsolate(
+  ({Uint8List rgba, int width, int height}) args,
+) {
+  final found = detectQrBoundsFromRgba(args.rgba, args.width, args.height);
+  if (found == null) return null;
+  return (
+    left: found.cropRect.left,
+    top: found.cropRect.top,
+    right: found.cropRect.right,
+    bottom: found.cropRect.bottom,
+    moduleSize: found.moduleSize,
+  );
 }
 
 /// Renders the [cropRect] region of [source] onto a crisp white square canvas

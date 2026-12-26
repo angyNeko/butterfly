@@ -485,8 +485,17 @@ class EntryActions {
               'Select two different accounts for transfer.',
             );
           }
-          final ccy =
-              byId[submission.fromAccountUuid]?.currencyCode ?? defaultCurrency;
+          final fromAcc = byId[submission.fromAccountUuid];
+          final toAcc = byId[submission.toAccountUuid];
+          if (fromAcc != null &&
+              toAcc != null &&
+              fromAcc.currencyCode.toUpperCase() !=
+                  toAcc.currencyCode.toUpperCase()) {
+            return EntryActionResult.failure(
+              'Source (${fromAcc.currencyCode}) and destination (${toAcc.currencyCode}) accounts must use the same currency.',
+            );
+          }
+          final ccy = fromAcc?.currencyCode ?? defaultCurrency;
           final spec = CurrencyConverter.specForCode(ccy, currencies);
           final minor = parseMinor(submission.amountText ?? '', spec);
           if (minor == null || minor <= 0) {

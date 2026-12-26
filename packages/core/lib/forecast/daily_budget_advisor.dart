@@ -171,7 +171,7 @@ abstract final class DailyBudgetAdvisor {
     final clampedHour = resetHour.clamp(0, 23);
     final base = DateTime(now.year, now.month, now.day);
     if (now.hour < clampedHour) {
-      return base.subtract(const Duration(days: 1));
+      return addCalendarDays(base, -1);
     }
     return base;
   }
@@ -351,7 +351,7 @@ abstract final class DailyBudgetAdvisor {
     var weekBudget = 0;
     var weekSafeCeiling = 0;
     for (var i = 0; i < 7; i++) {
-      final wd = weekStart.add(Duration(days: i)).weekday;
+      final wd = addCalendarDays(weekStart, i).weekday;
       weekBudget += weekdaySuggested[wd] ?? 0;
       weekSafeCeiling += solved.hasBillShortfall
           ? 0

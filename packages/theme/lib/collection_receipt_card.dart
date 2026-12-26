@@ -743,11 +743,15 @@ class EmvQrVectorView extends StatelessWidget {
     );
     final qrImage = QrImage(qrCode);
 
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _EmvQrVectorPainter(qrImage),
+    return Semantics(
+      label: 'Payment QR code',
+      image: true,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          painter: _EmvQrVectorPainter(qrImage, data),
+        ),
       ),
     );
   }
@@ -755,7 +759,8 @@ class EmvQrVectorView extends StatelessWidget {
 
 class _EmvQrVectorPainter extends CustomPainter {
   final QrImage qrImage;
-  const _EmvQrVectorPainter(this.qrImage);
+  final String data;
+  const _EmvQrVectorPainter(this.qrImage, this.data);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -797,6 +802,6 @@ class _EmvQrVectorPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _EmvQrVectorPainter oldDelegate) =>
-      oldDelegate.qrImage != qrImage;
+      oldDelegate.data != data;
 }
 

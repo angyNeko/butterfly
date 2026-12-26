@@ -204,11 +204,6 @@ class LanSyncCrypto {
       );
     }
 
-    final nonceKey = '$deviceId:$nonceB64';
-    if (nonceGuard != null && !nonceGuard(nonceKey, ts)) {
-      throw const FormatException('Replayed sync request nonce rejected.');
-    }
-
     final nonce = base64Decode(nonceB64);
     final ct = base64Decode(ctB64);
     final mac = Mac(base64Decode(macB64));
@@ -221,6 +216,14 @@ class LanSyncCrypto {
       secretKey: SecretKey(keyBytes),
       aad: aad,
     );
+
+    // Record nonce only AFTER AES-256-GCM MAC authentication succeeds so
+    // unauthenticated attackers cannot poison or exhaust the replay cache.
+    final nonceKey = '$deviceId:$nonceB64';
+    if (nonceGuard != null && !nonceGuard(nonceKey, ts)) {
+      throw const FormatException('Replayed sync request nonce rejected.');
+    }
+
     final decoded = jsonDecode(utf8.decode(clearBytes));
     if (decoded is! Map) {
       throw const FormatException('Decrypted sync payload is not a JSON map.');
@@ -231,15 +234,27 @@ class LanSyncCrypto {
 
 /// Sliding-window nonce replay guard for encrypted LAN sync envelopes.
 class LanSyncNonceReplayGuard {
+  static const int defaultMaxEntries = 10000;
+
+  final int maxEntries;
   final Map<String, int> _seen = {};
+
+  LanSyncNonceReplayGuard({this.maxEntries = defaultMaxEntries})
+      : assert(maxEntries > 0);
+
+  int get length => _seen.length;
 
   /// Returns `true` if [nonceKey] is fresh and records it; returns `false` if
   /// it was already seen within the replay window.
   bool accept(String nonceKey, int timestampMs) {
-    final cutoff =
-        DateTime.now().millisecondsSinceEpoch - (kLanSyncReplayWindowMs * 2);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final refNow = timestampMs > now ? timestampMs : now;
+    final cutoff = refNow - (kLanSyncReplayWindowMs * 2);
     _seen.removeWhere((_, ts) => ts < cutoff);
     if (_seen.containsKey(nonceKey)) return false;
+    while (_seen.length >= maxEntries) {
+      _seen.remove(_seen.keys.first);
+    }
     _seen[nonceKey] = timestampMs;
     return true;
   }

@@ -465,8 +465,7 @@ abstract final class GranularCashForecastProjector {
             monthly.asOfDate!.month,
             monthly.asOfDate!.day,
           )
-        : DateTime(firstBucket.year, firstBucket.month, 1)
-            .subtract(const Duration(days: 1));
+        : DateTime(firstBucket.year, firstBucket.month, 0);
 
     // Pre-enumerate all projected dates and map each date to its parent month
     // bucket and per-day planned variable spend.
@@ -483,7 +482,7 @@ abstract final class GranularCashForecastProjector {
       final monthStart = DateTime(bucket.year, bucket.month, 1);
       final monthEnd = DateTime(bucket.year, bucket.month + 1, 0);
       final windowStart = bucket.isPartialFirstMonth
-          ? today.add(const Duration(days: 1))
+          ? addCalendarDays(today, 1)
           : monthStart;
 
       final monthDates = <DateTime>[];
@@ -491,7 +490,7 @@ abstract final class GranularCashForecastProjector {
         var cursor = windowStart;
         while (!cursor.isAfter(monthEnd)) {
           monthDates.add(cursor);
-          cursor = cursor.add(const Duration(days: 1));
+          cursor = addCalendarDays(cursor, 1);
         }
       }
 

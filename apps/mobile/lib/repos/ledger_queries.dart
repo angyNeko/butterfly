@@ -1122,7 +1122,9 @@ class DriftLedgerQueries {
         if (prevThrough != null) {
           final parsed = _parseIsoDate(prevThrough);
           if (parsed != null) {
-            gapStart = _formatIsoDate(parsed.add(const Duration(days: 1)));
+            gapStart = _formatIsoDate(
+              DateTime(parsed.year, parsed.month, parsed.day + 1),
+            );
           }
         }
         final rows = await _queryLiveRollupRows(

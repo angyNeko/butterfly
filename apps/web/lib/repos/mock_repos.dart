@@ -1890,8 +1890,48 @@ class _MockLedgerRepo implements LedgerRepository {
 
   Person _selfPerson() => _db.people.values.firstWhere((p) => p.isSelf);
 
-  String _postSync(EntryDraft draft, {EntryStatus status = EntryStatus.posted}) {
+  void _validateDraft(EntryDraft draft, {required EntryStatus status}) {
+    for (final p in draft.postings) {
+      if (p.debitMinor < 0 || p.creditMinor < 0) {
+        throw const InvalidPostingException(
+          'Posting amounts cannot be negative.',
+        );
+      }
+      if (p.debitMinor > 0 && p.creditMinor > 0) {
+        throw const InvalidPostingException(
+          'Posting cannot have both debit and credit > 0.',
+        );
+      }
+      if (status == EntryStatus.posted &&
+          p.debitMinor == 0 &&
+          p.creditMinor == 0) {
+        throw const InvalidPostingException(
+          'Posted entry lines must have debit > 0 or credit > 0.',
+        );
+      }
+      final account = _db.accounts[p.accountUuid];
+      if (account == null) {
+        throw InvalidPostingException(
+          'Posting references unknown account ${p.accountUuid}.',
+        );
+      }
+      final isSingleCurrencyBalanceAccount = !account.isSystem &&
+          (account.nature == AccountNature.asset ||
+              account.nature == AccountNature.liability);
+      if (isSingleCurrencyBalanceAccount &&
+          account.currencyCode.toUpperCase() != p.currencyCode.toUpperCase()) {
+        throw InvalidPostingException(
+          'Posting currency (${p.currencyCode.toUpperCase()}) does not match '
+          'account "${account.name}" currency (${account.currencyCode.toUpperCase()}).',
+        );
+      }
+    }
     if (status == EntryStatus.posted) {
+      if (draft.postings.length < 2) {
+        throw const InvalidPostingException(
+          'Posted entry must contain at least 2 postings.',
+        );
+      }
       final dr = <String, int>{};
       final cr = <String, int>{};
       for (final p in draft.postings) {
@@ -1909,7 +1949,21 @@ class _MockLedgerRepo implements LedgerRepository {
         }
       }
     }
+  }
+
+  String _postSync(EntryDraft draft, {EntryStatus status = EntryStatus.posted}) {
+    _validateDraft(draft, status: status);
     final entryUuid = draft.uuid ?? newUuidV7();
+    final existing = _db.entries[entryUuid];
+    if (existing != null) {
+      if (existing.status != EntryStatus.draft) {
+        throw ImmutablePostedEntryException(entryUuid);
+      }
+      // Replace existing draft lines rather than duplicating postings/items.
+      _db.postings.removeWhere((_, p) => p.entryUuid == entryUuid);
+      _db.receiptItems.removeWhere((_, r) => r.entryUuid == entryUuid);
+    }
+
     _db.entries[entryUuid] = LedgerEntry(
       uuid: entryUuid,
       date: draft.date,
@@ -2364,6 +2418,7 @@ class _MockLedgerRepo implements LedgerRepository {
     }
     _db.entries.remove(entryUuid);
     _db.postings.removeWhere((_, p) => p.entryUuid == entryUuid);
+    _db.receiptItems.removeWhere((_, r) => r.entryUuid == entryUuid);
     _db._signal.notify();
   }
 
@@ -2372,19 +2427,47 @@ class _MockLedgerRepo implements LedgerRepository {
     String originalEntryUuid, {
     EntryDraft? replacement,
   }) async {
-    final orig = _db.entries[originalEntryUuid]!;
-    _db.entries[originalEntryUuid] = orig.copyWith(status: EntryStatus.voided);
+    final orig = _db.entries[originalEntryUuid];
+    if (orig == null) {
+      throw InvalidPostingException('Entry $originalEntryUuid does not exist.');
+    }
+    if (orig.status != EntryStatus.posted) {
+      throw ImmutablePostedEntryException(originalEntryUuid);
+    }
+    // Validate replacement BEFORE voiding original entry so failures stay atomic.
+    if (replacement != null) {
+      _validateDraft(replacement, status: EntryStatus.posted);
+      if (replacement.uuid != null) {
+        final existingRep = _db.entries[replacement.uuid!];
+        if (existingRep != null && existingRep.status != EntryStatus.draft) {
+          throw ImmutablePostedEntryException(replacement.uuid!);
+        }
+      }
+    }
+
     final origLines = _db.postings.values
         .where((p) => p.entryUuid == originalEntryUuid)
         .toList();
+    final origPostingIds = origLines.map((p) => p.uuid).toSet();
+    if (origPostingIds.isNotEmpty) {
+      _db.reconciliations.removeWhere(
+        (_, r) =>
+            origPostingIds.contains(r.debitPostingUuid) ||
+            origPostingIds.contains(r.creditPostingUuid),
+      );
+    }
+
+    _db.entries[originalEntryUuid] = orig.copyWith(status: EntryStatus.voided);
     final revUuid = newUuidV7();
     _db.entries[revUuid] = LedgerEntry(
       uuid: revUuid,
       date: orig.date,
       kind: orig.kind,
       status: EntryStatus.posted,
+      merchantUuid: orig.merchantUuid,
+      externalRef: orig.externalRef,
       reversedEntryUuid: originalEntryUuid,
-      memo: 'Reversal: ${orig.memo ?? orig.uuid}',
+      memo: orig.memo == null ? 'Reversal' : 'Reversal: ${orig.memo}',
     );
     for (final p in origLines) {
       final pId = newUuidV7();
@@ -2396,6 +2479,7 @@ class _MockLedgerRepo implements LedgerRepository {
         debitMinor: p.creditMinor,
         creditMinor: p.debitMinor,
         currencyCode: p.currencyCode,
+        dueDate: p.dueDate,
         tagUuids: p.tagUuids,
       );
     }
@@ -2415,6 +2499,64 @@ class _MockLedgerRepo implements LedgerRepository {
 
   @override
   Future<String> reconcile(ReconciliationRequest request) async {
+    if (request.amountMinor <= 0) {
+      throw const InvalidPostingException(
+        'Reconciliation amountMinor must be positive.',
+      );
+    }
+    final debitPosting = _db.postings[request.debitPostingUuid];
+    final creditPosting = _db.postings[request.creditPostingUuid];
+    if (debitPosting == null || creditPosting == null) {
+      throw const InvalidPostingException(
+        'Both debit and credit postings must exist to reconcile.',
+      );
+    }
+    if (debitPosting.debitMinor <= 0 || creditPosting.creditMinor <= 0) {
+      throw const InvalidPostingException(
+        'Reconciliation requires a positive debit posting and positive credit posting.',
+      );
+    }
+    if (debitPosting.accountUuid != creditPosting.accountUuid ||
+        debitPosting.currencyCode.toUpperCase() !=
+            creditPosting.currencyCode.toUpperCase()) {
+      throw const InvalidPostingException(
+        'Reconciled postings must share the same account and currency.',
+      );
+    }
+    if (debitPosting.personUuid != creditPosting.personUuid) {
+      throw const InvalidPostingException(
+        'Reconciled postings must belong to the same person.',
+      );
+    }
+    final debitEntry = _db.entries[debitPosting.entryUuid];
+    final creditEntry = _db.entries[creditPosting.entryUuid];
+    if (debitEntry?.status != EntryStatus.posted ||
+        creditEntry?.status != EntryStatus.posted) {
+      throw const InvalidPostingException(
+        'Only posted entries can be reconciled.',
+      );
+    }
+    final debitUsed = _db.reconciliations.values
+        .where((r) => r.debitPostingUuid == debitPosting.uuid)
+        .fold<int>(0, (sum, r) => sum + r.amountMinor);
+    final debitRemaining = debitPosting.debitMinor - debitUsed;
+    if (request.amountMinor > debitRemaining) {
+      throw OverReconciliationException(
+        requestedMinor: request.amountMinor,
+        remainingMinor: debitRemaining,
+      );
+    }
+    final creditUsed = _db.reconciliations.values
+        .where((r) => r.creditPostingUuid == creditPosting.uuid)
+        .fold<int>(0, (sum, r) => sum + r.amountMinor);
+    final creditRemaining = creditPosting.creditMinor - creditUsed;
+    if (request.amountMinor > creditRemaining) {
+      throw OverReconciliationException(
+        requestedMinor: request.amountMinor,
+        remainingMinor: creditRemaining,
+      );
+    }
+
     final id = newUuidV7();
     _db.reconciliations[id] = Reconciliation(
       uuid: id,

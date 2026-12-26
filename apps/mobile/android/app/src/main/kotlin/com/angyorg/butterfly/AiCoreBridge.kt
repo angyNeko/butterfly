@@ -55,6 +55,8 @@ class AiCoreBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val models = mutableMapOf<String, GenerativeModel>()
+    private var activeOps: Int = 0
+    private var pendingClose: Boolean = false
 
     @Volatile
     private var closed: Boolean = false
@@ -70,11 +72,10 @@ class AiCoreBridge {
         }
     }
 
-    private fun getOrCreateModel(profile: ProfileSpec): GenerativeModel {
-        check(!closed) { "AiCoreBridge has been closed." }
-        return synchronized(this) {
-            check(!closed) { "AiCoreBridge has been closed." }
-            models.getOrPut(profile.modelId) {
+    private fun acquireModel(profile: ProfileSpec): GenerativeModel {
+        synchronized(this) {
+            check(!closed && !pendingClose) { "AiCoreBridge has been closed." }
+            val gm = models.getOrPut(profile.modelId) {
                 if (profile.isDefault) {
                     Generation.getClient()
                 } else {
@@ -88,6 +89,40 @@ class AiCoreBridge {
                     )
                 }
             }
+            activeOps++
+            return gm
+        }
+    }
+
+    private fun releaseModelOp() {
+        val toClose: List<GenerativeModel> = synchronized(this) {
+            if (activeOps > 0) activeOps--
+            if (activeOps == 0 && pendingClose && models.isNotEmpty()) {
+                val list = models.values.toList()
+                models.clear()
+                list
+            } else {
+                emptyList()
+            }
+        }
+        for (gm in toClose) {
+            try {
+                gm.close()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error closing GenerativeModel: ${e.message}", e)
+            }
+        }
+    }
+
+    private suspend inline fun <T> withModel(
+        profile: ProfileSpec,
+        block: (GenerativeModel) -> T,
+    ): T {
+        val gm = acquireModel(profile)
+        return try {
+            block(gm)
+        } finally {
+            releaseModelOp()
         }
     }
 
@@ -138,34 +173,35 @@ class AiCoreBridge {
 
     private suspend fun inspectProfile(profile: ProfileSpec): Map<String, Any?> {
         return try {
-            val gm = getOrCreateModel(profile)
-            val status = gm.checkStatus()
-            var baseModelName: String? = null
-            var tokenLimit: Int? = null
-            if (status == FeatureStatus.AVAILABLE || status == FeatureStatus.DOWNLOADABLE) {
-                try {
-                    baseModelName = gm.getBaseModelName().takeIf { it.isNotBlank() }
-                } catch (_: Throwable) {
-                    // Some devices only report base model name once downloaded.
+            withModel(profile) { gm ->
+                val status = gm.checkStatus()
+                var baseModelName: String? = null
+                var tokenLimit: Int? = null
+                if (status == FeatureStatus.AVAILABLE || status == FeatureStatus.DOWNLOADABLE) {
+                    try {
+                        baseModelName = gm.getBaseModelName().takeIf { it.isNotBlank() }
+                    } catch (_: Throwable) {
+                        // Some devices only report base model name once downloaded.
+                    }
                 }
-            }
-            if (status == FeatureStatus.AVAILABLE) {
-                try {
-                    tokenLimit = gm.getTokenLimit().takeIf { it > 0 }
-                } catch (_: Throwable) {
-                    // Optional metadata.
+                if (status == FeatureStatus.AVAILABLE) {
+                    try {
+                        tokenLimit = gm.getTokenLimit().takeIf { it > 0 }
+                    } catch (_: Throwable) {
+                        // Optional metadata.
+                    }
                 }
+                Log.i(
+                    TAG,
+                    "AI Core profile ${profile.modelId} => ${statusLabel(status)} ($status) base=$baseModelName tokens=$tokenLimit",
+                )
+                profileStatusMap(
+                    profile = profile,
+                    status = status,
+                    baseModelName = baseModelName,
+                    tokenLimit = tokenLimit,
+                )
             }
-            Log.i(
-                TAG,
-                "AI Core profile ${profile.modelId} => ${statusLabel(status)} ($status) base=$baseModelName tokens=$tokenLimit",
-            )
-            profileStatusMap(
-                profile = profile,
-                status = status,
-                baseModelName = baseModelName,
-                tokenLimit = tokenLimit,
-            )
         } catch (e: Throwable) {
             val detail = e.message?.takeIf { it.isNotBlank() }
                 ?: "AI Core check failed (${e::class.java.simpleName})."
@@ -194,58 +230,61 @@ class AiCoreBridge {
     private fun handleDownloadModel(profile: ProfileSpec, result: MethodChannel.Result) {
         scope.launch {
             try {
-                val generativeModel = getOrCreateModel(profile)
-                when (val initialStatus = generativeModel.checkStatus()) {
-                    FeatureStatus.AVAILABLE,
-                    FeatureStatus.UNAVAILABLE,
-                    FeatureStatus.DOWNLOADING,
-                    -> {
-                        postSuccess(result, inspectProfile(profile))
-                        return@launch
-                    }
-                    FeatureStatus.DOWNLOADABLE -> {
-                        var downloadError: String? = null
-                        generativeModel.download().collect { dlStatus ->
-                            when (dlStatus) {
-                                is DownloadStatus.DownloadStarted -> {
-                                    Log.i(TAG, "Starting Gemini Nano download (${profile.modelId})")
-                                }
-                                is DownloadStatus.DownloadProgress -> {
-                                    Log.d(
-                                        TAG,
-                                        "Gemini Nano (${profile.modelId}) downloaded ${dlStatus.totalBytesDownloaded} bytes",
-                                    )
-                                }
-                                DownloadStatus.DownloadCompleted -> {
-                                    Log.i(TAG, "Gemini Nano download complete (${profile.modelId})")
-                                }
-                                is DownloadStatus.DownloadFailed -> {
-                                    Log.e(
-                                        TAG,
-                                        "Gemini Nano download failed (${profile.modelId}): ${dlStatus.e.message}",
-                                        dlStatus.e,
-                                    )
-                                    downloadError = dlStatus.e.message
-                                        ?: "AI Core download failed."
+                var shouldInspect = false
+                var fallbackResponse: Map<String, Any?>? = null
+                withModel(profile) { generativeModel ->
+                    when (val initialStatus = generativeModel.checkStatus()) {
+                        FeatureStatus.AVAILABLE,
+                        FeatureStatus.UNAVAILABLE,
+                        FeatureStatus.DOWNLOADING,
+                        -> {
+                            shouldInspect = true
+                        }
+                        FeatureStatus.DOWNLOADABLE -> {
+                            var downloadError: String? = null
+                            generativeModel.download().collect { dlStatus ->
+                                when (dlStatus) {
+                                    is DownloadStatus.DownloadStarted -> {
+                                        Log.i(TAG, "Starting Gemini Nano download (${profile.modelId})")
+                                    }
+                                    is DownloadStatus.DownloadProgress -> {
+                                        Log.d(
+                                            TAG,
+                                            "Gemini Nano (${profile.modelId}) downloaded ${dlStatus.totalBytesDownloaded} bytes",
+                                        )
+                                    }
+                                    DownloadStatus.DownloadCompleted -> {
+                                        Log.i(TAG, "Gemini Nano download complete (${profile.modelId})")
+                                    }
+                                    is DownloadStatus.DownloadFailed -> {
+                                        Log.e(
+                                            TAG,
+                                            "Gemini Nano download failed (${profile.modelId}): ${dlStatus.e.message}",
+                                            dlStatus.e,
+                                        )
+                                        downloadError = dlStatus.e.message ?: "AI Core download failed."
+                                    }
                                 }
                             }
-                        }
-                        if (downloadError != null) {
-                            postSuccess(
-                                result,
-                                profileStatusMap(
+                            if (downloadError != null) {
+                                fallbackResponse = profileStatusMap(
                                     profile = profile,
                                     status = FeatureStatus.DOWNLOADABLE,
                                     overrideMessage = downloadError,
-                                ),
-                            )
-                        } else {
-                            postSuccess(result, inspectProfile(profile))
+                                )
+                            } else {
+                                shouldInspect = true
+                            }
+                        }
+                        else -> {
+                            fallbackResponse = profileStatusMap(profile, initialStatus)
                         }
                     }
-                    else -> {
-                        postSuccess(result, profileStatusMap(profile, initialStatus))
-                    }
+                }
+                if (fallbackResponse != null) {
+                    postSuccess(result, fallbackResponse)
+                } else if (shouldInspect) {
+                    postSuccess(result, inspectProfile(profile))
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "AI Core downloadModel (${profile.modelId}) failed: ${e.message}", e)
@@ -268,45 +307,47 @@ class AiCoreBridge {
         scope.launch {
             var bitmap: Bitmap? = null
             try {
-                val generativeModel = getOrCreateModel(profile)
-                val status = generativeModel.checkStatus()
-                if (status != FeatureStatus.AVAILABLE) {
-                    postError(
-                        result,
-                        "AICORE_NOT_READY",
-                        "AI Core (${profile.modelId}) is not ready (${statusLabel(status)}).",
-                    )
-                    return@launch
-                }
-
-                bitmap = decodeScaledBitmap(imagePath, MAX_IMAGE_DIMENSION)
-                    ?: run {
+                withModel(profile) { generativeModel ->
+                    val status = generativeModel.checkStatus()
+                    if (status != FeatureStatus.AVAILABLE) {
                         postError(
                             result,
-                            "IMAGE_DECODE_FAILED",
-                            "Could not decode receipt image at $imagePath.",
+                            "AICORE_NOT_READY",
+                            "AI Core (${profile.modelId}) is not ready (${statusLabel(status)}).",
                         )
-                        return@launch
+                        return@withModel
                     }
 
-                val cleanSystem = systemInstruction?.trim().orEmpty()
-                val combinedPrompt =
-                    if (cleanSystem.isNotEmpty()) "$cleanSystem\n\n$prompt" else prompt
-                val request = generateContentRequest(ImagePart(bitmap), TextPart(combinedPrompt)) {
-                    temperature = 0.2f
-                    topK = 10
-                    candidateCount = 1
-                }
-                val text = generativeModel.generateContent(request).candidates.firstOrNull()?.text
+                    val decodedBitmap = decodeScaledBitmap(imagePath, MAX_IMAGE_DIMENSION)
+                        ?: run {
+                            postError(
+                                result,
+                                "IMAGE_DECODE_FAILED",
+                                "Could not decode receipt image at $imagePath.",
+                            )
+                            return@withModel
+                        }
+                    bitmap = decodedBitmap
 
-                if (text.isNullOrBlank()) {
-                    postError(
-                        result,
-                        "AICORE_EMPTY_RESPONSE",
-                        "AI Core returned an empty response.",
-                    )
-                } else {
-                    postSuccess(result, text)
+                    val cleanSystem = systemInstruction?.trim().orEmpty()
+                    val combinedPrompt =
+                        if (cleanSystem.isNotEmpty()) "$cleanSystem\n\n$prompt" else prompt
+                    val request = generateContentRequest(ImagePart(decodedBitmap), TextPart(combinedPrompt)) {
+                        temperature = 0.2f
+                        topK = 10
+                        candidateCount = 1
+                    }
+                    val text = generativeModel.generateContent(request).candidates.firstOrNull()?.text
+
+                    if (text.isNullOrBlank()) {
+                        postError(
+                            result,
+                            "AICORE_EMPTY_RESPONSE",
+                            "AI Core returned an empty response.",
+                        )
+                    } else {
+                        postSuccess(result, text)
+                    }
                 }
             } catch (e: GenAiException) {
                 Log.w(TAG, "AI Core multimodal GenAiException (${profile.modelId}): ${e.message}", e)
@@ -336,35 +377,36 @@ class AiCoreBridge {
     ) {
         scope.launch {
             try {
-                val generativeModel = getOrCreateModel(profile)
-                val status = generativeModel.checkStatus()
-                if (status != FeatureStatus.AVAILABLE) {
-                    postError(
-                        result,
-                        "AICORE_NOT_READY",
-                        "AI Core (${profile.modelId}) is not ready (${statusLabel(status)}).",
-                    )
-                    return@launch
-                }
+                withModel(profile) { generativeModel ->
+                    val status = generativeModel.checkStatus()
+                    if (status != FeatureStatus.AVAILABLE) {
+                        postError(
+                            result,
+                            "AICORE_NOT_READY",
+                            "AI Core (${profile.modelId}) is not ready (${statusLabel(status)}).",
+                        )
+                        return@withModel
+                    }
 
-                val cleanSystem = systemInstruction?.trim().orEmpty()
-                val combinedPrompt =
-                    if (cleanSystem.isNotEmpty()) "$cleanSystem\n\n$prompt" else prompt
-                val request = generateContentRequest(TextPart(combinedPrompt)) {
-                    temperature = 0.2f
-                    topK = 10
-                    candidateCount = 1
-                }
-                val text = generativeModel.generateContent(request).candidates.firstOrNull()?.text
+                    val cleanSystem = systemInstruction?.trim().orEmpty()
+                    val combinedPrompt =
+                        if (cleanSystem.isNotEmpty()) "$cleanSystem\n\n$prompt" else prompt
+                    val request = generateContentRequest(TextPart(combinedPrompt)) {
+                        temperature = 0.2f
+                        topK = 10
+                        candidateCount = 1
+                    }
+                    val text = generativeModel.generateContent(request).candidates.firstOrNull()?.text
 
-                if (text.isNullOrBlank()) {
-                    postError(
-                        result,
-                        "AICORE_EMPTY_RESPONSE",
-                        "AI Core returned an empty response.",
-                    )
-                } else {
-                    postSuccess(result, text)
+                    if (text.isNullOrBlank()) {
+                        postError(
+                            result,
+                            "AICORE_EMPTY_RESPONSE",
+                            "AI Core returned an empty response.",
+                        )
+                    } else {
+                        postSuccess(result, text)
+                    }
                 }
             } catch (e: GenAiException) {
                 Log.w(TAG, "AI Core text GenAiException (${profile.modelId}): ${e.message}", e)
@@ -497,15 +539,22 @@ class AiCoreBridge {
     fun close() {
         closed = true
         scope.cancel()
-        synchronized(this) {
-            for (gm in models.values) {
-                try {
-                    gm.close()
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Error closing GenerativeModel: ${e.message}", e)
-                }
+        val toClose: List<GenerativeModel> = synchronized(this) {
+            pendingClose = true
+            if (activeOps == 0 && models.isNotEmpty()) {
+                val list = models.values.toList()
+                models.clear()
+                list
+            } else {
+                emptyList()
             }
-            models.clear()
+        }
+        for (gm in toClose) {
+            try {
+                gm.close()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error closing GenerativeModel: ${e.message}", e)
+            }
         }
     }
 

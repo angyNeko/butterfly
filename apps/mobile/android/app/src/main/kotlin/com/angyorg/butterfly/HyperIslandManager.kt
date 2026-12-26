@@ -554,8 +554,13 @@ object HyperIslandManager {
         } catch (_: Exception) {
             return
         }
-        val todayDate = snapshot.optString("todayDate").ifBlank { WidgetDataStore.currentLocalDateIso() }
-        val todayAmount = snapshot.optDouble("todayAmount", 0.0)
+        val currentLocalDate = WidgetDataStore.currentLocalDateIso()
+        val snapshotDate = snapshot.optString("snapshotDate")
+            .ifBlank { snapshot.optString("todayDate") }
+            .ifBlank { currentLocalDate }
+        val isStaleDay = snapshotDate != currentLocalDate
+        val todayDate = currentLocalDate
+        val todayAmount = if (isStaleDay) 0.0 else snapshot.optDouble("todayAmount", 0.0)
         val todayCents = (todayAmount * 100.0).roundToInt().toLong()
 
         val p = prefs(appCtx)
@@ -572,8 +577,6 @@ object HyperIslandManager {
             MODE_PERSISTENT -> {
                 val unpinnedDate = p.getString(KEY_SPEND_UNPINNED_DATE, "") ?: ""
                 if (unpinnedDate == todayDate) {
-                    // User explicitly tapped "Hide" today; respect dismissal until next day
-                    // or until they re-select Persistent mode in Settings.
                     return
                 }
                 showDailySpendIsland(appCtx, snapshot, isFlash = false)
@@ -590,6 +593,21 @@ object HyperIslandManager {
         }
     }
 
+    /**
+     * Re-evaluates the persistent Daily Spend island when the local calendar
+     * day rolls over at midnight so it resets to `0%` without launching Flutter.
+     */
+    fun refreshForNewDayIfPersistent(context: Context) {
+        val appCtx = context.applicationContext
+        if (!isEnabled(appCtx) || getDailySpendMode(appCtx) != MODE_PERSISTENT) return
+        val savedJson = appCtx
+            .getSharedPreferences("butterfly_widget_prefs", Context.MODE_PRIVATE)
+            .getString("snapshot_json", null)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        onWidgetSnapshotUpdated(appCtx, savedJson)
+    }
+
     fun showDailySpendIsland(
         context: Context,
         snapshot: JSONObject,
@@ -598,16 +616,37 @@ object HyperIslandManager {
         val appCtx = context.applicationContext
         if (!isEnabled(appCtx) || !hasPostNotificationPermission(appCtx)) return false
 
-        val todayAmount = snapshot.optDouble("todayAmount", 0.0)
+        val currentLocalDate = WidgetDataStore.currentLocalDateIso()
+        val snapshotDate = snapshot.optString("snapshotDate")
+            .ifBlank { snapshot.optString("todayDate") }
+        val isStaleDay = snapshotDate.isNotBlank() && snapshotDate != currentLocalDate
+
+        val sym = snapshot.optString("currencySymbol", "₱").ifBlank { "₱" }
+        val todayAmount = if (isStaleDay) 0.0 else snapshot.optDouble("todayAmount", 0.0)
         val dailyLimit = snapshot.optDouble("dailyLimit", 500.0).coerceAtLeast(1.0)
         val ratio = if (todayAmount <= 0.0) 0.0 else todayAmount / dailyLimit
         val pct = (ratio * 100.0).roundToInt()
-        val isOver = snapshot.optBoolean("isOver", todayAmount > dailyLimit)
-        val todayFmt = snapshot.optString("todayCompact")
-            .ifBlank { snapshot.optString("todayFormatted", "₱0") }
+        val isOver = if (isStaleDay) {
+            false
+        } else {
+            snapshot.optBoolean(
+                "isOverLimit",
+                snapshot.optBoolean("isOver", todayAmount > dailyLimit),
+            )
+        }
+        val todayFmt = if (isStaleDay) {
+            "${sym}0"
+        } else {
+            snapshot.optString("todayCompact")
+                .ifBlank { snapshot.optString("todayFormatted", "${sym}0") }
+        }
         val limitFmt = snapshot.optString("dailyLimitCompact")
-            .ifBlank { snapshot.optString("dailyLimitFormatted", "₱500") }
-        val statusText = snapshot.optString("dailyStatusText", "$pct%")
+            .ifBlank { snapshot.optString("dailyLimitFormatted", "${sym}500") }
+        val statusText = if (isStaleDay) {
+            "$limitFmt left"
+        } else {
+            snapshot.optString("dailyStatusText", "$pct%")
+        }
 
         val accentHex = spendAccentHex(ratio, isOver)
 
@@ -844,6 +883,14 @@ object HyperIslandManager {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         ensureChannels(context, nm)
 
+        val publicVersion = Notification.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_butterfly)
+            .setContentTitle("Red Cracker")
+            .setContentText("Financial update — unlock to view")
+            .setShowWhen(false)
+            .setColor(accentColor)
+            .build()
+
         val coloredBadgeIcon = buildColoredIslandIcon(context, accentColor)
         val builder = Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_butterfly)
@@ -855,7 +902,8 @@ object HyperIslandManager {
             .setOnlyAlertOnce(onlyAlertOnce)
             .setShowWhen(false)
             .setColor(accentColor)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setCategory(Notification.CATEGORY_PROGRESS)
 
         if (timeoutMs != null && timeoutMs > 0L) {

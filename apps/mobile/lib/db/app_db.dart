@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift_flutter/drift_flutter.dart';
@@ -74,43 +76,92 @@ class AppDatabase extends _$AppDatabase {
           await seedInitialMasterdata(this);
         },
         onUpgrade: (m, from, to) async {
+          await _createPreMigrationSnapshotIfOnDisk(from: from, to: to);
+
+          Future<Set<String>> readExistingTables() async {
+            final rows = await customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table'",
+            ).get();
+            return rows.map((r) => r.read<String>('name')).toSet();
+          }
+
+          Future<Set<String>> readTableColumns(String table) async {
+            final rows =
+                await customSelect('PRAGMA table_info($table)').get();
+            return rows.map((r) => r.read<String>('name')).toSet();
+          }
+
           if (from < 2) {
+            final tables = await readExistingTables();
             await customStatement('PRAGMA foreign_keys = OFF;');
             try {
-              await m.alterTable(
-                TableMigration(
-                  schedules,
-                  newColumns: [schedules.timingMode],
-                  columnTransformer: {
-                    schedules.timingMode: const Constant('static'),
-                  },
-                ),
-              );
-              await m.createTable(scheduleOccurrences);
+              if (tables.contains('schedules')) {
+                final schedCols = await readTableColumns('schedules');
+                if (!schedCols.contains('timing_mode')) {
+                  await m.alterTable(
+                    TableMigration(
+                      schedules,
+                      newColumns: [schedules.timingMode],
+                      columnTransformer: {
+                        schedules.timingMode: const Constant('static'),
+                      },
+                    ),
+                  );
+                }
+              }
+              if (!tables.contains('schedule_occurrences')) {
+                await m.createTable(scheduleOccurrences);
+              }
             } finally {
               await customStatement('PRAGMA foreign_keys = ON;');
             }
           }
           if (from < 3) {
-            await m.createTable(aiProviders);
-            await m.createTable(aiModels);
-            await m.createTable(aiPipelineSteps);
+            final tables = await readExistingTables();
+            if (!tables.contains('ai_providers')) {
+              await m.createTable(aiProviders);
+            }
+            if (!tables.contains('ai_models')) {
+              await m.createTable(aiModels);
+            }
+            if (!tables.contains('ai_pipeline_steps')) {
+              await m.createTable(aiPipelineSteps);
+            }
             await seedDefaultAiCatalog(this);
           }
           if (from < 4) {
-            await m.createTable(dailyLedgerRollups);
-            await m.createTable(dailyRollupMeta);
+            final tables = await readExistingTables();
+            if (!tables.contains('daily_ledger_rollups')) {
+              await m.createTable(dailyLedgerRollups);
+            }
+            if (!tables.contains('daily_rollup_meta')) {
+              await m.createTable(dailyRollupMeta);
+            }
           }
           if (from < 5) {
-            await m.addColumn(accounts, accounts.interestRateBps);
+            final tables = await readExistingTables();
+            if (tables.contains('accounts')) {
+              final accCols = await readTableColumns('accounts');
+              if (!accCols.contains('interest_rate_bps')) {
+                await m.addColumn(accounts, accounts.interestRateBps);
+              }
+            }
           }
           if (from < 6) {
-            await m.createTable(payslips);
+            final tables = await readExistingTables();
+            if (!tables.contains('payslips')) {
+              await m.createTable(payslips);
+            }
             await ensureCompiledStatutoryAccount(this);
           }
           if (from < 7) {
-            await m.createTable(payrollProfiles);
-            await m.createTable(salaryHistory);
+            final tables = await readExistingTables();
+            if (!tables.contains('payroll_profiles')) {
+              await m.createTable(payrollProfiles);
+            }
+            if (!tables.contains('salary_history')) {
+              await m.createTable(salaryHistory);
+            }
           }
           if (from < 8) {
             final existingTables = (await customSelect(
@@ -315,6 +366,31 @@ class AppDatabase extends _$AppDatabase {
           }
         },
       );
+
+  Future<void> _createPreMigrationSnapshotIfOnDisk({
+    required int from,
+    required int to,
+  }) async {
+    try {
+      final dbList = await customSelect(
+        "SELECT file FROM pragma_database_list WHERE name = 'main'",
+      ).get();
+      if (dbList.isEmpty) return;
+      final dbPath = dbList.first.data['file']?.toString().trim() ?? '';
+      if (dbPath.isEmpty || dbPath == ':memory:') return;
+      final dbFile = File(dbPath);
+      if (!await dbFile.exists() || await dbFile.length() <= 0) return;
+      final bakFile = File('$dbPath.bak');
+      if (await bakFile.exists()) {
+        await bakFile.delete();
+      }
+      final escapedBak = bakFile.path.replaceAll("'", "''");
+      await customStatement("VACUUM INTO '$escapedBak';");
+    } catch (_) {
+      // Never block app startup if disk space or filesystem permissions
+      // prevent writing the optional pre-migration recovery snapshot.
+    }
+  }
 
   static QueryExecutor _openAppPrivateDatabase() {
     return driftDatabase(

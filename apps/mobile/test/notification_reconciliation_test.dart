@@ -546,6 +546,17 @@ void main() {
       ),
     );
     expect(declined, isNull);
+
+    // 3DS / Bank OTP prompt containing amount + payment verb is unconditionally dropped
+    final otpPrompt = NotificationParserV2.parse(
+      RawAndroidNotification(
+        packageName: 'com.google.android.apps.messaging',
+        title: 'BPI',
+        text: 'Your OTP is 482910 for paying PHP 1,200.00 at Shopee. Never share your OTP.',
+        postTimeMillis: now,
+      ),
+    );
+    expect(otpPrompt, isNull);
   });
 
   test(

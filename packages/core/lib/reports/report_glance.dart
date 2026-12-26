@@ -67,8 +67,10 @@ class MonthWeekBucket {
 /// guidance.
 abstract final class ReportGlance {
   /// Safe-to-spend per remaining day in the current week, or `null` when
+  /// Safe-to-spend per remaining day in the current week, or `null` when
   /// viewing a past/future week or when neither income nor daily limit is set.
   static int? safeToSpendPerDayForWeekly(WeeklyReportData report) {
+    const maxSafeMinor = 9007199254740991;
     if (report.periodState != ReportPeriodState.current ||
         report.futureDays <= 0) {
       return null;
@@ -77,12 +79,12 @@ abstract final class ReportGlance {
       final remaining = report.forecastTotalIncomeMinor -
           report.actualTotalSpendMinor -
           report.projectedBillsMinor;
-      return (remaining / report.futureDays).floor().clamp(0, 1 << 50);
+      return (remaining / report.futureDays).floor().clamp(0, maxSafeMinor);
     }
     if (report.dailyLimitMinor > 0) {
       final remaining =
           (report.dailyLimitMinor * 7) - report.actualDiscretionaryMinor;
-      return (remaining / report.futureDays).floor().clamp(0, 1 << 50);
+      return (remaining / report.futureDays).floor().clamp(0, maxSafeMinor);
     }
     return null;
   }
@@ -90,6 +92,7 @@ abstract final class ReportGlance {
   /// Safe-to-spend per remaining day in the focused current month, or `null`
   /// when viewing a past/future month or when neither income nor limit is set.
   static int? safeToSpendPerDayForMonthly(MonthlyReportData report) {
+    const maxSafeMinor = 9007199254740991;
     final fm = report.focusedMonthPoint;
     if (!fm.isCurrentMonth || fm.remainingFutureDays <= 0) {
       return null;
@@ -98,13 +101,17 @@ abstract final class ReportGlance {
       final remaining = fm.combinedIncomeMinor -
           fm.actualTotalSpendMinor -
           fm.projectedBillsMinor;
-      return (remaining / fm.remainingFutureDays).floor().clamp(0, 1 << 50);
+      return (remaining / fm.remainingFutureDays)
+          .floor()
+          .clamp(0, maxSafeMinor);
     }
     if (report.dailyLimitMinor > 0) {
       final daysInMonth = DateTime(fm.year, fm.month + 1, 0).day;
       final remaining =
           (report.dailyLimitMinor * daysInMonth) - fm.actualDiscretionaryMinor;
-      return (remaining / fm.remainingFutureDays).floor().clamp(0, 1 << 50);
+      return (remaining / fm.remainingFutureDays)
+          .floor()
+          .clamp(0, maxSafeMinor);
     }
     return null;
   }

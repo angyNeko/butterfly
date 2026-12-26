@@ -9,6 +9,7 @@ import 'package:butterfly_mobile/db/app_db.dart';
 import 'package:butterfly_mobile/native/ota/ota_update_bridge_impl.dart';
 import 'package:butterfly_mobile/native/saf_backup_service.dart';
 import 'package:butterfly_mobile/repos/entity_repos.dart';
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -91,6 +92,18 @@ void main() {
         if (path == '/angyNeko/butterfly/raw/v1.0.1/docs/releases/v1.0.1.md') {
           req.response.statusCode = HttpStatus.ok;
           req.response.write('Fallback release notes from docs');
+          await req.response.close();
+          return;
+        }
+
+        if (path.endsWith('/SHA256SUMS.txt')) {
+          final hash = sha256.convert(utf8.encode('FAKE_APK_PAYLOAD_BYTES')).toString();
+          req.response.statusCode = HttpStatus.ok;
+          req.response.write(
+            '$hash  red-cracker-v1.0.1-auto-release.apk\n'
+            '$hash  red-cracker-v1.0.1-standard-release.apk\n'
+            '$hash  red-cracker-v1.0.2-auto-release.apk\n',
+          );
           await req.response.close();
           return;
         }
@@ -448,6 +461,68 @@ void main() {
       } finally {
         await db.close();
         await backupDir.delete(recursive: true);
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    test('rejects untrusted download URLs and SHA-256 checksum mismatches',
+        () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('butterfly_ota_sec_test_');
+      try {
+        var installerCalled = false;
+        final otaService = MobileOtaUpdateService(
+          preferAutoFlavor: true,
+          apiLatestUrl: '$baseUrl/api/latest',
+          webBaseUrl: baseUrl,
+          requireChecksumOverride: true,
+          currentVersionOverride: '1.0.0',
+          isAndroidOverride: true,
+          canInstallPackagesOverride: () async => true,
+          tempDirOverride: () async => tempDir,
+          installApkOverride: (_) async {
+            installerCalled = true;
+            return true;
+          },
+        );
+
+        // 1. Untrusted external HTTP/HTTPS host is blocked before any download.
+        await expectLater(
+          () => otaService.downloadAndInstall(
+            const OtaCheckSummary(
+              currentVersion: '1.0.0',
+              latestVersion: '1.0.1',
+              downloadUrl: 'https://evil.example/malware.apk',
+              apkName: 'malware.apk',
+              updateAvailable: true,
+            ),
+          ),
+          throwsA(isA<SecurityException>()),
+        );
+        expect(installerCalled, isFalse);
+
+        // 2. Tampered SHA-256 digest aborts install and deletes downloaded APK.
+        await expectLater(
+          () => otaService.downloadAndInstall(
+            OtaCheckSummary(
+              currentVersion: '1.0.0',
+              latestVersion: '1.0.1',
+              downloadUrl:
+                  '$baseUrl/angyNeko/butterfly/releases/download/v1.0.1/red-cracker-v1.0.1-auto-release.apk',
+              apkName: 'red-cracker-v1.0.1-auto-release.apk',
+              sha256Hex: '0' * 64,
+              updateAvailable: true,
+            ),
+          ),
+          throwsA(isA<SecurityException>()),
+        );
+        expect(installerCalled, isFalse);
+        final leftoverApks = Directory(p.join(tempDir.path, 'updates'))
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.apk'));
+        expect(leftoverApks, isEmpty);
+      } finally {
         await tempDir.delete(recursive: true);
       }
     });

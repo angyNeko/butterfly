@@ -124,6 +124,24 @@ class ReceiptActions {
       );
     }
 
+    for (final item in draft.items) {
+      if (item.lineTotalMinor <= 0) {
+        return ReceiptSaveResult.failure(
+          'Item "${item.name}" must have an amount greater than 0.',
+        );
+      }
+      if (item.assigneePersonUuids.isEmpty) {
+        return ReceiptSaveResult.failure(
+          'Assign at least one person to "${item.name}".',
+        );
+      }
+      if (item.expenseAccountUuid.trim().isEmpty) {
+        return ReceiptSaveResult.failure(
+          'Select an expense category for "${item.name}".',
+        );
+      }
+    }
+
     try {
       final trimmedMemo = draft.memo?.trim();
       final memo =
@@ -147,17 +165,13 @@ class ReceiptActions {
         if (draft.linkedExpenseUuid != null) draft.linkedExpenseUuid!,
       };
 
-      for (final oldUuid in toVoidAndRelink) {
-        // Void old receipt and/or linked full-amount expense before posting the
-        // split replacement so wallet & Daily Spend are never double-counted.
-        await ledger.voidAndRepost(oldUuid);
-      }
-
       final externalRef = draft.linkedExpenseExternalRef ??
           (draft.linkedStagedEventUuids.isNotEmpty
               ? 'notif:${draft.linkedStagedEventUuids.first}'
               : null);
 
+      // Post the replacement receipt FIRST so a validation or DB error never
+      // leaves superseded entries voided without a replacement.
       final newEntryUuid = await ledger.postReceipt(
         date: draft.date,
         payerPersonUuid: draft.payerPersonUuid!,
@@ -170,6 +184,7 @@ class ReceiptActions {
       );
 
       for (final oldUuid in toVoidAndRelink) {
+        await ledger.voidAndRepost(oldUuid);
         await stagedEvents.relinkEntry(oldUuid, newEntryUuid);
       }
       for (final evUuid in draft.linkedStagedEventUuids) {

@@ -75,6 +75,16 @@ class CreditCardActions {
     }
 
     try {
+      final allAccounts = await accounts.watchAll().first;
+      final fromWallet =
+          allAccounts.where((a) => a.uuid == fromWalletUuid).firstOrNull;
+      if (fromWallet != null &&
+          fromWallet.currencyCode.toUpperCase() !=
+              card.currencyCode.toUpperCase()) {
+        return CreditCardActionResult.failure(
+          'Payment wallet (${fromWallet.currencyCode}) must match card currency (${card.currencyCode}).',
+        );
+      }
       final memo = memoText.trim();
       final entryUuid = await ledger.postCardPayment(
         date: date,
@@ -129,6 +139,16 @@ class CreditCardActions {
     }
 
     try {
+      final allAccounts = await accounts.watchAll().first;
+      final toWallet =
+          allAccounts.where((a) => a.uuid == toWalletUuid).firstOrNull;
+      if (toWallet != null &&
+          toWallet.currencyCode.toUpperCase() !=
+              card.currencyCode.toUpperCase()) {
+        return CreditCardActionResult.failure(
+          'Destination wallet (${toWallet.currencyCode}) must match card currency (${card.currencyCode}).',
+        );
+      }
       final memo = memoText.trim();
       final entryUuid = await ledger.postTransfer(
         date: date,

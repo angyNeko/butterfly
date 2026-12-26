@@ -293,6 +293,7 @@ class SyncHostStore {
         _preferences = sanitized;
         _preferencesUpdatedAt = incomingPrefsTs;
         _serverSeq++;
+        accepted++;
         dirty = true;
       }
     }

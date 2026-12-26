@@ -168,7 +168,8 @@ abstract final class CashFlowProjector {
       final monthLastDay = DateTime(year, month + 1, 0);
       final daysInCalendarMonth = monthLastDay.day;
 
-      final windowStart = isFirst ? today.add(const Duration(days: 1)) : monthDate;
+      final windowStart =
+          isFirst ? addCalendarDays(today, 1) : monthDate;
       final windowEnd = monthLastDay;
 
       var totalDays = 0;
@@ -184,7 +185,7 @@ abstract final class CashFlowProjector {
           if (scenario.highSpendWeekdays.contains(d.weekday)) {
             highDays++;
           }
-          d = d.add(const Duration(days: 1));
+          d = addCalendarDays(d, 1);
         }
       }
       final lowDays = totalDays - highDays;

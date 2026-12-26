@@ -393,7 +393,7 @@ abstract final class CashForecastExcelExporter {
       // Emit Daily Spend Estimate row for every projected month with days or spend.
       if (bucket.variableSpendMinor != 0 || bucket.totalDays > 0) {
         final monthStart = bucket.isPartialFirstMonth
-            ? today.add(const Duration(days: 1))
+            ? addCalendarDays(today, 1)
             : DateTime(bucket.year, bucket.month, 1);
         final monthEnd = DateTime(bucket.year, bucket.month + 1, 0);
         final startIso = monthStart.isAfter(monthEnd)

@@ -147,6 +147,9 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
   Timer? _wsReconnectTimer;
   WebSocket? _ws;
   StreamSubscription<Set<dynamic>>? _dbUpdatesSub;
+  StreamSubscription<AppPreferences>? _prefsUpdatesSub;
+  String? _lastSyncedPrefsJson;
+  int? _pendingPrefsUpdatedAtMs;
   late final Future<void> _bootstrapFuture;
 
   bool _syncInFlight = false;
@@ -238,6 +241,21 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
 
     _dbUpdatesSub = db.tableUpdates().listen((_) {
       if (_applyingRemote || _disposed) return;
+      final creds = _creds;
+      if (creds == null || !creds.autoSyncEnabled) return;
+      _autoSyncDebounce?.cancel();
+      _autoSyncDebounce = Timer(const Duration(milliseconds: 1500), () {
+        unawaited(syncNow());
+      });
+    });
+
+    final initialPrefs = await preferencesRepo.load();
+    _lastSyncedPrefsJson = jsonEncode(_syncedPrefsMap(initialPrefs));
+    _prefsUpdatesSub = preferencesRepo.watch().listen((nextPrefs) {
+      if (_applyingRemote || _disposed) return;
+      final encoded = jsonEncode(_syncedPrefsMap(nextPrefs));
+      if (encoded == _lastSyncedPrefsJson) return;
+      _pendingPrefsUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
       final creds = _creds;
       if (creds == null || !creds.autoSyncEnabled) return;
       _autoSyncDebounce?.cancel();
@@ -554,7 +572,13 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
       final serverPubB64 =
           initRes.body['serverEphemeralPubKeyB64']?.toString() ?? '';
       final serverNonceB64 = initRes.body['serverNonceB64']?.toString() ?? '';
-      final serverProofB64 = initRes.body['serverProofB64']?.toString() ?? '';
+
+      if (challengeId.isEmpty ||
+          remoteHostId.isEmpty ||
+          serverPubB64.isEmpty ||
+          serverNonceB64.isEmpty) {
+        throw const FormatException('Malformed pairing challenge from host.');
+      }
 
       if (expectedHostId != null &&
           expectedHostId.isNotEmpty &&
@@ -578,24 +602,8 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         serverNonceB64: serverNonceB64,
       );
 
-      final expectedServerProof = await LanSyncCrypto.computePairingProof(
-        pairingKey: pairingKey,
-        role: 'server-proof',
-        hostId: remoteHostId,
-        clientNonceB64: clientNonceB64,
-        serverNonceB64: serverNonceB64,
-      );
-
-      if (!LanSyncCrypto.verifyProofConstantTime(
-        serverProofB64,
-        expectedServerProof,
-      )) {
-        throw Exception(
-          'Incorrect 6-digit PIN or untrusted host on Wi-Fi. Pairing aborted.',
-        );
-      }
-
-      // Step 2: Send mutual proof + encrypted device identity.
+      // Step 2: Client proves PIN possession FIRST (preventing offline PIN
+      // brute-force oracles on /pair/init) and sends encrypted device metadata.
       final deviceId = newUuidV7();
       final deviceName = await _resolveDeviceName();
       final clientProofB64 = await LanSyncCrypto.computePairingProof(
@@ -640,8 +648,20 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         envelope: completeRes.body,
         expectedDirection: 'pair_res',
       );
-      if (confirm['ok'] != true) {
-        throw Exception('Host failed to confirm encrypted pairing.');
+      final serverProofB64 = confirm['serverProofB64']?.toString() ?? '';
+      final expectedServerProof = await LanSyncCrypto.computePairingProof(
+        pairingKey: pairingKey,
+        role: 'server-proof',
+        hostId: remoteHostId,
+        clientNonceB64: clientNonceB64,
+        serverNonceB64: serverNonceB64,
+      );
+      if (confirm['ok'] != true ||
+          !LanSyncCrypto.verifyProofConstantTime(
+            serverProofB64,
+            expectedServerProof,
+          )) {
+        throw Exception('Host failed mutual pairing verification.');
       }
 
       final creds = _StoredPairingCreds(
@@ -750,21 +770,23 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
         );
       }
       final prefs = await preferencesRepo.load();
+      final prefsMap = _syncedPrefsMap(prefs);
+      final prefsJson = jsonEncode(prefsMap);
+      final hasLocalPrefChange =
+          _pendingPrefsUpdatedAtMs != null || prefsJson != _lastSyncedPrefsJson;
+      final outboundPrefsTs = creds.lastCursor == 0
+          ? syncStartMs
+          : (hasLocalPrefChange
+              ? (_pendingPrefsUpdatedAtMs ?? syncStartMs)
+              : null);
 
       final deltaReq = LanSyncDeltaRequest(
         sinceSeq: creds.lastCursor,
         deviceId: creds.deviceId,
         clientTimeMs: syncStartMs,
         rows: dirtyRows,
-        preferences: {
-          'appDisplayName': prefs.appDisplayName,
-          'dailySpendLimitMinor': prefs.dailySpendLimitMinor,
-          'activeCurrencyCode': prefs.activeCurrencyCode,
-          'fxRates': prefs.fxRates,
-          if (prefs.fxRatesUpdatedEpochMs != null)
-            'fxRatesUpdatedEpochMs': prefs.fxRatesUpdatedEpochMs,
-        },
-        preferencesUpdatedAt: creds.lastCursor == 0 ? syncStartMs : null,
+        preferences: outboundPrefsTs != null ? prefsMap : null,
+        preferencesUpdatedAt: outboundPrefsTs,
       );
 
       final envelope = await LanSyncCrypto.encryptEnvelope(
@@ -828,8 +850,17 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
           pushedRows: dirtyRows,
           serverSeq: deltaRes.serverSeq,
         );
-        if (deltaRes.preferences != null && deltaRes.rows.isNotEmpty) {
-          await _applySyncedPreferences(prefs, deltaRes.preferences!);
+        if (outboundPrefsTs != null) {
+          _lastSyncedPrefsJson = prefsJson;
+          _pendingPrefsUpdatedAtMs = null;
+        }
+        if (deltaRes.preferences != null) {
+          final remoteTs = deltaRes.preferencesUpdatedAt ?? 0;
+          if (outboundPrefsTs == null || remoteTs >= outboundPrefsTs) {
+            await _applySyncedPreferences(prefs, deltaRes.preferences!);
+            final refreshed = await preferencesRepo.load();
+            _lastSyncedPrefsJson = jsonEncode(_syncedPrefsMap(refreshed));
+          }
         }
       } finally {
         _applyingRemote = false;
@@ -895,6 +926,15 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
       }
     }
   }
+
+  Map<String, Object?> _syncedPrefsMap(AppPreferences prefs) => {
+        'appDisplayName': prefs.appDisplayName,
+        'dailySpendLimitMinor': prefs.dailySpendLimitMinor,
+        'activeCurrencyCode': prefs.activeCurrencyCode,
+        'fxRates': prefs.fxRates,
+        if (prefs.fxRatesUpdatedEpochMs != null)
+          'fxRatesUpdatedEpochMs': prefs.fxRatesUpdatedEpochMs,
+      };
 
   Future<void> _applySyncedPreferences(
     AppPreferences current,
@@ -1100,6 +1140,7 @@ class MobileLanSyncService implements LanSyncBridge, SyncDriver {
     _autoSyncDebounce?.cancel();
     _wsReconnectTimer?.cancel();
     await _dbUpdatesSub?.cancel();
+    await _prefsUpdatesSub?.cancel();
     await _ws?.close();
     await _lanStateCtrl.close();
     await _syncSnapCtrl.close();

@@ -353,7 +353,7 @@ class SafBackupService implements BackupBridge {
       return (
         fileName: map['fileName']?.toString() ?? autoBackupFileName,
         locationLabel: map['locationLabel']?.toString() ??
-            'Downloads/Butterfly/$autoBackupFileName',
+            'App Storage/auto_backups/$autoBackupFileName',
         sizeBytes: sizeBytes,
         updatedAtEpochMs: (map['updatedAtEpochMs'] as num?)?.toInt() ??
             DateTime.now().millisecondsSinceEpoch,
@@ -407,7 +407,7 @@ class SafBackupService implements BackupBridge {
     return (
       fileName: map['fileName']?.toString() ?? autoBackupFileName,
       locationLabel: map['locationLabel']?.toString() ??
-          'Downloads/Butterfly/$autoBackupFileName',
+          'App Storage/auto_backups/$autoBackupFileName',
       sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? await sourceFile.length(),
       updatedAtEpochMs: (map['updatedAtEpochMs'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch,
@@ -434,7 +434,7 @@ class SafBackupService implements BackupBridge {
   }
 
   /// Creates a consistent SQLite snapshot at [targetFile] via `VACUUM INTO`
-  /// and purges local-only `staged_events` from the copy.
+  /// and purges local-only transient/endpoint tables from the copy.
   Future<void> exportCleanSqliteSnapshotToFile(File targetFile) async {
     if (await targetFile.exists()) {
       await targetFile.delete();
@@ -442,10 +442,16 @@ class SafBackupService implements BackupBridge {
     final escapedPath = targetFile.path.replaceAll("'", "''");
     await db.customStatement("VACUUM INTO '$escapedPath';");
 
-    // Strip local-only `staged_events` from the exported backup snapshot.
+    // Strip local-only transient notifications, AI provider configs, and
+    // rebuildable rollup caches from the exported backup snapshot.
     final copyDb = AppDatabase(NativeDatabase(targetFile));
     try {
       await copyDb.customStatement('DELETE FROM staged_events;');
+      await copyDb.customStatement('DELETE FROM ai_pipeline_steps;');
+      await copyDb.customStatement('DELETE FROM ai_models;');
+      await copyDb.customStatement('DELETE FROM ai_providers;');
+      await copyDb.customStatement('DELETE FROM daily_ledger_rollups;');
+      await copyDb.customStatement('DELETE FROM daily_rollup_meta;');
       await copyDb.customStatement('VACUUM;');
     } finally {
       await copyDb.close();
@@ -510,24 +516,32 @@ class SafBackupService implements BackupBridge {
       }
       final unbalanced = await srcDb.customSelect(
         '''
-        SELECT entry_uuid
-        FROM postings
-        WHERE deleted_at IS NULL
-        GROUP BY entry_uuid, currency_code
-        HAVING SUM(debit_minor) != SUM(credit_minor)
+        SELECT p.entry_uuid
+        FROM postings p
+        INNER JOIN entries e ON e.uuid = p.entry_uuid
+        WHERE p.deleted_at IS NULL
+          AND e.deleted_at IS NULL
+          AND e.status != 'draft'
+        GROUP BY p.entry_uuid, p.currency_code
+        HAVING SUM(p.debit_minor) != SUM(p.credit_minor)
         ''',
       ).get();
       if (unbalanced.isNotEmpty) {
         throw FormatException(
-          'Backup contains ${unbalanced.length} unbalanced entry(ies); restore cancelled.',
+          'Backup contains ${unbalanced.length} unbalanced posted entry(ies); restore cancelled.',
         );
       }
     } finally {
       await srcDb.close();
     }
 
-    // Atomically copy all synced tables via ATTACH DATABASE so live Drift
-    // queries stay open and fire updates immediately on commit.
+    // Atomically copy all synced tables (plus user forecast scenarios if
+    // present in the backup) via ATTACH DATABASE so live Drift queries stay
+    // open and fire updates immediately on commit.
+    const optionalForecastTables = <String>[
+      'projection_scenarios',
+      'projection_adjustments',
+    ];
     final escapedPath = backupFile.path.replaceAll("'", "''");
     await db.customStatement('PRAGMA foreign_keys = OFF;');
     try {
@@ -556,6 +570,44 @@ class SafBackupService implements BackupBridge {
             await db.customStatement(
               'INSERT INTO main.$table ($cols) SELECT $cols FROM restore_src.$table;',
             );
+          }
+
+          final srcForecastTables = (await db.customSelect(
+            "SELECT name FROM restore_src.sqlite_master "
+            "WHERE type = 'table' AND name IN ('projection_scenarios', 'projection_adjustments')",
+          ).get())
+              .map((r) => r.read<String>('name'))
+              .toSet();
+          if (srcForecastTables.contains('projection_scenarios')) {
+            final srcScenarioCountRow = await db.customSelect(
+              'SELECT COUNT(*) AS cnt FROM restore_src.projection_scenarios',
+            ).getSingle();
+            if (srcScenarioCountRow.read<int>('cnt') > 0) {
+              for (final table in optionalForecastTables.reversed) {
+                await db.customStatement('DELETE FROM main.$table;');
+              }
+              for (final table in optionalForecastTables) {
+                if (!srcForecastTables.contains(table)) continue;
+                final srcColsResult = await db
+                    .customSelect('PRAGMA restore_src.table_info($table)')
+                    .get();
+                if (srcColsResult.isEmpty) continue;
+                final dstColsResult = await db
+                    .customSelect('PRAGMA main.table_info($table)')
+                    .get();
+                final dstColNames =
+                    dstColsResult.map((r) => r.read<String>('name')).toSet();
+                final commonCols = srcColsResult
+                    .map((r) => r.read<String>('name'))
+                    .where(dstColNames.contains)
+                    .toList(growable: false);
+                if (commonCols.isEmpty) continue;
+                final cols = commonCols.map((c) => '"$c"').join(', ');
+                await db.customStatement(
+                  'INSERT INTO main.$table ($cols) SELECT $cols FROM restore_src.$table;',
+                );
+              }
+            }
           }
 
           // Migrate legacy v8/v9 backup QR images stored inline in

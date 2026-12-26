@@ -243,8 +243,8 @@ String advanceScheduleNextRunDate(
   }
 
   final next = switch (cadence.intervalUnit) {
-    CadenceIntervalUnit.day => current.add(Duration(days: step)),
-    CadenceIntervalUnit.week => current.add(Duration(days: 7 * step)),
+    CadenceIntervalUnit.day => addCalendarDays(current, step),
+    CadenceIntervalUnit.week => addCalendarDays(current, 7 * step),
     CadenceIntervalUnit.month =>
       clampCalendarDate(current.year, current.month + step, current.day),
     CadenceIntervalUnit.year =>
@@ -252,6 +252,10 @@ String advanceScheduleNextRunDate(
   };
   return formatIsoDate(next);
 }
+
+/// Adds [deltaDays] calendar days at local midnight without DST 23h/25h drift.
+DateTime addCalendarDays(DateTime dt, int deltaDays) =>
+    DateTime(dt.year, dt.month, dt.day + deltaDays);
 
 /// Projects all schedule occurrences falling in `(targetYear, targetMonth)`.
 List<DateTime> projectScheduleOccurrencesInMonth({
@@ -309,10 +313,10 @@ String shiftWeekendToMonday(String isoDate) {
   final dt = parseIsoDate(isoDate);
   if (dt == null) return isoDate;
   if (dt.weekday == DateTime.saturday) {
-    return formatIsoDate(dt.add(const Duration(days: 2)));
+    return formatIsoDate(addCalendarDays(dt, 2));
   }
   if (dt.weekday == DateTime.sunday) {
-    return formatIsoDate(dt.add(const Duration(days: 1)));
+    return formatIsoDate(addCalendarDays(dt, 1));
   }
   return isoDate;
 }
@@ -358,11 +362,11 @@ List<String> generateManualDueDates({
       }
     case ManualSchedulePattern.biweekly:
       for (var i = 0; i < safeCount; i++) {
-        rawDates.add(start.add(Duration(days: 14 * i)));
+        rawDates.add(addCalendarDays(start, 14 * i));
       }
     case ManualSchedulePattern.weekly:
       for (var i = 0; i < safeCount; i++) {
-        rawDates.add(start.add(Duration(days: 7 * i)));
+        rawDates.add(addCalendarDays(start, 7 * i));
       }
   }
 

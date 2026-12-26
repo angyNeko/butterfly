@@ -163,12 +163,17 @@ class V3BackupImporter {
     await db.transaction(() async {
       final now = nowEpochMs();
 
-      // 1. Clear mutable user data while preserving seeded system accounts,
-      //    groups, currencies, cadences, providers, tags, and self ("Me").
+      // 1. Clear mutable user data in strict reverse-FK order while preserving
+      //    seeded system accounts, groups, currencies, cadences, providers,
+      //    tags, and self ("Me"). `payslips` has ON DELETE RESTRICT against
+      //    `accounts`, so delete payslips & payroll tables before accounts!
       await db.delete(db.reconciliations).go();
       await db.delete(db.postingTags).go();
       await db.delete(db.receiptItemAssignees).go();
       await db.delete(db.receiptItems).go();
+      await db.delete(db.payslips).go();
+      await db.delete(db.salaryHistory).go();
+      await db.delete(db.payrollProfiles).go();
       await db.delete(db.attachments).go();
       await db.delete(db.postings).go();
       await db.delete(db.scheduleOccurrences).go();
@@ -179,6 +184,7 @@ class V3BackupImporter {
       await db.delete(db.personContacts).go();
       await db.delete(db.personChannels).go();
       await (db.delete(db.people)..where((t) => t.isSelf.equals(false))).go();
+      await db.delete(db.accountQrImages).go();
 
       // Remove user-created asset/liability wallets other than seeded "Cash on Hand".
       await (db.delete(db.accounts)

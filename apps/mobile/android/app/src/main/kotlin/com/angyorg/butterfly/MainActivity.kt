@@ -386,7 +386,11 @@ class MainActivity : FlutterActivity() {
                                 if (isNotificationAccessGranted()) {
                                     NotificationCaptureBridge.requestRebindIfNeeded(this)
                                 }
-                                result.success(NotificationCaptureBridge.drainInbox(this))
+                                val appCtx = applicationContext
+                                ioExecutor.execute {
+                                    val drained = NotificationCaptureBridge.drainInbox(appCtx)
+                                    runOnUiThread { result.success(drained) }
+                                }
                             }
                             "scanActiveNotifications" -> {
                                 if (!isNotificationAccessGranted()) {
@@ -400,8 +404,11 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                             "clearInbox" -> {
-                                NotificationCaptureBridge.clearInbox(this)
-                                result.success(true)
+                                val appCtx = applicationContext
+                                ioExecutor.execute {
+                                    NotificationCaptureBridge.clearInbox(appCtx)
+                                    runOnUiThread { result.success(true) }
+                                }
                             }
                             "postTestNotification" -> {
                                 val title = call.argument<String>("title").orEmpty()
@@ -433,7 +440,10 @@ class MainActivity : FlutterActivity() {
                         "updateWidgetSnapshot" -> {
                             val json = call.argument<String>("json").orEmpty()
                             if (json.isNotEmpty()) {
-                                WidgetDataStore.saveSnapshot(this, json)
+                                val appCtx = applicationContext
+                                ioExecutor.execute {
+                                    WidgetDataStore.saveSnapshot(appCtx, json)
+                                }
                             }
                             result.success(true)
                         }
@@ -642,6 +652,9 @@ class MainActivity : FlutterActivity() {
     private fun autoBackupPrefs() =
         applicationContext.getSharedPreferences(AUTO_BACKUP_PREFS_NAME, Context.MODE_PRIVATE)
 
+    private fun getPrivateAutoBackupFile(fileName: String): File =
+        File(File(filesDir, "auto_backups"), fileName)
+
     private fun getAutoBackupFallbackFile(fileName: String): File {
         val baseDir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: filesDir
         return File(File(baseDir, "auto_backups"), fileName)
@@ -652,24 +665,49 @@ class MainActivity : FlutterActivity() {
             if (!source.exists() || source.length() <= 0L) {
                 throw IllegalStateException("Auto-backup snapshot is missing or empty.")
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    val mediaStoreInfo = saveAutoBackupViaMediaStoreQ(source, fileName)
-                    // Ensure no secondary fallback copy remains once MediaStore succeeds.
-                    runCatching {
-                        val fallback = getAutoBackupFallbackFile(fileName)
-                        if (fallback.exists()) fallback.delete()
-                    }
-                    return mediaStoreInfo
-                } catch (_: Exception) {
-                    // Fall back to app-specific storage if MediaStore is unavailable.
+            // Store pre-update auto-backups strictly inside app-private internal
+            // storage (filesDir/auto_backups) rather than public MediaStore.Downloads,
+            // and clean up any legacy external/Downloads copies.
+            val saved = saveAutoBackupToPrivateFile(source, fileName)
+            runCatching {
+                val legacyExt = getAutoBackupFallbackFile(fileName)
+                if (legacyExt.exists() && legacyExt.absolutePath != getPrivateAutoBackupFile(fileName).absolutePath) {
+                    legacyExt.delete()
                 }
             }
-            return saveAutoBackupToFallbackFile(source, fileName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    for (entry in queryMediaStoreAutoBackupsQ(fileName)) {
+                        runCatching { contentResolver.delete(entry.uri, null, null) }
+                    }
+                    autoBackupPrefs().edit()
+                        .remove(KEY_AUTO_BACKUP_URI_PREFIX + fileName)
+                        .apply()
+                }
+            }
+            return saved
         }
 
     private fun getAutoBackupInfo(fileName: String): Map<String, Any>? =
         synchronized(autoBackupLock) {
+            val privateFile = getPrivateAutoBackupFile(fileName)
+            if (privateFile.exists() && privateFile.length() > 0L) {
+                return mapOf(
+                    "fileName" to privateFile.name,
+                    "locationLabel" to "App Storage/auto_backups/${privateFile.name}",
+                    "sizeBytes" to privateFile.length(),
+                    "updatedAtEpochMs" to privateFile.lastModified(),
+                )
+            }
+            val fallback = getAutoBackupFallbackFile(fileName)
+            if (fallback.exists() && fallback.length() > 0L) {
+                return mapOf(
+                    "fileName" to fallback.name,
+                    "locationLabel" to "App Storage/auto_backups/${fallback.name}",
+                    "sizeBytes" to fallback.length(),
+                    "updatedAtEpochMs" to fallback.lastModified(),
+                )
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 runCatching { findExistingMediaStoreAutoBackupQ(fileName) }
                     .getOrNull()
@@ -684,21 +722,30 @@ class MainActivity : FlutterActivity() {
                         }
                     }
             }
-            val fallback = getAutoBackupFallbackFile(fileName)
-            if (fallback.exists() && fallback.length() > 0L) {
-                return mapOf(
-                    "fileName" to fallback.name,
-                    "locationLabel" to "App Storage/auto_backups/${fallback.name}",
-                    "sizeBytes" to fallback.length(),
-                    "updatedAtEpochMs" to fallback.lastModified(),
-                )
-            }
             return null
         }
 
     private fun copyAutoBackupToTemp(fileName: String): String? =
         synchronized(autoBackupLock) {
             val destFile = File(cacheDir, "auto_backup_restore_${UUID.randomUUID()}.sqlite")
+            val privateFile = getPrivateAutoBackupFile(fileName)
+            if (privateFile.exists() && privateFile.length() > 0L) {
+                FileInputStream(privateFile).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                return destFile.absolutePath
+            }
+            val fallback = getAutoBackupFallbackFile(fileName)
+            if (fallback.exists() && fallback.length() > 0L) {
+                FileInputStream(fallback).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                return destFile.absolutePath
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val entry = runCatching { findExistingMediaStoreAutoBackupQ(fileName) }.getOrNull()
                 if (entry != null && entry.sizeBytes > 0L) {
@@ -709,15 +756,6 @@ class MainActivity : FlutterActivity() {
                     } ?: throw IllegalStateException("Could not open auto-backup document.")
                     return destFile.absolutePath
                 }
-            }
-            val fallback = getAutoBackupFallbackFile(fileName)
-            if (fallback.exists() && fallback.length() > 0L) {
-                FileInputStream(fallback).use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                return destFile.absolutePath
             }
             return null
         }
@@ -918,8 +956,8 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun saveAutoBackupToFallbackFile(source: File, fileName: String): Map<String, Any> {
-        val target = getAutoBackupFallbackFile(fileName)
+    private fun saveAutoBackupToPrivateFile(source: File, fileName: String): Map<String, Any> {
+        val target = getPrivateAutoBackupFile(fileName)
         val dir = target.parentFile ?: filesDir
         if (!dir.exists()) {
             dir.mkdirs()
@@ -1188,6 +1226,41 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
+            val flags = PackageManager.PackageInfoFlags.of(
+                PackageManager.GET_SIGNING_CERTIFICATES.toLong(),
+            )
+            val archiveInfo = packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            if (archiveInfo == null) {
+                result.error("INVALID_APK", "Downloaded file is not a valid Android APK.", null)
+                return
+            }
+            if (archiveInfo.packageName != packageName) {
+                result.error(
+                    "PACKAGE_MISMATCH",
+                    "APK package (${archiveInfo.packageName}) does not match installed app ($packageName).",
+                    null,
+                )
+                return
+            }
+            val currentInfo = packageManager.getPackageInfo(packageName, flags)
+            val archiveSigners = archiveInfo.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }?.map { it.toCharsString() }?.toSet().orEmpty()
+            val currentSigners = currentInfo.signingInfo?.let { info ->
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            }?.map { it.toCharsString() }?.toSet().orEmpty()
+            if (archiveSigners.isEmpty() ||
+                currentSigners.isEmpty() ||
+                archiveSigners.intersect(currentSigners).isEmpty()
+            ) {
+                result.error(
+                    "SIGNATURE_MISMATCH",
+                    "APK signing certificate does not match the installed app.",
+                    null,
+                )
+                return
+            }
+
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
@@ -1430,10 +1503,13 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 val uri = data.data!!
-                try {
-                    callback?.success(copyPickedUriToCache(uri))
-                } catch (e: Exception) {
-                    callback?.error("SAF_PICK_ERROR", e.message, null)
+                ioExecutor.execute {
+                    try {
+                        val copied = copyPickedUriToCache(uri)
+                        runOnUiThread { callback?.success(copied) }
+                    } catch (e: Exception) {
+                        runOnUiThread { callback?.error("SAF_PICK_ERROR", e.message, null) }
+                    }
                 }
             }
             REQUEST_SAF_SAVE_FILE -> {
@@ -1446,10 +1522,13 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 val uri = data.data!!
-                try {
-                    callback?.success(copyFileToSafUri(sourcePath, uri))
-                } catch (e: Exception) {
-                    callback?.error("SAF_SAVE_ERROR", e.message, null)
+                ioExecutor.execute {
+                    try {
+                        val savedName = copyFileToSafUri(sourcePath, uri)
+                        runOnUiThread { callback?.success(savedName) }
+                    } catch (e: Exception) {
+                        runOnUiThread { callback?.error("SAF_SAVE_ERROR", e.message, null) }
+                    }
                 }
             }
         }
@@ -1534,5 +1613,6 @@ class MainActivity : FlutterActivity() {
         private const val KEY_AUTO_BACKUP_URI_PREFIX = "uri_"
         private val AUTO_BACKUP_RELATIVE_PATH = "${Environment.DIRECTORY_DOWNLOADS}/Butterfly/"
         private val autoBackupLock = Any()
+        private val ioExecutor = Executors.newCachedThreadPool()
     }
 }

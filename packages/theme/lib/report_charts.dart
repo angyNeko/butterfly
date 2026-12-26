@@ -4,6 +4,7 @@
 import 'dart:math' as math;
 
 import 'package:butterfly_core/core.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 const List<String> _reportShortMonths = [
@@ -1032,11 +1033,24 @@ class _CumulativePacePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CumulativePacePainter oldDelegate) =>
-      oldDelegate.actualCum != actualCum ||
-      oldDelegate.avgStackedCum != avgStackedCum ||
-      oldDelegate.forecastCum != forecastCum ||
+      !listEquals(oldDelegate.actualCum, actualCum) ||
+      !listEquals(oldDelegate.avgStackedCum, avgStackedCum) ||
+      !listEquals(oldDelegate.forecastCum, forecastCum) ||
+      !listEquals(oldDelegate.paceCum, paceCum) ||
       oldDelegate.selectedIdx != selectedIdx ||
-      oldDelegate.maxY != maxY;
+      oldDelegate.lastActualIdx != lastActualIdx ||
+      oldDelegate.maxY != maxY ||
+      oldDelegate.showPace != showPace ||
+      oldDelegate.hasProjectedDues != hasProjectedDues ||
+      oldDelegate.actualColor != actualColor ||
+      oldDelegate.duesColor != duesColor ||
+      oldDelegate.forecastColor != forecastColor ||
+      oldDelegate.paceColor != paceColor ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.labelColor != labelColor ||
+      oldDelegate.startLabel != startLabel ||
+      oldDelegate.endLabel != endLabel ||
+      oldDelegate.maxLabel != maxLabel;
 }
 
 // ===========================================================================

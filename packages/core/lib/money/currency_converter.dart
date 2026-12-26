@@ -119,17 +119,24 @@ class CurrencyConverter {
       return 1.0 / inverse;
     }
 
-    // 3. Pivot through PHP or USD if both legs exist in storedRates.
+    // 3. Pivot through PHP or USD (supporting stored-to-stored and
+    //    stored-to-default cross rates for custom currencies).
     for (final pivot in const ['PHP', 'USD']) {
       if (pivot == from || pivot == to) continue;
-      final fromToPivot = _directOrInverse(from, pivot, storedRates);
-      final toToPivot = _directOrInverse(to, pivot, storedRates);
+      final fromToPivot = _directOrInverse(from, pivot, storedRates) ??
+          _defaultCrossRate(from, pivot);
+      final toToPivot = _directOrInverse(to, pivot, storedRates) ??
+          _defaultCrossRate(to, pivot);
       if (fromToPivot != null && toToPivot != null && toToPivot > 0) {
         return fromToPivot / toToPivot;
       }
     }
 
     // 4. Built-in offline fallback cross-rate via USD.
+    return _defaultCrossRate(from, to);
+  }
+
+  static double? _defaultCrossRate(String from, String to) {
     final fromPerUsd = defaultRatesPerUsd[from];
     final toPerUsd = defaultRatesPerUsd[to];
     if (fromPerUsd != null &&
@@ -138,7 +145,6 @@ class CurrencyConverter {
         toPerUsd > 0) {
       return toPerUsd / fromPerUsd;
     }
-
     return null;
   }
 
@@ -193,10 +199,14 @@ class CurrencyConverter {
     final rateScaled = BigInt.from((rate * scale).round());
     if (rateScaled <= BigInt.zero) return 0;
 
+    final safeTargetFactor =
+        targetSpec.minorUnitFactor <= 0 ? 1 : targetSpec.minorUnitFactor;
+    final safeSourceFactor =
+        sourceSpec.minorUnitFactor <= 0 ? 1 : sourceSpec.minorUnitFactor;
     final numerator =
-        absSource * BigInt.from(targetSpec.minorUnitFactor) * rateScaled;
+        absSource * BigInt.from(safeTargetFactor) * rateScaled;
     final denominator =
-        BigInt.from(sourceSpec.minorUnitFactor) * BigInt.from(scale);
+        BigInt.from(safeSourceFactor) * BigInt.from(scale);
     final rounded = (numerator + (denominator ~/ BigInt.two)) ~/ denominator;
     return sign * rounded.toInt();
   }

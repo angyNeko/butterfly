@@ -1,7 +1,10 @@
-name: CI Build (Android)
+name: CI Build (Android & Web)
 
 on:
   push:
+    branches:
+      - main
+  pull_request:
     branches:
       - main
   workflow_dispatch:
@@ -33,7 +36,15 @@ jobs:
           dart run tool/check_ui_repo_guard.dart
           dart test packages/core/test
           dart test apps/sync_host/test
+          (cd packages/theme && flutter test)
+          (cd packages/ui/compact && flutter test)
+          (cd packages/ui/wide && flutter test)
+          (cd apps/web && flutter test)
           (cd apps/mobile && flutter test)
+
+      - name: Build Flutter Web (release verification)
+        working-directory: apps/web
+        run: flutter build web --release
 
   build-android-dev:
     if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'release:') && !startsWith(github.event.head_commit.message, 'Release '))
@@ -75,6 +86,13 @@ jobs:
             fi
           done
           exit 1
+
+      - name: Verify Android standard R8 release build (arm64 dry-run)
+        working-directory: apps/mobile
+        env:
+          ORG_GRADLE_PROJECT_allowDebugSignedRelease: 'true'
+        run: |
+          flutter build apk --release --flavor standard --target-platform android-arm64
 
       - name: Upload Android Dev APK
         uses: actions/upload-artifact@v4

@@ -800,6 +800,8 @@ class OtaCheckSummary {
   final String? downloadUrl;
   final String? apkName;
   final int? apkSizeBytes;
+  final String? sha256Hex;
+  final String? checksumsUrl;
   final bool updateAvailable;
 
   const OtaCheckSummary({
@@ -809,6 +811,8 @@ class OtaCheckSummary {
     this.downloadUrl,
     this.apkName,
     this.apkSizeBytes,
+    this.sha256Hex,
+    this.checksumsUrl,
     this.updateAvailable = false,
   });
 }

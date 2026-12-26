@@ -57,12 +57,14 @@ Future<PlatformCapabilities> resolveRuntimeCapabilities() async {
 List<Override> buildMobileRepositoryOverrides({
   required AppDatabase db,
   required SharedPreferences prefs,
+  AppPreferencesRepository? preferencesRepo,
   PlatformCapabilities capabilities = PlatformCapabilities.mobileStandard,
   MobileNotificationCaptureService? notificationService,
   MobileLanSyncService? lanSyncService,
   HyperIslandBridgeContract? hyperIslandService,
 }) {
-  final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
+  final prefsRepo =
+      preferencesRepo ?? SharedPrefsAppPreferencesRepository(prefs);
   final ledgerRepo = DriftLedgerRepository(db);
   final providerRepo = DriftProviderRepository(db);
   final merchantRepo = DriftMerchantRepository(db);
@@ -216,6 +218,7 @@ Future<void> main() async {
       overrides: buildMobileRepositoryOverrides(
         db: db,
         prefs: prefs,
+        preferencesRepo: prefsRepo,
         capabilities: capabilities,
         notificationService: notifService,
         lanSyncService: lanSyncService,
@@ -448,11 +451,16 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
 
     final themeMode = ref.watch(themeModeProvider);
     final darkTheme = ref.watch(darkThemeProvider);
-    final prefsAsync = ref.watch(appPreferencesProvider);
-    final prefs = prefsAsync.asData?.value;
-    final displayName = prefs?.appDisplayName ?? 'Red Cracker';
-    final needsOnboarding =
-        prefs != null && !prefs.hasCompletedOnboarding;
+    final displayName = ref.watch(
+      appPreferencesProvider.select(
+        (a) => a.asData?.value.appDisplayName ?? 'Red Cracker',
+      ),
+    );
+    final needsOnboarding = ref.watch(
+      appPreferencesProvider.select(
+        (a) => a.asData?.value != null && !a.asData!.value.hasCompletedOnboarding,
+      ),
+    );
 
     return MaterialApp(
       navigatorKey: _navKey,

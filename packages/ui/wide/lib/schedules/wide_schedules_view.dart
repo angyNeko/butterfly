@@ -1379,36 +1379,46 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                       ? null
                       : () async {
                           setState(() => _saving = true);
-                          final schedRepo =
-                              ref.read(scheduleRepositoryProvider);
-                          if (widget.due.occurrenceUuid != null) {
-                            await schedRepo
-                                .skipOccurrence(widget.due.occurrenceUuid!);
-                          } else if (widget.schedule != null) {
-                            final sched = widget.schedule!;
-                            final cadence = cadences
-                                .where((c) => c.uuid == sched.cadenceUuid)
-                                .firstOrNull;
-                            final nextDate = cadence != null
-                                ? advanceScheduleNextRunDate(
-                                    widget.due.dueDate,
-                                    cadence,
-                                  )
-                                : sched.nextRunDate;
-                            final nextRem = sched.remainingCycles == null
-                                ? null
-                                : (sched.remainingCycles! - 1).clamp(0, 9999);
-                            await schedRepo.skipStaticOccurrence(
-                              scheduleUuid: sched.uuid,
-                              dueDate: widget.due.dueDate,
-                              amountMinor: widget.due.amountMinor,
-                              currencyCode: spec.code,
-                              nextRunDate: nextDate,
-                              remainingCycles: nextRem,
-                              memo: widget.due.title,
-                            );
+                          try {
+                            final schedRepo =
+                                ref.read(scheduleRepositoryProvider);
+                            if (widget.due.occurrenceUuid != null) {
+                              await schedRepo
+                                  .skipOccurrence(widget.due.occurrenceUuid!);
+                            } else if (widget.schedule != null) {
+                              final sched = widget.schedule!;
+                              final cadence = cadences
+                                  .where((c) => c.uuid == sched.cadenceUuid)
+                                  .firstOrNull;
+                              final nextDate = cadence != null
+                                  ? advanceScheduleNextRunDate(
+                                      widget.due.dueDate,
+                                      cadence,
+                                    )
+                                  : sched.nextRunDate;
+                              final nextRem = sched.remainingCycles == null
+                                  ? null
+                                  : (sched.remainingCycles! - 1).clamp(0, 9999);
+                              await schedRepo.skipStaticOccurrence(
+                                scheduleUuid: sched.uuid,
+                                dueDate: widget.due.dueDate,
+                                amountMinor: widget.due.amountMinor,
+                                currencyCode: spec.code,
+                                nextRunDate: nextDate,
+                                remainingCycles: nextRem,
+                                memo: widget.due.title,
+                              );
+                            }
+                            if (context.mounted) Navigator.pop(context);
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Could not skip: $e')),
+                              );
+                            }
+                          } finally {
+                            if (mounted) setState(() => _saving = false);
                           }
-                          if (context.mounted) Navigator.pop(context);
                         },
                   child: const Text('Skip'),
                 ),
@@ -1439,7 +1449,9 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                           return;
                         }
                         setState(() => _saving = true);
+                        String? postedEntryUuid;
                         final ledger = ref.read(ledgerRepositoryProvider);
+                        try {
                         final memo = (widget.due.sequence != null &&
                                 widget.due.timingMode !=
                                     ScheduleTimingMode.oneTime)
@@ -1530,6 +1542,7 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                                         memo: memo,
                                         tagUuids: tpl?.tagUuids ?? const [],
                                       );
+                        postedEntryUuid = entryUuid;
 
                         if (rateChangedFromCard && _updateCardDefaultRate) {
                           await ref.read(accountRepositoryProvider).upsert(
@@ -1593,6 +1606,20 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                           );
                         }
                         if (context.mounted) Navigator.pop(context);
+                        } catch (e) {
+                          if (postedEntryUuid != null) {
+                            try {
+                              await ledger.voidAndRepost(postedEntryUuid);
+                            } catch (_) {}
+                          }
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not save payment: $e')),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
                       },
                 icon: const Icon(Icons.check_rounded),
                 label: Text(
@@ -2492,6 +2519,7 @@ class _WideScheduleEditorBodyState
                         final scheduleUuid =
                             widget.existing?.uuid ?? newUuidV7();
 
+                        try {
                         if (_timingMode == ScheduleTimingMode.manual) {
                           if (_lines.isEmpty) return;
                           final drafts = <ScheduleOccurrenceDraft>[];
@@ -2660,6 +2688,15 @@ class _WideScheduleEditorBodyState
                           );
                         }
                         if (context.mounted) Navigator.pop(context);
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not save schedule: $e')),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
                       },
                 child: const Text('Save Bill'),
               ),

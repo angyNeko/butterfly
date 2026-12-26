@@ -12,10 +12,18 @@ import 'package:test/test.dart';
 Future<({int status, Map<String, Object?> body})> _postJson(
   HttpClient client,
   String url,
-  Map<String, Object?> payload,
-) async {
+  Map<String, Object?> payload, {
+  String? webToken,
+  Map<String, String>? extraHeaders,
+}) async {
   final req = await client.postUrl(Uri.parse(url));
   req.headers.contentType = ContentType.json;
+  if (webToken != null) {
+    req.headers.set('X-Butterfly-Web-Token', webToken);
+  }
+  if (extraHeaders != null) {
+    extraHeaders.forEach(req.headers.set);
+  }
   req.write(jsonEncode(payload));
   final res = await req.close();
   final text = await utf8.decoder.bind(res).join();
@@ -67,8 +75,12 @@ void main() {
       expect(noSessionRes.status, HttpStatus.forbidden);
 
       // 2. Web starts a pairing session -> receives 6-digit PIN + QR URI.
-      final startRes =
-          await _postJson(client, '$webBase/api/web/pair/start', const {});
+      final startRes = await _postJson(
+        client,
+        '$webBase/api/web/pair/start',
+        const {},
+        webToken: server.webSessionToken,
+      );
       expect(startRes.status, HttpStatus.ok);
       final session = LanSyncHostPairingSession.fromJson(startRes.body);
       expect(session.pin.length, 6);
@@ -76,7 +88,7 @@ void main() {
       expect(parsedQr, isNotNull);
       expect(parsedQr!.pin, session.pin);
 
-      // 3. Mobile runs X25519 + PIN pairing handshake.
+      // 3. Mobile runs client-proof-first X25519 + PIN pairing handshake.
       final mobileKp = await LanSyncCrypto.generateX25519KeyPair();
       final mobilePub = await mobileKp.extractPublicKey();
       final clientNonce = base64Encode(LanSyncCrypto.randomBytes(16));
@@ -86,12 +98,13 @@ void main() {
         'clientNonceB64': clientNonce,
       });
       expect(initRes.status, HttpStatus.ok);
+      // Security regression check: /pair/init MUST NOT expose serverProofB64!
+      expect(initRes.body.containsKey('serverProofB64'), isFalse);
 
       final challengeId = initRes.body['challengeId'] as String;
       final serverPubBytes =
           base64Decode(initRes.body['serverEphemeralPubKeyB64'] as String);
       final serverNonce = initRes.body['serverNonceB64'] as String;
-      final serverProof = initRes.body['serverProofB64'] as String;
 
       final pairingKey = await LanSyncCrypto.derivePairingKey(
         localKeyPair: mobileKp,
@@ -100,18 +113,6 @@ void main() {
         hostId: session.hostId,
         clientNonceB64: clientNonce,
         serverNonceB64: serverNonce,
-      );
-
-      final expectedServerProof = await LanSyncCrypto.computePairingProof(
-        pairingKey: pairingKey,
-        role: 'server-proof',
-        hostId: session.hostId,
-        clientNonceB64: clientNonce,
-        serverNonceB64: serverNonce,
-      );
-      expect(
-        LanSyncCrypto.verifyProofConstantTime(serverProof, expectedServerProof),
-        isTrue,
       );
 
       final deviceId = newUuidV7();
@@ -147,6 +148,20 @@ void main() {
         expectedDirection: 'pair_res',
       );
       expect(pairConfirm['ok'], isTrue);
+      final expectedServerProof = await LanSyncCrypto.computePairingProof(
+        pairingKey: pairingKey,
+        role: 'server-proof',
+        hostId: session.hostId,
+        clientNonceB64: clientNonce,
+        serverNonceB64: serverNonce,
+      );
+      expect(
+        LanSyncCrypto.verifyProofConstantTime(
+          pairConfirm['serverProofB64']?.toString() ?? '',
+          expectedServerProof,
+        ),
+        isTrue,
+      );
       expect(store.pairedDevices.length, 1);
 
       // 4. Mobile pushes a currency + account row (encrypted).
@@ -204,6 +219,7 @@ void main() {
           clientTimeMs: DateTime.now().millisecondsSinceEpoch,
           rows: const [],
         ).toJson(),
+        webToken: server.webSessionToken,
       );
       expect(webPull.status, HttpStatus.ok);
       final webPullDelta = LanSyncDeltaResponse.fromJson(webPull.body);
@@ -233,6 +249,7 @@ void main() {
             ),
           ],
         ).toJson(),
+        webToken: server.webSessionToken,
       );
       expect(webEdit.status, HttpStatus.ok);
       final webEditDelta = LanSyncDeltaResponse.fromJson(webEdit.body);
@@ -269,6 +286,7 @@ void main() {
         client,
         '$webBase/api/web/devices/revoke',
         {'deviceId': deviceId},
+        webToken: server.webSessionToken,
       );
       expect(revokeRes.status, HttpStatus.ok);
 
@@ -294,8 +312,12 @@ void main() {
       final webBase = 'http://127.0.0.1:${server.boundWebPort}';
 
       // Start pairing session on Release host.
-      final startRes =
-          await _postJson(client, '$webBase/api/web/pair/start', const {});
+      final startRes = await _postJson(
+        client,
+        '$webBase/api/web/pair/start',
+        const {},
+        webToken: server.webSessionToken,
+      );
       expect(startRes.status, HttpStatus.ok);
       expect(startRes.body['environment'], kLanSyncEnvRelease);
 
@@ -338,12 +360,17 @@ void main() {
             ),
           ],
         ).toJson(),
+        webToken: server.webSessionToken,
       );
       expect(webPush.status, HttpStatus.ok);
       expect(store.totalRowCount, 1);
 
-      final resetRes =
-          await _postJson(client, '$webBase/api/web/reset', const {});
+      final resetRes = await _postJson(
+        client,
+        '$webBase/api/web/reset',
+        const {},
+        webToken: server.webSessionToken,
+      );
       expect(resetRes.status, HttpStatus.ok);
       expect(resetRes.body['ok'], isTrue);
       expect(store.totalRowCount, 0);
@@ -355,6 +382,60 @@ void main() {
           .cast<String, Object?>();
       expect(statusBody['rowCount'], 0);
       expect(statusBody['environment'], kLanSyncEnvRelease);
+      expect(statusBody['webSessionToken'], server.webSessionToken);
+    });
+
+    test('Rejects CSRF, cross-origin Origin, missing token, wrong Content-Type & oversized body',
+        () async {
+      final webBase = 'http://127.0.0.1:${server.boundWebPort}';
+      final lanBase = 'http://127.0.0.1:${server.boundLanPort}';
+
+      // Missing X-Butterfly-Web-Token -> 403
+      final noToken = await _postJson(
+        client,
+        '$webBase/api/web/reset',
+        const {},
+      );
+      expect(noToken.status, HttpStatus.forbidden);
+
+      // Evil Origin header -> 403 even with valid token
+      final evilOrigin = await _postJson(
+        client,
+        '$webBase/api/web/reset',
+        const {},
+        webToken: server.webSessionToken,
+        extraHeaders: {'Origin': 'https://attacker.example'},
+      );
+      expect(evilOrigin.status, HttpStatus.forbidden);
+
+      // text/plain simple CORS bypass attempt -> 415 Unsupported Media Type
+      final plainReq = await client.postUrl(Uri.parse('$webBase/api/web/reset'));
+      plainReq.headers.contentType = ContentType.text;
+      plainReq.headers.set('X-Butterfly-Web-Token', server.webSessionToken);
+      plainReq.write('{}');
+      final plainRes = await plainReq.close();
+      await plainRes.drain<void>();
+      expect(plainRes.statusCode, HttpStatus.unsupportedMediaType);
+
+      // Cross-Site WebSocket Hijacking (/api/web/ws without token) -> 403
+      await expectLater(
+        () => WebSocket.connect('ws://127.0.0.1:${server.boundWebPort}/api/web/ws'),
+        throwsA(anything),
+      );
+      // With valid token -> connects cleanly
+      final validWs = await WebSocket.connect(
+        'ws://127.0.0.1:${server.boundWebPort}/api/web/ws?token=${Uri.encodeQueryComponent(server.webSessionToken)}',
+      );
+      await validWs.close();
+
+      // Oversized body on control endpoint (> 64 KB) -> 413
+      final hugeBody = {'pad': 'A' * (80 * 1024)};
+      final tooLarge = await _postJson(
+        client,
+        '$lanBase/api/lan/unpair',
+        hugeBody,
+      );
+      expect(tooLarge.status, HttpStatus.requestEntityTooLarge);
     });
   });
 

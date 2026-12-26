@@ -199,7 +199,7 @@ final peopleBalancesProvider = StreamProvider<List<PersonBalance>>(
 );
 
 final openReceivablesProvider =
-    StreamProvider.family<List<OpenReceivablePosting>, String>(
+    StreamProvider.autoDispose.family<List<OpenReceivablePosting>, String>(
   (ref, personUuid) => ref
       .watch(ledgerRepositoryProvider)
       .watchOpenReceivablesForPerson(personUuid),
@@ -210,7 +210,7 @@ final providersListProvider = StreamProvider<List<FinancialProvider>>(
 );
 
 final providerPackagesProvider =
-    StreamProvider.family<List<ProviderPackage>, String?>(
+    StreamProvider.autoDispose.family<List<ProviderPackage>, String?>(
   (ref, providerUuid) => ref
       .watch(providerRepositoryProvider)
       .watchPackages(providerUuid: providerUuid),
@@ -221,7 +221,7 @@ final merchantsProvider = StreamProvider<List<Merchant>>(
 );
 
 final merchantAliasesProvider =
-    StreamProvider.family<List<MerchantAlias>, String?>(
+    StreamProvider.autoDispose.family<List<MerchantAlias>, String?>(
   (ref, merchantUuid) => ref
       .watch(merchantRepositoryProvider)
       .watchAliases(merchantUuid: merchantUuid),
@@ -237,7 +237,7 @@ final allSchedulesProvider = StreamProvider<List<LedgerSchedule>>(
 );
 
 final scheduleOccurrencesProvider =
-    StreamProvider.family<List<ScheduleOccurrence>, String>(
+    StreamProvider.autoDispose.family<List<ScheduleOccurrence>, String>(
   (ref, scheduleUuid) =>
       ref.watch(scheduleRepositoryProvider).watchOccurrences(scheduleUuid),
 );
@@ -248,13 +248,13 @@ final allScheduleOccurrencesProvider =
 );
 
 final stagedEventsProvider =
-    StreamProvider.family<List<StagedEvent>, StagedEventStatus?>(
+    StreamProvider.autoDispose.family<List<StagedEvent>, StagedEventStatus?>(
   (ref, status) =>
       ref.watch(stagedEventRepositoryProvider).watchAll(status: status),
 );
 
 final stagedEventsForEntryProvider =
-    StreamProvider.family<List<StagedEvent>, String>(
+    StreamProvider.autoDispose.family<List<StagedEvent>, String>(
   (ref, entryUuid) =>
       ref.watch(stagedEventRepositoryProvider).watchByLinkedEntry(entryUuid),
 );
@@ -284,7 +284,7 @@ final monthlyDuesProvider =
       ref.watch(ledgerRepositoryProvider).watchMonthlyDues(ym.year, ym.month),
 );
 
-final taxYtdProvider = StreamProvider.family<TaxYtdSummary, int>(
+final taxYtdProvider = StreamProvider.autoDispose.family<TaxYtdSummary, int>(
   (ref, year) => ref.watch(ledgerRepositoryProvider).watchTaxYtd(year),
 );
 
@@ -318,7 +318,7 @@ final activityFeedProvider =
 );
 
 final entryDetailsProvider =
-    StreamProvider.family<EntryWithDetails?, String>(
+    StreamProvider.autoDispose.family<EntryWithDetails?, String>(
   (ref, entryUuid) =>
       ref.watch(ledgerRepositoryProvider).watchEntryDetails(entryUuid),
 );
@@ -326,7 +326,7 @@ final entryDetailsProvider =
 /// Reactive stream of daily ledger rollup buckets for [range], backed by the
 /// local materialized daily cache for completed past days (`date < today`).
 final dailyRollupsProvider =
-    StreamProvider.family<List<DailyRollupBucket>, DateRange>(
+    StreamProvider.autoDispose.family<List<DailyRollupBucket>, DateRange>(
   (ref, range) => ref.watch(ledgerRepositoryProvider).watchDailyRollups(range),
 );
 
@@ -506,13 +506,18 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
   final currentMonthEndIso = formatIsoDate(
     DateTime(asOfDate.year, asOfDate.month + 1, 0),
   );
+  final cardCycleWindowStartIso =
+      formatIsoDate(addCalendarDays(asOfDate, -75));
   for (final bal in balances) {
     if (!isRevolvingCreditCardAccount(bal.account, groupById)) continue;
     if (bal.balanceMinor <= 0) continue;
     final cardEntries = ref
             .watch(
               activityFeedProvider(
-                ActivityFilter(accountUuid: bal.account.uuid),
+                ActivityFilter(
+                  accountUuid: bal.account.uuid,
+                  startDate: cardCycleWindowStartIso,
+                ),
               ),
             )
             .asData
@@ -647,7 +652,7 @@ final dailyBudgetSuggestionProvider =
     cycleDate,
     weekStartDay: prefs.weekStartDay,
   );
-  final weekEnd = weekStart.add(const Duration(days: 6));
+  final weekEnd = addCalendarDays(weekStart, 6);
   final monthStart = DateTime(cycleDate.year, cycleDate.month, 1);
   final monthEnd = DateTime(cycleDate.year, cycleDate.month + 1, 0);
 

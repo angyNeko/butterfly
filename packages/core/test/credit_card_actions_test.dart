@@ -31,7 +31,12 @@ class _LedgerRepo implements LedgerRepository {
 }
 
 class _AccountRepo implements AccountRepository {
+  final List<LedgerAccount> seeded = [];
   final List<LedgerAccount> upserted = [];
+
+  @override
+  Stream<List<LedgerAccount>> watchAll({bool includeArchived = false}) =>
+      Stream.value(seeded);
 
   @override
   Future<void> upsert(LedgerAccount account) async {

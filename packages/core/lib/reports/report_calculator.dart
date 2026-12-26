@@ -12,6 +12,11 @@ import '../utils/schedule_template.dart';
 /// Pure-Dart analytics and forecasting calculator for Weekly and Monthly
 /// Reports. Zero Flutter or Drift dependencies so it works identically on
 /// mobile, web, and unit tests.
+///
+/// Uses `9007199254740991` (IEEE-754 `MAX_SAFE_INTEGER`) as a JS-safe positive
+/// clamp ceiling (`1 << 60` overflows 32-bit JS bit-shifts to `0` on Web).
+const int _kMaxSafeMinor = 9007199254740991;
+
 abstract final class ReportCalculator {
   static const List<int> supportedMonthlyWindows = [3, 6, 9, 12];
 
@@ -27,7 +32,7 @@ abstract final class ReportCalculator {
     final d = dateOnly(date);
     final safeStart = weekStartDay.clamp(DateTime.monday, DateTime.sunday);
     final diff = (d.weekday - safeStart + 7) % 7;
-    return d.subtract(Duration(days: diff));
+    return addCalendarDays(d, -diff);
   }
 
   /// Returns Monday of the ISO week containing [date].
@@ -36,7 +41,7 @@ abstract final class ReportCalculator {
 
   /// Returns Sunday of the ISO week containing [date].
   static DateTime endOfIsoWeek(DateTime date) =>
-      startOfIsoWeek(date).add(const Duration(days: 6));
+      addCalendarDays(startOfIsoWeek(date), 6);
 
   /// First day of month shifted by [deltaMonths].
   static DateTime shiftMonth(DateTime monthStart, int deltaMonths) =>
@@ -71,7 +76,7 @@ abstract final class ReportCalculator {
   }) {
     final upperCcy = currencyCode.toUpperCase();
     final todayDate = dateOnly(today);
-    final windowStart = todayDate.subtract(Duration(days: lookbackDays - 1));
+    final windowStart = addCalendarDays(todayDate, -(lookbackDays - 1));
     final startIso = formatIsoDate(windowStart);
     final endIso = formatIsoDate(todayDate);
     final cashFlowOnly = lens == ReportLedgerLens.cashFlow;
@@ -278,9 +283,9 @@ abstract final class ReportCalculator {
     int weekStartDay = DateTime.monday,
   }) {
     final start = startOfWeek(weekStart, weekStartDay: weekStartDay);
-    final end = start.add(const Duration(days: 6));
-    final prevStart = start.subtract(const Duration(days: 7));
-    final prevEnd = start.subtract(const Duration(days: 1));
+    final end = addCalendarDays(start, 6);
+    final prevStart = addCalendarDays(start, -7);
+    final prevEnd = addCalendarDays(start, -1);
     final todayDate = dateOnly(today);
     final upperCcy = currencyCode.toUpperCase();
     final isCashFlow = lens == ReportLedgerLens.cashFlow;
@@ -463,15 +468,15 @@ abstract final class ReportCalculator {
     var noSpendDays = 0;
 
     for (var i = 0; i < 7; i++) {
-      final d = start.add(Duration(days: i));
+      final d = addCalendarDays(start, i);
       final iso = formatIsoDate(d);
       final isToday = iso == todayIso;
       final isFuture = d.isAfter(todayDate);
 
-      final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aInc = (actualIncByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aInc = (actualIncByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
 
       // For future days: project full daily discretionary rate + pending scheduled bills/income.
       // For today: project any remaining scheduled unpaid bills/income due today,
@@ -840,10 +845,10 @@ abstract final class ReportCalculator {
       final isFuture = m.year > todayDate.year ||
           (m.year == todayDate.year && m.month > todayDate.month);
 
-      final aDisc = (monthActualDisc[ymKey] ?? 0).clamp(0, 1 << 60);
-      final aBills = (monthActualBills[ymKey] ?? 0).clamp(0, 1 << 60);
-      final aDebt = (monthActualDebt[ymKey] ?? 0).clamp(0, 1 << 60);
-      final aInc = (monthActualInc[ymKey] ?? 0).clamp(0, 1 << 60);
+      final aDisc = (monthActualDisc[ymKey] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aBills = (monthActualBills[ymKey] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aDebt = (monthActualDebt[ymKey] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aInc = (monthActualInc[ymKey] ?? 0).clamp(0, _kMaxSafeMinor);
 
       final remainingFutureDays = isFuture
           ? daysInM
@@ -892,10 +897,10 @@ abstract final class ReportCalculator {
       final isToday = iso == todayIso;
       final isFuture = d.isAfter(todayDate);
 
-      final aDisc = (dayActualDisc[iso] ?? 0).clamp(0, 1 << 60);
-      final aExcl = (dayActualExcl[iso] ?? 0).clamp(0, 1 << 60);
-      final aDebt = (dayActualDebt[iso] ?? 0).clamp(0, 1 << 60);
-      final aInc = (dayActualInc[iso] ?? 0).clamp(0, 1 << 60);
+      final aDisc = (dayActualDisc[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aExcl = (dayActualExcl[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aDebt = (dayActualDebt[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aInc = (dayActualInc[iso] ?? 0).clamp(0, _kMaxSafeMinor);
       final pDisc = isFuture ? projectionRate : 0;
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
@@ -981,13 +986,13 @@ abstract final class ReportCalculator {
       while (!cursor.isAfter(effectivePatternEnd)) {
         final iso = formatIsoDate(cursor);
         final idx = cursor.weekday - 1;
-        final disc = (dayActualDisc[iso] ?? 0).clamp(0, 1 << 60);
-        final excl = (dayActualExcl[iso] ?? 0).clamp(0, 1 << 60);
+        final disc = (dayActualDisc[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+        final excl = (dayActualExcl[iso] ?? 0).clamp(0, _kMaxSafeMinor);
         final spend =
             spendMode == ReportSpendMode.discretionary ? disc : (disc + excl);
         weekdayTotals[idx] += spend;
         weekdayCounts[idx]++;
-        cursor = cursor.add(const Duration(days: 1));
+        cursor = addCalendarDays(cursor, 1);
       }
     }
     final weekdayPattern = List<WeekdayAvgPoint>.generate(7, (i) {
@@ -1105,7 +1110,7 @@ abstract final class ReportCalculator {
               ? '#0EA5E9'
               : accById[e.key]?.colorHex,
           amountMinor: e.value,
-          previousAmountMinor: (prevByAcc[e.key] ?? 0).clamp(0, 1 << 60),
+          previousAmountMinor: (prevByAcc[e.key] ?? 0).clamp(0, _kMaxSafeMinor),
           shareFraction: total > 0 ? e.value / total : 0.0,
           entryCount: currentCountByAcc[e.key] ?? 0,
         ),
@@ -1378,9 +1383,9 @@ abstract final class ReportCalculator {
     final isCashFlow = lens == ReportLedgerLens.cashFlow;
 
     final targetIso = formatIsoDate(targetDate);
-    final prevIso = formatIsoDate(targetDate.subtract(const Duration(days: 1)));
+    final prevIso = formatIsoDate(addCalendarDays(targetDate, -1));
     final todayIso = formatIsoDate(todayDate);
-    final last30Start = targetDate.subtract(const Duration(days: 29));
+    final last30Start = addCalendarDays(targetDate, -29);
     final last30StartIso = formatIsoDate(last30Start);
 
     final periodState = targetDate.isBefore(todayDate)
@@ -1404,7 +1409,7 @@ abstract final class ReportCalculator {
         : (historicalDailyAvg > 0 ? historicalDailyAvg : dailyLimitMinor);
 
     // Compute same-weekday average over the trailing 28 days (excluding targetDate).
-    final weekdayWindowStart = todayDate.subtract(const Duration(days: 28));
+    final weekdayWindowStart = addCalendarDays(todayDate, -28);
     final weekdaySpendByDay = <String, int>{};
     for (final b in baselineRollups) {
       if (b.currencyCode.toUpperCase() != upperCcy) continue;
@@ -1434,7 +1439,7 @@ abstract final class ReportCalculator {
     var matchingWeekdays = 0;
     for (var cursor = weekdayWindowStart;
         !cursor.isAfter(todayDate);
-        cursor = cursor.add(const Duration(days: 1))) {
+        cursor = addCalendarDays(cursor, 1)) {
       if (cursor.weekday == targetDate.weekday &&
           formatIsoDate(cursor) != targetIso) {
         matchingWeekdays++;
@@ -1591,15 +1596,15 @@ abstract final class ReportCalculator {
     // Build 30-day daily activity series ending on targetDate (and 7-day context slice).
     final last30Days = <ReportDayPoint>[];
     for (var i = 0; i < 30; i++) {
-      final d = last30Start.add(Duration(days: i));
+      final d = addCalendarDays(last30Start, i);
       final iso = formatIsoDate(d);
       final isToday = iso == todayIso;
       final isFuture = d.isAfter(todayDate);
 
-      final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, 1 << 60);
-      final aInc = (actualIncByDay[iso] ?? 0).clamp(0, 1 << 60);
+      final aDisc = (actualDiscByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aExcl = (actualExclByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aDebt = (actualDebtByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
+      final aInc = (actualIncByDay[iso] ?? 0).clamp(0, _kMaxSafeMinor);
       final pDisc = isFuture ? projectionRate : 0;
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
@@ -1813,7 +1818,7 @@ abstract final class ReportCalculator {
   }) {
     final safeWindow = windowDays < 1 ? 1 : windowDays;
     final end = dateOnly(endDate ?? today);
-    final start = end.subtract(Duration(days: safeWindow - 1));
+    final start = addCalendarDays(end, -(safeWindow - 1));
     final upperCcy = currencyCode.toUpperCase();
 
     final discByDay = <String, int>{};
@@ -1837,7 +1842,7 @@ abstract final class ReportCalculator {
     DailyLimitDayStatus? worstDay;
 
     for (var i = 0; i < safeWindow; i++) {
-      final d = start.add(Duration(days: i));
+      final d = addCalendarDays(start, i);
       final iso = formatIsoDate(d);
       final rawSpent = discByDay[iso] ?? 0;
       final spent = rawSpent < 0 ? 0 : rawSpent;

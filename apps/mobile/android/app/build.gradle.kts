@@ -90,6 +90,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            val allowDebugSignedRelease =
+                project.findProperty("allowDebugSignedRelease")?.toString()?.toBoolean() == true
+            val isReleaseTaskRequested = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
+            if (!keystorePropertiesFile.exists() && isReleaseTaskRequested && !allowDebugSignedRelease) {
+                throw GradleException(
+                    "Release signing requires apps/mobile/android/key.properties " +
+                        "(or pass -PallowDebugSignedRelease=true for local dry-runs).",
+                )
+            }
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {

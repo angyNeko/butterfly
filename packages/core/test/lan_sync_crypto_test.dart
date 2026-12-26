@@ -140,6 +140,47 @@ void main() {
         throwsA(anything),
       );
 
+      // Unauthenticated/forged envelope with a valid nonce MUST NOT poison
+      // the replay guard before AES-GCM MAC verification succeeds.
+      final freshEnvelope = await LanSyncCrypto.encryptEnvelope(
+        keyBytes: key,
+        deviceId: 'dev-1',
+        direction: 'req',
+        payload: {'sinceSeq': 13},
+        timestampMs: now,
+      );
+      final forgedSameNonce = Map<String, Object?>.from(freshEnvelope)
+        ..['mac'] = base64Encode(List<int>.filled(16, 0));
+      await expectLater(
+        () => LanSyncCrypto.decryptEnvelope(
+          keyBytes: key,
+          envelope: forgedSameNonce,
+          expectedDirection: 'req',
+          nowEpochMs: now + 100,
+          nonceGuard: guard.accept,
+        ),
+        throwsA(anything),
+      );
+      // Authentic envelope with that nonce still succeeds because the forged
+      // packet did not record the nonce.
+      final afterForged = await LanSyncCrypto.decryptEnvelope(
+        keyBytes: key,
+        envelope: freshEnvelope,
+        expectedDirection: 'req',
+        nowEpochMs: now + 200,
+        nonceGuard: guard.accept,
+      );
+      expect(afterForged['sinceSeq'], 13);
+
+      // Replay guard enforces maxEntries bound via FIFO eviction.
+      final boundedGuard = LanSyncNonceReplayGuard(maxEntries: 3);
+      expect(boundedGuard.accept('d:n1', now), isTrue);
+      expect(boundedGuard.accept('d:n2', now), isTrue);
+      expect(boundedGuard.accept('d:n3', now), isTrue);
+      expect(boundedGuard.accept('d:n4', now), isTrue);
+      expect(boundedGuard.length, 3);
+      expect(boundedGuard.accept('d:n4', now), isFalse);
+
       // Stale timestamp outside replay window must fail.
       await expectLater(
         () => LanSyncCrypto.decryptEnvelope(

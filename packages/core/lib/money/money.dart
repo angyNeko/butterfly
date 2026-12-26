@@ -256,7 +256,7 @@ class Money implements Comparable<Money> {
   }) {
     final isNeg = minor < 0;
     final absMinor = minor.abs();
-    final factor = currency.minorUnitFactor;
+    final factor = currency.minorUnitFactor <= 0 ? 1 : currency.minorUnitFactor;
     final whole = absMinor ~/ factor;
     final remainder = absMinor % factor;
 

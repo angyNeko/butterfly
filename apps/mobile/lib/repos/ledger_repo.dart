@@ -36,14 +36,58 @@ class DriftLedgerRepository implements LedgerRepository {
   Future<void> deleteDraft(String entryUuid) {
     return db.transaction(() async {
       final existing = await (db.select(db.entries)
-            ..where((t) => t.uuid.equals(entryUuid)))
+            ..where((t) => t.uuid.equals(entryUuid) & t.deletedAt.isNull()))
           .getSingleOrNull();
       if (existing == null) return;
       if (existing.status != EntryStatus.draft.dbValue) {
         throw ImmutablePostedEntryException(entryUuid);
       }
-      await (db.delete(db.entries)..where((t) => t.uuid.equals(entryUuid)))
-          .go();
+      final hasSyncedPostings = await (db.select(db.postings)
+            ..where(
+              (t) =>
+                  t.entryUuid.equals(entryUuid) &
+                  t.syncSeq.isBiggerThanValue(0),
+            ))
+          .get();
+      final hasSyncedItems = await (db.select(db.receiptItems)
+            ..where(
+              (t) =>
+                  t.entryUuid.equals(entryUuid) &
+                  t.syncSeq.isBiggerThanValue(0),
+            ))
+          .get();
+      if (existing.syncSeq > 0 ||
+          hasSyncedPostings.isNotEmpty ||
+          hasSyncedItems.isNotEmpty) {
+        // Emit soft-delete tombstones so LAN sync removes the draft on paired devices.
+        final now = nowEpochMs();
+        await (db.update(db.postings)
+              ..where((t) => t.entryUuid.equals(entryUuid) & t.deletedAt.isNull()))
+            .write(
+          PostingsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+        await (db.update(db.receiptItems)
+              ..where((t) => t.entryUuid.equals(entryUuid) & t.deletedAt.isNull()))
+            .write(
+          ReceiptItemsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+        await (db.update(db.entries)..where((t) => t.uuid.equals(entryUuid)))
+            .write(
+          EntriesCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+      } else {
+        await (db.delete(db.entries)..where((t) => t.uuid.equals(entryUuid)))
+            .go();
+      }
     });
   }
 
@@ -1602,6 +1646,16 @@ class DriftLedgerRepository implements LedgerRepository {
           'Account ${p.accountUuid} does not exist.',
         );
       }
+      final isSingleCurrencyBalanceAccount = !account.isSystem &&
+          (account.nature == AccountNature.asset.dbValue ||
+              account.nature == AccountNature.liability.dbValue);
+      if (isSingleCurrencyBalanceAccount &&
+          account.currencyCode.toUpperCase() != p.currencyCode.toUpperCase()) {
+        throw InvalidPostingException(
+          'Posting currency (${p.currencyCode.toUpperCase()}) does not match '
+          'account "${account.name}" currency (${account.currencyCode.toUpperCase()}).',
+        );
+      }
       final isArAp = account.code == SystemAccountCodes.accountsReceivable ||
           account.code == SystemAccountCodes.accountsPayable;
       if (isArAp) {
@@ -1654,15 +1708,49 @@ class DriftLedgerRepository implements LedgerRepository {
             ..where((t) => t.uuid.equals(entryUuid)))
           .getSingleOrNull();
       if (existing != null) {
-        if (existing.status != EntryStatus.draft.dbValue) {
+        if (existing.deletedAt == null &&
+            existing.status != EntryStatus.draft.dbValue) {
           throw ImmutablePostedEntryException(entryUuid);
         }
-        // Clear existing draft lines before replacing them.
+        // Soft-delete already-synced draft lines so remote peers receive
+        // tombstones; hard-delete unsynced local draft lines.
+        await (db.update(db.postings)
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(entryUuid) &
+                    t.syncSeq.isBiggerThanValue(0) &
+                    t.deletedAt.isNull(),
+              ))
+            .write(
+          PostingsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
         await (db.delete(db.postings)
-              ..where((t) => t.entryUuid.equals(entryUuid)))
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(entryUuid) & t.syncSeq.equals(0),
+              ))
             .go();
+        await (db.update(db.receiptItems)
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(entryUuid) &
+                    t.syncSeq.isBiggerThanValue(0) &
+                    t.deletedAt.isNull(),
+              ))
+            .write(
+          ReceiptItemsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
         await (db.delete(db.receiptItems)
-              ..where((t) => t.entryUuid.equals(entryUuid)))
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(entryUuid) & t.syncSeq.equals(0),
+              ))
             .go();
       }
     }
@@ -1676,6 +1764,7 @@ class DriftLedgerRepository implements LedgerRepository {
             merchantUuid: Value(draft.merchantUuid),
             memo: Value(draft.memo),
             externalRef: Value(draft.externalRef),
+            deletedAt: const Value(null),
             updatedAt: now,
           ),
         );

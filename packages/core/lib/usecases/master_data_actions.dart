@@ -232,12 +232,14 @@ class MasterDataActions {
     final normalizedCode = code.trim().toUpperCase();
     final trimmedSymbol = symbol.trim();
     if (normalizedCode.length < 3 || trimmedSymbol.isEmpty) return false;
+    final parsedFactor = int.tryParse(minorUnitFactorText.trim()) ?? 100;
+    if (parsedFactor <= 0) return false;
     await currencies.upsert(
       CurrencyRecord(
         uuid: existing?.uuid ?? newUuidV7(),
         code: normalizedCode,
         symbol: trimmedSymbol,
-        minorUnitFactor: int.tryParse(minorUnitFactorText.trim()) ?? 100,
+        minorUnitFactor: parsedFactor,
         isDefault: existing?.isDefault ?? false,
       ),
     );
@@ -253,12 +255,14 @@ class MasterDataActions {
   }) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return false;
+    final parsedCount = int.tryParse(intervalCountText.trim()) ?? 1;
+    if (parsedCount <= 0) return false;
     await cadences.upsert(
       ScheduleCadence(
         uuid: existing?.uuid ?? newUuidV7(),
         name: trimmed,
         intervalUnit: intervalUnit,
-        intervalCount: int.tryParse(intervalCountText.trim()) ?? 1,
+        intervalCount: parsedCount,
         dayOfMonthSpec: _blankToNull(dayOfMonthSpec),
       ),
     );

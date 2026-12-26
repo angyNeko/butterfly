@@ -11,6 +11,9 @@ import 'package:butterfly_mobile/native/saf_backup_service.dart';
 import 'package:butterfly_mobile/native/v3_backup_importer.dart';
 import 'package:butterfly_mobile/repos/entity_repos.dart';
 import 'package:butterfly_mobile/repos/ledger_queries.dart';
+import 'package:butterfly_mobile/repos/ledger_repo.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -498,6 +501,38 @@ void main() {
         ),
       );
 
+      // Save an unbalanced draft entry + custom forecast scenario + custom AI
+      // provider before exporting to verify:
+      // 1) unbalanced drafts do NOT brick restoreFromSqliteFile,
+      // 2) projection_scenarios & projection_adjustments survive restore,
+      // 3) local ai_providers are stripped from exported backup files.
+      final accountsBefore =
+          await DriftAccountRepository(db).watchAll().first;
+      final mayaAcc =
+          accountsBefore.firstWhere((a) => a.name == 'Maya Wallet');
+      await DriftLedgerRepository(db).saveDraft(
+        EntryDraft(
+          date: '2026-04-20',
+          kind: EntryKind.expense,
+          memo: 'Unfinished draft',
+          postings: [
+            PostingDraft.debit(
+              accountUuid: mayaAcc.uuid,
+              amountMinor: 12345,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+      );
+      await db.customStatement(
+        "INSERT INTO projection_scenarios (uuid, name, horizon_months, updated_at) "
+        "VALUES ('scen-test-1', 'Custom Forecast Plan', 9, 1700000000000)",
+      );
+      await db.customStatement(
+        "INSERT INTO projection_adjustments (uuid, scenario_uuid, title, target_date, amount_minor, updated_at) "
+        "VALUES ('adj-test-1', 'scen-test-1', 'Bonus', '2026-06-15', 500000, 1700000000000)",
+      );
+
       final safService = SafBackupService(db: db, preferencesRepo: prefsRepo);
       final csv = await safService.buildDoubleEntryLedgerCsv();
       expect(csv, contains('date,entry_uuid,kind,status'));
@@ -510,7 +545,19 @@ void main() {
         await safService.exportCleanSqliteSnapshotToFile(snapshotFile);
         expect(await snapshotFile.exists(), isTrue);
 
-        // Restore into a brand-new database and confirm full parity & 0 staged events.
+        // Verify exported snapshot stripped local ai_providers.
+        final inspectDb = AppDatabase(NativeDatabase(snapshotFile));
+        try {
+          final aiCount = await inspectDb
+              .customSelect('SELECT COUNT(*) AS cnt FROM ai_providers')
+              .getSingle();
+          expect(aiCount.read<int>('cnt'), 0);
+        } finally {
+          await inspectDb.close();
+        }
+
+        // Restore into a brand-new database and confirm full parity, draft &
+        // forecast scenario preservation, and 0 staged events.
         final restoredDb = AppDatabase.inMemory();
         try {
           final restoreService =
@@ -525,12 +572,35 @@ void main() {
           expect(byName['Maya Wallet'], 3160100);
           expect(byName['BPI Visa'], 238000);
 
+          final restoredScenarios = await restoredDb
+              .customSelect('SELECT name FROM projection_scenarios WHERE uuid = ?',
+                  variables: [Variable.withString('scen-test-1')])
+              .get();
+          expect(restoredScenarios, hasLength(1));
+          expect(
+            restoredScenarios.single.read<String>('name'),
+            'Custom Forecast Plan',
+          );
+
           final stagedInRestored =
               await DriftStagedEventRepository(restoredDb).watchAll().first;
           expect(stagedInRestored, isEmpty);
         } finally {
           await restoredDb.close();
         }
+
+        // Also verify V3BackupImporter succeeds when an existing payslip
+        // references a user wallet (ON DELETE RESTRICT regression check).
+        await db.customStatement(
+          "INSERT INTO payslips (uuid, payday_date, deposit_account_uuid, net_pay_minor, currency_code, updated_at) "
+          "VALUES ('payslip-restrict-1', '2026-04-15', '${mayaAcc.uuid}', 2500000, 'PHP', 1700000000000)",
+        );
+        final v3Fixture = File('${tempDir.path}/reimport_v3.json');
+        await v3Fixture.writeAsString('{"schemaVersion":3,"accounts":[],"transactions":[]}');
+        final reimportReport =
+            await V3BackupImporter(db, preferencesRepo: prefsRepo)
+                .importFile(v3Fixture);
+        expect(reimportReport.isLedgerBalanced, isTrue);
       } finally {
         await tempDir.delete(recursive: true);
       }

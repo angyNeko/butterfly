@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:butterfly_core/core.dart';
 import 'package:cryptography/cryptography.dart';
@@ -27,6 +28,11 @@ class _PendingPairingChallenge {
   });
 }
 
+class _PayloadTooLargeException implements Exception {
+  final int maxBytes;
+  const _PayloadTooLargeException(this.maxBytes);
+}
+
 class _ActivePairingState {
   final LanSyncHostPairingSession session;
   int failedAttempts = 0;
@@ -41,6 +47,12 @@ class _ActivePairingState {
 /// 3. UDP Discovery broadcaster & probe responder (`0.0.0.0:48766`) so Mobile
 ///    auto-discovers this PC on Wi-Fi.
 class LanSyncHostServer {
+  static const int defaultMaxControlBodyBytes = 64 * 1024;
+  static const int defaultMaxSyncBodyBytes = 32 * 1024 * 1024;
+  static const int maxPendingChallenges = 8;
+  static const int maxPairRequestsPerWindow = 10;
+  static const int pairRateWindowMs = 10000;
+
   final SyncHostStore store;
   final String environment;
   final int lanPort;
@@ -48,6 +60,8 @@ class LanSyncHostServer {
   final int discoveryPort;
   final bool enableDiscovery;
   final Directory? webRootDir;
+  final int maxControlBodyBytes;
+  final int maxSyncBodyBytes;
   final void Function(String line)? logger;
 
   HttpServer? _lanServer;
@@ -56,7 +70,10 @@ class LanSyncHostServer {
   Timer? _beaconTimer;
   Timer? _pairingExpiryTimer;
 
+  final String _webSessionToken =
+      base64Url.encode(LanSyncCrypto.randomBytes(24));
   final LanSyncNonceReplayGuard _replayGuard = LanSyncNonceReplayGuard();
+  final Map<String, List<int>> _pairRateByIp = {};
   final Set<WebSocket> _webSockets = {};
   final Map<String, Set<WebSocket>> _mobileSockets = {};
   _ActivePairingState? _activePairing;
@@ -70,12 +87,15 @@ class LanSyncHostServer {
     this.discoveryPort = kLanSyncDiscoveryPort,
     this.enableDiscovery = true,
     this.webRootDir,
+    this.maxControlBodyBytes = defaultMaxControlBodyBytes,
+    this.maxSyncBodyBytes = defaultMaxSyncBodyBytes,
     this.logger,
   });
 
   int get boundLanPort => _lanServer?.port ?? lanPort;
   int get boundWebPort => _webServer?.port ?? webPort;
   List<String> get lanIps => _cachedLanIps;
+  String get webSessionToken => _webSessionToken;
 
   LanSyncHostPairingSession? get activePairingSession {
     final active = _activePairing;
@@ -210,6 +230,33 @@ class LanSyncHostServer {
         return;
       }
 
+      // Guard against DNS rebinding against 127.0.0.1.
+      if (!_hasLoopbackHostHeader(req)) {
+        await _sendJson(req, HttpStatus.forbidden, {
+          'error': 'Forbidden Host header.',
+        });
+        return;
+      }
+
+      final path = req.uri.path;
+      if (path.startsWith('/api/')) {
+        final origin = req.headers.value('origin');
+        if (origin != null && !_isLoopbackOrigin(origin)) {
+          await _sendJson(req, HttpStatus.forbidden, {
+            'error': 'Cross-origin localhost request rejected.',
+          });
+          return;
+        }
+        final secFetchSite =
+            req.headers.value('sec-fetch-site')?.toLowerCase().trim();
+        if (secFetchSite == 'cross-site') {
+          await _sendJson(req, HttpStatus.forbidden, {
+            'error': 'Cross-site fetch rejected.',
+          });
+          return;
+        }
+      }
+
       _applyLocalhostCors(req);
       if (req.method == 'OPTIONS') {
         req.response.statusCode = HttpStatus.noContent;
@@ -217,8 +264,19 @@ class LanSyncHostServer {
         return;
       }
 
-      final path = req.uri.path;
       if (path == '/api/web/ws' && WebSocketTransformer.isUpgradeRequest(req)) {
+        final wsToken = req.uri.queryParameters['token'] ??
+            req.headers.value('x-butterfly-web-token') ??
+            '';
+        if (!LanSyncCrypto.verifyProofConstantTime(
+          wsToken,
+          _webSessionToken,
+        )) {
+          await _sendJson(req, HttpStatus.forbidden, {
+            'error': 'Missing or invalid Web session token.',
+          });
+          return;
+        }
         final ws = await WebSocketTransformer.upgrade(req);
         _webSockets.add(ws);
         ws.listen(
@@ -240,6 +298,7 @@ class LanSyncHostServer {
           'lanPort': boundLanPort,
           'serverSeq': store.serverSeq,
           'rowCount': store.totalRowCount,
+          'webSessionToken': _webSessionToken,
           'pairedDevices': store.pairedDevices
               .map((d) => d.toJson())
               .toList(growable: false),
@@ -248,20 +307,38 @@ class LanSyncHostServer {
         return;
       }
 
+      if (req.method == 'POST' && path.startsWith('/api/web/')) {
+        if (!_hasJsonContentType(req)) {
+          await _sendJson(req, HttpStatus.unsupportedMediaType, {
+            'error': 'Content-Type must be application/json.',
+          });
+          return;
+        }
+        final token = req.headers.value('x-butterfly-web-token') ?? '';
+        if (!LanSyncCrypto.verifyProofConstantTime(token, _webSessionToken)) {
+          await _sendJson(req, HttpStatus.forbidden, {
+            'error': 'Missing or invalid X-Butterfly-Web-Token.',
+          });
+          return;
+        }
+      }
+
       if (req.method == 'POST' && path == '/api/web/pair/start') {
+        await _readJsonBody(req, maxBytes: maxControlBodyBytes);
         final session = await startPairingSession();
         await _sendJson(req, HttpStatus.ok, session.toJson());
         return;
       }
 
       if (req.method == 'POST' && path == '/api/web/pair/cancel') {
+        await _readJsonBody(req, maxBytes: maxControlBodyBytes);
         cancelPairingSession();
         await _sendJson(req, HttpStatus.ok, {'ok': true});
         return;
       }
 
       if (req.method == 'POST' && path == '/api/web/devices/revoke') {
-        final body = await _readJsonBody(req);
+        final body = await _readJsonBody(req, maxBytes: maxControlBodyBytes);
         final deviceId = body['deviceId']?.toString() ?? '';
         if (deviceId.isEmpty) {
           await _sendJson(req, HttpStatus.badRequest, {
@@ -277,6 +354,7 @@ class LanSyncHostServer {
       }
 
       if (req.method == 'POST' && path == '/api/web/reset') {
+        await _readJsonBody(req, maxBytes: maxControlBodyBytes);
         await store.clearAllLedgerData();
         _log('Web cleared host ledger cache -> serverSeq=${store.serverSeq}');
         _broadcastWebEvent({'type': 'status_changed'});
@@ -288,7 +366,7 @@ class LanSyncHostServer {
       }
 
       if (req.method == 'POST' && path == '/api/web/sync') {
-        final body = await _readJsonBody(req);
+        final body = await _readJsonBody(req, maxBytes: maxSyncBodyBytes);
         final deltaReq = LanSyncDeltaRequest.fromJson(body);
         final res = await store.mergeDelta(deltaReq);
         if (res.acceptedCount > 0) {
@@ -317,6 +395,14 @@ class LanSyncHostServer {
       }
 
       await _sendJson(req, HttpStatus.notFound, {'error': 'Not found'});
+    } on _PayloadTooLargeException catch (e) {
+      await _sendJson(req, HttpStatus.requestEntityTooLarge, {
+        'error': 'Request body exceeds maximum size (${e.maxBytes} bytes).',
+      });
+    } on FormatException catch (e) {
+      await _sendJson(req, HttpStatus.badRequest, {
+        'error': e.message,
+      });
     } catch (e) {
       await _sendJson(req, HttpStatus.internalServerError, {
         'error': e.toString(),
@@ -435,7 +521,7 @@ class LanSyncHostServer {
     );
     req.response.headers.set(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization',
+      'Content-Type, Authorization, X-Butterfly-Web-Token',
     );
   }
 
@@ -443,7 +529,42 @@ class LanSyncHostServer {
     final uri = Uri.tryParse(origin);
     if (uri == null) return false;
     return (uri.scheme == 'http' || uri.scheme == 'https') &&
-        (uri.host == 'localhost' || uri.host == '127.0.0.1');
+        (uri.host == 'localhost' ||
+            uri.host == '127.0.0.1' ||
+            uri.host == '[::1]' ||
+            uri.host == '::1');
+  }
+
+  static bool _hasLoopbackHostHeader(HttpRequest req) {
+    final rawHost = req.headers.host ?? req.headers.value('host') ?? '';
+    if (rawHost.isEmpty) return true;
+    final hostOnly = rawHost.startsWith('[')
+        ? rawHost.split(']').first.substring(1)
+        : rawHost.split(':').first;
+    final normalized = hostOnly.trim().toLowerCase();
+    return normalized == '127.0.0.1' ||
+        normalized == 'localhost' ||
+        normalized == '::1';
+  }
+
+  static bool _hasJsonContentType(HttpRequest req) {
+    final ct = req.headers.contentType;
+    return ct != null && ct.mimeType.toLowerCase() == 'application/json';
+  }
+
+  bool _allowPairingRequestFromIp(String ip) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cutoff = now - pairRateWindowMs;
+    _pairRateByIp.removeWhere((_, timestamps) {
+      timestamps.removeWhere((ts) => ts < cutoff);
+      return timestamps.isEmpty;
+    });
+    final list = _pairRateByIp.putIfAbsent(ip, () => <int>[]);
+    if (list.length >= maxPairRequestsPerWindow) {
+      return false;
+    }
+    list.add(now);
+    return true;
   }
 
   // =========================================================================
@@ -471,6 +592,15 @@ class LanSyncHostServer {
         return;
       }
 
+      if (req.method == 'POST' && path.startsWith('/api/lan/')) {
+        if (!_hasJsonContentType(req)) {
+          await _sendJson(req, HttpStatus.unsupportedMediaType, {
+            'error': 'Content-Type must be application/json.',
+          });
+          return;
+        }
+      }
+
       if (req.method == 'POST' && path == '/api/lan/pair/init') {
         await _handlePairInit(req);
         return;
@@ -492,6 +622,14 @@ class LanSyncHostServer {
       }
 
       await _sendJson(req, HttpStatus.notFound, {'error': 'Not found'});
+    } on _PayloadTooLargeException catch (e) {
+      await _sendJson(req, HttpStatus.requestEntityTooLarge, {
+        'error': 'Request body exceeds maximum size (${e.maxBytes} bytes).',
+      });
+    } on FormatException catch (e) {
+      await _sendJson(req, HttpStatus.badRequest, {
+        'error': e.message,
+      });
     } catch (e) {
       await _sendJson(req, HttpStatus.internalServerError, {
         'error': e.toString(),
@@ -500,6 +638,14 @@ class LanSyncHostServer {
   }
 
   Future<void> _handlePairInit(HttpRequest req) async {
+    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    if (!_allowPairingRequestFromIp(remoteIp)) {
+      await _sendJson(req, HttpStatus.tooManyRequests, {
+        'error': 'Too many pairing requests. Please wait a few seconds.',
+      });
+      return;
+    }
+
     final active = _activePairing;
     if (active == null || active.session.isExpired) {
       _activePairing = null;
@@ -517,7 +663,16 @@ class LanSyncHostServer {
       return;
     }
 
-    final body = await _readJsonBody(req);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    active.challenges.removeWhere((_, c) => nowMs >= c.expiresAtEpochMs);
+    if (active.challenges.length >= maxPendingChallenges) {
+      await _sendJson(req, HttpStatus.tooManyRequests, {
+        'error': 'Too many pending pairing challenges. Try again shortly.',
+      });
+      return;
+    }
+
+    final body = await _readJsonBody(req, maxBytes: maxControlBodyBytes);
     final clientEnv = body['environment']?.toString();
     if (clientEnv != null &&
         clientEnv.isNotEmpty &&
@@ -560,14 +715,6 @@ class LanSyncHostServer {
       serverNonceB64: serverNonceB64,
     );
 
-    final serverProof = await LanSyncCrypto.computePairingProof(
-      pairingKey: pairingKey,
-      role: 'server-proof',
-      hostId: store.hostId,
-      clientNonceB64: clientNonceB64,
-      serverNonceB64: serverNonceB64,
-    );
-
     active.challenges[challengeId] = _PendingPairingChallenge(
       challengeId: challengeId,
       pairingKey: pairingKey,
@@ -576,6 +723,10 @@ class LanSyncHostServer {
       expiresAtEpochMs: active.session.expiresAtEpochMs,
     );
 
+    // SECURITY: Never emit serverProofB64 in /pair/init! Returning a PIN-bound
+    // MAC before the client authenticates would allow an offline 10^6 PIN
+    // brute-force oracle on Wi-Fi. Server proof is returned only in
+    // /pair/complete after verifying clientProofB64.
     await _sendJson(req, HttpStatus.ok, {
       'v': kLanSyncProtocolVersion,
       'environment': environment,
@@ -585,11 +736,18 @@ class LanSyncHostServer {
       'hostFingerprint': store.hostFingerprint,
       'serverEphemeralPubKeyB64': base64Encode(serverPub.bytes),
       'serverNonceB64': serverNonceB64,
-      'serverProofB64': serverProof,
     });
   }
 
   Future<void> _handlePairComplete(HttpRequest req) async {
+    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    if (!_allowPairingRequestFromIp(remoteIp)) {
+      await _sendJson(req, HttpStatus.tooManyRequests, {
+        'error': 'Too many pairing requests. Please wait a few seconds.',
+      });
+      return;
+    }
+
     final active = _activePairing;
     if (active == null || active.session.isExpired) {
       _activePairing = null;
@@ -598,8 +756,16 @@ class LanSyncHostServer {
       });
       return;
     }
+    if (active.failedAttempts >= kLanSyncMaxPairingAttempts) {
+      _activePairing = null;
+      _broadcastWebEvent({'type': 'status_changed'});
+      await _sendJson(req, HttpStatus.tooManyRequests, {
+        'error': 'Pairing locked after too many failed attempts. Start a new pairing session on Web.',
+      });
+      return;
+    }
 
-    final body = await _readJsonBody(req);
+    final body = await _readJsonBody(req, maxBytes: maxControlBodyBytes);
     final challengeId = body['challengeId']?.toString() ?? '';
     final clientProof = body['clientProofB64']?.toString() ?? '';
     final encryptedDevice = body['encryptedDevice'];
@@ -644,12 +810,25 @@ class LanSyncHostServer {
     }
 
     final pairingKeyBytes = await challenge.pairingKey.extractBytes();
-    final clearDevice = await LanSyncCrypto.decryptEnvelope(
-      keyBytes: pairingKeyBytes,
-      envelope: encryptedDevice.cast<String, Object?>(),
-      expectedDirection: 'pair',
-      nonceGuard: _replayGuard.accept,
-    );
+    Map<String, Object?> clearDevice;
+    try {
+      clearDevice = await LanSyncCrypto.decryptEnvelope(
+        keyBytes: pairingKeyBytes,
+        envelope: encryptedDevice.cast<String, Object?>(),
+        expectedDirection: 'pair',
+        nonceGuard: _replayGuard.accept,
+      );
+    } catch (_) {
+      active.failedAttempts++;
+      if (active.failedAttempts >= kLanSyncMaxPairingAttempts) {
+        _activePairing = null;
+        _broadcastWebEvent({'type': 'status_changed'});
+      }
+      await _sendJson(req, HttpStatus.unauthorized, {
+        'error': 'Invalid encrypted device pairing envelope.',
+      });
+      return;
+    }
 
     final clientEnv = clearDevice['environment']?.toString();
     if (clientEnv != null &&
@@ -671,6 +850,13 @@ class LanSyncHostServer {
     final syncKeyBytes = await LanSyncCrypto.deriveDeviceSyncKeyBytes(
       pairingKey: challenge.pairingKey,
       deviceId: deviceId,
+    );
+    final serverProof = await LanSyncCrypto.computePairingProof(
+      pairingKey: challenge.pairingKey,
+      role: 'server-proof',
+      hostId: store.hostId,
+      clientNonceB64: challenge.clientNonceB64,
+      serverNonceB64: challenge.serverNonceB64,
     );
 
     await store.addPairedDevice(
@@ -699,13 +885,14 @@ class LanSyncHostServer {
         'hostName': store.hostName,
         'hostFingerprint': store.hostFingerprint,
         'serverSeq': store.serverSeq,
+        'serverProofB64': serverProof,
       },
     );
     await _sendJson(req, HttpStatus.ok, responseEnvelope);
   }
 
   Future<void> _handleEncryptedSync(HttpRequest req) async {
-    final envelope = await _readJsonBody(req);
+    final envelope = await _readJsonBody(req, maxBytes: maxSyncBodyBytes);
     final deviceId = envelope['deviceId']?.toString() ?? '';
     final device = store.getPairedDevice(deviceId);
     if (device == null) {
@@ -767,7 +954,7 @@ class LanSyncHostServer {
   }
 
   Future<void> _handleEncryptedUnpair(HttpRequest req) async {
-    final envelope = await _readJsonBody(req);
+    final envelope = await _readJsonBody(req, maxBytes: maxControlBodyBytes);
     final deviceId = envelope['deviceId']?.toString() ?? '';
     final device = store.getPairedDevice(deviceId);
     if (device == null) {
@@ -804,8 +991,14 @@ class LanSyncHostServer {
     ws.listen(
       (message) async {
         if (authenticatedDeviceId != null) return;
+        final rawMsg = message.toString();
+        if (rawMsg.length > 16 * 1024) {
+          authTimer.cancel();
+          await ws.close(WebSocketStatus.messageTooBig, 'Payload too large');
+          return;
+        }
         try {
-          final decoded = jsonDecode(message.toString());
+          final decoded = jsonDecode(rawMsg);
           if (decoded is! Map) {
             await ws.close(WebSocketStatus.policyViolation, 'Invalid auth');
             return;
@@ -1050,8 +1243,40 @@ class LanSyncHostServer {
     return second >= 16 && second <= 31;
   }
 
-  Future<Map<String, Object?>> _readJsonBody(HttpRequest req) async {
-    final raw = await utf8.decoder.bind(req).join();
+  Future<Map<String, Object?>> _readJsonBody(
+    HttpRequest req, {
+    int maxBytes = defaultMaxControlBodyBytes,
+  }) async {
+    final hardCutBytes = maxBytes + (1024 * 1024);
+    if (req.contentLength > maxBytes) {
+      req.response.persistentConnection = false;
+      if (req.contentLength <= hardCutBytes) {
+        await req.drain<void>();
+      }
+      throw _PayloadTooLargeException(maxBytes);
+    }
+    final builder = BytesBuilder(copy: false);
+    var totalBytes = 0;
+    var exceeded = false;
+    await for (final chunk in req) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        exceeded = true;
+        builder.clear();
+        if (totalBytes > hardCutBytes) {
+          req.response.persistentConnection = false;
+          break;
+        }
+        continue;
+      }
+      builder.add(chunk);
+    }
+    if (exceeded) {
+      throw _PayloadTooLargeException(maxBytes);
+    }
+    final bytes = builder.takeBytes();
+    if (bytes.isEmpty) return const {};
+    final raw = utf8.decode(bytes);
     if (raw.trim().isEmpty) return const {};
     final decoded = jsonDecode(raw);
     if (decoded is! Map) {

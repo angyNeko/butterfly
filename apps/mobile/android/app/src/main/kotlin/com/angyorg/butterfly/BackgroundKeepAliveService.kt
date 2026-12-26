@@ -180,13 +180,16 @@ class BackgroundKeepAliveService : Service() {
         }
 
         fun stop(context: Context) {
+            isRunning = false
             try {
-                val intent = Intent(context, BackgroundKeepAliveService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.startService(intent)
-            } catch (_: Exception) {
                 context.stopService(Intent(context, BackgroundKeepAliveService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop keep-alive service", e)
+            }
+            try {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {
             }
         }
     }

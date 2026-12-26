@@ -46,6 +46,7 @@ class _PageActionOption {
 
 class _CompactShellState extends ConsumerState<CompactShell> {
   DateTime? _lastBackPress;
+  final Set<int> _visitedTabs = {CompactTabs.home};
 
   static const List<Widget> _tabs = [
     CompactDashboardView(),
@@ -432,6 +433,7 @@ class _CompactShellState extends ConsumerState<CompactShell> {
   @override
   Widget build(BuildContext context) {
     final currentIndex = ref.watch(compactTabProvider);
+    _visitedTabs.add(currentIndex);
 
     return PopScope(
       canPop: false,
@@ -459,7 +461,13 @@ class _CompactShellState extends ConsumerState<CompactShell> {
       },
       child: Scaffold(
         extendBody: true,
-        body: IndexedStack(index: currentIndex, children: _tabs),
+        body: IndexedStack(
+          index: currentIndex,
+          children: [
+            for (var i = 0; i < _tabs.length; i++)
+              _visitedTabs.contains(i) ? _tabs[i] : const SizedBox.shrink(),
+          ],
+        ),
         bottomNavigationBar: _HyperFloatingDock(
           currentIndex: currentIndex,
           onSelectTab: (index) {

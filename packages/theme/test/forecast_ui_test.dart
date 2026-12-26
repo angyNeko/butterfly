@@ -60,7 +60,7 @@ void main() {
       expect(find.text('End Bal'), findsOneWidget);
       expect(find.text('Income'), findsOneWidget);
       expect(find.text('Bills'), findsOneWidget);
-      expect(find.text('Loans'), findsOneWidget);
+      expect(find.text('Cards & Loans'), findsOneWidget);
       expect(find.text('Extras'), findsOneWidget);
       expect(find.text('Daily'), findsOneWidget);
     },

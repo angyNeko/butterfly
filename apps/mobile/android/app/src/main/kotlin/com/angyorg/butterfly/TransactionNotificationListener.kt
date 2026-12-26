@@ -157,7 +157,18 @@ object NotificationCaptureBridge {
     ) {
         val current = activeService
         if (current != null) {
-            onComplete(current.collectActiveNotificationPayloads())
+            Thread({
+                val payloads = try {
+                    current.collectActiveNotificationPayloads()
+                } catch (e: Exception) {
+                    Log.w("ButterflyNotif", "collectActiveNotificationPayloads failed", e)
+                    emptyList()
+                }
+                onComplete(payloads)
+            }, "butterfly-notif-scan").apply {
+                isDaemon = true
+                start()
+            }
             return
         }
 
@@ -346,13 +357,19 @@ class TransactionNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        WidgetDataStore.refreshIfStaleDate(applicationContext)
-        if (sbn == null) return
+        val appCtx = applicationContext
+        if (sbn == null) {
+            ioWriteExecutor.execute { WidgetDataStore.refreshIfStaleDate(appCtx) }
+            return
+        }
         val payloads = extractPayloadsIfRelevant(sbn, allowTestTriggers = true)
-        for (payload in payloads) {
-            val appended = NotificationCaptureBridge.appendEvent(applicationContext, payload)
-            if (appended) {
-                HyperIslandManager.onBackgroundPaymentCaptured(applicationContext, payload)
+        ioWriteExecutor.execute {
+            WidgetDataStore.refreshIfStaleDate(appCtx)
+            for (payload in payloads) {
+                val appended = NotificationCaptureBridge.appendEvent(appCtx, payload)
+                if (appended) {
+                    HyperIslandManager.onBackgroundPaymentCaptured(appCtx, payload)
+                }
             }
         }
     }
@@ -565,30 +582,18 @@ class TransactionNotificationListener : NotificationListenerService() {
     )
 
     /**
-     * Accepts simulated test triggers posted by either this debug app itself
-     * or a locally sideloaded debuggable companion `.dev` build
-     * (`com.angyorg.butterfly.dev`) on the dedicated test channel with a `sim:`
-     * tag, so developers can test the release build end-to-end safely.
+     * Accepts simulated test triggers posted by this debug build itself on the
+     * dedicated test channel with a `sim:` tag. Never active in release builds.
      */
     private fun isTrustedDevTestTrigger(
         sbn: StatusBarNotification,
         channelId: String,
     ): Boolean {
+        if (!BuildConfig.DEBUG) return false
         if (channelId != NotificationCaptureBridge.TEST_TRIGGER_CHANNEL_ID) return false
         val tag = sbn.tag.orEmpty()
         if (!tag.startsWith(NotificationCaptureBridge.TEST_TAG_PREFIX)) return false
-
-        val senderPkg = sbn.packageName
-        val isSelf = senderPkg == packageName
-        val isCompanionDev = senderPkg == "$packageName.dev"
-        if (!isSelf && !isCompanionDev) return false
-
-        return try {
-            val senderInfo = packageManager.getApplicationInfo(senderPkg, 0)
-            (senderInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        } catch (_: Exception) {
-            false
-        }
+        return sbn.packageName == packageName
     }
 
     @Suppress("DEPRECATION")
@@ -652,6 +657,7 @@ class TransactionNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "ButterflyNotif"
+        private val ioWriteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
         /**
          * Returns `true` only when [combinedText] contains a positive monetary
@@ -668,9 +674,10 @@ class TransactionNotificationListener : NotificationListenerService() {
         fun isNoiseNotification(combinedText: String): Boolean {
             val lower = combinedText.lowercase()
             if (HARD_NOISE_KEYWORDS.any { lower.contains(it) }) return true
-            if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) {
-                return !hasTransactionalDetails(combinedText)
-            }
+            // Unconditionally drop OTP / verification-code messages even when
+            // 3DS / bank prompts include an amount and payment verb, preventing
+            // cleartext OTP persistence or lock-screen exposure.
+            if (OTP_NOISE_KEYWORDS.any { lower.contains(it) }) return true
             if (PROMO_NOISE_KEYWORDS.any { lower.contains(it) } ||
                 PROMO_WIN_WORD_REGEX.containsMatchIn(lower)
             ) {
@@ -693,11 +700,6 @@ class TransactionNotificationListener : NotificationListenerService() {
             return false
         }
 
-        private fun hasTransactionalDetails(text: String): Boolean {
-            if (!hasPositiveAmount(text)) return false
-            return TRANSACTIONAL_OTP_ACTION_REGEX.containsMatchIn(text)
-        }
-
         private fun hasCompletedTransactionDetails(text: String): Boolean {
             if (!hasPositiveAmount(text)) return false
             return COMPLETED_TRANSACTION_REGEX.containsMatchIn(text)
@@ -708,10 +710,6 @@ class TransactionNotificationListener : NotificationListenerService() {
         )
         internal val TRAILING_CURRENCY_AMOUNT_REGEX = Regex(
             """\b([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(PHP|USD|EUR|GBP|JPY|SGD)\b""",
-            RegexOption.IGNORE_CASE,
-        )
-        private val TRANSACTIONAL_OTP_ACTION_REGEX = Regex(
-            """\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in|cashing\s*in)\b""",
             RegexOption.IGNORE_CASE,
         )
         private val COMPLETED_TRANSACTION_REGEX = Regex(

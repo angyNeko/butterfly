@@ -130,6 +130,7 @@ object WidgetDataStore {
         } else {
             markRenderedToday(context)
         }
+        HyperIslandManager.refreshForNewDayIfPersistent(context)
     }
 
     fun hasActiveWidgets(context: Context): Boolean {
@@ -425,7 +426,7 @@ object WidgetDataStore {
             val uri = FileProvider.getUriForFile(context, authority, outFile)
             grantWidgetUriPermissions(context, uri)
             views.setImageViewUri(viewId, uri)
-            pruneOldWidgetImages(dir, prefix, keepLatest = 2)
+            pruneOldWidgetImages(context, dir, prefix, keepLatest = 2)
         } catch (e: Exception) {
             Log.w(TAG, "FileProvider widget image fallback to inline bitmap", e)
             views.setImageViewBitmap(viewId, bitmap)
@@ -438,9 +439,21 @@ object WidgetDataStore {
         val prefixes = appWidgetIds.map { "w${it}_" }
         dir.listFiles()?.forEach { file ->
             if (prefixes.any { file.name.startsWith(it) }) {
-                file.delete()
+                revokeAndDeleteWidgetImage(context, file)
             }
         }
+    }
+
+    private fun revokeAndDeleteWidgetImage(context: Context, file: File) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { file.delete() }
     }
 
     private fun grantWidgetUriPermissions(context: Context, uri: android.net.Uri) {
@@ -476,12 +489,17 @@ object WidgetDataStore {
         }
     }
 
-    private fun pruneOldWidgetImages(dir: File, prefix: String, keepLatest: Int) {
+    private fun pruneOldWidgetImages(
+        context: Context,
+        dir: File,
+        prefix: String,
+        keepLatest: Int,
+    ) {
         val matching = dir.listFiles { file -> file.name.startsWith(prefix) } ?: return
         if (matching.size <= keepLatest) return
         matching.sortByDescending { it.lastModified() }
         for (i in keepLatest until matching.size) {
-            matching[i].delete()
+            revokeAndDeleteWidgetImage(context, matching[i])
         }
     }
 
@@ -1062,6 +1080,7 @@ class WidgetMidnightReceiver : BroadcastReceiver() {
                 } else {
                     WidgetDataStore.cancelMidnightRefreshIfNoWidgets(context)
                 }
+                HyperIslandManager.refreshForNewDayIfPersistent(context)
             }
         }
     }

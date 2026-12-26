@@ -184,10 +184,6 @@ class NotificationParserV2 {
     caseSensitive: false,
   );
 
-  static final RegExp _transactionalOtpActionRegex = RegExp(
-    r'\b(?:sending|sent|transferring|transferred|transfer|paying|paid|payment|purchasing|purchase|withdrawing|withdrawal|charged|debited|spent|cash\s*in)\b',
-    caseSensitive: false,
-  );
 
   static final RegExp _completedTransactionRegex = RegExp(
     r'\b(?:you\s+(?:have\s+)?(?:paid|spent|sent|received|transferred|purchased|withdrew|cashed\s+in)|(?:was|has\s+been)\s+(?:charged|debited|credited|deducted|refunded|reversed)|(?:payment|purchase|transfer|withdrawal|deposit|refund|reversal)\s+of\b|(?:debited|credited|refunded|reversed)\s+(?:from|to|with|for|on)\b|credited\s+back\b|refund\s+(?:from|for|to|credited|processed|received|successful)\b)',
@@ -452,14 +448,9 @@ class NotificationParserV2 {
   static bool isNoise(String text) {
     final lower = text.toLowerCase();
     if (_hardNoiseKeywords.any(lower.contains)) return true;
+    if (_otpNoiseKeywords.any(lower.contains)) return true;
     final hasAmt =
         _amountRegex.hasMatch(text) || _trailingAmountRegex.hasMatch(text);
-    if (_otpNoiseKeywords.any(lower.contains)) {
-      if (hasAmt && _transactionalOtpActionRegex.hasMatch(text)) {
-        return false;
-      }
-      return true;
-    }
     if (_promoNoiseKeywords.any(lower.contains) || _promoWinRegex.hasMatch(lower)) {
       if (hasAmt && _completedTransactionRegex.hasMatch(text)) {
         return false;

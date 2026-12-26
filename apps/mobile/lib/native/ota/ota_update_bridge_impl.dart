@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:butterfly_core/core.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -30,6 +31,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
   final HyperIslandBridgeContract? hyperIslandBridge;
   final String apiLatestUrl;
   final String webBaseUrl;
+  final bool? requireChecksumOverride;
   final String? currentVersionOverride;
   final bool? isAndroidOverride;
   final Future<bool> Function()? canInstallPackagesOverride;
@@ -42,6 +44,7 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     this.hyperIslandBridge,
     @visibleForTesting this.apiLatestUrl = _defaultApiLatestUrl,
     @visibleForTesting this.webBaseUrl = _defaultWebBaseUrl,
+    @visibleForTesting this.requireChecksumOverride,
     @visibleForTesting this.currentVersionOverride,
     @visibleForTesting this.isAndroidOverride,
     @visibleForTesting this.canInstallPackagesOverride,
@@ -106,17 +109,31 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     final flavorMarker = preferAutoFlavor ? '-auto-' : '-standard-';
     Map<String, dynamic>? apkAsset;
     Map<String, dynamic>? fallbackApkAsset;
+    String? checksumsUrl;
     for (final a in assets) {
       if (a is! Map<String, dynamic>) continue;
-      final name = a['name']?.toString().toLowerCase() ?? '';
-      if (!name.endsWith('.apk')) continue;
+      final name = a['name']?.toString() ?? '';
+      final lower = name.toLowerCase();
+      if (lower == 'sha256sums.txt') {
+        checksumsUrl = a['browser_download_url']?.toString();
+        continue;
+      }
+      if (!lower.endsWith('.apk')) continue;
       fallbackApkAsset ??= a;
-      if (name.contains(flavorMarker)) {
+      if (lower.contains(flavorMarker)) {
         apkAsset = a;
-        break;
       }
     }
     apkAsset ??= fallbackApkAsset;
+
+    String? apiSha256;
+    final rawDigest = apkAsset?['digest']?.toString().trim() ?? '';
+    if (rawDigest.toLowerCase().startsWith('sha256:')) {
+      final candidate = rawDigest.substring(7).trim().toLowerCase();
+      if (RegExp(r'^[0-9a-f]{64}$').hasMatch(candidate)) {
+        apiSha256 = candidate;
+      }
+    }
 
     final hasUpdate = latestVersion.isNotEmpty &&
         apkAsset != null &&
@@ -131,6 +148,8 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
         downloadUrl: apkAsset?['browser_download_url']?.toString(),
         apkName: apkAsset?['name']?.toString(),
         apkSizeBytes: (apkAsset?['size'] as num?)?.toInt(),
+        sha256Hex: apiSha256,
+        checksumsUrl: checksumsUrl,
         updateAvailable: hasUpdate,
       ),
     );
@@ -203,12 +222,16 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       );
     }
 
+    final checksumsUrl =
+        '$normalizedWebBase/$_repoOwner/$_repoName/releases/download/$tag/SHA256SUMS.txt';
+
     return OtaCheckSummary(
       currentVersion: currentVersion,
       latestVersion: latestVersion.isEmpty ? null : latestVersion,
       releaseNotes: notes,
       downloadUrl: selected?.downloadUrl,
       apkName: selected?.apkName,
+      checksumsUrl: checksumsUrl,
       updateAvailable: hasUpdate,
     );
   }
@@ -290,6 +313,13 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     final isAndroid = isAndroidOverride ?? Platform.isAndroid;
     if (!isAndroid || summary.downloadUrl == null) return false;
 
+    final downloadUri = Uri.tryParse(summary.downloadUrl!.trim());
+    if (downloadUri == null || !_isAllowedOtaUri(downloadUri)) {
+      throw SecurityException(
+        'Blocked OTA download from untrusted URL: ${summary.downloadUrl}',
+      );
+    }
+
     final canInstall = canInstallPackagesOverride != null
         ? await canInstallPackagesOverride!()
         : await _channel.invokeMethod<bool>('canInstallPackages') ?? false;
@@ -358,10 +388,9 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
         subtitle: 'Connecting to GitHub Releases…',
         percent: 0,
       );
-      final req = await client.getUrl(Uri.parse(summary.downloadUrl!));
-      req.headers.set(HttpHeaders.userAgentHeader, 'Butterfly-Android');
-      final resp = await req.close();
+      final resp = await _getWithValidatedRedirects(client, downloadUri);
       if (resp.statusCode != HttpStatus.ok) {
+        await resp.drain<void>();
         await pushIsland(
           title: 'Update Download Failed',
           subtitle: 'HTTP ${resp.statusCode}',
@@ -399,6 +428,37 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
       await sink.flush();
       await sink.close();
       sink = null;
+
+      // Verify SHA-256 integrity of downloaded APK against API digest or
+      // published SHA256SUMS.txt BEFORE creating backup or invoking installer.
+      onStatus?.call('Verifying APK checksum…');
+      final expectedSha256 = await _resolveExpectedSha256(
+        client,
+        summary: summary,
+        downloadUri: downloadUri,
+      );
+      final requireChecksum =
+          requireChecksumOverride ?? (webBaseUrl == _defaultWebBaseUrl);
+      if (expectedSha256 == null && requireChecksum) {
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {}
+        throw const SecurityException(
+          'Missing SHA256SUMS.txt verification manifest for OTA update.',
+        );
+      }
+      if (expectedSha256 != null) {
+        final actualDigest = await sha256.bind(target.openRead()).first;
+        final actualHex = actualDigest.toString().toLowerCase();
+        if (actualHex != expectedSha256.toLowerCase()) {
+          try {
+            if (await target.exists()) await target.delete();
+          } catch (_) {}
+          throw SecurityException(
+            'OTA APK SHA-256 mismatch (expected $expectedSha256, got $actualHex).',
+          );
+        }
+      }
 
       // Create or verify the single rolling pre-update backup right before
       // handing the APK to the Android package installer.
@@ -450,6 +510,104 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     }
   }
 
+  bool _isAllowedOtaUri(Uri uri) {
+    final overrideBase = Uri.tryParse(webBaseUrl);
+    if (overrideBase != null &&
+        webBaseUrl != _defaultWebBaseUrl &&
+        uri.scheme == overrideBase.scheme &&
+        uri.host == overrideBase.host &&
+        uri.port == overrideBase.port) {
+      return true;
+    }
+    if (uri.scheme != 'https') return false;
+    final host = uri.host.toLowerCase();
+    return host == 'github.com' ||
+        host == 'api.github.com' ||
+        host == 'githubusercontent.com' ||
+        host.endsWith('.githubusercontent.com');
+  }
+
+  Future<HttpClientResponse> _getWithValidatedRedirects(
+    HttpClient client,
+    Uri initialUri,
+  ) async {
+    var current = initialUri;
+    for (var hop = 0; hop < 6; hop++) {
+      if (!_isAllowedOtaUri(current)) {
+        throw SecurityException(
+          'Blocked OTA redirect to untrusted URL: $current',
+        );
+      }
+      final req = await client.getUrl(current);
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.userAgentHeader, 'Butterfly-Android');
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      if (resp.isRedirect) {
+        final loc = resp.headers.value(HttpHeaders.locationHeader);
+        await resp.drain<void>();
+        if (loc == null || loc.isEmpty) {
+          throw const HttpException('Redirect missing Location header.');
+        }
+        current = current.resolve(loc);
+        continue;
+      }
+      return resp;
+    }
+    throw const HttpException('Too many redirects while downloading OTA asset.');
+  }
+
+  Future<String?> _resolveExpectedSha256(
+    HttpClient client, {
+    required OtaCheckSummary summary,
+    required Uri downloadUri,
+  }) async {
+    final inline = summary.sha256Hex?.trim().toLowerCase();
+    if (inline != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(inline)) {
+      return inline;
+    }
+    final apkFileName = (summary.apkName?.trim().isNotEmpty == true)
+        ? summary.apkName!.trim()
+        : (downloadUri.pathSegments.isNotEmpty
+            ? downloadUri.pathSegments.last
+            : '');
+    if (apkFileName.isEmpty) return null;
+
+    final candidateUrl = summary.checksumsUrl ??
+        downloadUri.resolve('SHA256SUMS.txt').toString();
+    final sumsUri = Uri.tryParse(candidateUrl);
+    if (sumsUri == null || !_isAllowedOtaUri(sumsUri)) return null;
+
+    try {
+      final resp = await _getWithValidatedRedirects(client, sumsUri);
+      if (resp.statusCode != HttpStatus.ok) {
+        await resp.drain<void>();
+        return null;
+      }
+      final text = await resp.transform(utf8.decoder).join();
+      return parseSha256SumsForAsset(text, apkFileName);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static String? parseSha256SumsForAsset(String sumsText, String assetName) {
+    final targetLower = assetName.trim().toLowerCase();
+    for (final rawLine in const LineSplitter().convert(sumsText)) {
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final match =
+          RegExp(r'^([0-9a-fA-F]{64})\s+\*?(.+)$').firstMatch(line);
+      if (match == null) continue;
+      final hash = match.group(1)!.toLowerCase();
+      final fileCol = p.posix.basename(match.group(2)!.trim()).toLowerCase();
+      if (fileCol == targetLower) {
+        return hash;
+      }
+    }
+    return null;
+  }
+
   static bool _isNewerVersion(String candidate, String current) {
     List<int> parseParts(String v) => v
         .split('+')
@@ -469,4 +627,12 @@ class MobileOtaUpdateService implements OtaUpdateBridge {
     }
     return false;
   }
+}
+
+class SecurityException implements Exception {
+  final String message;
+  const SecurityException(this.message);
+
+  @override
+  String toString() => 'SecurityException: $message';
 }

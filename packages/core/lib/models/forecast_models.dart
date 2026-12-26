@@ -350,7 +350,7 @@ class VariableSpendRunRate {
     final clampedLookback = lookbackDays.clamp(14, 30);
     final normalizedToday = DateTime(today.year, today.month, today.day);
     final windowStart =
-        normalizedToday.subtract(Duration(days: clampedLookback - 1));
+        DateTime(today.year, today.month, today.day - (clampedLookback - 1));
 
     var totalMinor = 0;
     String? earliestDate;
@@ -376,12 +376,25 @@ class VariableSpendRunRate {
     };
     var elapsedDays = 1;
     if (earliestDt != null) {
-      elapsedDays = (normalizedToday.difference(earliestDt).inDays + 1)
+      elapsedDays = (DateTime.utc(
+                    normalizedToday.year,
+                    normalizedToday.month,
+                    normalizedToday.day,
+                  )
+                  .difference(
+                    DateTime.utc(
+                      earliestDt.year,
+                      earliestDt.month,
+                      earliestDt.day,
+                    ),
+                  )
+                  .inDays +
+              1)
           .clamp(1, clampedLookback);
       var cursor = earliestDt;
       while (!cursor.isAfter(normalizedToday)) {
         sampleCounts[cursor.weekday] = (sampleCounts[cursor.weekday] ?? 0) + 1;
-        cursor = cursor.add(const Duration(days: 1));
+        cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
       }
     }
 
@@ -729,7 +742,8 @@ class ForecastResult {
     }
     final sourceSpec = CurrencyConverter.specForCode(upper, currencies);
     final rate = CurrencyConverter.resolveRate(upper, targetSpec.code, fxRates);
-    if (rate == null || rate <= 0) return sourceMinor;
+    // Never fall back to 1:1 raw minor units across unpriced foreign currencies.
+    if (rate == null || rate <= 0) return 0;
     return CurrencyConverter.convertMinor(
       sourceMinor: sourceMinor,
       sourceSpec: sourceSpec,

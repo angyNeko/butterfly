@@ -244,6 +244,24 @@ void main() {
       expect(saved.code, 'JPY');
       expect(saved.minorUnitFactor, 100);
       expect(saved.isDefault, isFalse);
+
+      // Rejects non-positive minorUnitFactor (0 or negative).
+      expect(
+        await actions.saveCurrency(
+          code: 'USD',
+          symbol: r'$',
+          minorUnitFactorText: '0',
+        ),
+        isFalse,
+      );
+      expect(
+        await actions.saveCurrency(
+          code: 'USD',
+          symbol: r'$',
+          minorUnitFactorText: '-100',
+        ),
+        isFalse,
+      );
     });
 
     test('cadence defaults interval count and nulls blank spec', () async {

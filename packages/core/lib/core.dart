@@ -11,6 +11,7 @@ export 'forecast/cash_forecast_excel_exporter.dart';
 export 'forecast/daily_budget_advisor.dart';
 export 'forecast/granular_cash_forecast_projector.dart';
 export 'models/ai_models.dart';
+export 'models/daily_budget_models.dart';
 export 'models/derived_models.dart';
 export 'models/entity_models.dart';
 export 'models/enums.dart';

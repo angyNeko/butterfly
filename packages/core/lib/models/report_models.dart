@@ -276,6 +276,15 @@ class ReportDayPoint {
   final int projectedDiscretionaryMinor;
   final int projectedBillsMinor;
   final int projectedIncomeMinor;
+
+  /// Snapshotted projected daily discretionary spend persisted in
+  /// `daily_projection_snapshots` (preserved even for past days for
+  /// Projections vs. Actuals comparison).
+  final int? snapshottedProjectedSpendMinor;
+
+  /// Snapshotted projected ending liquid cash persisted in
+  /// `daily_projection_snapshots`.
+  final int? snapshottedProjectedEndingCashMinor;
   final bool isToday;
   final bool isFuture;
 
@@ -289,6 +298,8 @@ class ReportDayPoint {
     this.projectedDiscretionaryMinor = 0,
     this.projectedBillsMinor = 0,
     this.projectedIncomeMinor = 0,
+    this.snapshottedProjectedSpendMinor,
+    this.snapshottedProjectedEndingCashMinor,
     this.isToday = false,
     this.isFuture = false,
   });
@@ -747,6 +758,14 @@ class DailyReportData {
   final int projectedBillsMinor;
   final int projectedIncomeMinor;
 
+  /// Snapshotted projected daily discretionary spend persisted in
+  /// `daily_projection_snapshots` (preserved for Projections vs. Actuals).
+  final int? snapshottedProjectedSpendMinor;
+
+  /// Snapshotted projected ending liquid cash persisted in
+  /// `daily_projection_snapshots`.
+  final int? snapshottedProjectedEndingCashMinor;
+
   // Yesterday totals for day-over-day comparison
   final int previousDaySpendMinor;
   final int previousDayIncomeMinor;
@@ -783,6 +802,8 @@ class DailyReportData {
     required this.projectedDiscretionaryMinor,
     required this.projectedBillsMinor,
     required this.projectedIncomeMinor,
+    this.snapshottedProjectedSpendMinor,
+    this.snapshottedProjectedEndingCashMinor,
     required this.previousDaySpendMinor,
     required this.previousDayIncomeMinor,
     required this.contextDays,

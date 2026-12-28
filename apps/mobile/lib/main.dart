@@ -25,6 +25,7 @@ import 'native/ota/ota_update_bridge_impl.dart';
 import 'native/saf_backup_service.dart';
 import 'native/widgets/home_widget_bridge.dart';
 import 'repos/ai_config_repo.dart';
+import 'repos/daily_budget_repo.dart';
 import 'repos/entity_repos.dart';
 import 'repos/forecast_repo.dart';
 import 'repos/ledger_repo.dart';
@@ -65,7 +66,16 @@ List<Override> buildMobileRepositoryOverrides({
 }) {
   final prefsRepo =
       preferencesRepo ?? SharedPrefsAppPreferencesRepository(prefs);
-  final ledgerRepo = DriftLedgerRepository(db);
+  final ledgerRepo = DriftLedgerRepository(
+    db,
+    readBudgetResetHour: prefsRepo is SharedPrefsAppPreferencesRepository
+        ? () => prefsRepo.currentDailyLimitResetHour
+        : null,
+    readDailySpendScope: prefsRepo is SharedPrefsAppPreferencesRepository
+        ? () => prefsRepo.currentDailySpendScope
+        : null,
+  );
+  final dailyBudgetRepo = DriftDailyBudgetRepository(db);
   final providerRepo = DriftProviderRepository(db);
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
@@ -122,6 +132,7 @@ List<Override> buildMobileRepositoryOverrides({
     ),
     aiConfigRepositoryProvider.overrideWithValue(aiConfigRepo),
     forecastRepositoryProvider.overrideWithValue(DriftForecastRepository(db)),
+    dailyBudgetRepositoryProvider.overrideWithValue(dailyBudgetRepo),
     backupBridgeProvider.overrideWithValue(backupService),
     hyperIslandBridgeProvider.overrideWithValue(islandBridge),
     ocrBridgeProvider.overrideWithValue(
@@ -162,7 +173,12 @@ Future<void> main() async {
   final capabilities = await resolveRuntimeCapabilities();
 
   final prefsRepo = SharedPrefsAppPreferencesRepository(prefs);
-  final ledgerRepo = DriftLedgerRepository(db);
+  final ledgerRepo = DriftLedgerRepository(
+    db,
+    readBudgetResetHour: () => prefsRepo.currentDailyLimitResetHour,
+    readDailySpendScope: () => prefsRepo.currentDailySpendScope,
+  );
+  final dailyBudgetRepo = DriftDailyBudgetRepository(db);
   final providerRepo = DriftProviderRepository(db);
   final merchantRepo = DriftMerchantRepository(db);
   final stagedRepo = DriftStagedEventRepository(db);
@@ -188,8 +204,11 @@ Future<void> main() async {
     if (!currentPrefs.hasCompletedOnboarding && await hasExistingUserData(db)) {
       await prefsRepo.update((p) => p.copyWith(hasCompletedOnboarding: true));
     }
+    // Idempotent backfill of legacy daily limits & past ledger days into
+    // `daily_budget_days` + `daily_projection_snapshots`.
+    await dailyBudgetRepo.ensureMigratedFromPreferences(currentPrefs);
   } catch (e, st) {
-    debugPrint('hasExistingUserData check failed: $e\n$st');
+    debugPrint('startup preferences/daily-budget migration failed: $e\n$st');
   }
 
   MobileNotificationCaptureService? notifService;
@@ -242,6 +261,9 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
   Timer? _midnightTimer;
   Timer? _budgetResetTimer;
   DateTime? _lastResumeNotificationScanAt;
+  bool _hasCapturedInitialProjectionSnapshot = false;
+  ProviderSubscription<AsyncValue<GranularForecastResult>>?
+      _initialSnapshotSub;
 
   @override
   void initState() {
@@ -251,6 +273,23 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     MobileHomeWidgetBridge.setOnWidgetAction(_handleWidgetAction);
     _scheduleMidnightRollover();
     _scheduleBudgetResetRollover();
+    _initialSnapshotSub = ref.listenManual<AsyncValue<GranularForecastResult>>(
+      granularCashForecastProvider,
+      (_, next) {
+        if (!_hasCapturedInitialProjectionSnapshot && next.hasValue) {
+          _hasCapturedInitialProjectionSnapshot = true;
+          _initialSnapshotSub?.close();
+          _initialSnapshotSub = null;
+          unawaited(
+            ref
+                .read(forecastActionsProvider)
+                .snapshotCurrentProjection()
+                .catchError((_) {}),
+          );
+        }
+      },
+      fireImmediately: true,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_drainColdStartIntents());
     });
@@ -258,6 +297,7 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
 
   @override
   void dispose() {
+    _initialSnapshotSub?.close();
     _midnightTimer?.cancel();
     _budgetResetTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -266,11 +306,25 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
     super.dispose();
   }
 
+  Future<void> _onBudgetCycleRolledOver() async {
+    try {
+      final prefs = await ref.read(appPreferencesRepositoryProvider).load();
+      await ref
+          .read(dailyBudgetRepositoryProvider)
+          .ensureMigratedFromPreferences(prefs);
+      await ref.read(forecastActionsProvider).snapshotCurrentProjection();
+    } catch (_) {}
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(currentLocalDateProvider.notifier).refreshIfChanged();
-      ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
+      final cycleChanged =
+          ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
+      if (cycleChanged) {
+        unawaited(_onBudgetCycleRolledOver());
+      }
       _scheduleMidnightRollover();
       _scheduleBudgetResetRollover();
       _catchUpNotificationsOnResume();
@@ -322,7 +376,11 @@ class _ButterflyMobileAppState extends ConsumerState<ButterflyMobileApp>
       delay.isNegative ? const Duration(seconds: 5) : delay,
       () {
         if (!mounted) return;
-        ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
+        final changed =
+            ref.read(currentBudgetCycleDateProvider.notifier).refreshIfChanged();
+        if (changed) {
+          unawaited(_onBudgetCycleRolledOver());
+        }
         _scheduleBudgetResetRollover();
       },
     );

@@ -172,6 +172,12 @@ class _CompactMonthlyReportScreenState
 
     final activeLens = _lensOverride ?? prefs.defaultReportLens;
 
+    final dailyBudgetDays = ref
+            .watch(dailyBudgetMapProvider(rollupRange))
+            .asData
+            ?.value ??
+        const <String, DailyBudgetDay>{};
+
     final report = ReportCalculator.buildMonthlyReport(
       windowEndMonth: _windowEndMonth,
       windowMonths: _windowMonths,
@@ -182,6 +188,7 @@ class _CompactMonthlyReportScreenState
       dailyLimitHistory: prefs.dailyLimitHistory,
       weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
       approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+      dailyBudgetDays: dailyBudgetDays,
       rollups: rollups,
       baselineRollups: baselineRollups,
       accounts: accounts,

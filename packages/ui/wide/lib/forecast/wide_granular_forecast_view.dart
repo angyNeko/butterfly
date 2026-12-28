@@ -190,15 +190,73 @@ class _WideGranularForecastViewState
                   dailyChart,
                 ],
                 const SizedBox(height: 16),
-                if (_granularity == GranularForecastGranularity.weekly)
-                  WeeklyForecastBreakdownTable(result: result)
-                else
-                  DailyForecastBreakdownTable(
-                    result: result,
-                    selectedMonthKey: validMonthKey,
-                    onSelectMonthKey: (m) =>
-                        setState(() => _selectedMonthKey = m),
-                  ),
+                Builder(
+                  builder: (ctx) {
+                    final prefs = ref.watch(appPreferencesProvider).asData?.value ??
+                        const AppPreferences();
+                    final dayBudgets = result.days.isEmpty
+                        ? const <String, DailyBudgetDay>{}
+                        : (ref
+                                .watch(
+                                  dailyBudgetMapProvider(
+                                    DateRange(
+                                      startDate: result.days.first.isoDate,
+                                      endDate: result.days.last.isoDate,
+                                    ),
+                                  ),
+                                )
+                                .asData
+                                ?.value ??
+                            const <String, DailyBudgetDay>{});
+
+                    Future<void> editForecastDay(
+                      DailyForecastPoint day,
+                      DailyBudgetDay? existing,
+                    ) async {
+                      final editResult = await showDailyBudgetDayEditSheet(
+                        ctx,
+                        date: day.date,
+                        currentBudgetMinor: existing?.budgetMinor ??
+                            day.plannedVariableSpendMinor,
+                        templateBudgetMinor:
+                            prefs.userDailyLimitForDate(day.date),
+                        spec: result.currencySpec,
+                        existingRecord: existing,
+                      );
+                      if (editResult == null) return;
+                      final actions = ref.read(preferencesActionsProvider);
+                      if (editResult.resetToTemplate) {
+                        await actions.clearDailyBudgetForDate(
+                          isoDate: day.isoDate,
+                          currencyCode: result.currencySpec.code,
+                        );
+                      } else if (editResult.budgetMinor != null) {
+                        await actions.setDailyBudgetForDate(
+                          isoDate: day.isoDate,
+                          budgetMinor: editResult.budgetMinor!,
+                          currencyCode: result.currencySpec.code,
+                          notes: editResult.notes,
+                        );
+                      }
+                    }
+
+                    if (_granularity == GranularForecastGranularity.weekly) {
+                      return WeeklyForecastBreakdownTable(
+                        result: result,
+                        dailyBudgetDays: dayBudgets,
+                        onEditDayBudget: editForecastDay,
+                      );
+                    }
+                    return DailyForecastBreakdownTable(
+                      result: result,
+                      selectedMonthKey: validMonthKey,
+                      onSelectMonthKey: (m) =>
+                          setState(() => _selectedMonthKey = m),
+                      dailyBudgetDays: dayBudgets,
+                      onEditDayBudget: editForecastDay,
+                    );
+                  },
+                ),
               ],
             );
           },

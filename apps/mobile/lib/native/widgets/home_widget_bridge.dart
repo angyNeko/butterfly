@@ -61,7 +61,30 @@ class MobileHomeWidgetBridge {
   static String _isoDate(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  /// Builds the exact JSON payload expected by `WidgetDataStore.kt`.
+  /// Resolves the active cycle's daily limit for Home Screen Widgets &
+  /// HyperIsland: prefers the persisted `daily_budget_days` row for
+  /// [DailyBudgetDateKey.activeIso] + active display currency, falling back to
+  /// `AppPreferences.actualDailyLimitForDate` only when no row exists.
+  static int resolveDailySpendLimitMinor({
+    DailyBudgetDay? activeCycleBudget,
+    int? todayBudgetLimitOverrideMinor,
+    required AppPreferences prefs,
+    required DateTime now,
+  }) {
+    if (activeCycleBudget?.budgetMinor != null) {
+      return activeCycleBudget!.budgetMinor!;
+    }
+    if (todayBudgetLimitOverrideMinor != null) {
+      return todayBudgetLimitOverrideMinor;
+    }
+    return prefs.actualDailyLimitForDate(
+      now,
+      useBudgetCycleOffset: true,
+    );
+  }
+
+  /// Builds the exact JSON payload expected by `WidgetDataStore.kt` and
+  /// `HyperIslandManager.kt`.
   static String buildSnapshotJson({
     required List<AccountBalance> accountBalances,
     List<AccountGroup> accountGroups = const [],
@@ -72,18 +95,40 @@ class MobileHomeWidgetBridge {
     List<MonthlyDueItem> nextMonthDues = const [],
     required AppPreferences prefs,
     required CurrencySpec currencySpec,
+    DailyBudgetDay? activeCycleBudget,
+    int? todayBudgetLimitOverrideMinor,
     DateTime? now,
   }) {
     final refNow = now ?? DateTime.now();
+    final activeCycleDate = DailyBudgetDateKey.activeDate(
+      refNow,
+      resetHour: prefs.dailyLimitResetHour,
+    );
+    final activeCycleIso = DailyBudgetDateKey.calendarIso(activeCycleDate);
+    final activeRange = DailyBudgetDateKey.activeSpendRange(
+      refNow,
+      resetHour: prefs.dailyLimitResetHour,
+    );
     final todayDate = DateTime(refNow.year, refNow.month, refNow.day);
     final todayIso = _isoDate(todayDate);
     final dueWindowEndIso = _isoDate(todayDate.add(const Duration(days: 5)));
 
-    final todayMinor = last7DaysSummary.byDateMinor[todayIso] ?? 0;
+    // Sum active cycle spend (`[activeCycleIso .. todayIso]`): equals `todayIso`
+    // after `resetHour`, and includes both yesterday + 12:00 AM–4:59 AM today
+    // before `resetHour` without mutating posted ledger dates.
+    var todayMinor = 0;
+    for (final entry in last7DaysSummary.byDateMinor.entries) {
+      if (entry.key.compareTo(activeRange.startDate) >= 0 &&
+          entry.key.compareTo(activeRange.endDate) <= 0) {
+        todayMinor += entry.value;
+      }
+    }
     final todayAmount = todayMinor / currencySpec.minorUnitFactor;
-    final actualLimitMinor = prefs.actualDailyLimitForDate(
-      refNow,
-      useBudgetCycleOffset: true,
+    final actualLimitMinor = resolveDailySpendLimitMinor(
+      activeCycleBudget: activeCycleBudget,
+      todayBudgetLimitOverrideMinor: todayBudgetLimitOverrideMinor,
+      prefs: prefs,
+      now: refNow,
     );
     final safeLimitMinor = actualLimitMinor;
     final safeLimit = safeLimitMinor / currencySpec.minorUnitFactor;
@@ -205,6 +250,7 @@ class MobileHomeWidgetBridge {
 
     final payload = <String, dynamic>{
       'snapshotDate': todayIso,
+      'budgetCycleDate': activeCycleIso,
       'snapshotMonth':
           '${refNow.year.toString().padLeft(4, '0')}-${refNow.month.toString().padLeft(2, '0')}',
       'currencySymbol': sym,
@@ -352,14 +398,18 @@ class MobileHomeWidgetBridge {
 }
 
 /// Reactive provider watched in `ButterflyMobileApp` to push live Drift totals
-/// to Android Home Screen Widgets whenever balances, spend, or dues change.
+/// to Android Home Screen Widgets and HyperIsland whenever balances, spend,
+/// budgets, or dues change.
 final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
   final caps = ref.watch(platformCapabilitiesProvider);
-  if (!caps.supportsHomeWidgets) return;
+  final hyperIslandSupported =
+      ref.watch(hyperIslandBridgeProvider).isSupported;
+  if (!caps.supportsHomeWidgets && !hyperIslandSupported) return;
 
-  // Watch the local calendar date so midnight rollover or morning resume
-  // immediately recomputes DateRanges and pushes a fresh ₱0 snapshot.
+  // Watch the local calendar & budget-cycle dates so midnight / 5:00 AM
+  // rollover immediately recomputes DateRanges and pushes a fresh snapshot.
   ref.watch(currentLocalDateProvider);
+  ref.watch(currentBudgetCycleDateProvider);
 
   final now = DateTime.now();
   String fmt(DateTime d) =>
@@ -401,6 +451,19 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
   final prefs =
       ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
   final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
+  final activeCycleIso = DailyBudgetDateKey.activeIso(
+    now,
+    resetHour: prefs.dailyLimitResetHour,
+  );
+  final todayBudgetAsync = ref.watch(
+    dailyBudgetMapProvider(
+      DateRange(startDate: activeCycleIso, endDate: activeCycleIso),
+    ),
+  );
+  // Wait for `daily_budget_days` to finish initial load so HyperIsland and
+  // widgets never flash a stale legacy SharedPreferences limit on cold start.
+  if (todayBudgetAsync.isLoading && !todayBudgetAsync.hasValue) return;
+  final todayBudgetDay = todayBudgetAsync.asData?.value[activeCycleIso];
 
   if (balances == null || last7 == null || monthSpend == null) return;
 
@@ -420,6 +483,7 @@ final mobileHomeWidgetSyncProvider = Provider<void>((ref) {
     nextMonthDues: nextDues,
     prefs: prefs,
     currencySpec: spec,
+    activeCycleBudget: todayBudgetDay,
     now: now,
   );
   MobileHomeWidgetBridge.updateWidgetSnapshot(json);

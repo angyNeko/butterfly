@@ -134,6 +134,7 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     ref.watch(currentLocalDateProvider);
+    ref.watch(currentBudgetCycleDateProvider);
     final now = DateTime.now();
     final todayDate = _dateOnly(now);
     if (todayDate != _lastKnownToday) {
@@ -147,14 +148,20 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
 
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final activeCycleIso = DailyBudgetDateKey.activeIso(
+      now,
+      resetHour: prefs.dailyLimitResetHour,
+    );
+    final activeSpendRange = DailyBudgetDateKey.activeSpendRange(
+      now,
+      resetHour: prefs.dailyLimitResetHour,
+    );
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = resolveCurrencySpec(currencies, prefs.activeCurrencyCode);
     final capabilities = ref.watch(platformCapabilitiesProvider);
 
     final todaySpend = ref
-        .watch(
-          dailySpendProvider(DateRange(startDate: todayIso, endDate: todayIso)),
-        )
+        .watch(dailySpendProvider(activeSpendRange))
         .asData
         ?.value;
     final weekSpend = ref
@@ -245,13 +252,23 @@ class _CompactDashboardViewState extends ConsumerState<CompactDashboardView> {
             ?.value;
 
     // Daily spending derived stats (filtered by daily-budget rules).
-    // Uses Variable 3 (Actual Limit for Today): approved limit for today if
-    // confirmed, otherwise falls back to Variable 1 (User Limit).
+    // Uses Variable 3 (Actual Limit for Today): persisted `daily_budget_days`
+    // row for the active cycle date (falling back to User Limit if unset).
+    final todayBudgetDay = ref
+        .watch(
+          dailyBudgetMapProvider(
+            DateRange(startDate: activeCycleIso, endDate: activeCycleIso),
+          ),
+        )
+        .asData
+        ?.value[activeCycleIso];
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
-    final limitMinor = prefs.actualDailyLimitForDate(
-      now,
-      useBudgetCycleOffset: true,
-    );
+    final limitMinor = todayBudgetDay?.budgetMinor ??
+        dailySuggestion?.actualTodayLimitMinor ??
+        prefs.actualDailyLimitForDate(
+          now,
+          useBudgetCycleOffset: true,
+        );
     final remainingMinor = limitMinor - spentTodayMinor;
     final weekTotal =
         weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;

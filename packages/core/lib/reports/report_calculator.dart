@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import '../models/daily_budget_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
@@ -269,6 +270,7 @@ abstract final class ReportCalculator {
     Map<String, int> dailyLimitHistory = const {},
     Map<int, int> weekdayBudgetCapsMinor = const {},
     Map<String, int> approvedDailyLimitsByDate = const {},
+    Map<String, DailyBudgetDay> dailyBudgetDays = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -502,13 +504,15 @@ abstract final class ReportCalculator {
         if (aDisc == 0 && aExcl == 0 && aDebt == 0) {
           noSpendDays++;
         }
-        final dayLimit = resolveDailyLimitForDate(
-          isoDate: iso,
-          currentLimitMinor: dailyLimitMinor,
-          history: dailyLimitHistory,
-          weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
-          approvedDailyLimitsByDate: approvedDailyLimitsByDate,
-        );
+        final dayRecord = dailyBudgetDays[iso];
+        final dayLimit = dayRecord?.budgetMinor ??
+            resolveDailyLimitForDate(
+              isoDate: iso,
+              currentLimitMinor: dailyLimitMinor,
+              history: dailyLimitHistory,
+              weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+              approvedDailyLimitsByDate: approvedDailyLimitsByDate,
+            );
         if (dayLimit >= 0) {
           if (aDisc <= dayLimit) {
             daysOnTrack++;
@@ -518,6 +522,7 @@ abstract final class ReportCalculator {
         }
       }
 
+      final snap = dailyBudgetDays[iso];
       days.add(
         ReportDayPoint(
           date: d,
@@ -529,6 +534,8 @@ abstract final class ReportCalculator {
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
           projectedIncomeMinor: pInc,
+          snapshottedProjectedSpendMinor: snap?.projectedSpendMinor,
+          snapshottedProjectedEndingCashMinor: snap?.projectedEndingCashMinor,
           isToday: isToday,
           isFuture: isFuture,
         ),
@@ -618,6 +625,7 @@ abstract final class ReportCalculator {
     Map<String, int> dailyLimitHistory = const {},
     Map<int, int> weekdayBudgetCapsMinor = const {},
     Map<String, int> approvedDailyLimitsByDate = const {},
+    Map<String, DailyBudgetDay> dailyBudgetDays = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -905,15 +913,17 @@ abstract final class ReportCalculator {
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
 
+      final snap = dailyBudgetDays[iso];
       if (!isFuture) {
         if (aDisc == 0 && aExcl == 0 && aDebt == 0) focusedNoSpend++;
-        final dayLimit = resolveDailyLimitForDate(
-          isoDate: iso,
-          currentLimitMinor: dailyLimitMinor,
-          history: dailyLimitHistory,
-          weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
-          approvedDailyLimitsByDate: approvedDailyLimitsByDate,
-        );
+        final dayLimit = snap?.budgetMinor ??
+            resolveDailyLimitForDate(
+              isoDate: iso,
+              currentLimitMinor: dailyLimitMinor,
+              history: dailyLimitHistory,
+              weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+              approvedDailyLimitsByDate: approvedDailyLimitsByDate,
+            );
         if (dayLimit >= 0) {
           if (aDisc <= dayLimit) {
             focusedOnTrack++;
@@ -934,6 +944,8 @@ abstract final class ReportCalculator {
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
           projectedIncomeMinor: pInc,
+          snapshottedProjectedSpendMinor: snap?.projectedSpendMinor,
+          snapshottedProjectedEndingCashMinor: snap?.projectedEndingCashMinor,
           isToday: isToday,
           isFuture: isFuture,
         ),
@@ -1365,6 +1377,7 @@ abstract final class ReportCalculator {
     Map<String, int> dailyLimitHistory = const {},
     Map<int, int> weekdayBudgetCapsMinor = const {},
     Map<String, int> approvedDailyLimitsByDate = const {},
+    Map<String, DailyBudgetDay> dailyBudgetDays = const {},
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
@@ -1609,6 +1622,7 @@ abstract final class ReportCalculator {
       final pBills = (isFuture || isToday) ? (schedBillsByDay[iso] ?? 0) : 0;
       final pInc = (isFuture || isToday) ? (schedIncByDay[iso] ?? 0) : 0;
 
+      final snap = dailyBudgetDays[iso];
       last30Days.add(
         ReportDayPoint(
           date: d,
@@ -1620,6 +1634,8 @@ abstract final class ReportCalculator {
           projectedDiscretionaryMinor: pDisc,
           projectedBillsMinor: pBills,
           projectedIncomeMinor: pInc,
+          snapshottedProjectedSpendMinor: snap?.projectedSpendMinor,
+          snapshottedProjectedEndingCashMinor: snap?.projectedEndingCashMinor,
           isToday: isToday,
           isFuture: isFuture,
         ),
@@ -1650,13 +1666,15 @@ abstract final class ReportCalculator {
       merchantById: merchantById,
     );
 
-    final effectiveDayLimit = resolveDailyLimitForDate(
-      isoDate: targetIso,
-      currentLimitMinor: dailyLimitMinor,
-      history: dailyLimitHistory,
-      weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
-      approvedDailyLimitsByDate: approvedDailyLimitsByDate,
-    );
+    final targetRecord = dailyBudgetDays[targetIso];
+    final effectiveDayLimit = targetRecord?.budgetMinor ??
+        resolveDailyLimitForDate(
+          isoDate: targetIso,
+          currentLimitMinor: dailyLimitMinor,
+          history: dailyLimitHistory,
+          weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+          approvedDailyLimitsByDate: approvedDailyLimitsByDate,
+        );
     final insights = _buildDailyInsights(
       periodState: periodState,
       targetDate: targetDate,
@@ -1693,6 +1711,9 @@ abstract final class ReportCalculator {
       projectedDiscretionaryMinor: targetPoint.projectedDiscretionaryMinor,
       projectedBillsMinor: targetPoint.projectedBillsMinor,
       projectedIncomeMinor: targetPoint.projectedIncomeMinor,
+      snapshottedProjectedSpendMinor: targetRecord?.projectedSpendMinor,
+      snapshottedProjectedEndingCashMinor:
+          targetRecord?.projectedEndingCashMinor,
       previousDaySpendMinor: prevDaySpend < 0 ? 0 : prevDaySpend,
       previousDayIncomeMinor: prevDayIncome < 0 ? 0 : prevDayIncome,
       contextDays: List.unmodifiable(contextDays),
@@ -1814,6 +1835,7 @@ abstract final class ReportCalculator {
     Map<String, int> dailyLimitHistory = const {},
     Map<int, int> weekdayBudgetCapsMinor = const {},
     Map<String, int> approvedDailyLimitsByDate = const {},
+    Map<String, DailyBudgetDay> dailyBudgetDays = const {},
     required List<DailyRollupBucket> rollups,
   }) {
     final safeWindow = windowDays < 1 ? 1 : windowDays;
@@ -1846,13 +1868,15 @@ abstract final class ReportCalculator {
       final iso = formatIsoDate(d);
       final rawSpent = discByDay[iso] ?? 0;
       final spent = rawSpent < 0 ? 0 : rawSpent;
-      final limit = resolveDailyLimitForDate(
-        isoDate: iso,
-        currentLimitMinor: currentDailyLimitMinor,
-        history: dailyLimitHistory,
-        weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
-        approvedDailyLimitsByDate: approvedDailyLimitsByDate,
-      );
+      final dayRecord = dailyBudgetDays[iso];
+      final limit = dayRecord?.budgetMinor ??
+          resolveDailyLimitForDate(
+            isoDate: iso,
+            currentLimitMinor: currentDailyLimitMinor,
+            history: dailyLimitHistory,
+            weekdayBudgetCapsMinor: weekdayBudgetCapsMinor,
+            approvedDailyLimitsByDate: approvedDailyLimitsByDate,
+          );
       final status = DailyLimitDayStatus(
         date: d,
         isoDate: iso,
@@ -1886,6 +1910,11 @@ abstract final class ReportCalculator {
     final mergedHistory = <String, int>{
       ...dailyLimitHistory,
       ...approvedDailyLimitsByDate,
+      for (final entry in dailyBudgetDays.entries)
+        if (entry.value.budgetMinor != null &&
+            (entry.value.isExplicitOverride ||
+                entry.value.budgetSource == DailyBudgetSource.migrated))
+          entry.key: entry.value.budgetMinor!,
     };
     final sortedHistory = mergedHistory.entries.toList()
       ..sort((a, b) => b.key.compareTo(a.key));

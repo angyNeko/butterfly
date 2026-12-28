@@ -34,6 +34,7 @@ class WideDailyReportBundle {
   final DateTime today;
   final bool isToday;
   final String dateLabel;
+  final DailyBudgetDay? selectedDayBudget;
 
   const WideDailyReportBundle({
     required this.report,
@@ -46,6 +47,7 @@ class WideDailyReportBundle {
     required this.today,
     required this.isToday,
     required this.dateLabel,
+    this.selectedDayBudget,
   });
 }
 
@@ -132,6 +134,19 @@ WideDailyReportBundle watchWideDailyReport(
       )
       .toList();
 
+  final dailyBudgetDays = ref
+          .watch(
+            dailyBudgetMapProvider(
+              DateRange(
+                startDate: formatIsoDate(contextStart),
+                endDate: selectedIso,
+              ),
+            ),
+          )
+          .asData
+          ?.value ??
+      const <String, DailyBudgetDay>{};
+
   final report = ReportCalculator.buildDailyReport(
     date: date,
     today: today,
@@ -140,6 +155,7 @@ WideDailyReportBundle watchWideDailyReport(
     dailyLimitHistory: prefs.dailyLimitHistory,
     weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
     approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+    dailyBudgetDays: dailyBudgetDays,
     rollups: rollups,
     baselineRollups: baselineRollups,
     accounts: accounts,
@@ -174,7 +190,45 @@ WideDailyReportBundle watchWideDailyReport(
     today: today,
     isToday: isToday,
     dateLabel: _formatDailyLabel(date, today),
+    selectedDayBudget: dailyBudgetDays[selectedIso],
   );
+}
+
+/// Opens the themed per-day budget editor and persists the single-day override
+/// (or resets to template) via [PreferencesActions].
+Future<void> editWideDayBudget(
+  BuildContext context,
+  WidgetRef ref, {
+  required DateTime date,
+  required int currentBudgetMinor,
+  required AppPreferences prefs,
+  required CurrencySpec spec,
+  DailyBudgetDay? existingRecord,
+}) async {
+  final result = await showDailyBudgetDayEditSheet(
+    context,
+    date: date,
+    currentBudgetMinor: currentBudgetMinor,
+    templateBudgetMinor: prefs.userDailyLimitForDate(date),
+    spec: spec,
+    existingRecord: existingRecord,
+  );
+  if (result == null) return;
+  final iso = DailyBudgetDateKey.calendarIso(date);
+  final actions = ref.read(preferencesActionsProvider);
+  if (result.resetToTemplate) {
+    await actions.clearDailyBudgetForDate(
+      isoDate: iso,
+      currencyCode: spec.code,
+    );
+  } else if (result.budgetMinor != null) {
+    await actions.setDailyBudgetForDate(
+      isoDate: iso,
+      budgetMinor: result.budgetMinor!,
+      currencyCode: spec.code,
+      notes: result.notes,
+    );
+  }
 }
 
 /// Plug-and-play Daily Activity chart card with built-in 30D / 7D switcher.
@@ -271,12 +325,16 @@ class WideDailySpendHeroCard extends StatelessWidget {
   final DailyReportData report;
   final CurrencySpec spec;
   final ReportSpendMode spendMode;
+  final DailyBudgetDay? dayBudgetRecord;
+  final VoidCallback? onEditDayBudget;
 
   const WideDailySpendHeroCard({
     super.key,
     required this.report,
     required this.spec,
     required this.spendMode,
+    this.dayBudgetRecord,
+    this.onEditDayBudget,
   });
 
   @override
@@ -357,6 +415,17 @@ class WideDailySpendHeroCard extends StatelessWidget {
               ),
             ),
           ],
+          const SizedBox(height: 12),
+          DailyBudgetDayActionBar(
+            record: dayBudgetRecord,
+            actualMinor: report.actualDiscretionaryMinor,
+            projectedSpendMinor: report.snapshottedProjectedSpendMinor,
+            projectedEndingCashMinor:
+                report.snapshottedProjectedEndingCashMinor,
+            spec: spec,
+            isFuture: report.periodState == ReportPeriodState.future,
+            onEditBudget: onEditDayBudget,
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 16,

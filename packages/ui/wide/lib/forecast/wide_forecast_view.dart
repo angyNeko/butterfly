@@ -99,7 +99,10 @@ class _WideForecastViewState extends ConsumerState<WideForecastView> {
               scenario: scenario,
               result: result,
               adjustments: adjustments,
-              onScenarioChanged: repo.saveScenario,
+              onScenarioChanged: (updated) => repo.saveScenario(
+                updated,
+                snapshotProjection: false,
+              ),
               onToggleAdjustment: repo.toggleAdjustment,
               onEditAdjustment: (adj) async {
                 final updated = await showWhatIfEditorDialog(

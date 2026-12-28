@@ -1,6 +1,7 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import '../models/daily_budget_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
@@ -605,4 +606,155 @@ abstract class ForecastRepository {
   Future<void> upsertAdjustment(ProjectionAdjustment adjustment);
   Future<void> toggleAdjustment(String uuid, bool enabled);
   Future<void> deleteAdjustment(String uuid);
+}
+
+/// Persistence contract for per-day daily budgets (`daily_budget_days`, synced)
+/// and local actual/projection snapshots (`daily_projection_snapshots`,
+/// local-only).
+abstract class DailyBudgetRepository {
+  /// Reactive stream of unified [DailyBudgetDay] records for [range] (inclusive)
+  /// filtered to [currencyCode] (or the active/default currency when null).
+  Stream<List<DailyBudgetDay>> watchRange(
+    DateRange range, {
+    String? currencyCode,
+  });
+
+  /// Fetches a single day's unified [DailyBudgetDay] record if present.
+  Future<DailyBudgetDay?> getDay(
+    String isoDate, {
+    String? currencyCode,
+  });
+
+  /// Inserts or updates the synced `daily_budget_days` row for [isoDate] and
+  /// [currencyCode]. Diffs before writing so unchanged values do not bump
+  /// `updated_at`.
+  Future<void> upsertDayBudget({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+    required DailyBudgetSource source,
+    String? notes,
+  });
+
+  /// Soft-deletes the synced `daily_budget_days` row for [isoDate] and
+  /// [currencyCode] (used when reverting today's check-in override).
+  Future<void> clearDayBudget({
+    required String isoDate,
+    required String currencyCode,
+  });
+
+  /// Persists local projection snapshots (`projected_spend_minor` and
+  /// `projected_ending_cash_minor`) for days `>= activeTodayIso`.
+  ///
+  /// Past days (`< activeTodayIso`) are strictly ignored so historical
+  /// projections remain frozen. Values are diffed before writing so unchanged
+  /// rows never bump `updated_at`, and `daily_budget_days` is never touched.
+  Future<void> upsertProjectionSnapshots(
+    List<DailyBudgetProjectionSnapshot> snapshots, {
+    required String activeTodayIso,
+  });
+
+  /// Recomputes and caches `actual_spend_minor` (strictly discretionary daily
+  /// spend honoring [scope]) in local-only `daily_projection_snapshots` for
+  /// [isoDate] only. Never touches `daily_budget_days` or any other date.
+  Future<void> refreshActualForDate(
+    String isoDate, {
+    String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
+  });
+
+  /// Bulk-recomputes `actual_spend_minor` across all existing local rows in
+  /// `daily_projection_snapshots` using [scope] (called when the user toggles
+  /// `AppPreferences.dailySpendScope`). Diffs before writing and NEVER touches
+  /// synced `daily_budget_days` or bumps its `updated_at`.
+  Future<void> refreshAllCachedActuals({
+    required DailySpendScope scope,
+  });
+
+  /// Ensures a template-seeded row exists in `daily_budget_days` for
+  /// [isoDate] if no row exists yet (e.g. locking yesterday on day rollover or
+  /// seeding today at the 5:00 AM reset). Never overwrites an existing row.
+  Future<void> seedDayBudgetIfAbsent({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+  });
+
+  /// One-time idempotent migration backfilling `daily_budget_days` from legacy
+  /// [AppPreferences.approvedDailyLimitsByDate] (including zero-spend dates),
+  /// [AppPreferences.dailyLimitHistory], and historical `daily_ledger_rollups`.
+  Future<void> ensureMigratedFromPreferences(
+    AppPreferences prefs, {
+    DateTime? nowOverride,
+  });
+}
+
+/// Safe default implementation for tests or platforms that do not configure a
+/// backing [DailyBudgetRepository].
+class NoopDailyBudgetRepository implements DailyBudgetRepository {
+  const NoopDailyBudgetRepository();
+
+  @override
+  Stream<List<DailyBudgetDay>> watchRange(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      Stream<List<DailyBudgetDay>>.value(const <DailyBudgetDay>[]);
+
+  @override
+  Future<DailyBudgetDay?> getDay(
+    String isoDate, {
+    String? currencyCode,
+  }) async =>
+      null;
+
+  @override
+  Future<void> upsertDayBudget({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+    required DailyBudgetSource source,
+    String? notes,
+  }) async {}
+
+  @override
+  Future<void> clearDayBudget({
+    required String isoDate,
+    required String currencyCode,
+  }) async {}
+
+  @override
+  Future<void> upsertProjectionSnapshots(
+    List<DailyBudgetProjectionSnapshot> snapshots, {
+    required String activeTodayIso,
+  }) async {}
+
+  @override
+  Future<void> refreshActualForDate(
+    String isoDate, {
+    String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
+  }) async {}
+
+  @override
+  Future<void> refreshAllCachedActuals({
+    required DailySpendScope scope,
+  }) async {}
+
+  @override
+  Future<void> seedDayBudgetIfAbsent({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+  }) async {}
+
+  @override
+  Future<void> ensureMigratedFromPreferences(
+    AppPreferences prefs, {
+    DateTime? nowOverride,
+  }) async {}
 }

@@ -9,6 +9,7 @@ import 'package:drift/drift.dart';
 
 import '../db/app_db.dart';
 import '../db/syncable.dart';
+import 'daily_budget_repo.dart';
 import 'entity_repos.dart';
 
 /// Reactive SQL query engine deriving all balances, gauges, dues, tax rollups,
@@ -18,8 +19,19 @@ import 'entity_repos.dart';
 /// Zero cached balances exist anywhere in Butterfly.
 class DriftLedgerQueries {
   final AppDatabase db;
+  final int Function()? readBudgetResetHour;
+  final DailySpendScope Function()? readDailySpendScope;
 
-  const DriftLedgerQueries(this.db);
+  const DriftLedgerQueries(
+    this.db, {
+    this.readBudgetResetHour,
+    this.readDailySpendScope,
+  });
+
+  int get _effectiveResetHour => (readBudgetResetHour?.call() ?? 0).clamp(0, 23);
+
+  DailySpendScope get _effectiveDailySpendScope =>
+      readDailySpendScope?.call() ?? DailySpendScope.all;
 
   Stream<T> _watchTables<T>(
     Iterable<TableInfo<Table, dynamic>> tables,
@@ -969,34 +981,48 @@ class DriftLedgerQueries {
         );
   }
 
-  /// Refreshes a single completed past calendar date (`date <= yesterday`)
-  /// inside the caller's active ledger transaction so backdated writes and
-  /// void-and-repost edits keep `daily_ledger_rollups` immediately warm.
+  /// Refreshes a single calendar date inside the caller's active ledger
+  /// transaction:
+  /// - Always updates local-only `daily_projection_snapshots.actual_spend_minor`
+  ///   for [isoDate] (whether past or today, honoring `DailySpendScope`, never
+  ///   touching `daily_budget_days` or any other date).
+  /// - When `isoDate <= completedThroughIso` (using [DailyBudgetDateKey]),
+  ///   also refreshes `daily_ledger_rollups` for that date.
   Future<void> refreshDailyRollupDateInTx(
     String isoDate, {
     DateTime? nowOverride,
   }) async {
-    final now = nowOverride ?? DateTime.now();
-    final yesterdayIso = _formatIsoDate(
-      DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1)),
+    final normalizedIso = DailyBudgetDateKey.normalizeIso(isoDate);
+    if (normalizedIso.isEmpty) return;
+
+    await DriftDailyBudgetRepository.refreshActualForDateInTx(
+      db,
+      isoDate: normalizedIso,
+      scope: _effectiveDailySpendScope,
     );
-    if (isoDate.compareTo(yesterdayIso) > 0) return;
+
+    final now = nowOverride ?? DateTime.now();
+    final yesterdayIso = DailyBudgetDateKey.completedThroughIso(
+      now,
+      resetHour: _effectiveResetHour,
+    );
+    if (normalizedIso.compareTo(yesterdayIso) > 0) return;
 
     final meta = await (db.select(db.dailyRollupMeta)
           ..where((t) => t.id.equals(1)))
         .getSingleOrNull();
     if (meta == null || meta.needsFullRebuild) return;
     if (meta.materializedThroughDate != null &&
-        isoDate.compareTo(meta.materializedThroughDate!) > 0) {
+        normalizedIso.compareTo(meta.materializedThroughDate!) > 0) {
       return;
     }
 
     await (db.delete(db.dailyLedgerRollups)
-          ..where((t) => t.date.equals(isoDate)))
+          ..where((t) => t.date.equals(normalizedIso)))
         .go();
     final rows = await _queryLiveRollupRows(
-      startDate: isoDate,
-      endDate: isoDate,
+      startDate: normalizedIso,
+      endDate: normalizedIso,
     );
     if (rows.isNotEmpty) {
       await db.batch((batch) {
@@ -1017,8 +1043,8 @@ class DriftLedgerQueries {
         );
   }
 
-  /// Ensures `daily_ledger_rollups` is materialized through `yesterday`
-  /// (`today - 1 day`) and automatically detects any out-of-band mutations
+  /// Ensures `daily_ledger_rollups` is materialized through `completedThrough`
+  /// (`activeDate - 1 day`) and automatically detects any out-of-band mutations
   /// to `accounts`, `ledger_tags`, `entries`, or `postings`.
   Future<void> ensureDailyRollupsMaterialized({DateTime? nowOverride}) async {
     final existing = _inFlightRollupSync[db];
@@ -1039,9 +1065,9 @@ class DriftLedgerQueries {
 
   Future<void> _syncDailyRollupsInternal({DateTime? nowOverride}) async {
     final now = nowOverride ?? DateTime.now();
-    final todayDate = DateTime(now.year, now.month, now.day);
-    final yesterdayIso = _formatIsoDate(
-      todayDate.subtract(const Duration(days: 1)),
+    final yesterdayIso = DailyBudgetDateKey.completedThroughIso(
+      now,
+      resetHour: _effectiveResetHour,
     );
 
     await db.transaction(() async {
@@ -1169,10 +1195,13 @@ class DriftLedgerQueries {
         await ensureDailyRollupsMaterialized(nowOverride: nowOverride);
 
         final now = nowOverride ?? DateTime.now();
-        final todayDate = DateTime(now.year, now.month, now.day);
-        final todayIso = _formatIsoDate(todayDate);
-        final yesterdayIso = _formatIsoDate(
-          todayDate.subtract(const Duration(days: 1)),
+        final todayIso = DailyBudgetDateKey.activeIso(
+          now,
+          resetHour: _effectiveResetHour,
+        );
+        final yesterdayIso = DailyBudgetDateKey.completedThroughIso(
+          now,
+          resetHour: _effectiveResetHour,
         );
 
         final results = <DailyRollupBucket>[];

@@ -8,6 +8,7 @@ import '../forecast/cash_flow_projector.dart';
 import '../forecast/daily_budget_advisor.dart';
 import '../forecast/granular_cash_forecast_projector.dart';
 import '../models/ai_models.dart';
+import '../models/daily_budget_models.dart';
 import '../models/derived_models.dart';
 import '../models/entity_models.dart';
 import '../models/enums.dart';
@@ -120,6 +121,10 @@ final aiConfigRepositoryProvider = Provider<AiConfigRepository>(
 
 final forecastRepositoryProvider = Provider<ForecastRepository>(
   (ref) => _unimplemented('forecastRepositoryProvider'),
+);
+
+final dailyBudgetRepositoryProvider = Provider<DailyBudgetRepository>(
+  (ref) => const NoopDailyBudgetRepository(),
 );
 
 // ---------------------------------------------------------------------------
@@ -330,6 +335,52 @@ final dailyRollupsProvider =
   (ref, range) => ref.watch(ledgerRepositoryProvider).watchDailyRollups(range),
 );
 
+/// Reactive stream of per-day [DailyBudgetDay] records for [range] scoped to
+/// the active display currency (`AppPreferences.activeCurrencyCode`).
+final dailyBudgetDaysProvider =
+    StreamProvider.autoDispose.family<List<DailyBudgetDay>, DateRange>(
+  (ref, range) {
+    final activeCcy = ref
+            .watch(appPreferencesProvider)
+            .asData
+            ?.value
+            .activeCurrencyCode
+            .trim()
+            .toUpperCase() ??
+        'PHP';
+    return ref
+        .watch(dailyBudgetRepositoryProvider)
+        .watchRange(range, currencyCode: activeCcy)
+        .map(
+          (rows) => rows
+              .where((r) => r.currencyCode.trim().toUpperCase() == activeCcy)
+              .toList(growable: false),
+        );
+  },
+);
+
+/// Active-currency map of `YYYY-MM-DD` -> [DailyBudgetDay] for [range].
+final dailyBudgetMapProvider =
+    Provider.autoDispose.family<AsyncValue<Map<String, DailyBudgetDay>>, DateRange>(
+  (ref, range) {
+    final activeCcy = ref
+            .watch(appPreferencesProvider)
+            .asData
+            ?.value
+            .activeCurrencyCode
+            .trim()
+            .toUpperCase() ??
+        'PHP';
+    return ref.watch(dailyBudgetDaysProvider(range)).whenData(
+          (rows) => Map<String, DailyBudgetDay>.unmodifiable({
+            for (final r in rows)
+              if (r.currencyCode.trim().toUpperCase() == activeCcy)
+                DailyBudgetDateKey.normalizeIso(r.date): r,
+          }),
+        );
+  },
+);
+
 /// Tracks the current local calendar date (`YYYY-MM-DD`) so dashboard screens
 /// and home-screen widget sync providers automatically re-evaluate when
 /// midnight passes or when the app resumes on a new day.
@@ -415,9 +466,11 @@ final variableSpendRunRateProvider =
   },
 );
 
-/// Synchronous, side-effect-free Cash Flow Forecast derived from ledger
-/// balances, payslips, schedules, run-rate, and local What-If scenario.
-final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
+/// Synchronous [ForecastInputSnapshot] gated on ALL required ledger, schedule,
+/// scenario, and card-cycle streams so neither the Forecast UI nor cold-start
+/// projection snapshotting ever evaluates a partial/empty dataset.
+final forecastInputSnapshotProvider =
+    Provider<AsyncValue<ForecastInputSnapshot>>((ref) {
   final balancesAsync = ref.watch(accountBalancesProvider);
   final groupsAsync = ref.watch(accountGroupsProvider);
   final currenciesAsync = ref.watch(currenciesProvider);
@@ -436,15 +489,32 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
     variableSpendRunRateProvider(scenario.lookbackDays),
   );
   final todayIso = ref.watch(currentLocalDateProvider);
+  final cycleIso = ref.watch(currentBudgetCycleDateProvider);
 
-  if (balancesAsync.isLoading && !balancesAsync.hasValue) {
-    return const AsyncValue.loading();
+  final coreInputs = <AsyncValue<Object?>>[
+    balancesAsync,
+    groupsAsync,
+    currenciesAsync,
+    prefsAsync,
+    payslipsAsync,
+    profilesAsync,
+    schedulesAsync,
+    cadencesAsync,
+    occurrencesAsync,
+    scenarioAsync,
+    adjustmentsAsync,
+    runRateAsync,
+  ];
+  for (final input in coreInputs) {
+    if (input.hasError) {
+      return AsyncValue.error(
+        input.error!,
+        input.stackTrace ?? StackTrace.current,
+      );
+    }
   }
-  if (balancesAsync.hasError) {
-    return AsyncValue.error(
-      balancesAsync.error!,
-      balancesAsync.stackTrace ?? StackTrace.current,
-    );
+  if (coreInputs.any((input) => input.isLoading && !input.hasValue)) {
+    return const AsyncValue.loading();
   }
 
   final balances = balancesAsync.asData?.value ?? const <AccountBalance>[];
@@ -497,7 +567,47 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
         )
       : null;
 
-  final asOfDate = parseIsoDate(todayIso) ?? DateTime.now();
+  final asOfDate =
+      parseIsoDate(cycleIso) ?? parseIsoDate(todayIso) ?? DateTime.now();
+  final asOfIso = DailyBudgetDateKey.calendarIso(asOfDate);
+  final horizonCount =
+      ForecastHorizon.fromMonths(scenario.horizonMonths).months;
+  final uiHorizonEnd = DateTime(
+    asOfDate.year,
+    asOfDate.month + horizonCount,
+    0,
+  );
+  final snapshotHorizonEnd = addCalendarDays(asOfDate, 90);
+  final horizonEnd = uiHorizonEnd.isAfter(snapshotHorizonEnd)
+      ? uiHorizonEnd
+      : snapshotHorizonEnd;
+  final futureStartIso =
+      DailyBudgetDateKey.calendarIso(addCalendarDays(asOfDate, 1));
+  final horizonEndIso = DailyBudgetDateKey.calendarIso(horizonEnd);
+  final futureDailyBudgetsAsync = !addCalendarDays(asOfDate, 1).isAfter(horizonEnd)
+      ? ref.watch(
+          dailyBudgetMapProvider(
+            DateRange(startDate: futureStartIso, endDate: horizonEndIso),
+          ),
+        )
+      : const AsyncValue<Map<String, DailyBudgetDay>>.data(
+          <String, DailyBudgetDay>{},
+        );
+  if (futureDailyBudgetsAsync.isLoading && !futureDailyBudgetsAsync.hasValue) {
+    return const AsyncValue.loading();
+  }
+  final futureDailyBudgets =
+      futureDailyBudgetsAsync.asData?.value ?? const <String, DailyBudgetDay>{};
+  // Only pass rows with `isExplicitOverride == true` and strictly `date > asOfIso`
+  // so template-seeded rows never lock scenario sliders and `today` is never
+  // double-counted.
+  final dailyBudgetOverridesMinor = <String, int>{
+    for (final entry in futureDailyBudgets.entries)
+      if (entry.value.isExplicitOverride &&
+          entry.value.budgetMinor != null &&
+          entry.key.compareTo(asOfIso) > 0)
+        entry.key: entry.value.budgetMinor!,
+  };
 
   // Build one-off existing posted balance obligations strictly for revolving
   // credit cards (never standalone BNPL/loans, and never unbilled installment
@@ -511,18 +621,19 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
   for (final bal in balances) {
     if (!isRevolvingCreditCardAccount(bal.account, groupById)) continue;
     if (bal.balanceMinor <= 0) continue;
-    final cardEntries = ref
-            .watch(
-              activityFeedProvider(
-                ActivityFilter(
-                  accountUuid: bal.account.uuid,
-                  startDate: cardCycleWindowStartIso,
-                ),
-              ),
-            )
-            .asData
-            ?.value ??
-        const <EntryWithDetails>[];
+    final cardEntriesAsync = ref.watch(
+      activityFeedProvider(
+        ActivityFilter(
+          accountUuid: bal.account.uuid,
+          startDate: cardCycleWindowStartIso,
+        ),
+      ),
+    );
+    if (cardEntriesAsync.isLoading && !cardEntriesAsync.hasValue) {
+      return const AsyncValue.loading();
+    }
+    final cardEntries =
+        cardEntriesAsync.asData?.value ?? const <EntryWithDetails>[];
     final summary = CreditCardCycleCalculator.compute(
       account: bal.account,
       currentBalanceMinor: bal.balanceMinor,
@@ -585,7 +696,7 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
       if (p.paydayDate.isNotEmpty) p.paydayDate,
   };
 
-  final result = CashFlowProjector.project(
+  return AsyncValue.data(
     ForecastInputSnapshot(
       asOfDate: asOfDate,
       currencySpec: targetSpec,
@@ -602,10 +713,17 @@ final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
       scenario: scenario,
       adjustments: adjustments,
       receivedPaydayDates: receivedPaydayDates,
+      dailyBudgetOverridesMinor: dailyBudgetOverridesMinor,
     ),
   );
+});
 
-  return AsyncValue.data(result);
+/// Synchronous, side-effect-free Cash Flow Forecast derived from
+/// [forecastInputSnapshotProvider].
+final cashFlowForecastProvider = Provider<AsyncValue<ForecastResult>>((ref) {
+  return ref
+      .watch(forecastInputSnapshotProvider)
+      .whenData(CashFlowProjector.project);
 });
 
 /// Synchronous, side-effect-free Weekly & Daily Cash Forecast derived directly
@@ -643,11 +761,11 @@ final dailyBudgetSuggestionProvider =
   ref.watch(currentBudgetCycleDateProvider);
 
   final now = DateTime.now();
-  final todayIso = formatIsoDate(now);
-  final cycleDate = DailyBudgetAdvisor.budgetCycleDate(
+  final cycleDate = DailyBudgetDateKey.activeDate(
     now,
     resetHour: prefs.dailyLimitResetHour,
   );
+  final cycleIso = DailyBudgetDateKey.calendarIso(cycleDate);
   final weekStart = ReportCalculator.startOfWeek(
     cycleDate,
     weekStartDay: prefs.weekStartDay,
@@ -656,12 +774,26 @@ final dailyBudgetSuggestionProvider =
   final monthStart = DateTime(cycleDate.year, cycleDate.month, 1);
   final monthEnd = DateTime(cycleDate.year, cycleDate.month + 1, 0);
 
+  // Use the canonical active cycle spend range `[activeCycleIso .. todayIso]`
+  // so expenses logged during 12:00 AM–4:59 AM (posted on calendar `todayIso`)
+  // count immediately against `activeCycleIso`'s locked budget without altering
+  // posted ledger dates.
+  final activeSpendRange = DailyBudgetDateKey.activeSpendRange(
+    now,
+    resetHour: prefs.dailyLimitResetHour,
+  );
   final todaySpend = ref
-      .watch(
-        dailySpendProvider(DateRange(startDate: todayIso, endDate: todayIso)),
-      )
+      .watch(dailySpendProvider(activeSpendRange))
       .asData
       ?.value;
+  final todayBudgetRecord = ref
+      .watch(
+        dailyBudgetMapProvider(
+          DateRange(startDate: cycleIso, endDate: cycleIso),
+        ),
+      )
+      .asData
+      ?.value[cycleIso];
   final weekSpend = ref
       .watch(
         dailySpendProvider(
@@ -693,6 +825,7 @@ final dailyBudgetSuggestionProvider =
       spentTodayMinor: todaySpend?.totalMinor ?? 0,
       spentThisWeekMinor: weekSpend?.totalMinor ?? 0,
       spentThisMonthMinor: monthSpend?.totalMinor ?? 0,
+      todayRecord: todayBudgetRecord,
     ),
   );
 });

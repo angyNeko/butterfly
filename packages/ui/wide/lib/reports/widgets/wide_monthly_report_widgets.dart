@@ -120,6 +120,19 @@ WideMonthlyReportBundle watchWideMonthlyReport(
           ?.value ??
       const <DailyRollupBucket>[];
 
+  final dailyBudgetDays = ref
+          .watch(
+            dailyBudgetMapProvider(
+              DateRange(
+                startDate: formatIsoDate(priorWindowStart),
+                endDate: formatIsoDate(queryEndDay),
+              ),
+            ),
+          )
+          .asData
+          ?.value ??
+      const <String, DailyBudgetDay>{};
+
   final report = ReportCalculator.buildMonthlyReport(
     windowMonths: windowMonths,
     windowEndMonth: endMonth,
@@ -130,6 +143,7 @@ WideMonthlyReportBundle watchWideMonthlyReport(
     dailyLimitHistory: prefs.dailyLimitHistory,
     weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
     approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+    dailyBudgetDays: dailyBudgetDays,
     rollups: rollups,
     baselineRollups: baselineRollups,
     accounts: accounts,

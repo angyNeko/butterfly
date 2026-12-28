@@ -16,7 +16,15 @@ class DriftLedgerRepository implements LedgerRepository {
   final AppDatabase db;
   final DriftLedgerQueries _queries;
 
-  DriftLedgerRepository(this.db) : _queries = DriftLedgerQueries(db);
+  DriftLedgerRepository(
+    this.db, {
+    int Function()? readBudgetResetHour,
+    DailySpendScope Function()? readDailySpendScope,
+  }) : _queries = DriftLedgerQueries(
+          db,
+          readBudgetResetHour: readBudgetResetHour,
+          readDailySpendScope: readDailySpendScope,
+        );
 
   // -------------------------------------------------------------------------
   // Core Double-Entry Gatekeeper Operations

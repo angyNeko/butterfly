@@ -1388,5 +1388,83 @@ void main() {
       expect(credit.byAccount.single.availableCreditMinor, 1199520);
       expect(credit.categories.map((c) => c.name), contains('Groceries'));
     });
+
+    test(
+      'reports pull per-day budgetMinor and snapshotted projections from dailyBudgetDays while keeping rollups for actuals',
+      () {
+        final targetDay = DateTime(2026, 12, 27);
+        final today = DateTime(2026, 12, 28);
+        const food = LedgerAccount(
+          uuid: 'exp-food',
+          accountGroupUuid: 'grp-exp',
+          name: 'Food',
+          nature: AccountNature.expense,
+          currencyCode: 'PHP',
+        );
+        const cash = LedgerAccount(
+          uuid: 'acc-cash',
+          accountGroupUuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+          currencyCode: 'PHP',
+        );
+        final rollups = [
+          const DailyRollupBucket(
+            date: '2026-12-27',
+            currencyCode: 'PHP',
+            accountUuid: 'exp-food',
+            paymentAccountUuid: 'acc-cash',
+            expenseMinor: 35000,
+            entryCount: 1,
+          ),
+        ];
+        final dailyBudgetDays = {
+          '2026-12-27': DailyBudgetDay(
+            uuid: '2026-12-27_PHP',
+            date: '2026-12-27',
+            currencyCode: 'PHP',
+            budgetMinor: 30000,
+            userLimitMinor: 50000,
+            budgetSource: DailyBudgetSource.manualOverride,
+            actualSpendMinor: 35000,
+            projectedSpendMinor: 42000,
+            projectedEndingCashMinor: 950000,
+          ),
+        };
+
+        final daily = ReportCalculator.buildDailyReport(
+          date: targetDay,
+          today: today,
+          currencyCode: 'PHP',
+          dailyLimitMinor: 90000, // Must NOT override dailyBudgetDays['2026-12-27']
+          dailyBudgetDays: dailyBudgetDays,
+          rollups: rollups,
+          baselineRollups: rollups,
+          accounts: const [food, cash],
+          merchants: const [],
+          schedules: const [],
+          occurrences: const [],
+          cadences: const [],
+        );
+        expect(daily.dailyLimitMinor, 30000);
+        expect(daily.actualDiscretionaryMinor, 35000);
+        expect(daily.isOverDailyLimit, isTrue);
+        expect(daily.snapshottedProjectedSpendMinor, 42000);
+        expect(daily.snapshottedProjectedEndingCashMinor, 950000);
+
+        final adherence = ReportCalculator.buildDailyLimitAdherenceReport(
+          today: today,
+          endDate: targetDay,
+          windowDays: 1,
+          currencyCode: 'PHP',
+          currentDailyLimitMinor: 90000,
+          dailyBudgetDays: dailyBudgetDays,
+          rollups: rollups,
+        );
+        expect(adherence.days.single.limitMinor, 30000);
+        expect(adherence.days.single.spentMinor, 35000);
+        expect(adherence.days.single.isOverLimit, isTrue);
+      },
+    );
   });
 }

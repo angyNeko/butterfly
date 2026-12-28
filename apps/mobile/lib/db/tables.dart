@@ -715,3 +715,65 @@ class ProjectionAdjustments extends Table {
   Set<Column> get primaryKey => {uuid};
 }
 
+// ===========================================================================
+// I. Per-Day Daily Budgets (Synced) & Projection Snapshots (Local-Only)
+// ===========================================================================
+
+/// Table 32: `daily_budget_days` [Synced]
+///
+/// Stores the locked/effective daily discretionary budget for each calendar day
+/// and currency (`uuid = '${date}_${currencyCode}'`).
+///
+/// Kept strictly separate from volatile local actuals & forecast snapshots
+/// ([DailyProjectionSnapshots]) so derived refreshes never bump `updated_at`
+/// or overwrite another device's manual budget override during LAN Sync LWW.
+@DataClassName('DailyBudgetDayRow')
+@TableIndex(
+  name: 'idx_daily_budget_days_ccy_date',
+  columns: {#currencyCode, #date},
+  unique: true,
+)
+@TableIndex(
+  name: 'idx_daily_budget_days_date',
+  columns: {#date},
+)
+class DailyBudgetDays extends Table with SyncableTable {
+  TextColumn get date => text()();
+  TextColumn get currencyCode =>
+      text().references(Currencies, #code, onDelete: KeyAction.restrict)();
+  IntColumn get budgetMinor => integer()();
+  IntColumn get userLimitMinor => integer().withDefault(const Constant(0))();
+  TextColumn get budgetSource =>
+      text().withDefault(const Constant('template'))();
+  TextColumn get notes => text().nullable()();
+}
+
+/// Table 33: `daily_projection_snapshots` [Local-Only]
+///
+/// Stores strictly discretionary daily actual spend (honoring `DailySpendScope`)
+/// and snapshotted daily Cash Flow Forecast projections (`projected_spend_minor`
+/// and `projected_ending_cash_minor`) per `(date, currency_code)` for future
+/// Projections vs. Actuals comparison.
+///
+/// Local-only (never synced over LAN Sync) so volatile actual/projection updates
+/// can never conflict with [DailyBudgetDays].
+@DataClassName('DailyProjectionSnapshotRow')
+@TableIndex(
+  name: 'idx_daily_proj_snap_ccy_date',
+  columns: {#currencyCode, #date},
+)
+class DailyProjectionSnapshots extends Table {
+  TextColumn get date => text()();
+  TextColumn get currencyCode =>
+      text().references(Currencies, #code, onDelete: KeyAction.restrict)();
+  IntColumn get actualSpendMinor => integer().withDefault(const Constant(0))();
+  IntColumn get projectedSpendMinor => integer().nullable()();
+  IntColumn get projectedEndingCashMinor => integer().nullable()();
+  IntColumn get projectedAt => integer().nullable()();
+  IntColumn get updatedAt => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {date, currencyCode};
+}
+
+

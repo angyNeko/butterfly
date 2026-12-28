@@ -142,6 +142,16 @@ abstract final class CashFlowProjector {
         d: math.max(0, input.runRate.sampleCountsByWeekday[d] ?? 0),
     });
 
+    // Sanitize explicit per-day future overrides (strictly > today and within
+    // horizon) so `today` is never double-counted and values are non-negative.
+    final appliedOverrides = <String, int>{};
+    for (final entry in input.dailyBudgetOverridesMinor.entries) {
+      final dt = parseIsoDate(entry.key);
+      if (dt == null || !dt.isAfter(today) || dt.isAfter(horizonEnd)) continue;
+      appliedOverrides[formatIsoDate(dt)] = math.max(0, entry.value);
+    }
+    final unmodifiableOverrides = Map<String, int>.unmodifiable(appliedOverrides);
+
     var runningActiveCash = openingCashMinor;
     var runningFixedOnlyCash = openingCashMinor;
 
@@ -150,10 +160,22 @@ abstract final class CashFlowProjector {
     final cumHighDays = <int>[];
     final cumLowDays = <int>[];
     final cumWeekdayCounts = <Map<int, int>>[];
+    final cumUnlockedDays = <int>[];
+    final cumUnlockedHighDays = <int>[];
+    final cumUnlockedLowDays = <int>[];
+    final cumUnlockedWeekdayCounts = <Map<int, int>>[];
+    final cumLockedVariableSpend = <int>[];
     var totalCumDays = 0;
     var totalCumHighDays = 0;
     var totalCumLowDays = 0;
+    var totalCumUnlockedDays = 0;
+    var totalCumUnlockedHighDays = 0;
+    var totalCumUnlockedLowDays = 0;
+    var totalCumLockedVariableSpend = 0;
     final runningCumWeekdays = <int, int>{
+      for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
+    };
+    final runningCumUnlockedWeekdays = <int, int>{
       for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
     };
 
@@ -174,7 +196,13 @@ abstract final class CashFlowProjector {
 
       var totalDays = 0;
       var highDays = 0;
+      var unlockedDays = 0;
+      var unlockedHighDays = 0;
+      var lockedVariableSpendMinor = 0;
       final weekdayCounts = <int, int>{
+        for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
+      };
+      final unlockedWeekdayCounts = <int, int>{
         for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
       };
       if (!windowStart.isAfter(windowEnd)) {
@@ -182,24 +210,51 @@ abstract final class CashFlowProjector {
         while (!d.isAfter(windowEnd)) {
           totalDays++;
           weekdayCounts[d.weekday] = (weekdayCounts[d.weekday] ?? 0) + 1;
-          if (scenario.highSpendWeekdays.contains(d.weekday)) {
+          final isHigh = scenario.highSpendWeekdays.contains(d.weekday);
+          if (isHigh) {
             highDays++;
+          }
+          final iso = formatIsoDate(d);
+          final overrideMinor = unmodifiableOverrides[iso];
+          if (overrideMinor != null) {
+            lockedVariableSpendMinor += overrideMinor;
+          } else {
+            unlockedDays++;
+            unlockedWeekdayCounts[d.weekday] =
+                (unlockedWeekdayCounts[d.weekday] ?? 0) + 1;
+            if (isHigh) {
+              unlockedHighDays++;
+            }
           }
           d = addCalendarDays(d, 1);
         }
       }
       final lowDays = totalDays - highDays;
+      final unlockedLowDays = unlockedDays - unlockedHighDays;
       totalCumDays += totalDays;
       totalCumHighDays += highDays;
       totalCumLowDays += lowDays;
+      totalCumUnlockedDays += unlockedDays;
+      totalCumUnlockedHighDays += unlockedHighDays;
+      totalCumUnlockedLowDays += unlockedLowDays;
+      totalCumLockedVariableSpend += lockedVariableSpendMinor;
       for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) {
         runningCumWeekdays[wd] =
             (runningCumWeekdays[wd] ?? 0) + (weekdayCounts[wd] ?? 0);
+        runningCumUnlockedWeekdays[wd] =
+            (runningCumUnlockedWeekdays[wd] ?? 0) +
+                (unlockedWeekdayCounts[wd] ?? 0);
       }
       cumDays.add(totalCumDays);
       cumHighDays.add(totalCumHighDays);
       cumLowDays.add(totalCumLowDays);
       cumWeekdayCounts.add(Map<int, int>.unmodifiable(runningCumWeekdays));
+      cumUnlockedDays.add(totalCumUnlockedDays);
+      cumUnlockedHighDays.add(totalCumUnlockedHighDays);
+      cumUnlockedLowDays.add(totalCumUnlockedLowDays);
+      cumUnlockedWeekdayCounts
+          .add(Map<int, int>.unmodifiable(runningCumUnlockedWeekdays));
+      cumLockedVariableSpend.add(totalCumLockedVariableSpend);
 
       final items = <ForecastLineItem>[];
 
@@ -448,24 +503,34 @@ abstract final class CashFlowProjector {
         }
       }
 
-      // 5. Variable Spend for this month according to selected mode.
-      final int variableSpendMinor = switch (scenario.variableMode) {
-        VariableSpendMode.historicalPace => dailyRunRateMinor * totalDays,
-        VariableSpendMode.flatDaily => scenario.flatDailyCapMinor * totalDays,
+      // 5. Variable Spend for this month: locked per-day overrides + unlocked
+      //    days priced by the selected scenario mode.
+      final int unlockedVariableSpendMinor = switch (scenario.variableMode) {
+        VariableSpendMode.historicalPace => dailyRunRateMinor * unlockedDays,
+        VariableSpendMode.flatDaily => scenario.flatDailyCapMinor * unlockedDays,
         VariableSpendMode.weekdaySplit =>
-          (highDays * scenario.highDayCapMinor) +
-              (lowDays * scenario.lowDayCapMinor),
-        VariableSpendMode.flatMonthly => isFirst
-            ? (daysInCalendarMonth > 0
-                ? (scenario.flatMonthlyCapMinor * totalDays / daysInCalendarMonth)
-                    .round()
-                : 0)
-            : scenario.flatMonthlyCapMinor,
+          (unlockedHighDays * scenario.highDayCapMinor) +
+              (unlockedLowDays * scenario.lowDayCapMinor),
+        VariableSpendMode.flatMonthly => unlockedDays == 0
+            ? 0
+            : (isFirst
+                ? (daysInCalendarMonth > 0
+                    ? (scenario.flatMonthlyCapMinor *
+                            unlockedDays /
+                            daysInCalendarMonth)
+                        .round()
+                    : 0)
+                : (totalDays > 0
+                    ? (scenario.flatMonthlyCapMinor * unlockedDays / totalDays)
+                        .round()
+                    : 0)),
         VariableSpendMode.dayByDay => _sumWeekdaySpend(
-            weekdayCounts,
+            unlockedWeekdayCounts,
             effectiveWeekdayRatesMinor,
           ),
       };
+      final variableSpendMinor =
+          lockedVariableSpendMinor + unlockedVariableSpendMinor;
 
       final totalInflows = regularIncomeMinor + whatIfInflowsMinor;
       final fixedOutflows = fixedBillsMinor +
@@ -490,7 +555,13 @@ abstract final class CashFlowProjector {
           totalDays: totalDays,
           highDays: highDays,
           lowDays: lowDays,
+          unlockedDays: unlockedDays,
+          unlockedHighDays: unlockedHighDays,
+          unlockedLowDays: unlockedLowDays,
           weekdayCounts: Map<int, int>.unmodifiable(weekdayCounts),
+          unlockedWeekdayCounts:
+              Map<int, int>.unmodifiable(unlockedWeekdayCounts),
+          lockedVariableSpendMinor: lockedVariableSpendMinor,
           regularIncomeMinor: regularIncomeMinor,
           whatIfInflowsMinor: whatIfInflowsMinor,
           fixedBillsMinor: fixedBillsMinor,
@@ -507,38 +578,42 @@ abstract final class CashFlowProjector {
       );
     }
 
-    // 6. Auto Break-Even Solver.
+    // 6. Auto Break-Even Solver (solves unlocked days after deducting locked
+    //    per-day override commitments).
     final breakEven = _solveBreakEven(
       scenario: scenario,
       buckets: rawBuckets,
-      cumDays: cumDays,
-      cumHighDays: cumHighDays,
-      cumLowDays: cumLowDays,
-      cumWeekdayCounts: cumWeekdayCounts,
+      cumDays: cumUnlockedDays,
+      cumHighDays: cumUnlockedHighDays,
+      cumLowDays: cumUnlockedLowDays,
+      cumWeekdayCounts: cumUnlockedWeekdayCounts,
+      cumLockedVariableSpend: cumLockedVariableSpend,
       effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
     );
 
     final finalBuckets = <MonthlyForecastBucket>[];
     for (var i = 0; i < rawBuckets.length; i++) {
       final b = rawBuckets[i];
-      final int breakEvenVariableCum;
+      final int breakEvenUnlockedCum;
       if (!breakEven.isFeasible) {
-        breakEvenVariableCum = 0;
+        breakEvenUnlockedCum = 0;
       } else if (breakEven.isWeekdaySplitHighCap) {
-        breakEvenVariableCum = (breakEven.dailyCapMinor * cumHighDays[i]) +
-            ((breakEven.lowDayCapMinor ?? 0) * cumLowDays[i]);
+        breakEvenUnlockedCum = (breakEven.dailyCapMinor * cumUnlockedHighDays[i]) +
+            ((breakEven.lowDayCapMinor ?? 0) * cumUnlockedLowDays[i]);
       } else if (breakEven.isDayByDayScaled &&
           breakEven.scaledWeekdayCapsMinor != null) {
-        breakEvenVariableCum = _sumWeekdaySpend(
-          cumWeekdayCounts[i],
+        breakEvenUnlockedCum = _sumWeekdaySpend(
+          cumUnlockedWeekdayCounts[i],
           breakEven.scaledWeekdayCapsMinor!,
         );
       } else {
-        breakEvenVariableCum = breakEven.dailyCapMinor * cumDays[i];
+        breakEvenUnlockedCum = breakEven.dailyCapMinor * cumUnlockedDays[i];
       }
       finalBuckets.add(
         b.copyWith(
-          breakEvenEndingCashMinor: b.fixedOnlyEndingCashMinor - breakEvenVariableCum,
+          breakEvenEndingCashMinor: b.fixedOnlyEndingCashMinor -
+              cumLockedVariableSpend[i] -
+              breakEvenUnlockedCum,
         ),
       );
     }
@@ -561,6 +636,7 @@ abstract final class CashFlowProjector {
       effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
       historicalWeekdayAveragesMinor: historicalWeekdayAveragesMinor,
       weekdaySampleCounts: weekdaySampleCounts,
+      dailyBudgetOverridesMinor: unmodifiableOverrides,
       buckets: finalBuckets,
       troughBucket: trough,
       horizonEndingCashMinor: finalBuckets.last.endingCashMinor,
@@ -577,6 +653,7 @@ abstract final class CashFlowProjector {
     required List<int> cumHighDays,
     required List<int> cumLowDays,
     required List<Map<int, int>> cumWeekdayCounts,
+    required List<int> cumLockedVariableSpend,
     required Map<int, int> effectiveWeekdayRatesMinor,
   }) {
     if (scenario.variableMode == VariableSpendMode.dayByDay) {
@@ -584,6 +661,7 @@ abstract final class CashFlowProjector {
         buckets: buckets,
         cumDays: cumDays,
         cumWeekdayCounts: cumWeekdayCounts,
+        cumLockedVariableSpend: cumLockedVariableSpend,
         effectiveWeekdayRatesMinor: effectiveWeekdayRatesMinor,
       );
     }
@@ -593,7 +671,9 @@ abstract final class CashFlowProjector {
       int? minHighCap;
       String? bottleneckKey;
       for (var i = 0; i < buckets.length; i++) {
-        final avail = buckets[i].fixedOnlyEndingCashMinor - (lowCap * cumLowDays[i]);
+        final fixedAfterLocked =
+            buckets[i].fixedOnlyEndingCashMinor - cumLockedVariableSpend[i];
+        final avail = fixedAfterLocked - (lowCap * cumLowDays[i]);
         if (avail < 0) {
           return BreakEvenSolution(
             isFeasible: false,
@@ -623,7 +703,8 @@ abstract final class CashFlowProjector {
     int? minDailyCap;
     String? bottleneckKey;
     for (var i = 0; i < buckets.length; i++) {
-      final fixedEnd = buckets[i].fixedOnlyEndingCashMinor;
+      final fixedEnd =
+          buckets[i].fixedOnlyEndingCashMinor - cumLockedVariableSpend[i];
       if (fixedEnd < 0) {
         return BreakEvenSolution(
           isFeasible: false,
@@ -652,6 +733,7 @@ abstract final class CashFlowProjector {
     required List<MonthlyForecastBucket> buckets,
     required List<int> cumDays,
     required List<Map<int, int>> cumWeekdayCounts,
+    required List<int> cumLockedVariableSpend,
     required Map<int, int> effectiveWeekdayRatesMinor,
   }) {
     const zeroCaps = <int, int>{1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0};
@@ -660,9 +742,11 @@ abstract final class CashFlowProjector {
     String? bottleneckKey;
     int? fallbackFlatCap;
     String? fallbackBottleneckKey;
+    var hasAnyUnlockedDay = false;
 
     for (var i = 0; i < buckets.length; i++) {
-      final fixedEnd = buckets[i].fixedOnlyEndingCashMinor;
+      final fixedEnd =
+          buckets[i].fixedOnlyEndingCashMinor - cumLockedVariableSpend[i];
       if (fixedEnd < 0) {
         return BreakEvenSolution(
           isFeasible: false,
@@ -674,6 +758,7 @@ abstract final class CashFlowProjector {
         );
       }
       if (cumDays[i] > 0) {
+        hasAnyUnlockedDay = true;
         final flatCap = fixedEnd ~/ cumDays[i];
         if (fallbackFlatCap == null || flatCap < fallbackFlatCap) {
           fallbackFlatCap = flatCap;
@@ -691,6 +776,18 @@ abstract final class CashFlowProjector {
           bottleneckKey = buckets[i].monthKey;
         }
       }
+    }
+
+    // Guard when every future day in the horizon is explicitly locked (0
+    // unlocked days left to scale) and all checkpoints remain >= 0.
+    if (!hasAnyUnlockedDay) {
+      return const BreakEvenSolution(
+        isFeasible: true,
+        dailyCapMinor: 0,
+        isDayByDayScaled: true,
+        dayByDayScaleFactor: 0.0,
+        scaledWeekdayCapsMinor: zeroCaps,
+      );
     }
 
     // Degenerate case: all 7 weekday rates (or all occurring weekdays) are 0.
@@ -712,8 +809,9 @@ abstract final class CashFlowProjector {
     bool fits(double k) {
       final scaled = _scaleWeekdayRates(effectiveWeekdayRatesMinor, k);
       for (var i = 0; i < buckets.length; i++) {
-        if (_sumWeekdaySpend(cumWeekdayCounts[i], scaled) >
-            buckets[i].fixedOnlyEndingCashMinor) {
+        final fixedEnd =
+            buckets[i].fixedOnlyEndingCashMinor - cumLockedVariableSpend[i];
+        if (_sumWeekdaySpend(cumWeekdayCounts[i], scaled) > fixedEnd) {
           return false;
         }
       }

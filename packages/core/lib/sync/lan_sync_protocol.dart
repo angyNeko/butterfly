@@ -68,10 +68,11 @@ const int kLanSyncMaxPairingAttempts = 5;
 /// parent/child sync stays atomic without separate join tombstones.
 ///
 /// Local-only tables (`staged_events`, `ai_providers`, `ai_models`,
-/// `ai_pipeline_steps`, `daily_ledger_rollups`, `daily_rollup_meta`) and
-/// hardware-backed secrets are NEVER synced.
+/// `ai_pipeline_steps`, `daily_ledger_rollups`, `daily_rollup_meta`,
+/// `daily_projection_snapshots`) and hardware-backed secrets are NEVER synced.
 const List<String> kSyncedTablesInInsertOrder = [
   'currencies',
+  'daily_budget_days',
   'account_groups',
   'providers',
   'provider_packages',

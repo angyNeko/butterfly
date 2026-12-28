@@ -111,6 +111,18 @@ class WebRowCodec {
         'active': _b(c.active),
       });
     }
+    for (final b in db.dailyBudgetDays.values) {
+      if (b.budgetMinor == null) continue;
+      put('daily_budget_days', b.uuid, b.sync, {
+        'date': DailyBudgetDateKey.normalizeIso(b.date),
+        'currency_code': b.currencyCode.trim().toUpperCase(),
+        'budget_minor': b.budgetMinor!,
+        'user_limit_minor': b.userLimitMinor ?? 0,
+        'budget_source':
+            (b.budgetSource ?? DailyBudgetSource.template).dbValue,
+        'notes': b.notes,
+      });
+    }
     for (final g in db.accountGroups.values) {
       put('account_groups', g.uuid, g.sync, {
         'name': g.name,
@@ -419,6 +431,31 @@ class WebRowCodec {
               minorUnitFactor: _asInt(d['minor_unit_factor'], fallback: 100),
               isDefault: _asBool(d['is_default']),
               active: _asBool(d['active'], fallback: true),
+              sync: meta,
+            );
+          }
+          break;
+        case 'daily_budget_days':
+          if (deleted) {
+            db.dailyBudgetDays.remove(uuid);
+          } else {
+            final iso = DailyBudgetDateKey.normalizeIso(
+              d['date']?.toString() ?? '',
+            );
+            final ccy =
+                (d['currency_code']?.toString() ?? 'PHP').trim().toUpperCase();
+            final canonicalUuid =
+                uuid.isNotEmpty ? uuid : DailyBudgetDateKey.uuidFor(iso, ccy);
+            db.dailyBudgetDays[canonicalUuid] = DailyBudgetDay(
+              uuid: canonicalUuid,
+              date: iso,
+              currencyCode: ccy,
+              budgetMinor: _asInt(d['budget_minor']),
+              userLimitMinor: _asInt(d['user_limit_minor']),
+              budgetSource: DailyBudgetSource.fromDbValue(
+                d['budget_source']?.toString(),
+              ),
+              notes: _asStrOrNull(d['notes']),
               sync: meta,
             );
           }

@@ -158,21 +158,38 @@ class WideDailySpendingHeroCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     ref.watch(currentLocalDateProvider);
+    ref.watch(currentBudgetCycleDateProvider);
     final now = DateTime.now();
     final todayIso = formatIsoDate(now);
     final sevenDaysStart = formatIsoDate(now.subtract(const Duration(days: 6)));
 
     final prefs =
         ref.watch(appPreferencesProvider).asData?.value ?? const AppPreferences();
+    final activeCycleIso = DailyBudgetDateKey.activeIso(
+      now,
+      resetHour: prefs.dailyLimitResetHour,
+    );
+    final activeSpendRange = DailyBudgetDateKey.activeSpendRange(
+      now,
+      resetHour: prefs.dailyLimitResetHour,
+    );
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final spec = wideResolveCurrency(currencies, prefs.activeCurrencyCode);
 
     final todaySpend = ref
-        .watch(
-          dailySpendProvider(DateRange(startDate: todayIso, endDate: todayIso)),
-        )
+        .watch(dailySpendProvider(activeSpendRange))
         .asData
         ?.value;
+    final todayBudgetDay = ref
+        .watch(
+          dailyBudgetMapProvider(
+            DateRange(startDate: activeCycleIso, endDate: activeCycleIso),
+          ),
+        )
+        .asData
+        ?.value[activeCycleIso];
+    final dailySuggestion =
+        ref.watch(dailyBudgetSuggestionProvider).asData?.value;
     final weekSpend = ref
         .watch(
           dailySpendProvider(
@@ -183,10 +200,12 @@ class WideDailySpendingHeroCard extends ConsumerWidget {
         ?.value;
 
     final spentTodayMinor = todaySpend?.totalMinor ?? 0;
-    final limitMinor = prefs.actualDailyLimitForDate(
-      now,
-      useBudgetCycleOffset: true,
-    );
+    final limitMinor = todayBudgetDay?.budgetMinor ??
+        dailySuggestion?.actualTodayLimitMinor ??
+        prefs.actualDailyLimitForDate(
+          now,
+          useBudgetCycleOffset: true,
+        );
     final remainingMinor = limitMinor - spentTodayMinor;
     final weekTotal =
         weekSpend?.byDateMinor.values.fold<int>(0, (s, v) => s + v) ?? 0;

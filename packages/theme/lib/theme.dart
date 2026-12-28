@@ -4,6 +4,8 @@
 export 'app_theme.dart';
 export 'avatar_colors.dart';
 export 'collection_receipt_card.dart';
+export 'daily_budget_day_theme.dart';
+export 'daily_budget_day_widgets.dart';
 export 'daily_budget_suggestion_widgets.dart';
 export 'forecast_charts.dart';
 export 'forecast_theme.dart';

@@ -37,6 +37,7 @@ class SafBackupService implements BackupBridge {
   /// local-only `staged_events` and hardware-backed `flutter_secure_storage`).
   static const List<String> _syncedTablesInInsertOrder = [
     'currencies',
+    'daily_budget_days',
     'account_groups',
     'providers',
     'provider_packages',
@@ -541,6 +542,7 @@ class SafBackupService implements BackupBridge {
     const optionalForecastTables = <String>[
       'projection_scenarios',
       'projection_adjustments',
+      'daily_projection_snapshots',
     ];
     final escapedPath = backupFile.path.replaceAll("'", "''");
     await db.customStatement('PRAGMA foreign_keys = OFF;');

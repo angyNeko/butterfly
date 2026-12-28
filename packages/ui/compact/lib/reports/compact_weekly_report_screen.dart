@@ -138,6 +138,12 @@ class _CompactWeeklyReportScreenState
     final balances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
 
+    final dailyBudgetDays = ref
+            .watch(dailyBudgetMapProvider(rollupRange))
+            .asData
+            ?.value ??
+        const <String, DailyBudgetDay>{};
+
     final report = ReportCalculator.buildWeeklyReport(
       weekStart: weekStart,
       today: today,
@@ -146,6 +152,7 @@ class _CompactWeeklyReportScreenState
       dailyLimitHistory: prefs.dailyLimitHistory,
       weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
       approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+      dailyBudgetDays: dailyBudgetDays,
       rollups: rollups,
       baselineRollups: baselineRollups,
       accounts: accounts,
@@ -417,6 +424,46 @@ class _CompactWeeklyReportScreenState
                     badgeLabel: periodBadge.$1,
                     badgeColor: periodBadge.$2,
                     isOled: visual.isOled,
+                  ),
+                  const SizedBox(height: 18),
+
+                  // 5b. Day-by-Day Budgets & Projected vs. Actual Variance
+                  const HyperSectionLabel('DAY-BY-DAY BUDGETS'),
+                  WeeklyDayBudgetBreakdownCard(
+                    days: report.days,
+                    dailyBudgetDays: dailyBudgetDays,
+                    resolveDayBudgetMinor: (iso) =>
+                        dailyBudgetDays[iso]?.budgetMinor ??
+                        prefs.dailyLimitForDate(iso),
+                    spec: spec,
+                    onEditDayBudget: (day, existing) async {
+                      final currentBudget = existing?.budgetMinor ??
+                          prefs.dailyLimitForDate(day.isoDate);
+                      final result = await showDailyBudgetDayEditSheet(
+                        context,
+                        date: day.date,
+                        currentBudgetMinor: currentBudget,
+                        templateBudgetMinor:
+                            prefs.userDailyLimitForDate(day.date),
+                        spec: spec,
+                        existingRecord: existing,
+                      );
+                      if (result == null) return;
+                      final actions = ref.read(preferencesActionsProvider);
+                      if (result.resetToTemplate) {
+                        await actions.clearDailyBudgetForDate(
+                          isoDate: day.isoDate,
+                          currencyCode: spec.code,
+                        );
+                      } else if (result.budgetMinor != null) {
+                        await actions.setDailyBudgetForDate(
+                          isoDate: day.isoDate,
+                          budgetMinor: result.budgetMinor!,
+                          currencyCode: spec.code,
+                          notes: result.notes,
+                        );
+                      }
+                    },
                   ),
                   const SizedBox(height: 18),
 

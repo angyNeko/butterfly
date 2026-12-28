@@ -50,6 +50,8 @@ part 'app_db.g.dart';
     SalaryHistory,
     ProjectionScenarios,
     ProjectionAdjustments,
+    DailyBudgetDays,
+    DailyProjectionSnapshots,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -60,7 +62,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -363,6 +365,27 @@ class AppDatabase extends _$AppDatabase {
                 'WHERE id = 1;',
               );
             }
+          }
+          if (from < 15) {
+            final existingTables = await readExistingTables();
+            if (!existingTables.contains('daily_budget_days')) {
+              await m.createTable(dailyBudgetDays);
+            }
+            if (!existingTables.contains('daily_projection_snapshots')) {
+              await m.createTable(dailyProjectionSnapshots);
+            }
+            await customStatement(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_budget_days_ccy_date '
+              'ON daily_budget_days (currency_code, date);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_daily_budget_days_date '
+              'ON daily_budget_days (date);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_daily_proj_snap_ccy_date '
+              'ON daily_projection_snapshots (currency_code, date);',
+            );
           }
         },
       );

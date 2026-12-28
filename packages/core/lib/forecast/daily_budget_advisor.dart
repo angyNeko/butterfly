@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 
+import '../models/daily_budget_models.dart';
 import '../models/derived_models.dart';
 import '../models/forecast_models.dart';
 import '../models/granular_forecast_models.dart';
@@ -167,18 +168,12 @@ abstract final class DailyBudgetAdvisor {
   /// Between `00:00` and `[resetHour - 1]:59` (e.g. midnight–4:59 AM during OT),
   /// the active budget cycle remains yesterday so the user is not prompted
   /// before the morning 5:00 AM recalculation.
-  static DateTime budgetCycleDate(DateTime now, {int resetHour = 5}) {
-    final clampedHour = resetHour.clamp(0, 23);
-    final base = DateTime(now.year, now.month, now.day);
-    if (now.hour < clampedHour) {
-      return addCalendarDays(base, -1);
-    }
-    return base;
-  }
+  static DateTime budgetCycleDate(DateTime now, {int resetHour = 5}) =>
+      DailyBudgetDateKey.activeDate(now, resetHour: resetHour);
 
   /// Formats [budgetCycleDate] as ISO `YYYY-MM-DD`.
   static String budgetCycleIsoDate(DateTime now, {int resetHour = 5}) =>
-      formatIsoDate(budgetCycleDate(now, resetHour: resetHour));
+      DailyBudgetDateKey.activeIso(now, resetHour: resetHour);
 
   /// Computes the next local [DateTime] strictly after [now] when the daily
   /// budget cycle will roll over at `resetHour:00:02`.
@@ -260,12 +255,16 @@ abstract final class DailyBudgetAdvisor {
     required int spentTodayMinor,
     required int spentThisWeekMinor,
     required int spentThisMonthMinor,
+    DailyBudgetDay? todayRecord,
   }) {
     final resetHour = prefs.dailyLimitResetHour.clamp(0, 23);
     final isBeforeCutoff = now.hour < resetHour;
-    final cycleDt = budgetCycleDate(now, resetHour: resetHour);
-    final cycleIso = formatIsoDate(cycleDt);
-    final isConfirmed = prefs.lastDailyLimitConfirmedCycleDate == cycleIso;
+    final cycleDt = DailyBudgetDateKey.activeDate(now, resetHour: resetHour);
+    final cycleIso = DailyBudgetDateKey.calendarIso(cycleDt);
+    final hasExplicitTodayRecord =
+        todayRecord != null && todayRecord.isExplicitOverride;
+    final isConfirmed = prefs.lastDailyLimitConfirmedCycleDate == cycleIso ||
+        hasExplicitTodayRecord;
     final needsConfirmation = !isConfirmed && !isBeforeCutoff;
 
     final targets = resolveWeekdayTargets(prefs: prefs, granular: granular);
@@ -273,25 +272,28 @@ abstract final class DailyBudgetAdvisor {
     final targetSum =
         targets.values.fold<int>(0, (sum, v) => sum + math.max(0, v));
 
-    // Include today as Day 0 (adding `spentTodayMinor` back to opening cash so
-    // today's suggested limit stays stable as you spend throughout the day,
-    // while tomorrow's 5 AM check-in permanently bakes in yesterday's spend!).
+    // Include the active cycle day as Day 0 (adding `spentTodayMinor` back to
+    // opening cash so today's suggested limit stays stable as you spend
+    // throughout the day, while tomorrow's 5 AM check-in permanently bakes in
+    // yesterday's spend!).
     final safeSpentToday = math.max(0, spentTodayMinor);
     final openingBeforeTodaySpend = granular.openingCashMinor + safeSpentToday;
-    final todayDate = DateTime(now.year, now.month, now.day);
+    final lockedOverrides = granular.monthly.dailyBudgetOverridesMinor;
 
     final checkpoints = <_DayWeightCheckpoint>[];
     final runningCounts = <int, int>{
       for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
     };
 
-    // Day 0 = today
-    runningCounts[todayDate.weekday] = 1;
+    // Day 0 = active cycle date
+    runningCounts[cycleDt.weekday] = 1;
+    var cumUnlockedDays = 1;
+    var cumLockedFutureSpend = 0;
     checkpoints.add(
       _DayWeightCheckpoint(
-        isoDate: formatIsoDate(todayDate),
+        isoDate: cycleIso,
         fixedOnlyCashMinor: openingBeforeTodaySpend,
-        cumDays: 1,
+        cumDays: cumUnlockedDays,
         cumWeekdayCounts: Map<int, int>.unmodifiable(runningCounts),
       ),
     );
@@ -299,12 +301,19 @@ abstract final class DailyBudgetAdvisor {
     // Days 1..N = future projected days from granular forecast
     for (var i = 0; i < granular.days.length; i++) {
       final d = granular.days[i];
-      runningCounts[d.weekday] = (runningCounts[d.weekday] ?? 0) + 1;
+      final lockedMinor = lockedOverrides[d.isoDate];
+      if (lockedMinor != null) {
+        cumLockedFutureSpend += lockedMinor;
+      } else {
+        cumUnlockedDays++;
+        runningCounts[d.weekday] = (runningCounts[d.weekday] ?? 0) + 1;
+      }
       checkpoints.add(
         _DayWeightCheckpoint(
           isoDate: d.isoDate,
-          fixedOnlyCashMinor: d.fixedOnlyEndingCashMinor + safeSpentToday,
-          cumDays: i + 2,
+          fixedOnlyCashMinor:
+              d.fixedOnlyEndingCashMinor + safeSpentToday - cumLockedFutureSpend,
+          cumDays: cumUnlockedDays,
           cumWeekdayCounts: Map<int, int>.unmodifiable(runningCounts),
         ),
       );
@@ -371,8 +380,11 @@ abstract final class DailyBudgetAdvisor {
     }
 
     final userLimitToday = prefs.userDailyLimitForDate(cycleDt);
-    final approvedToday = prefs.approvedDailyLimitsByDate[cycleIso];
-    final hasApprovedToday = approvedToday != null;
+    final persistedTodayBudget = todayRecord?.budgetMinor;
+    final approvedToday =
+        persistedTodayBudget ?? prefs.approvedDailyLimitsByDate[cycleIso];
+    final hasApprovedToday = hasExplicitTodayRecord ||
+        prefs.approvedDailyLimitsByDate.containsKey(cycleIso);
     final actualLimitToday = approvedToday ?? userLimitToday;
 
     return DailyBudgetSuggestion(

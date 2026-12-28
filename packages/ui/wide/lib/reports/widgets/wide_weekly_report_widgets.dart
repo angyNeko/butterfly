@@ -19,6 +19,7 @@ class WideWeeklyReportBundle {
   final ReportGlanceVerdict verdict;
   final String rangeLabel;
   final bool isThisWeek;
+  final Map<String, DailyBudgetDay> dailyBudgetDays;
 
   const WideWeeklyReportBundle({
     required this.report,
@@ -28,6 +29,7 @@ class WideWeeklyReportBundle {
     required this.verdict,
     required this.rangeLabel,
     required this.isThisWeek,
+    this.dailyBudgetDays = const {},
   });
 }
 
@@ -107,6 +109,19 @@ WideWeeklyReportBundle watchWideWeeklyReport(
           ?.value ??
       const <DailyRollupBucket>[];
 
+  final dailyBudgetDays = ref
+          .watch(
+            dailyBudgetMapProvider(
+              DateRange(
+                startDate: formatIsoDate(prevWeekStart),
+                endDate: formatIsoDate(weekEnd),
+              ),
+            ),
+          )
+          .asData
+          ?.value ??
+      const <String, DailyBudgetDay>{};
+
   final report = ReportCalculator.buildWeeklyReport(
     weekStart: weekStart,
     today: today,
@@ -115,6 +130,7 @@ WideWeeklyReportBundle watchWideWeeklyReport(
     dailyLimitHistory: prefs.dailyLimitHistory,
     weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
     approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+    dailyBudgetDays: dailyBudgetDays,
     rollups: rollups,
     baselineRollups: baselineRollups,
     accounts: accounts,
@@ -148,6 +164,7 @@ WideWeeklyReportBundle watchWideWeeklyReport(
     verdict: ReportGlance.forWeekly(report, spec),
     rangeLabel: _formatWeekRange(report.weekStart, report.weekEnd),
     isThisWeek: isThisWeek,
+    dailyBudgetDays: dailyBudgetDays,
   );
 }
 
@@ -332,6 +349,71 @@ class WideWeeklyBillsVsDailyCard extends StatelessWidget {
             currency: spec,
             periodLabel: 'week',
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Plug-and-play Day-by-Day Budgets & Projected vs. Actual breakdown card for
+/// Wide Weekly Reports.
+class WideWeeklyDayBudgetBreakdownCard extends ConsumerWidget {
+  final WeeklyReportData report;
+  final Map<String, DailyBudgetDay> dailyBudgetDays;
+  final AppPreferences prefs;
+  final CurrencySpec spec;
+  final ValueChanged<DateTime>? onSelectDay;
+
+  const WideWeeklyDayBudgetBreakdownCard({
+    super.key,
+    required this.report,
+    required this.dailyBudgetDays,
+    required this.prefs,
+    required this.spec,
+    this.onSelectDay,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const HyperSectionLabel('DAY-BY-DAY BUDGETS'),
+        WeeklyDayBudgetBreakdownCard(
+          days: report.days,
+          dailyBudgetDays: dailyBudgetDays,
+          resolveDayBudgetMinor: (iso) =>
+              dailyBudgetDays[iso]?.budgetMinor ?? prefs.dailyLimitForDate(iso),
+          spec: spec,
+          onSelectDay: onSelectDay,
+          onEditDayBudget: (day, existing) async {
+            final currentBudget =
+                existing?.budgetMinor ?? prefs.dailyLimitForDate(day.isoDate);
+            final result = await showDailyBudgetDayEditSheet(
+              context,
+              date: day.date,
+              currentBudgetMinor: currentBudget,
+              templateBudgetMinor: prefs.userDailyLimitForDate(day.date),
+              spec: spec,
+              existingRecord: existing,
+            );
+            if (result == null) return;
+            final actions = ref.read(preferencesActionsProvider);
+            if (result.resetToTemplate) {
+              await actions.clearDailyBudgetForDate(
+                isoDate: day.isoDate,
+                currencyCode: spec.code,
+              );
+            } else if (result.budgetMinor != null) {
+              await actions.setDailyBudgetForDate(
+                isoDate: day.isoDate,
+                budgetMinor: result.budgetMinor!,
+                currencyCode: spec.code,
+                notes: result.notes,
+              );
+            }
+          },
         ),
       ],
     );

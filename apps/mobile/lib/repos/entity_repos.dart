@@ -1936,6 +1936,12 @@ class SharedPrefsAppPreferencesRepository implements AppPreferencesRepository {
 
   SharedPrefsAppPreferencesRepository(this._prefs);
 
+  int get currentDailyLimitResetHour =>
+      (_prefs.getInt(_kDailyLimitResetHour) ?? 5).clamp(0, 23);
+
+  DailySpendScope get currentDailySpendScope =>
+      DailySpendScope.fromStorageValue(_prefs.getString(_kDailySpendScope));
+
   Map<String, double> _readFxRates() {
     final raw = _prefs.getString(_kFxRatesJson);
     if (raw == null || raw.isEmpty) return const {};

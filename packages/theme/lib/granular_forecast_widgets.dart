@@ -4,6 +4,8 @@
 import 'package:butterfly_core/core.dart';
 import 'package:flutter/material.dart';
 
+import 'daily_budget_day_theme.dart';
+import 'daily_budget_day_widgets.dart';
 import 'forecast_theme.dart';
 import 'hyper_glass.dart';
 
@@ -810,8 +812,16 @@ class _SettingDeltaLine extends StatelessWidget {
 /// safe limit, and expandable day-by-day rows inside each week.
 class WeeklyForecastBreakdownTable extends StatefulWidget {
   final GranularForecastResult result;
+  final Map<String, DailyBudgetDay> dailyBudgetDays;
+  final void Function(DailyForecastPoint day, DailyBudgetDay? record)?
+      onEditDayBudget;
 
-  const WeeklyForecastBreakdownTable({super.key, required this.result});
+  const WeeklyForecastBreakdownTable({
+    super.key,
+    required this.result,
+    this.dailyBudgetDays = const {},
+    this.onEditDayBudget,
+  });
 
   @override
   State<WeeklyForecastBreakdownTable> createState() =>
@@ -909,6 +919,8 @@ class _WeeklyForecastBreakdownTableState
                     VariableSpendMode.weekdaySplit,
                 spec: spec,
                 ft: ft,
+                dailyBudgetDays: widget.dailyBudgetDays,
+                onEditDayBudget: widget.onEditDayBudget,
                 expanded: _expandedWeeks.contains(visibleWeeks[i].weekKey),
                 onTap: () {
                   final key = visibleWeeks[i].weekKey;
@@ -935,6 +947,9 @@ class _WeekBreakdownTile extends StatelessWidget {
   final bool isWeekdaySplit;
   final CurrencySpec spec;
   final CashFlowForecastTheme ft;
+  final Map<String, DailyBudgetDay> dailyBudgetDays;
+  final void Function(DailyForecastPoint day, DailyBudgetDay? record)?
+      onEditDayBudget;
   final bool expanded;
   final VoidCallback onTap;
 
@@ -944,6 +959,8 @@ class _WeekBreakdownTile extends StatelessWidget {
     required this.isWeekdaySplit,
     required this.spec,
     required this.ft,
+    required this.dailyBudgetDays,
+    this.onEditDayBudget,
     required this.expanded,
     required this.onTap,
   });
@@ -1121,9 +1138,16 @@ class _WeekBreakdownTile extends StatelessWidget {
                 for (var i = 0; i < week.days.length; i++) ...[
                   _NestedDayRow(
                     day: week.days[i],
+                    record: dailyBudgetDays[week.days[i].isoDate],
                     isWeekdaySplit: isWeekdaySplit,
                     spec: spec,
                     ft: ft,
+                    onEditBudget: onEditDayBudget == null
+                        ? null
+                        : () => onEditDayBudget!(
+                              week.days[i],
+                              dailyBudgetDays[week.days[i].isoDate],
+                            ),
                   ),
                   if (i < week.days.length - 1) const Divider(height: 10),
                 ],
@@ -1137,20 +1161,25 @@ class _WeekBreakdownTile extends StatelessWidget {
 
 class _NestedDayRow extends StatelessWidget {
   final DailyForecastPoint day;
+  final DailyBudgetDay? record;
   final bool isWeekdaySplit;
   final CurrencySpec spec;
   final CashFlowForecastTheme ft;
+  final VoidCallback? onEditBudget;
 
   const _NestedDayRow({
     required this.day,
+    this.record,
     required this.isWeekdaySplit,
     required this.spec,
     required this.ft,
+    this.onEditBudget,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dt = DailyBudgetDayTheme.of(context);
     final wd = _shortWeekdays[day.weekday - 1];
 
     return Column(
@@ -1170,6 +1199,7 @@ class _NestedDayRow extends StatelessWidget {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
+                  DailyBudgetSourcePill(record: record),
                   if (isWeekdaySplit)
                     _TinyPill(
                       text: day.isBusyDay ? 'Busy' : 'Quiet',
@@ -1192,6 +1222,21 @@ class _NestedDayRow extends StatelessWidget {
                 color: day.isNegative ? ft.negativeTextColor : null,
               ),
             ),
+            if (onEditBudget != null) ...[
+              SizedBox(width: dt.inlineGap * 0.5),
+              IconButton(
+                tooltip: "Edit day's budget",
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 15,
+                  color: dt.editActionForeground,
+                ),
+                onPressed: onEditBudget,
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 2),
@@ -1258,12 +1303,17 @@ class DailyForecastBreakdownTable extends StatefulWidget {
   final GranularForecastResult result;
   final String? selectedMonthKey;
   final ValueChanged<String?>? onSelectMonthKey;
+  final Map<String, DailyBudgetDay> dailyBudgetDays;
+  final void Function(DailyForecastPoint day, DailyBudgetDay? record)?
+      onEditDayBudget;
 
   const DailyForecastBreakdownTable({
     super.key,
     required this.result,
     this.selectedMonthKey,
     this.onSelectMonthKey,
+    this.dailyBudgetDays = const {},
+    this.onEditDayBudget,
   });
 
   @override
@@ -1372,11 +1422,18 @@ class _DailyForecastBreakdownTableState
             for (var i = 0; i < visibleDays.length; i++) ...[
               _DailyLedgerTile(
                 day: visibleDays[i],
+                record: widget.dailyBudgetDays[visibleDays[i].isoDate],
                 isLowestDay: visibleDays[i].isoDate == lowestIso,
                 isWeekdaySplit: isWeekdaySplit,
                 spec: spec,
                 ft: ft,
                 expanded: _expandedDays.contains(visibleDays[i].isoDate),
+                onEditBudget: widget.onEditDayBudget == null
+                    ? null
+                    : () => widget.onEditDayBudget!(
+                          visibleDays[i],
+                          widget.dailyBudgetDays[visibleDays[i].isoDate],
+                        ),
                 onTap: visibleDays[i].lineItems.isEmpty
                     ? null
                     : () {
@@ -1400,26 +1457,31 @@ class _DailyForecastBreakdownTableState
 
 class _DailyLedgerTile extends StatelessWidget {
   final DailyForecastPoint day;
+  final DailyBudgetDay? record;
   final bool isLowestDay;
   final bool isWeekdaySplit;
   final CurrencySpec spec;
   final CashFlowForecastTheme ft;
   final bool expanded;
   final VoidCallback? onTap;
+  final VoidCallback? onEditBudget;
 
   const _DailyLedgerTile({
     required this.day,
+    this.record,
     required this.isLowestDay,
     required this.isWeekdaySplit,
     required this.spec,
     required this.ft,
     required this.expanded,
     required this.onTap,
+    this.onEditBudget,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dt = DailyBudgetDayTheme.of(context);
     final wd = _shortWeekdays[day.weekday - 1];
     final hasItems = day.lineItems.isNotEmpty;
 
@@ -1459,6 +1521,7 @@ class _DailyLedgerTile extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                          DailyBudgetSourcePill(record: record),
                           if (isWeekdaySplit)
                             _TinyPill(
                               text: day.isBusyDay ? 'Busy' : 'Quiet',
@@ -1526,6 +1589,19 @@ class _DailyLedgerTile extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (onEditBudget != null) ...[
+                  SizedBox(width: dt.inlineGap * 0.5),
+                  IconButton(
+                    tooltip: "Edit day's budget",
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      Icons.edit_outlined,
+                      size: 18,
+                      color: dt.editActionForeground,
+                    ),
+                    onPressed: onEditBudget,
+                  ),
+                ],
               ],
             ),
           ),

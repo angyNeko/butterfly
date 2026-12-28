@@ -89,6 +89,19 @@ class _CompactBudgetAdherenceScreenState
             ?.value ??
         const <DailyRollupBucket>[];
 
+    final dailyBudgetDays = ref
+            .watch(
+              dailyBudgetMapProvider(
+                DateRange(
+                  startDate: formatIsoDate(start),
+                  endDate: formatIsoDate(today),
+                ),
+              ),
+            )
+            .asData
+            ?.value ??
+        const <String, DailyBudgetDay>{};
+
     final report = ReportCalculator.buildDailyLimitAdherenceReport(
       today: today,
       windowDays: _windowDays,
@@ -97,6 +110,7 @@ class _CompactBudgetAdherenceScreenState
       dailyLimitHistory: prefs.dailyLimitHistory,
       weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
       approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+      dailyBudgetDays: dailyBudgetDays,
       rollups: rollups,
     );
 

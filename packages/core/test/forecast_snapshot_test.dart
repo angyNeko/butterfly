@@ -1,0 +1,376 @@
+// Copyright (C) 2026 angyNeko
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import 'dart:async';
+
+import 'package:butterfly_core/core.dart';
+import 'package:riverpod/riverpod.dart';
+import 'package:test/test.dart';
+
+class _CapturingDailyBudgetRepo extends NoopDailyBudgetRepository {
+  List<DailyBudgetProjectionSnapshot> lastSnapshots = const [];
+  String? lastActiveTodayIso;
+
+  @override
+  Future<void> upsertProjectionSnapshots(
+    List<DailyBudgetProjectionSnapshot> snapshots, {
+    required String activeTodayIso,
+  }) async {
+    lastSnapshots = List<DailyBudgetProjectionSnapshot>.unmodifiable(snapshots);
+    lastActiveTodayIso = activeTodayIso;
+  }
+}
+
+class _StubForecastRepo implements ForecastRepository {
+  ProjectionScenario _scenario;
+  int saveCount = 0;
+
+  _StubForecastRepo(this._scenario);
+
+  @override
+  Stream<ProjectionScenario> watchScenario() => Stream.value(_scenario);
+
+  @override
+  Future<void> saveScenario(ProjectionScenario scenario) async {
+    _scenario = scenario;
+    saveCount++;
+  }
+
+  @override
+  Stream<List<ProjectionAdjustment>> watchAdjustments({
+    String scenarioUuid = ProjectionScenario.defaultUuid,
+  }) =>
+      Stream.value(const <ProjectionAdjustment>[]);
+
+  @override
+  Future<void> upsertAdjustment(ProjectionAdjustment adjustment) async {}
+
+  @override
+  Future<void> toggleAdjustment(String uuid, bool enabled) async {}
+
+  @override
+  Future<void> deleteAdjustment(String uuid) async {}
+}
+
+void main() {
+  group('Forecast snapshot cold-start gate, Day-0 parity & 90-day horizon', () {
+    test(
+      'Regression #1: cashFlowForecastProvider stays AsyncLoading until schedules & occurrences streams emit (prevents partial cold-start snapshots)',
+      () async {
+        final balancesCtrl = StreamController<List<AccountBalance>>.broadcast();
+        final schedulesCtrl = StreamController<List<LedgerSchedule>>.broadcast();
+        final occurrencesCtrl =
+            StreamController<List<ScheduleOccurrence>>.broadcast();
+        addTearDown(() async {
+          await balancesCtrl.close();
+          await schedulesCtrl.close();
+          await occurrencesCtrl.close();
+        });
+
+        const cashGroup = AccountGroup(
+          uuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const cashAcc = LedgerAccount(
+          uuid: 'acc-cash',
+          accountGroupUuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+          currencyCode: 'PHP',
+        );
+        const scenario = ProjectionScenario(
+          horizonMonths: 3,
+          variableMode: VariableSpendMode.flatDaily,
+          flatDailyCapMinor: 50000,
+        );
+
+        final billDueDate = formatIsoDate(addCalendarDays(DateTime.now(), 15));
+
+        final container = ProviderContainer(
+          overrides: [
+            accountBalancesProvider.overrideWith((ref) => balancesCtrl.stream),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [cashGroup]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith((ref) => schedulesCtrl.stream),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => occurrencesCtrl.stream,
+            ),
+            projectionScenarioProvider.overrideWith(
+              (ref) => Stream.value(scenario),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(scenario.lookbackDays).overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final dataCompleter = Completer<ForecastResult>();
+        final sub = container.listen(cashFlowForecastProvider, (_, next) {
+          if (next is AsyncData<ForecastResult> && !dataCompleter.isCompleted) {
+            dataCompleter.complete(next.value);
+          }
+        });
+        addTearDown(sub.close);
+
+        // Emit balances FIRST while schedules & occurrences are still loading.
+        balancesCtrl.add(const [
+          AccountBalance(account: cashAcc, balanceMinor: 5000000),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // MUST remain loading so cold-start snapshotting cannot capture a
+        // partial forecast missing bills/schedules!
+        expect(container.read(cashFlowForecastProvider).isLoading, isTrue);
+        expect(dataCompleter.isCompleted, isFalse);
+
+        // Now resolve schedules & occurrences with a ₱25,825.43 unpaid bill.
+        schedulesCtrl.add([
+          LedgerSchedule(
+            uuid: 'sched-bill',
+            name: 'Big Bill',
+            kind: ScheduleKind.bill,
+            timingMode: ScheduleTimingMode.oneTime,
+            nextRunDate: billDueDate,
+            templateJson: '{"kind":"bill","amountMinor":2582543}',
+            active: true,
+          ),
+        ]);
+        occurrencesCtrl.add([
+          ScheduleOccurrence(
+            uuid: 'occ-bill',
+            scheduleUuid: 'sched-bill',
+            sequence: 1,
+            dueDate: billDueDate,
+            amountMinor: 2582543,
+            currencyCode: 'PHP',
+            status: ScheduleOccurrenceStatus.unpaid,
+          ),
+        ]);
+
+        final result = await dataCompleter.future.timeout(
+          const Duration(seconds: 2),
+        );
+        final totalFixedBills = result.buckets.fold<int>(
+          0,
+          (sum, b) => sum + b.fixedBillsMinor,
+        );
+        expect(totalFixedBills, 2582543);
+      },
+    );
+
+    test(
+      'Regression #2: Day-0 projection snapshot uses scenario weekday rate when unconfirmed and explicit budget once confirmed',
+      () {
+        final monDec28 = DateTime(2026, 12, 28, 12, 0); // Monday (quiet day)
+        const scenario = ProjectionScenario(
+          horizonMonths: 3,
+          variableMode: VariableSpendMode.weekdaySplit,
+          highDayCapMinor: 70000,
+          lowDayCapMinor: 20000,
+          highSpendWeekdays: {2, 3, 4, 5}, // Tue-Fri busy; Sat-Mon quiet
+        );
+        final monthly = CashFlowProjector.project(
+          ForecastInputSnapshot(
+            asOfDate: monDec28,
+            ledgerLiquidCashMinor: 4411321,
+            scenario: scenario,
+          ),
+        );
+        final granular = GranularCashForecastProjector.projectFromMonthly(
+          monthly: monthly,
+          scenario: scenario,
+        );
+        // Flat AppPreferences.dailySpendLimitMinor = ₱700, no weekday caps set.
+        const unconfirmedPrefs = AppPreferences(
+          dailySpendLimitMinor: 70000,
+          dailyLimitResetHour: 5,
+        );
+
+        final unconfirmedSuggestion = DailyBudgetAdvisor.compute(
+          granular: granular,
+          prefs: unconfirmedPrefs,
+          now: monDec28,
+          spentTodayMinor: 0,
+          spentThisWeekMinor: 0,
+          spentThisMonthMinor: 0,
+        );
+        final unconfirmedSnaps = ForecastActions.buildProjectionSnapshots(
+          granular: granular,
+          prefs: unconfirmedPrefs,
+          suggestion: unconfirmedSuggestion,
+          now: monDec28,
+        );
+        // Unconfirmed quiet Monday Day-0 projection aligns with scenario (₱200),
+        // matching all future quiet days instead of diverging to flat ₱700.
+        expect(unconfirmedSnaps.first.date, '2026-12-28');
+        expect(unconfirmedSnaps.first.projectedSpendMinor, 20000);
+
+        // Once today is explicitly overridden to ₱350, Day-0 uses ₱350.
+        final confirmedRecord = DailyBudgetDay(
+          uuid: '2026-12-28_PHP',
+          date: '2026-12-28',
+          currencyCode: 'PHP',
+          budgetMinor: 35000,
+          userLimitMinor: 70000,
+          budgetSource: DailyBudgetSource.manualOverride,
+        );
+        final confirmedSuggestion = DailyBudgetAdvisor.compute(
+          granular: granular,
+          prefs: unconfirmedPrefs,
+          now: monDec28,
+          spentTodayMinor: 0,
+          spentThisWeekMinor: 0,
+          spentThisMonthMinor: 0,
+          todayRecord: confirmedRecord,
+        );
+        final confirmedSnaps = ForecastActions.buildProjectionSnapshots(
+          granular: granular,
+          prefs: unconfirmedPrefs,
+          suggestion: confirmedSuggestion,
+          now: monDec28,
+        );
+        expect(confirmedSnaps.first.projectedSpendMinor, 35000);
+      },
+    );
+
+    test(
+      'Regression #3: snapshotCurrentProjection under 3M scenario near month-end snapshots full today + 90 days (91 rows) without mutating saved 3M scenario',
+      () async {
+        final dec28 = DateTime(2026, 12, 28, 12, 0);
+        const threeMonthScenario = ProjectionScenario(
+          horizonMonths: 3, // Dec, Jan, Feb -> only 63 days from Dec 28!
+          variableMode: VariableSpendMode.flatDaily,
+          flatDailyCapMinor: 50000,
+        );
+        final forecastRepo = _StubForecastRepo(threeMonthScenario);
+        final capturingBudgetRepo = _CapturingDailyBudgetRepo();
+
+        const cashGroup = AccountGroup(
+          uuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const cashAcc = LedgerAccount(
+          uuid: 'acc-cash',
+          accountGroupUuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+          currencyCode: 'PHP',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            forecastRepositoryProvider.overrideWithValue(forecastRepo),
+            dailyBudgetRepositoryProvider.overrideWithValue(capturingBudgetRepo),
+            accountBalancesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                AccountBalance(account: cashAcc, balanceMinor: 5000000),
+              ]),
+            ),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [cashGroup]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith((ref) => Stream.value(const [])),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(threeMonthScenario.lookbackDays)
+                .overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+            currentLocalDateProvider.overrideWith(
+              () => _FixedDateNotifier('2026-12-28'),
+            ),
+            currentBudgetCycleDateProvider.overrideWith(
+              () => _FixedBudgetCycleNotifier('2026-12-28'),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final sub = container.listen(granularCashForecastProvider, (_, _) {});
+        addTearDown(sub.close);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // UI granular forecast still respects 3M (ends 2027-02-28 = 62 future days).
+        final uiGranular = container.read(granularCashForecastProvider).value!;
+        expect(uiGranular.days.last.isoDate, '2027-02-28');
+
+        // Snapshot covers FULL today + 90 days (91 rows: 2026-12-28 .. 2027-03-28)!
+        await container
+            .read(forecastActionsProvider)
+            .snapshotCurrentProjection(nowOverride: dec28);
+
+        expect(capturingBudgetRepo.lastActiveTodayIso, '2026-12-28');
+        expect(capturingBudgetRepo.lastSnapshots, hasLength(91));
+        expect(capturingBudgetRepo.lastSnapshots.first.date, '2026-12-28');
+        expect(capturingBudgetRepo.lastSnapshots.last.date, '2027-03-28');
+        // Saved 3M scenario was NEVER mutated.
+        expect(forecastRepo.saveCount, 0);
+      },
+    );
+  });
+}
+
+class _FixedDateNotifier extends CurrentLocalDateNotifier {
+  final String fixed;
+  _FixedDateNotifier(this.fixed);
+  @override
+  String build() => fixed;
+}
+
+class _FixedBudgetCycleNotifier extends CurrentBudgetCycleDateNotifier {
+  final String fixed;
+  _FixedBudgetCycleNotifier(this.fixed);
+  @override
+  String build() => fixed;
+}

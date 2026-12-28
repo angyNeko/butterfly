@@ -372,5 +372,154 @@ void main() {
       expect(sunResult.weeks.first.totalDays, 1);
       expect(sunResult.weeks[1].startDate.weekday, DateTime.sunday);
     });
+
+    test(
+      '(c) explicit future overrides lock only overridden days while slider changes still update non-overridden template days',
+      () {
+        final asOf = DateTime(2026, 12, 28);
+        // Only Dec 30 has an explicit override (₱1,200); Dec 29 and Dec 31 are
+        // unlocked template days, and Dec 28 (today) must be ignored even if
+        // passed.
+        const overrides = <String, int>{
+          '2026-12-28': 999999, // today -> ignored
+          '2026-12-30': 120000, // explicit future override -> locked
+        };
+
+        const scenarioA = ProjectionScenario(
+          horizonMonths: 1,
+          variableMode: VariableSpendMode.flatDaily,
+          flatDailyCapMinor: 50000,
+        );
+        const scenarioB = ProjectionScenario(
+          horizonMonths: 1,
+          variableMode: VariableSpendMode.flatDaily,
+          flatDailyCapMinor: 30000, // slider dragged from ₱500 -> ₱300
+        );
+
+        final monthlyA = CashFlowProjector.project(
+          ForecastInputSnapshot(
+            asOfDate: asOf,
+            ledgerLiquidCashMinor: 500000,
+            scenario: scenarioA,
+            dailyBudgetOverridesMinor: overrides,
+          ),
+        );
+        final granularA = GranularCashForecastProjector.projectFromMonthly(
+          monthly: monthlyA,
+          scenario: scenarioA,
+        );
+
+        final monthlyB = CashFlowProjector.project(
+          ForecastInputSnapshot(
+            asOfDate: asOf,
+            ledgerLiquidCashMinor: 500000,
+            scenario: scenarioB,
+            dailyBudgetOverridesMinor: overrides,
+          ),
+        );
+        final granularB = GranularCashForecastProjector.projectFromMonthly(
+          monthly: monthlyB,
+          scenario: scenarioB,
+        );
+
+        // Today (Dec 28) was stripped from applied overrides.
+        expect(monthlyA.dailyBudgetOverridesMinor.containsKey('2026-12-28'), isFalse);
+        expect(monthlyA.dailyBudgetOverridesMinor['2026-12-30'], 120000);
+
+        // Dec 29 & Dec 31 (unlocked template days) updated with slider (50000 -> 30000),
+        // while Dec 30 stayed locked at 120000 in both!
+        final dayMapA = {for (final d in granularA.days) d.isoDate: d};
+        final dayMapB = {for (final d in granularB.days) d.isoDate: d};
+        expect(dayMapA['2026-12-29']!.plannedVariableSpendMinor, 50000);
+        expect(dayMapA['2026-12-30']!.plannedVariableSpendMinor, 120000);
+        expect(dayMapA['2026-12-31']!.plannedVariableSpendMinor, 50000);
+
+        expect(dayMapB['2026-12-29']!.plannedVariableSpendMinor, 30000);
+        expect(dayMapB['2026-12-30']!.plannedVariableSpendMinor, 120000);
+        expect(dayMapB['2026-12-31']!.plannedVariableSpendMinor, 30000);
+
+        // Exact centavo reconciliation between monthly and granular buckets.
+        expect(
+          granularA.days.last.endingCashMinor,
+          monthlyA.buckets.last.endingCashMinor,
+        );
+        expect(
+          granularA.days.last.monthlySafeEndingCashMinor,
+          monthlyA.buckets.last.breakEvenEndingCashMinor,
+        );
+        expect(
+          granularB.days.last.endingCashMinor,
+          monthlyB.buckets.last.endingCashMinor,
+        );
+      },
+    );
+
+    test(
+      'break-even solver handles all-locked horizon (0 unlocked days) without division-by-zero',
+      () {
+        final asOf = DateTime(2026, 12, 29);
+        // Lock EVERY future day across the full 3-month horizon (Dec 30 .. Feb 28 = 61 days).
+        final horizonEnd = DateTime(2027, 2, 28);
+        final allLocked = <String, int>{};
+        var cursor = addCalendarDays(asOf, 1);
+        while (!cursor.isAfter(horizonEnd)) {
+          allLocked[formatIsoDate(cursor)] = 1000; // ₱10/day locked -> 61 * 1000 = 61,000
+          cursor = addCalendarDays(cursor, 1);
+        }
+        const scenario = ProjectionScenario(
+          horizonMonths: 3,
+          variableMode: VariableSpendMode.dayByDay,
+          weekdayCapsMinor: {
+            1: 50000,
+            2: 50000,
+            3: 50000,
+            4: 50000,
+            5: 50000,
+            6: 50000,
+            7: 50000,
+          },
+        );
+
+        // Feasible all-locked horizon: ₱1,000 opening >= ₱610 total locked spend.
+        final feasibleMonthly = CashFlowProjector.project(
+          ForecastInputSnapshot(
+            asOfDate: asOf,
+            ledgerLiquidCashMinor: 100000,
+            scenario: scenario,
+            dailyBudgetOverridesMinor: allLocked,
+          ),
+        );
+        final feasibleGranular = GranularCashForecastProjector.projectFromMonthly(
+          monthly: feasibleMonthly,
+          scenario: scenario,
+        );
+        expect(feasibleMonthly.breakEven.isFeasible, isTrue);
+        expect(feasibleMonthly.breakEven.dailyCapMinor, 0);
+        expect(
+          feasibleMonthly.buckets.every((b) => b.unlockedDays == 0),
+          isTrue,
+        );
+        expect(feasibleMonthly.horizonEndingCashMinor, 100000 - 61000);
+        expect(feasibleGranular.days.last.endingCashMinor, 100000 - 61000);
+        expect(feasibleGranular.limitAdjustment.dailySafe.isFeasible, isTrue);
+
+        // Infeasible all-locked horizon: ₱500 opening < ₱610 total locked spend.
+        final infeasibleMonthly = CashFlowProjector.project(
+          ForecastInputSnapshot(
+            asOfDate: asOf,
+            ledgerLiquidCashMinor: 50000,
+            scenario: scenario,
+            dailyBudgetOverridesMinor: allLocked,
+          ),
+        );
+        final infeasibleGranular =
+            GranularCashForecastProjector.projectFromMonthly(
+          monthly: infeasibleMonthly,
+          scenario: scenario,
+        );
+        expect(infeasibleMonthly.breakEven.isFeasible, isFalse);
+        expect(infeasibleGranular.limitAdjustment.dailySafe.isFeasible, isFalse);
+      },
+    );
   });
 }

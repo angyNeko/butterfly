@@ -89,9 +89,20 @@ class MockButterflyBackend {
   late final LedgerRepository ledgerRepo = _MockLedgerRepo(this);
   late final PayslipRepository payslipRepo = _MockPayslipRepo(this);
   late final ForecastRepository forecastRepo = _MockForecastRepo(this);
+  late final DailyBudgetRepository dailyBudgetRepo = _MockDailyBudgetRepo(this);
 
   ProjectionScenario forecastScenario = const ProjectionScenario();
   final Map<String, ProjectionAdjustment> forecastAdjustments = {};
+  final Map<String, DailyBudgetDay> dailyBudgetDays = {};
+  final Map<
+      String,
+      ({
+        int actualSpendMinor,
+        int? projectedSpendMinor,
+        int? projectedEndingCashMinor,
+        int? projectedAtEpochMs,
+        int updatedAt,
+      })> dailyProjectionSnapshots = {};
 
   MockButterflyBackend({bool seedDemoData = true}) {
     if (seedDemoData) {
@@ -145,6 +156,8 @@ class MockButterflyBackend {
     postings.clear();
     reconciliations.clear();
     receiptItems.clear();
+    dailyBudgetDays.clear();
+    dailyProjectionSnapshots.clear();
     preferences = const AppPreferences(
       appDisplayName: 'Red Cracker',
       dailySpendLimitMinor: 50000,
@@ -176,6 +189,7 @@ class MockButterflyBackend {
         ledgerRepositoryProvider.overrideWithValue(ledgerRepo),
         payslipRepositoryProvider.overrideWithValue(payslipRepo),
         forecastRepositoryProvider.overrideWithValue(forecastRepo),
+        dailyBudgetRepositoryProvider.overrideWithValue(dailyBudgetRepo),
       ];
 
   void _seedRealisticPhilippineSampleData() {
@@ -4688,5 +4702,293 @@ class _MockForecastRepo implements ForecastRepository {
   Future<void> deleteAdjustment(String uuid) async {
     db.forecastAdjustments.remove(uuid);
     db._signal.notify();
+  }
+}
+
+class _MockDailyBudgetRepo implements DailyBudgetRepository {
+  final MockButterflyBackend db;
+  _MockDailyBudgetRepo(this.db);
+
+  String _resolveCcy(String? currencyCode) {
+    final trimmed = currencyCode?.trim().toUpperCase();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return db.preferences.activeCurrencyCode.trim().toUpperCase();
+  }
+
+  String _snapKey(String isoDate, String currencyCode) =>
+      DailyBudgetDateKey.uuidFor(isoDate, currencyCode);
+
+  DailyBudgetDay _merge(String isoDate, String ccy) {
+    final key = _snapKey(isoDate, ccy);
+    final budget = db.dailyBudgetDays[key];
+    final snap = db.dailyProjectionSnapshots[key];
+    return DailyBudgetDay(
+      uuid: budget?.uuid ?? key,
+      date: isoDate,
+      currencyCode: ccy,
+      budgetMinor: budget?.budgetMinor,
+      userLimitMinor: budget?.userLimitMinor,
+      budgetSource: budget?.budgetSource,
+      notes: budget?.notes,
+      actualSpendMinor: snap?.actualSpendMinor ?? 0,
+      projectedSpendMinor: snap?.projectedSpendMinor,
+      projectedEndingCashMinor: snap?.projectedEndingCashMinor,
+      projectedAtEpochMs: snap?.projectedAtEpochMs,
+      sync: budget?.sync ?? const SyncMeta(ownerId: 'local'),
+    );
+  }
+
+  @override
+  Stream<List<DailyBudgetDay>> watchRange(
+    DateRange range, {
+    String? currencyCode,
+  }) =>
+      db._signal.watch(() {
+        final ccy = _resolveCcy(currencyCode);
+        final start = DailyBudgetDateKey.normalizeIso(range.startDate);
+        final end = DailyBudgetDateKey.normalizeIso(range.endDate);
+        final dates = <String>{};
+        for (final b in db.dailyBudgetDays.values) {
+          if (b.sync.deletedAt == null &&
+              b.currencyCode.toUpperCase() == ccy &&
+              b.date.compareTo(start) >= 0 &&
+              b.date.compareTo(end) <= 0) {
+            dates.add(b.date);
+          }
+        }
+        for (final key in db.dailyProjectionSnapshots.keys) {
+          final sep = key.lastIndexOf('_');
+          if (sep <= 0) continue;
+          final iso = key.substring(0, sep);
+          final snapCcy = key.substring(sep + 1).toUpperCase();
+          if (snapCcy == ccy &&
+              iso.compareTo(start) >= 0 &&
+              iso.compareTo(end) <= 0) {
+            dates.add(iso);
+          }
+        }
+        final sorted = dates.toList()..sort();
+        return List<DailyBudgetDay>.unmodifiable([
+          for (final d in sorted) _merge(d, ccy),
+        ]);
+      });
+
+  @override
+  Future<DailyBudgetDay?> getDay(
+    String isoDate, {
+    String? currencyCode,
+  }) async {
+    final ccy = _resolveCcy(currencyCode);
+    final iso = DailyBudgetDateKey.normalizeIso(isoDate);
+    final key = _snapKey(iso, ccy);
+    final budget = db.dailyBudgetDays[key];
+    final snap = db.dailyProjectionSnapshots[key];
+    if ((budget == null || budget.sync.deletedAt != null) && snap == null) {
+      return null;
+    }
+    return _merge(iso, ccy);
+  }
+
+  @override
+  Future<void> upsertDayBudget({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+    required DailyBudgetSource source,
+    String? notes,
+  }) async {
+    final iso = DailyBudgetDateKey.normalizeIso(isoDate);
+    final ccy = _resolveCcy(currencyCode);
+    final uuid = DailyBudgetDateKey.uuidFor(iso, ccy);
+    final safeBudget = budgetMinor < 0 ? 0 : budgetMinor;
+    final safeUser = userLimitMinor < 0 ? 0 : userLimitMinor;
+    final trimmedNotes =
+        (notes != null && notes.trim().isNotEmpty) ? notes.trim() : null;
+    final existing = db.dailyBudgetDays[uuid];
+    if (existing != null &&
+        existing.sync.deletedAt == null &&
+        existing.budgetMinor == safeBudget &&
+        existing.userLimitMinor == safeUser &&
+        existing.budgetSource == source &&
+        existing.notes == trimmedNotes) {
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    db.dailyBudgetDays[uuid] = DailyBudgetDay(
+      uuid: uuid,
+      date: iso,
+      currencyCode: ccy,
+      budgetMinor: safeBudget,
+      userLimitMinor: safeUser,
+      budgetSource: source,
+      notes: trimmedNotes,
+      sync: (existing?.sync ?? const SyncMeta(ownerId: 'local')).copyWith(
+        updatedAt: now,
+        clearDeletedAt: true,
+        syncSeq: 0,
+      ),
+    );
+    db._signal.notify();
+  }
+
+  @override
+  Future<void> clearDayBudget({
+    required String isoDate,
+    required String currencyCode,
+  }) async {
+    final iso = DailyBudgetDateKey.normalizeIso(isoDate);
+    final ccy = _resolveCcy(currencyCode);
+    final uuid = DailyBudgetDateKey.uuidFor(iso, ccy);
+    if (db.dailyBudgetDays.remove(uuid) != null) {
+      db._signal.notify();
+    }
+  }
+
+  @override
+  Future<void> seedDayBudgetIfAbsent({
+    required String isoDate,
+    required String currencyCode,
+    required int budgetMinor,
+    required int userLimitMinor,
+  }) async {
+    final iso = DailyBudgetDateKey.normalizeIso(isoDate);
+    final ccy = _resolveCcy(currencyCode);
+    final uuid = DailyBudgetDateKey.uuidFor(iso, ccy);
+    final existing = db.dailyBudgetDays[uuid];
+    if (existing != null && existing.sync.deletedAt == null) return;
+    await upsertDayBudget(
+      isoDate: iso,
+      currencyCode: ccy,
+      budgetMinor: budgetMinor,
+      userLimitMinor: userLimitMinor,
+      source: DailyBudgetSource.template,
+    );
+  }
+
+  @override
+  Future<void> upsertProjectionSnapshots(
+    List<DailyBudgetProjectionSnapshot> snapshots, {
+    required String activeTodayIso,
+  }) async {
+    final normalizedToday = DailyBudgetDateKey.normalizeIso(activeTodayIso);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final s in snapshots) {
+      final iso = DailyBudgetDateKey.normalizeIso(s.date);
+      if (iso.compareTo(normalizedToday) < 0) continue;
+      final ccy = _resolveCcy(s.currencyCode);
+      final key = _snapKey(iso, ccy);
+      final safeProj = s.projectedSpendMinor < 0 ? 0 : s.projectedSpendMinor;
+      final existing = db.dailyProjectionSnapshots[key];
+      if (existing != null &&
+          existing.projectedSpendMinor == safeProj &&
+          existing.projectedEndingCashMinor == s.projectedEndingCashMinor) {
+        continue;
+      }
+      db.dailyProjectionSnapshots[key] = (
+        actualSpendMinor: existing?.actualSpendMinor ?? 0,
+        projectedSpendMinor: safeProj,
+        projectedEndingCashMinor: s.projectedEndingCashMinor,
+        projectedAtEpochMs: now,
+        updatedAt: now,
+      );
+      changed = true;
+    }
+    if (changed) {
+      // Local-only snapshot mutation: notify UI without triggering LAN sync push.
+      db.applyExternalBatch(() {});
+    }
+  }
+
+  @override
+  Future<void> refreshActualForDate(
+    String isoDate, {
+    String? currencyCode,
+    DailySpendScope scope = DailySpendScope.all,
+  }) async {
+    final iso = DailyBudgetDateKey.normalizeIso(isoDate);
+    final ccy = _resolveCcy(currencyCode);
+    final summary = await db.ledgerRepo
+        .watchDailySpend(
+          DateRange(startDate: iso, endDate: iso),
+          currencyCode: ccy,
+          scope: scope,
+        )
+        .first;
+    final key = _snapKey(iso, ccy);
+    final existing = db.dailyProjectionSnapshots[key];
+    final actual = summary.totalMinor < 0 ? 0 : summary.totalMinor;
+    if (existing != null && existing.actualSpendMinor == actual) return;
+    if (existing == null && actual == 0) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    db.dailyProjectionSnapshots[key] = (
+      actualSpendMinor: actual,
+      projectedSpendMinor: existing?.projectedSpendMinor,
+      projectedEndingCashMinor: existing?.projectedEndingCashMinor,
+      projectedAtEpochMs: existing?.projectedAtEpochMs,
+      updatedAt: now,
+    );
+    db.applyExternalBatch(() {});
+  }
+
+  @override
+  Future<void> refreshAllCachedActuals({
+    required DailySpendScope scope,
+  }) async {
+    final keys = db.dailyProjectionSnapshots.keys.toList(growable: false);
+    if (keys.isEmpty) return;
+    var changed = false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final key in keys) {
+      final sep = key.lastIndexOf('_');
+      if (sep <= 0) continue;
+      final iso = key.substring(0, sep);
+      final ccy = key.substring(sep + 1).toUpperCase();
+      final existing = db.dailyProjectionSnapshots[key];
+      if (existing == null) continue;
+      final summary = await db.ledgerRepo
+          .watchDailySpend(
+            DateRange(startDate: iso, endDate: iso),
+            currencyCode: ccy,
+            scope: scope,
+          )
+          .first;
+      final actual = summary.totalMinor < 0 ? 0 : summary.totalMinor;
+      if (existing.actualSpendMinor == actual) continue;
+      db.dailyProjectionSnapshots[key] = (
+        actualSpendMinor: actual,
+        projectedSpendMinor: existing.projectedSpendMinor,
+        projectedEndingCashMinor: existing.projectedEndingCashMinor,
+        projectedAtEpochMs: existing.projectedAtEpochMs,
+        updatedAt: now,
+      );
+      changed = true;
+    }
+    if (changed) {
+      db.applyExternalBatch(() {});
+    }
+  }
+
+  @override
+  Future<void> ensureMigratedFromPreferences(
+    AppPreferences prefs, {
+    DateTime? nowOverride,
+  }) async {
+    final ccy = _resolveCcy(prefs.activeCurrencyCode);
+    for (final entry in prefs.approvedDailyLimitsByDate.entries) {
+      final iso = DailyBudgetDateKey.normalizeIso(entry.key);
+      final dt = parseIsoDate(iso);
+      if (dt == null) continue;
+      final key = _snapKey(iso, ccy);
+      if (db.dailyBudgetDays.containsKey(key)) continue;
+      await upsertDayBudget(
+        isoDate: iso,
+        currencyCode: ccy,
+        budgetMinor: entry.value,
+        userLimitMinor: prefs.userDailyLimitForDate(dt),
+        source: DailyBudgetSource.migrated,
+      );
+    }
   }
 }

@@ -24712,6 +24712,1253 @@ class ProjectionAdjustmentsCompanion
   }
 }
 
+class $DailyBudgetDaysTable extends DailyBudgetDays
+    with TableInfo<$DailyBudgetDaysTable, DailyBudgetDayRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DailyBudgetDaysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _dateMeta = const VerificationMeta('date');
+  @override
+  late final GeneratedColumn<String> date = GeneratedColumn<String>(
+    'date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES currencies (code) ON DELETE RESTRICT',
+    ),
+  );
+  static const VerificationMeta _budgetMinorMeta = const VerificationMeta(
+    'budgetMinor',
+  );
+  @override
+  late final GeneratedColumn<int> budgetMinor = GeneratedColumn<int>(
+    'budget_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userLimitMinorMeta = const VerificationMeta(
+    'userLimitMinor',
+  );
+  @override
+  late final GeneratedColumn<int> userLimitMinor = GeneratedColumn<int>(
+    'user_limit_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _budgetSourceMeta = const VerificationMeta(
+    'budgetSource',
+  );
+  @override
+  late final GeneratedColumn<String> budgetSource = GeneratedColumn<String>(
+    'budget_source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('template'),
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    date,
+    currencyCode,
+    budgetMinor,
+    userLimitMinor,
+    budgetSource,
+    notes,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'daily_budget_days';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DailyBudgetDayRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('date')) {
+      context.handle(
+        _dateMeta,
+        date.isAcceptableOrUnknown(data['date']!, _dateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('budget_minor')) {
+      context.handle(
+        _budgetMinorMeta,
+        budgetMinor.isAcceptableOrUnknown(
+          data['budget_minor']!,
+          _budgetMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_budgetMinorMeta);
+    }
+    if (data.containsKey('user_limit_minor')) {
+      context.handle(
+        _userLimitMinorMeta,
+        userLimitMinor.isAcceptableOrUnknown(
+          data['user_limit_minor']!,
+          _userLimitMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('budget_source')) {
+      context.handle(
+        _budgetSourceMeta,
+        budgetSource.isAcceptableOrUnknown(
+          data['budget_source']!,
+          _budgetSourceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  DailyBudgetDayRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DailyBudgetDayRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      date: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date'],
+      )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      budgetMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}budget_minor'],
+      )!,
+      userLimitMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_limit_minor'],
+      )!,
+      budgetSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}budget_source'],
+      )!,
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
+    );
+  }
+
+  @override
+  $DailyBudgetDaysTable createAlias(String alias) {
+    return $DailyBudgetDaysTable(attachedDatabase, alias);
+  }
+}
+
+class DailyBudgetDayRow extends DataClass
+    implements Insertable<DailyBudgetDayRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String date;
+  final String currencyCode;
+  final int budgetMinor;
+  final int userLimitMinor;
+  final String budgetSource;
+  final String? notes;
+  const DailyBudgetDayRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.date,
+    required this.currencyCode,
+    required this.budgetMinor,
+    required this.userLimitMinor,
+    required this.budgetSource,
+    this.notes,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['date'] = Variable<String>(date);
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['budget_minor'] = Variable<int>(budgetMinor);
+    map['user_limit_minor'] = Variable<int>(userLimitMinor);
+    map['budget_source'] = Variable<String>(budgetSource);
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
+    return map;
+  }
+
+  DailyBudgetDaysCompanion toCompanion(bool nullToAbsent) {
+    return DailyBudgetDaysCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      date: Value(date),
+      currencyCode: Value(currencyCode),
+      budgetMinor: Value(budgetMinor),
+      userLimitMinor: Value(userLimitMinor),
+      budgetSource: Value(budgetSource),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
+    );
+  }
+
+  factory DailyBudgetDayRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DailyBudgetDayRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      date: serializer.fromJson<String>(json['date']),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      budgetMinor: serializer.fromJson<int>(json['budgetMinor']),
+      userLimitMinor: serializer.fromJson<int>(json['userLimitMinor']),
+      budgetSource: serializer.fromJson<String>(json['budgetSource']),
+      notes: serializer.fromJson<String?>(json['notes']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'date': serializer.toJson<String>(date),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'budgetMinor': serializer.toJson<int>(budgetMinor),
+      'userLimitMinor': serializer.toJson<int>(userLimitMinor),
+      'budgetSource': serializer.toJson<String>(budgetSource),
+      'notes': serializer.toJson<String?>(notes),
+    };
+  }
+
+  DailyBudgetDayRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? date,
+    String? currencyCode,
+    int? budgetMinor,
+    int? userLimitMinor,
+    String? budgetSource,
+    Value<String?> notes = const Value.absent(),
+  }) => DailyBudgetDayRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    date: date ?? this.date,
+    currencyCode: currencyCode ?? this.currencyCode,
+    budgetMinor: budgetMinor ?? this.budgetMinor,
+    userLimitMinor: userLimitMinor ?? this.userLimitMinor,
+    budgetSource: budgetSource ?? this.budgetSource,
+    notes: notes.present ? notes.value : this.notes,
+  );
+  DailyBudgetDayRow copyWithCompanion(DailyBudgetDaysCompanion data) {
+    return DailyBudgetDayRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      date: data.date.present ? data.date.value : this.date,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      budgetMinor: data.budgetMinor.present
+          ? data.budgetMinor.value
+          : this.budgetMinor,
+      userLimitMinor: data.userLimitMinor.present
+          ? data.userLimitMinor.value
+          : this.userLimitMinor,
+      budgetSource: data.budgetSource.present
+          ? data.budgetSource.value
+          : this.budgetSource,
+      notes: data.notes.present ? data.notes.value : this.notes,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyBudgetDayRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('budgetMinor: $budgetMinor, ')
+          ..write('userLimitMinor: $userLimitMinor, ')
+          ..write('budgetSource: $budgetSource, ')
+          ..write('notes: $notes')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    date,
+    currencyCode,
+    budgetMinor,
+    userLimitMinor,
+    budgetSource,
+    notes,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DailyBudgetDayRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.date == this.date &&
+          other.currencyCode == this.currencyCode &&
+          other.budgetMinor == this.budgetMinor &&
+          other.userLimitMinor == this.userLimitMinor &&
+          other.budgetSource == this.budgetSource &&
+          other.notes == this.notes);
+}
+
+class DailyBudgetDaysCompanion extends UpdateCompanion<DailyBudgetDayRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> date;
+  final Value<String> currencyCode;
+  final Value<int> budgetMinor;
+  final Value<int> userLimitMinor;
+  final Value<String> budgetSource;
+  final Value<String?> notes;
+  final Value<int> rowid;
+  const DailyBudgetDaysCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.date = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.budgetMinor = const Value.absent(),
+    this.userLimitMinor = const Value.absent(),
+    this.budgetSource = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DailyBudgetDaysCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String date,
+    required String currencyCode,
+    required int budgetMinor,
+    this.userLimitMinor = const Value.absent(),
+    this.budgetSource = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       date = Value(date),
+       currencyCode = Value(currencyCode),
+       budgetMinor = Value(budgetMinor);
+  static Insertable<DailyBudgetDayRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? date,
+    Expression<String>? currencyCode,
+    Expression<int>? budgetMinor,
+    Expression<int>? userLimitMinor,
+    Expression<String>? budgetSource,
+    Expression<String>? notes,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (date != null) 'date': date,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (budgetMinor != null) 'budget_minor': budgetMinor,
+      if (userLimitMinor != null) 'user_limit_minor': userLimitMinor,
+      if (budgetSource != null) 'budget_source': budgetSource,
+      if (notes != null) 'notes': notes,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DailyBudgetDaysCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? date,
+    Value<String>? currencyCode,
+    Value<int>? budgetMinor,
+    Value<int>? userLimitMinor,
+    Value<String>? budgetSource,
+    Value<String?>? notes,
+    Value<int>? rowid,
+  }) {
+    return DailyBudgetDaysCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      date: date ?? this.date,
+      currencyCode: currencyCode ?? this.currencyCode,
+      budgetMinor: budgetMinor ?? this.budgetMinor,
+      userLimitMinor: userLimitMinor ?? this.userLimitMinor,
+      budgetSource: budgetSource ?? this.budgetSource,
+      notes: notes ?? this.notes,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (date.present) {
+      map['date'] = Variable<String>(date.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (budgetMinor.present) {
+      map['budget_minor'] = Variable<int>(budgetMinor.value);
+    }
+    if (userLimitMinor.present) {
+      map['user_limit_minor'] = Variable<int>(userLimitMinor.value);
+    }
+    if (budgetSource.present) {
+      map['budget_source'] = Variable<String>(budgetSource.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyBudgetDaysCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('budgetMinor: $budgetMinor, ')
+          ..write('userLimitMinor: $userLimitMinor, ')
+          ..write('budgetSource: $budgetSource, ')
+          ..write('notes: $notes, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $DailyProjectionSnapshotsTable extends DailyProjectionSnapshots
+    with TableInfo<$DailyProjectionSnapshotsTable, DailyProjectionSnapshotRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DailyProjectionSnapshotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _dateMeta = const VerificationMeta('date');
+  @override
+  late final GeneratedColumn<String> date = GeneratedColumn<String>(
+    'date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES currencies (code) ON DELETE RESTRICT',
+    ),
+  );
+  static const VerificationMeta _actualSpendMinorMeta = const VerificationMeta(
+    'actualSpendMinor',
+  );
+  @override
+  late final GeneratedColumn<int> actualSpendMinor = GeneratedColumn<int>(
+    'actual_spend_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _projectedSpendMinorMeta =
+      const VerificationMeta('projectedSpendMinor');
+  @override
+  late final GeneratedColumn<int> projectedSpendMinor = GeneratedColumn<int>(
+    'projected_spend_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _projectedEndingCashMinorMeta =
+      const VerificationMeta('projectedEndingCashMinor');
+  @override
+  late final GeneratedColumn<int> projectedEndingCashMinor =
+      GeneratedColumn<int>(
+        'projected_ending_cash_minor',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _projectedAtMeta = const VerificationMeta(
+    'projectedAt',
+  );
+  @override
+  late final GeneratedColumn<int> projectedAt = GeneratedColumn<int>(
+    'projected_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    date,
+    currencyCode,
+    actualSpendMinor,
+    projectedSpendMinor,
+    projectedEndingCashMinor,
+    projectedAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'daily_projection_snapshots';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DailyProjectionSnapshotRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('date')) {
+      context.handle(
+        _dateMeta,
+        date.isAcceptableOrUnknown(data['date']!, _dateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyCodeMeta);
+    }
+    if (data.containsKey('actual_spend_minor')) {
+      context.handle(
+        _actualSpendMinorMeta,
+        actualSpendMinor.isAcceptableOrUnknown(
+          data['actual_spend_minor']!,
+          _actualSpendMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('projected_spend_minor')) {
+      context.handle(
+        _projectedSpendMinorMeta,
+        projectedSpendMinor.isAcceptableOrUnknown(
+          data['projected_spend_minor']!,
+          _projectedSpendMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('projected_ending_cash_minor')) {
+      context.handle(
+        _projectedEndingCashMinorMeta,
+        projectedEndingCashMinor.isAcceptableOrUnknown(
+          data['projected_ending_cash_minor']!,
+          _projectedEndingCashMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('projected_at')) {
+      context.handle(
+        _projectedAtMeta,
+        projectedAt.isAcceptableOrUnknown(
+          data['projected_at']!,
+          _projectedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {date, currencyCode};
+  @override
+  DailyProjectionSnapshotRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DailyProjectionSnapshotRow(
+      date: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date'],
+      )!,
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      )!,
+      actualSpendMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}actual_spend_minor'],
+      )!,
+      projectedSpendMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}projected_spend_minor'],
+      ),
+      projectedEndingCashMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}projected_ending_cash_minor'],
+      ),
+      projectedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}projected_at'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $DailyProjectionSnapshotsTable createAlias(String alias) {
+    return $DailyProjectionSnapshotsTable(attachedDatabase, alias);
+  }
+}
+
+class DailyProjectionSnapshotRow extends DataClass
+    implements Insertable<DailyProjectionSnapshotRow> {
+  final String date;
+  final String currencyCode;
+  final int actualSpendMinor;
+  final int? projectedSpendMinor;
+  final int? projectedEndingCashMinor;
+  final int? projectedAt;
+  final int updatedAt;
+  const DailyProjectionSnapshotRow({
+    required this.date,
+    required this.currencyCode,
+    required this.actualSpendMinor,
+    this.projectedSpendMinor,
+    this.projectedEndingCashMinor,
+    this.projectedAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['date'] = Variable<String>(date);
+    map['currency_code'] = Variable<String>(currencyCode);
+    map['actual_spend_minor'] = Variable<int>(actualSpendMinor);
+    if (!nullToAbsent || projectedSpendMinor != null) {
+      map['projected_spend_minor'] = Variable<int>(projectedSpendMinor);
+    }
+    if (!nullToAbsent || projectedEndingCashMinor != null) {
+      map['projected_ending_cash_minor'] = Variable<int>(
+        projectedEndingCashMinor,
+      );
+    }
+    if (!nullToAbsent || projectedAt != null) {
+      map['projected_at'] = Variable<int>(projectedAt);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  DailyProjectionSnapshotsCompanion toCompanion(bool nullToAbsent) {
+    return DailyProjectionSnapshotsCompanion(
+      date: Value(date),
+      currencyCode: Value(currencyCode),
+      actualSpendMinor: Value(actualSpendMinor),
+      projectedSpendMinor: projectedSpendMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(projectedSpendMinor),
+      projectedEndingCashMinor: projectedEndingCashMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(projectedEndingCashMinor),
+      projectedAt: projectedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(projectedAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory DailyProjectionSnapshotRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DailyProjectionSnapshotRow(
+      date: serializer.fromJson<String>(json['date']),
+      currencyCode: serializer.fromJson<String>(json['currencyCode']),
+      actualSpendMinor: serializer.fromJson<int>(json['actualSpendMinor']),
+      projectedSpendMinor: serializer.fromJson<int?>(
+        json['projectedSpendMinor'],
+      ),
+      projectedEndingCashMinor: serializer.fromJson<int?>(
+        json['projectedEndingCashMinor'],
+      ),
+      projectedAt: serializer.fromJson<int?>(json['projectedAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'date': serializer.toJson<String>(date),
+      'currencyCode': serializer.toJson<String>(currencyCode),
+      'actualSpendMinor': serializer.toJson<int>(actualSpendMinor),
+      'projectedSpendMinor': serializer.toJson<int?>(projectedSpendMinor),
+      'projectedEndingCashMinor': serializer.toJson<int?>(
+        projectedEndingCashMinor,
+      ),
+      'projectedAt': serializer.toJson<int?>(projectedAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  DailyProjectionSnapshotRow copyWith({
+    String? date,
+    String? currencyCode,
+    int? actualSpendMinor,
+    Value<int?> projectedSpendMinor = const Value.absent(),
+    Value<int?> projectedEndingCashMinor = const Value.absent(),
+    Value<int?> projectedAt = const Value.absent(),
+    int? updatedAt,
+  }) => DailyProjectionSnapshotRow(
+    date: date ?? this.date,
+    currencyCode: currencyCode ?? this.currencyCode,
+    actualSpendMinor: actualSpendMinor ?? this.actualSpendMinor,
+    projectedSpendMinor: projectedSpendMinor.present
+        ? projectedSpendMinor.value
+        : this.projectedSpendMinor,
+    projectedEndingCashMinor: projectedEndingCashMinor.present
+        ? projectedEndingCashMinor.value
+        : this.projectedEndingCashMinor,
+    projectedAt: projectedAt.present ? projectedAt.value : this.projectedAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  DailyProjectionSnapshotRow copyWithCompanion(
+    DailyProjectionSnapshotsCompanion data,
+  ) {
+    return DailyProjectionSnapshotRow(
+      date: data.date.present ? data.date.value : this.date,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      actualSpendMinor: data.actualSpendMinor.present
+          ? data.actualSpendMinor.value
+          : this.actualSpendMinor,
+      projectedSpendMinor: data.projectedSpendMinor.present
+          ? data.projectedSpendMinor.value
+          : this.projectedSpendMinor,
+      projectedEndingCashMinor: data.projectedEndingCashMinor.present
+          ? data.projectedEndingCashMinor.value
+          : this.projectedEndingCashMinor,
+      projectedAt: data.projectedAt.present
+          ? data.projectedAt.value
+          : this.projectedAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyProjectionSnapshotRow(')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('actualSpendMinor: $actualSpendMinor, ')
+          ..write('projectedSpendMinor: $projectedSpendMinor, ')
+          ..write('projectedEndingCashMinor: $projectedEndingCashMinor, ')
+          ..write('projectedAt: $projectedAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    date,
+    currencyCode,
+    actualSpendMinor,
+    projectedSpendMinor,
+    projectedEndingCashMinor,
+    projectedAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DailyProjectionSnapshotRow &&
+          other.date == this.date &&
+          other.currencyCode == this.currencyCode &&
+          other.actualSpendMinor == this.actualSpendMinor &&
+          other.projectedSpendMinor == this.projectedSpendMinor &&
+          other.projectedEndingCashMinor == this.projectedEndingCashMinor &&
+          other.projectedAt == this.projectedAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class DailyProjectionSnapshotsCompanion
+    extends UpdateCompanion<DailyProjectionSnapshotRow> {
+  final Value<String> date;
+  final Value<String> currencyCode;
+  final Value<int> actualSpendMinor;
+  final Value<int?> projectedSpendMinor;
+  final Value<int?> projectedEndingCashMinor;
+  final Value<int?> projectedAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const DailyProjectionSnapshotsCompanion({
+    this.date = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.actualSpendMinor = const Value.absent(),
+    this.projectedSpendMinor = const Value.absent(),
+    this.projectedEndingCashMinor = const Value.absent(),
+    this.projectedAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DailyProjectionSnapshotsCompanion.insert({
+    required String date,
+    required String currencyCode,
+    this.actualSpendMinor = const Value.absent(),
+    this.projectedSpendMinor = const Value.absent(),
+    this.projectedEndingCashMinor = const Value.absent(),
+    this.projectedAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : date = Value(date),
+       currencyCode = Value(currencyCode);
+  static Insertable<DailyProjectionSnapshotRow> custom({
+    Expression<String>? date,
+    Expression<String>? currencyCode,
+    Expression<int>? actualSpendMinor,
+    Expression<int>? projectedSpendMinor,
+    Expression<int>? projectedEndingCashMinor,
+    Expression<int>? projectedAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (date != null) 'date': date,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (actualSpendMinor != null) 'actual_spend_minor': actualSpendMinor,
+      if (projectedSpendMinor != null)
+        'projected_spend_minor': projectedSpendMinor,
+      if (projectedEndingCashMinor != null)
+        'projected_ending_cash_minor': projectedEndingCashMinor,
+      if (projectedAt != null) 'projected_at': projectedAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DailyProjectionSnapshotsCompanion copyWith({
+    Value<String>? date,
+    Value<String>? currencyCode,
+    Value<int>? actualSpendMinor,
+    Value<int?>? projectedSpendMinor,
+    Value<int?>? projectedEndingCashMinor,
+    Value<int?>? projectedAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return DailyProjectionSnapshotsCompanion(
+      date: date ?? this.date,
+      currencyCode: currencyCode ?? this.currencyCode,
+      actualSpendMinor: actualSpendMinor ?? this.actualSpendMinor,
+      projectedSpendMinor: projectedSpendMinor ?? this.projectedSpendMinor,
+      projectedEndingCashMinor:
+          projectedEndingCashMinor ?? this.projectedEndingCashMinor,
+      projectedAt: projectedAt ?? this.projectedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (date.present) {
+      map['date'] = Variable<String>(date.value);
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (actualSpendMinor.present) {
+      map['actual_spend_minor'] = Variable<int>(actualSpendMinor.value);
+    }
+    if (projectedSpendMinor.present) {
+      map['projected_spend_minor'] = Variable<int>(projectedSpendMinor.value);
+    }
+    if (projectedEndingCashMinor.present) {
+      map['projected_ending_cash_minor'] = Variable<int>(
+        projectedEndingCashMinor.value,
+      );
+    }
+    if (projectedAt.present) {
+      map['projected_at'] = Variable<int>(projectedAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyProjectionSnapshotsCompanion(')
+          ..write('date: $date, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('actualSpendMinor: $actualSpendMinor, ')
+          ..write('projectedSpendMinor: $projectedSpendMinor, ')
+          ..write('projectedEndingCashMinor: $projectedEndingCashMinor, ')
+          ..write('projectedAt: $projectedAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -24769,6 +26016,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $ProjectionScenariosTable(this);
   late final $ProjectionAdjustmentsTable projectionAdjustments =
       $ProjectionAdjustmentsTable(this);
+  late final $DailyBudgetDaysTable dailyBudgetDays = $DailyBudgetDaysTable(
+    this,
+  );
+  late final $DailyProjectionSnapshotsTable dailyProjectionSnapshots =
+      $DailyProjectionSnapshotsTable(this);
   late final Index idxCurrenciesActiveDefault = Index(
     'idx_currencies_active_default',
     'CREATE INDEX idx_currencies_active_default ON currencies (active, is_default)',
@@ -24941,6 +26193,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_projection_adj_scenario_date',
     'CREATE INDEX idx_projection_adj_scenario_date ON projection_adjustments (scenario_uuid, target_date)',
   );
+  late final Index idxDailyBudgetDaysCcyDate = Index(
+    'idx_daily_budget_days_ccy_date',
+    'CREATE UNIQUE INDEX idx_daily_budget_days_ccy_date ON daily_budget_days (currency_code, date)',
+  );
+  late final Index idxDailyBudgetDaysDate = Index(
+    'idx_daily_budget_days_date',
+    'CREATE INDEX idx_daily_budget_days_date ON daily_budget_days (date)',
+  );
+  late final Index idxDailyProjSnapCcyDate = Index(
+    'idx_daily_proj_snap_ccy_date',
+    'CREATE INDEX idx_daily_proj_snap_ccy_date ON daily_projection_snapshots (currency_code, date)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -24979,6 +26243,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     salaryHistory,
     projectionScenarios,
     projectionAdjustments,
+    dailyBudgetDays,
+    dailyProjectionSnapshots,
     idxCurrenciesActiveDefault,
     idxAccountGroupsNatureSort,
     idxAccountsNatureArchivedSort,
@@ -25022,6 +26288,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxPayslipsLinkedEntry,
     idxSalaryHistoryProfileDate,
     idxProjectionAdjScenarioDate,
+    idxDailyBudgetDaysCcyDate,
+    idxDailyBudgetDaysDate,
+    idxDailyProjSnapCcyDate,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -25348,6 +26617,55 @@ final class $$CurrenciesTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$DailyBudgetDaysTable, List<DailyBudgetDayRow>>
+  _dailyBudgetDaysRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.dailyBudgetDays,
+    aliasName: 'currencies__code__daily_budget_days__currency_code',
+  );
+
+  $$DailyBudgetDaysTableProcessedTableManager get dailyBudgetDaysRefs {
+    final manager =
+        $$DailyBudgetDaysTableTableManager($_db, $_db.dailyBudgetDays).filter(
+          (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _dailyBudgetDaysRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $DailyProjectionSnapshotsTable,
+    List<DailyProjectionSnapshotRow>
+  >
+  _dailyProjectionSnapshotsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.dailyProjectionSnapshots,
+        aliasName:
+            'currencies__code__daily_projection_snapshots__currency_code',
+      );
+
+  $$DailyProjectionSnapshotsTableProcessedTableManager
+  get dailyProjectionSnapshotsRefs {
+    final manager =
+        $$DailyProjectionSnapshotsTableTableManager(
+          $_db,
+          $_db.dailyProjectionSnapshots,
+        ).filter(
+          (f) => f.currencyCode.code.sqlEquals($_itemColumn<String>('code')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _dailyProjectionSnapshotsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$CurrenciesTableFilterComposer
@@ -25511,6 +26829,58 @@ class $$CurrenciesTableFilterComposer
                 $removeJoinBuilderFromRootComposer,
           ),
     );
+    return f(composer);
+  }
+
+  Expression<bool> dailyBudgetDaysRefs(
+    Expression<bool> Function($$DailyBudgetDaysTableFilterComposer f) f,
+  ) {
+    final $$DailyBudgetDaysTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.dailyBudgetDays,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DailyBudgetDaysTableFilterComposer(
+            $db: $db,
+            $table: $db.dailyBudgetDays,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> dailyProjectionSnapshotsRefs(
+    Expression<bool> Function($$DailyProjectionSnapshotsTableFilterComposer f)
+    f,
+  ) {
+    final $$DailyProjectionSnapshotsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.code,
+          referencedTable: $db.dailyProjectionSnapshots,
+          getReferencedColumn: (t) => t.currencyCode,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$DailyProjectionSnapshotsTableFilterComposer(
+                $db: $db,
+                $table: $db.dailyProjectionSnapshots,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
     return f(composer);
   }
 }
@@ -25724,6 +27094,58 @@ class $$CurrenciesTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> dailyBudgetDaysRefs<T extends Object>(
+    Expression<T> Function($$DailyBudgetDaysTableAnnotationComposer a) f,
+  ) {
+    final $$DailyBudgetDaysTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.code,
+      referencedTable: $db.dailyBudgetDays,
+      getReferencedColumn: (t) => t.currencyCode,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DailyBudgetDaysTableAnnotationComposer(
+            $db: $db,
+            $table: $db.dailyBudgetDays,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> dailyProjectionSnapshotsRefs<T extends Object>(
+    Expression<T> Function($$DailyProjectionSnapshotsTableAnnotationComposer a)
+    f,
+  ) {
+    final $$DailyProjectionSnapshotsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.code,
+          referencedTable: $db.dailyProjectionSnapshots,
+          getReferencedColumn: (t) => t.currencyCode,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$DailyProjectionSnapshotsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.dailyProjectionSnapshots,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$CurrenciesTableTableManager
@@ -25744,6 +27166,8 @@ class $$CurrenciesTableTableManager
             bool postingsRefs,
             bool scheduleOccurrencesRefs,
             bool payslipsRefs,
+            bool dailyBudgetDaysRefs,
+            bool dailyProjectionSnapshotsRefs,
           })
         > {
   $$CurrenciesTableTableManager(_$AppDatabase db, $CurrenciesTable table)
@@ -25827,6 +27251,8 @@ class $$CurrenciesTableTableManager
                 postingsRefs = false,
                 scheduleOccurrencesRefs = false,
                 payslipsRefs = false,
+                dailyBudgetDaysRefs = false,
+                dailyProjectionSnapshotsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -25835,6 +27261,9 @@ class $$CurrenciesTableTableManager
                     if (postingsRefs) db.postings,
                     if (scheduleOccurrencesRefs) db.scheduleOccurrences,
                     if (payslipsRefs) db.payslips,
+                    if (dailyBudgetDaysRefs) db.dailyBudgetDays,
+                    if (dailyProjectionSnapshotsRefs)
+                      db.dailyProjectionSnapshots,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -25919,6 +27348,46 @@ class $$CurrenciesTableTableManager
                           referencedColumn: 'currency_code',
                           typedResults: items,
                         ),
+                      if (dailyBudgetDaysRefs)
+                        await $_getPrefetchedDataByColumns<
+                          CurrencyRow,
+                          $CurrenciesTable,
+                          DailyBudgetDayRow,
+                          $DailyBudgetDaysTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$CurrenciesTableReferences
+                              ._dailyBudgetDaysRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$CurrenciesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).dailyBudgetDaysRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
+                      if (dailyProjectionSnapshotsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          CurrencyRow,
+                          $CurrenciesTable,
+                          DailyProjectionSnapshotRow,
+                          $DailyProjectionSnapshotsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$CurrenciesTableReferences
+                              ._dailyProjectionSnapshotsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$CurrenciesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).dailyProjectionSnapshotsRefs,
+                          currentColumn: 'code',
+                          referencedColumn: 'currency_code',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -25944,6 +27413,8 @@ typedef $$CurrenciesTableProcessedTableManager =
         bool postingsRefs,
         bool scheduleOccurrencesRefs,
         bool payslipsRefs,
+        bool dailyBudgetDaysRefs,
+        bool dailyProjectionSnapshotsRefs,
       })
     >;
 typedef $$AccountGroupsTableCreateCompanionBuilder =
@@ -45583,6 +47054,862 @@ typedef $$ProjectionAdjustmentsTableProcessedTableManager =
       ProjectionAdjustmentRow,
       PrefetchHooks Function({bool scenarioUuid})
     >;
+typedef $$DailyBudgetDaysTableCreateCompanionBuilder =
+    DailyBudgetDaysCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String date,
+      required String currencyCode,
+      required int budgetMinor,
+      Value<int> userLimitMinor,
+      Value<String> budgetSource,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+typedef $$DailyBudgetDaysTableUpdateCompanionBuilder =
+    DailyBudgetDaysCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> date,
+      Value<String> currencyCode,
+      Value<int> budgetMinor,
+      Value<int> userLimitMinor,
+      Value<String> budgetSource,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+
+final class $$DailyBudgetDaysTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $DailyBudgetDaysTable,
+          DailyBudgetDayRow
+        > {
+  $$DailyBudgetDaysTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $CurrenciesTable _currencyCodeTable(_$AppDatabase db) => db.currencies
+      .createAlias('daily_budget_days__currency_code__currencies__code');
+
+  $$CurrenciesTableProcessedTableManager get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code')!;
+
+    final manager = $$CurrenciesTableTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$DailyBudgetDaysTableFilterComposer
+    extends Composer<_$AppDatabase, $DailyBudgetDaysTable> {
+  $$DailyBudgetDaysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get budgetMinor => $composableBuilder(
+    column: $table.budgetMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get userLimitMinor => $composableBuilder(
+    column: $table.userLimitMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get budgetSource => $composableBuilder(
+    column: $table.budgetSource,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$CurrenciesTableFilterComposer get currencyCode {
+    final $$CurrenciesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyBudgetDaysTableOrderingComposer
+    extends Composer<_$AppDatabase, $DailyBudgetDaysTable> {
+  $$DailyBudgetDaysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get budgetMinor => $composableBuilder(
+    column: $table.budgetMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get userLimitMinor => $composableBuilder(
+    column: $table.userLimitMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get budgetSource => $composableBuilder(
+    column: $table.budgetSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$CurrenciesTableOrderingComposer get currencyCode {
+    final $$CurrenciesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyBudgetDaysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DailyBudgetDaysTable> {
+  $$DailyBudgetDaysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get date =>
+      $composableBuilder(column: $table.date, builder: (column) => column);
+
+  GeneratedColumn<int> get budgetMinor => $composableBuilder(
+    column: $table.budgetMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get userLimitMinor => $composableBuilder(
+    column: $table.userLimitMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get budgetSource => $composableBuilder(
+    column: $table.budgetSource,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  $$CurrenciesTableAnnotationComposer get currencyCode {
+    final $$CurrenciesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyBudgetDaysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DailyBudgetDaysTable,
+          DailyBudgetDayRow,
+          $$DailyBudgetDaysTableFilterComposer,
+          $$DailyBudgetDaysTableOrderingComposer,
+          $$DailyBudgetDaysTableAnnotationComposer,
+          $$DailyBudgetDaysTableCreateCompanionBuilder,
+          $$DailyBudgetDaysTableUpdateCompanionBuilder,
+          (DailyBudgetDayRow, $$DailyBudgetDaysTableReferences),
+          DailyBudgetDayRow,
+          PrefetchHooks Function({bool currencyCode})
+        > {
+  $$DailyBudgetDaysTableTableManager(
+    _$AppDatabase db,
+    $DailyBudgetDaysTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DailyBudgetDaysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DailyBudgetDaysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DailyBudgetDaysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> date = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<int> budgetMinor = const Value.absent(),
+                Value<int> userLimitMinor = const Value.absent(),
+                Value<String> budgetSource = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyBudgetDaysCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                date: date,
+                currencyCode: currencyCode,
+                budgetMinor: budgetMinor,
+                userLimitMinor: userLimitMinor,
+                budgetSource: budgetSource,
+                notes: notes,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String date,
+                required String currencyCode,
+                required int budgetMinor,
+                Value<int> userLimitMinor = const Value.absent(),
+                Value<String> budgetSource = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyBudgetDaysCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                date: date,
+                currencyCode: currencyCode,
+                budgetMinor: budgetMinor,
+                userLimitMinor: userLimitMinor,
+                budgetSource: budgetSource,
+                notes: notes,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DailyBudgetDaysTable, DailyBudgetDayRow>(table),
+                  $$DailyBudgetDaysTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({currencyCode = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (currencyCode) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.currencyCode,
+                        referencedTable: $$DailyBudgetDaysTableReferences
+                            ._currencyCodeTable(db),
+                        referencedColumn: $$DailyBudgetDaysTableReferences
+                            ._currencyCodeTable(db)
+                            .code,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$DailyBudgetDaysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DailyBudgetDaysTable,
+      DailyBudgetDayRow,
+      $$DailyBudgetDaysTableFilterComposer,
+      $$DailyBudgetDaysTableOrderingComposer,
+      $$DailyBudgetDaysTableAnnotationComposer,
+      $$DailyBudgetDaysTableCreateCompanionBuilder,
+      $$DailyBudgetDaysTableUpdateCompanionBuilder,
+      (DailyBudgetDayRow, $$DailyBudgetDaysTableReferences),
+      DailyBudgetDayRow,
+      PrefetchHooks Function({bool currencyCode})
+    >;
+typedef $$DailyProjectionSnapshotsTableCreateCompanionBuilder =
+    DailyProjectionSnapshotsCompanion Function({
+      required String date,
+      required String currencyCode,
+      Value<int> actualSpendMinor,
+      Value<int?> projectedSpendMinor,
+      Value<int?> projectedEndingCashMinor,
+      Value<int?> projectedAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$DailyProjectionSnapshotsTableUpdateCompanionBuilder =
+    DailyProjectionSnapshotsCompanion Function({
+      Value<String> date,
+      Value<String> currencyCode,
+      Value<int> actualSpendMinor,
+      Value<int?> projectedSpendMinor,
+      Value<int?> projectedEndingCashMinor,
+      Value<int?> projectedAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$DailyProjectionSnapshotsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $DailyProjectionSnapshotsTable,
+          DailyProjectionSnapshotRow
+        > {
+  $$DailyProjectionSnapshotsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $CurrenciesTable _currencyCodeTable(_$AppDatabase db) =>
+      db.currencies.createAlias(
+        'daily_projection_snapshots__currency_code__currencies__code',
+      );
+
+  $$CurrenciesTableProcessedTableManager get currencyCode {
+    final $_column = $_itemColumn<String>('currency_code')!;
+
+    final manager = $$CurrenciesTableTableManager(
+      $_db,
+      $_db.currencies,
+    ).filter((f) => f.code.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_currencyCodeTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$DailyProjectionSnapshotsTableFilterComposer
+    extends Composer<_$AppDatabase, $DailyProjectionSnapshotsTable> {
+  $$DailyProjectionSnapshotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get actualSpendMinor => $composableBuilder(
+    column: $table.actualSpendMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get projectedSpendMinor => $composableBuilder(
+    column: $table.projectedSpendMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get projectedEndingCashMinor => $composableBuilder(
+    column: $table.projectedEndingCashMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get projectedAt => $composableBuilder(
+    column: $table.projectedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$CurrenciesTableFilterComposer get currencyCode {
+    final $$CurrenciesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableFilterComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyProjectionSnapshotsTableOrderingComposer
+    extends Composer<_$AppDatabase, $DailyProjectionSnapshotsTable> {
+  $$DailyProjectionSnapshotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get date => $composableBuilder(
+    column: $table.date,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get actualSpendMinor => $composableBuilder(
+    column: $table.actualSpendMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get projectedSpendMinor => $composableBuilder(
+    column: $table.projectedSpendMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get projectedEndingCashMinor => $composableBuilder(
+    column: $table.projectedEndingCashMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get projectedAt => $composableBuilder(
+    column: $table.projectedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$CurrenciesTableOrderingComposer get currencyCode {
+    final $$CurrenciesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableOrderingComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyProjectionSnapshotsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DailyProjectionSnapshotsTable> {
+  $$DailyProjectionSnapshotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get date =>
+      $composableBuilder(column: $table.date, builder: (column) => column);
+
+  GeneratedColumn<int> get actualSpendMinor => $composableBuilder(
+    column: $table.actualSpendMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get projectedSpendMinor => $composableBuilder(
+    column: $table.projectedSpendMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get projectedEndingCashMinor => $composableBuilder(
+    column: $table.projectedEndingCashMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get projectedAt => $composableBuilder(
+    column: $table.projectedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$CurrenciesTableAnnotationComposer get currencyCode {
+    final $$CurrenciesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.currencyCode,
+      referencedTable: $db.currencies,
+      getReferencedColumn: (t) => t.code,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CurrenciesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.currencies,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$DailyProjectionSnapshotsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DailyProjectionSnapshotsTable,
+          DailyProjectionSnapshotRow,
+          $$DailyProjectionSnapshotsTableFilterComposer,
+          $$DailyProjectionSnapshotsTableOrderingComposer,
+          $$DailyProjectionSnapshotsTableAnnotationComposer,
+          $$DailyProjectionSnapshotsTableCreateCompanionBuilder,
+          $$DailyProjectionSnapshotsTableUpdateCompanionBuilder,
+          (
+            DailyProjectionSnapshotRow,
+            $$DailyProjectionSnapshotsTableReferences,
+          ),
+          DailyProjectionSnapshotRow,
+          PrefetchHooks Function({bool currencyCode})
+        > {
+  $$DailyProjectionSnapshotsTableTableManager(
+    _$AppDatabase db,
+    $DailyProjectionSnapshotsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DailyProjectionSnapshotsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$DailyProjectionSnapshotsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$DailyProjectionSnapshotsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> date = const Value.absent(),
+                Value<String> currencyCode = const Value.absent(),
+                Value<int> actualSpendMinor = const Value.absent(),
+                Value<int?> projectedSpendMinor = const Value.absent(),
+                Value<int?> projectedEndingCashMinor = const Value.absent(),
+                Value<int?> projectedAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyProjectionSnapshotsCompanion(
+                date: date,
+                currencyCode: currencyCode,
+                actualSpendMinor: actualSpendMinor,
+                projectedSpendMinor: projectedSpendMinor,
+                projectedEndingCashMinor: projectedEndingCashMinor,
+                projectedAt: projectedAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String date,
+                required String currencyCode,
+                Value<int> actualSpendMinor = const Value.absent(),
+                Value<int?> projectedSpendMinor = const Value.absent(),
+                Value<int?> projectedEndingCashMinor = const Value.absent(),
+                Value<int?> projectedAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyProjectionSnapshotsCompanion.insert(
+                date: date,
+                currencyCode: currencyCode,
+                actualSpendMinor: actualSpendMinor,
+                projectedSpendMinor: projectedSpendMinor,
+                projectedEndingCashMinor: projectedEndingCashMinor,
+                projectedAt: projectedAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $DailyProjectionSnapshotsTable,
+                    DailyProjectionSnapshotRow
+                  >(table),
+                  $$DailyProjectionSnapshotsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({currencyCode = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (currencyCode) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.currencyCode,
+                        referencedTable:
+                            $$DailyProjectionSnapshotsTableReferences
+                                ._currencyCodeTable(db),
+                        referencedColumn:
+                            $$DailyProjectionSnapshotsTableReferences
+                                ._currencyCodeTable(db)
+                                .code,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$DailyProjectionSnapshotsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DailyProjectionSnapshotsTable,
+      DailyProjectionSnapshotRow,
+      $$DailyProjectionSnapshotsTableFilterComposer,
+      $$DailyProjectionSnapshotsTableOrderingComposer,
+      $$DailyProjectionSnapshotsTableAnnotationComposer,
+      $$DailyProjectionSnapshotsTableCreateCompanionBuilder,
+      $$DailyProjectionSnapshotsTableUpdateCompanionBuilder,
+      (DailyProjectionSnapshotRow, $$DailyProjectionSnapshotsTableReferences),
+      DailyProjectionSnapshotRow,
+      PrefetchHooks Function({bool currencyCode})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -45653,4 +47980,11 @@ class $AppDatabaseManager {
       $$ProjectionScenariosTableTableManager(_db, _db.projectionScenarios);
   $$ProjectionAdjustmentsTableTableManager get projectionAdjustments =>
       $$ProjectionAdjustmentsTableTableManager(_db, _db.projectionAdjustments);
+  $$DailyBudgetDaysTableTableManager get dailyBudgetDays =>
+      $$DailyBudgetDaysTableTableManager(_db, _db.dailyBudgetDays);
+  $$DailyProjectionSnapshotsTableTableManager get dailyProjectionSnapshots =>
+      $$DailyProjectionSnapshotsTableTableManager(
+        _db,
+        _db.dailyProjectionSnapshots,
+      );
 }

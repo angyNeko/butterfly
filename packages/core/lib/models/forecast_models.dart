@@ -499,10 +499,24 @@ class MonthlyForecastBucket {
   final int highDays;
   final int lowDays;
 
+  /// Count of unlocked (non-overridden) days in this month's projected window
+  /// available for break-even scaling.
+  final int unlockedDays;
+  final int unlockedHighDays;
+  final int unlockedLowDays;
+
   /// Exact count of each ISO weekday (`1 = Mon .. 7 = Sun`) inside this
   /// bucket's projected window (strictly `today + 1` through month-end for
   /// Month 0, full calendar month for later months).
   final Map<int, int> weekdayCounts;
+
+  /// Exact count of each unlocked ISO weekday (`1..7`) inside this bucket's
+  /// projected window (excluding days locked in `dailyBudgetOverridesMinor`).
+  final Map<int, int> unlockedWeekdayCounts;
+
+  /// Total variable spend already committed by explicit per-day overrides in
+  /// `daily_budget_days` inside this month.
+  final int lockedVariableSpendMinor;
   final int regularIncomeMinor;
   final int whatIfInflowsMinor;
   final int fixedBillsMinor;
@@ -526,7 +540,12 @@ class MonthlyForecastBucket {
     required this.totalDays,
     required this.highDays,
     required this.lowDays,
+    int? unlockedDays,
+    int? unlockedHighDays,
+    int? unlockedLowDays,
     this.weekdayCounts = const {},
+    Map<int, int>? unlockedWeekdayCounts,
+    this.lockedVariableSpendMinor = 0,
     required this.regularIncomeMinor,
     required this.whatIfInflowsMinor,
     required this.fixedBillsMinor,
@@ -539,7 +558,10 @@ class MonthlyForecastBucket {
     required this.fixedOnlyEndingCashMinor,
     required this.breakEvenEndingCashMinor,
     required this.lineItems,
-  });
+  })  : unlockedDays = unlockedDays ?? totalDays,
+        unlockedHighDays = unlockedHighDays ?? highDays,
+        unlockedLowDays = unlockedLowDays ?? lowDays,
+        unlockedWeekdayCounts = unlockedWeekdayCounts ?? weekdayCounts;
 
   int get totalInflowsMinor => regularIncomeMinor + whatIfInflowsMinor;
 
@@ -572,7 +594,12 @@ class MonthlyForecastBucket {
         totalDays: totalDays,
         highDays: highDays,
         lowDays: lowDays,
+        unlockedDays: unlockedDays,
+        unlockedHighDays: unlockedHighDays,
+        unlockedLowDays: unlockedLowDays,
         weekdayCounts: weekdayCounts,
+        unlockedWeekdayCounts: unlockedWeekdayCounts,
+        lockedVariableSpendMinor: lockedVariableSpendMinor,
         regularIncomeMinor: regularIncomeMinor,
         whatIfInflowsMinor: whatIfInflowsMinor,
         fixedBillsMinor: fixedBillsMinor,
@@ -655,6 +682,15 @@ class ForecastInputSnapshot {
   /// month's remaining paydays.
   final Set<String> receivedPaydayDates;
 
+  /// Explicit per-day daily budget overrides (`YYYY-MM-DD` -> minor units)
+  /// strictly for future dates (`date > asOfDate`) with
+  /// `DailyBudgetDay.isExplicitOverride == true`.
+  ///
+  /// Template-seeded rows and `today` must NOT be passed here so scenario
+  /// sliders continue updating unlocked future days and today is never
+  /// double-counted.
+  final Map<String, int> dailyBudgetOverridesMinor;
+
   const ForecastInputSnapshot({
     required this.asOfDate,
     this.currencySpec = CurrencySpec.php,
@@ -671,6 +707,7 @@ class ForecastInputSnapshot {
     this.scenario = const ProjectionScenario(),
     this.adjustments = const [],
     this.receivedPaydayDates = const {},
+    this.dailyBudgetOverridesMinor = const {},
   });
 }
 
@@ -693,6 +730,10 @@ class ForecastResult {
 
   /// Elapsed sample counts per ISO weekday (`1..7`) in the lookback window.
   final Map<int, int> weekdaySampleCounts;
+
+  /// Explicit future per-day budget overrides (`date > asOfDate`) applied to
+  /// this projection (propagated to [GranularCashForecastProjector]).
+  final Map<String, int> dailyBudgetOverridesMinor;
   final List<MonthlyForecastBucket> buckets;
   final MonthlyForecastBucket troughBucket;
   final int horizonEndingCashMinor;
@@ -711,6 +752,7 @@ class ForecastResult {
     this.effectiveWeekdayRatesMinor = const {},
     this.historicalWeekdayAveragesMinor = const {},
     this.weekdaySampleCounts = const {},
+    this.dailyBudgetOverridesMinor = const {},
     required this.buckets,
     required this.troughBucket,
     required this.horizonEndingCashMinor,

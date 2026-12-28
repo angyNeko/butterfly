@@ -120,16 +120,19 @@ abstract final class GranularCashForecastProjector {
       }
     }
 
-    // 1. Solve Daily Break-Even across EVERY single calendar day checkpoint.
+    // 1. Solve Daily Break-Even across EVERY single calendar day checkpoint
+    //    (deducting locked future override commitments so only unlocked days
+    //    are scaled).
     final dailyCheckpoints = <_BreakEvenCheckpoint>[
       for (var i = 0; i < rawDays.length; i++)
         _BreakEvenCheckpoint(
           key: rawDays[i].isoDate,
-          fixedOnlyCashMinor: rawDays[i].fixedOnlyEndingCashMinor,
-          cumDays: rawDays[i].cumDays,
-          cumHighDays: rawDays[i].cumHighDays,
-          cumLowDays: rawDays[i].cumLowDays,
-          cumWeekdayCounts: rawDays[i].cumWeekdayCounts,
+          fixedOnlyCashMinor:
+              rawDays[i].fixedOnlyEndingCashMinor - rawDays[i].cumLockedVarMinor,
+          cumDays: rawDays[i].cumUnlockedDays,
+          cumHighDays: rawDays[i].cumUnlockedHighDays,
+          cumLowDays: rawDays[i].cumUnlockedLowDays,
+          cumWeekdayCounts: rawDays[i].cumUnlockedWeekdayCounts,
         ),
     ];
     final dailySolved = _solveBreakEvenCheckpoints(
@@ -144,11 +147,13 @@ abstract final class GranularCashForecastProjector {
         _BreakEvenCheckpoint(
           key: weekKeys[w],
           fixedOnlyCashMinor:
-              rawDays[weekRanges[w].endIdx].fixedOnlyEndingCashMinor,
-          cumDays: rawDays[weekRanges[w].endIdx].cumDays,
-          cumHighDays: rawDays[weekRanges[w].endIdx].cumHighDays,
-          cumLowDays: rawDays[weekRanges[w].endIdx].cumLowDays,
-          cumWeekdayCounts: rawDays[weekRanges[w].endIdx].cumWeekdayCounts,
+              rawDays[weekRanges[w].endIdx].fixedOnlyEndingCashMinor -
+                  rawDays[weekRanges[w].endIdx].cumLockedVarMinor,
+          cumDays: rawDays[weekRanges[w].endIdx].cumUnlockedDays,
+          cumHighDays: rawDays[weekRanges[w].endIdx].cumUnlockedHighDays,
+          cumLowDays: rawDays[weekRanges[w].endIdx].cumUnlockedLowDays,
+          cumWeekdayCounts:
+              rawDays[weekRanges[w].endIdx].cumUnlockedWeekdayCounts,
         ),
     ];
     final weeklySolved = _solveBreakEvenCheckpoints(
@@ -174,20 +179,25 @@ abstract final class GranularCashForecastProjector {
     final finalDays = <DailyForecastPoint>[];
     for (var i = 0; i < rawDays.length; i++) {
       final rd = rawDays[i];
-      final mSpend =
-          _dailySpendForBreakEven(monthly.breakEven, scenario, rd.weekday);
-      final wSpend = _dailySpendForBreakEven(
-        weeklySolved.solution,
-        scenario,
-        rd.weekday,
-        uniformFallbackMinor: weeklyUniformFallback,
-      );
-      final dSpend = _dailySpendForBreakEven(
-        dailySolved.solution,
-        scenario,
-        rd.weekday,
-        uniformFallbackMinor: dailyUniformFallback,
-      );
+      final mSpend = rd.isLockedOverride
+          ? rd.plannedVariableSpendMinor
+          : _dailySpendForBreakEven(monthly.breakEven, scenario, rd.weekday);
+      final wSpend = rd.isLockedOverride
+          ? rd.plannedVariableSpendMinor
+          : _dailySpendForBreakEven(
+              weeklySolved.solution,
+              scenario,
+              rd.weekday,
+              uniformFallbackMinor: weeklyUniformFallback,
+            );
+      final dSpend = rd.isLockedOverride
+          ? rd.plannedVariableSpendMinor
+          : _dailySpendForBreakEven(
+              dailySolved.solution,
+              scenario,
+              rd.weekday,
+              uniformFallbackMinor: dailyUniformFallback,
+            );
 
       final netFixed = rd.totalInflowsMinor - rd.fixedOutflowsMinor;
       runningMonthlySafe += netFixed - mSpend;
@@ -302,11 +312,12 @@ abstract final class GranularCashForecastProjector {
         for (final rd in rawSlice)
           _BreakEvenCheckpoint(
             key: rd.isoDate,
-            fixedOnlyCashMinor: rd.fixedOnlyEndingCashMinor,
-            cumDays: rd.cumDays,
-            cumHighDays: rd.cumHighDays,
-            cumLowDays: rd.cumLowDays,
-            cumWeekdayCounts: rd.cumWeekdayCounts,
+            fixedOnlyCashMinor:
+                rd.fixedOnlyEndingCashMinor - rd.cumLockedVarMinor,
+            cumDays: rd.cumUnlockedDays,
+            cumHighDays: rd.cumUnlockedHighDays,
+            cumLowDays: rd.cumUnlockedLowDays,
+            cumWeekdayCounts: rd.cumUnlockedWeekdayCounts,
           ),
       ];
       final thisWeekSolved = _solveBreakEvenCheckpoints(
@@ -474,6 +485,7 @@ abstract final class GranularCashForecastProjector {
       String isoDate,
       String monthKey,
       int plannedVarMinor,
+      bool isLockedOverride,
     })>[];
     final itemsByIsoDate = <String, List<ForecastLineItem>>{};
     final carriedOverItems = <ForecastLineItem>[];
@@ -494,33 +506,49 @@ abstract final class GranularCashForecastProjector {
         }
       }
 
-      // Compute exact per-day planned variable spend matching bucket total.
-      final flatMonthlyBase = monthDates.isEmpty
-          ? 0
-          : bucket.variableSpendMinor ~/ monthDates.length;
-      final flatMonthlyRem = monthDates.isEmpty
-          ? 0
-          : bucket.variableSpendMinor % monthDates.length;
+      // Compute exact per-day planned variable spend matching bucket total
+      // (locked future overrides use their exact stored budget; unlocked days
+      // follow the active scenario mode).
+      final unlockedVarTotal =
+          bucket.variableSpendMinor - bucket.lockedVariableSpendMinor;
+      final unlockedCount = bucket.unlockedDays;
+      final flatMonthlyBase =
+          unlockedCount <= 0 ? 0 : unlockedVarTotal ~/ unlockedCount;
+      final flatMonthlyRem =
+          unlockedCount <= 0 ? 0 : unlockedVarTotal % unlockedCount;
+      var unlockedIdx = 0;
 
       for (var idx = 0; idx < monthDates.length; idx++) {
         final dt = monthDates[idx];
-        final plannedVar = switch (scenario.variableMode) {
-          VariableSpendMode.historicalPace => monthly.dailyRunRateMinor,
-          VariableSpendMode.flatDaily => scenario.flatDailyCapMinor,
-          VariableSpendMode.weekdaySplit =>
-            scenario.highSpendWeekdays.contains(dt.weekday)
-                ? scenario.highDayCapMinor
-                : scenario.lowDayCapMinor,
-          VariableSpendMode.dayByDay =>
-            monthly.effectiveWeekdayRatesMinor[dt.weekday] ?? 0,
-          VariableSpendMode.flatMonthly =>
-            flatMonthlyBase + (idx < flatMonthlyRem ? 1 : 0),
-        };
+        final iso = formatIsoDate(dt);
+        final overrideMinor = monthly.dailyBudgetOverridesMinor[iso];
+        final bool isLockedOverride;
+        final int plannedVar;
+        if (overrideMinor != null) {
+          isLockedOverride = true;
+          plannedVar = overrideMinor;
+        } else {
+          isLockedOverride = false;
+          plannedVar = switch (scenario.variableMode) {
+            VariableSpendMode.historicalPace => monthly.dailyRunRateMinor,
+            VariableSpendMode.flatDaily => scenario.flatDailyCapMinor,
+            VariableSpendMode.weekdaySplit =>
+              scenario.highSpendWeekdays.contains(dt.weekday)
+                  ? scenario.highDayCapMinor
+                  : scenario.lowDayCapMinor,
+            VariableSpendMode.dayByDay =>
+              monthly.effectiveWeekdayRatesMinor[dt.weekday] ?? 0,
+            VariableSpendMode.flatMonthly =>
+              flatMonthlyBase + (unlockedIdx < flatMonthlyRem ? 1 : 0),
+          };
+          unlockedIdx++;
+        }
         dateSlots.add((
           date: dt,
-          isoDate: formatIsoDate(dt),
+          isoDate: iso,
           monthKey: bucket.monthKey,
           plannedVarMinor: plannedVar,
+          isLockedOverride: isLockedOverride,
         ));
       }
 
@@ -550,7 +578,14 @@ abstract final class GranularCashForecastProjector {
     var cumDays = 0;
     var cumHighDays = 0;
     var cumLowDays = 0;
+    var cumUnlockedDays = 0;
+    var cumUnlockedHighDays = 0;
+    var cumUnlockedLowDays = 0;
+    var cumLockedVarMinor = 0;
     final cumWeekdays = <int, int>{
+      for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
+    };
+    final cumUnlockedWeekdays = <int, int>{
       for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++) wd: 0,
     };
 
@@ -565,6 +600,19 @@ abstract final class GranularCashForecastProjector {
         cumLowDays++;
       }
       cumWeekdays[dt.weekday] = (cumWeekdays[dt.weekday] ?? 0) + 1;
+
+      if (slot.isLockedOverride) {
+        cumLockedVarMinor += slot.plannedVarMinor;
+      } else {
+        cumUnlockedDays++;
+        if (isBusy) {
+          cumUnlockedHighDays++;
+        } else {
+          cumUnlockedLowDays++;
+        }
+        cumUnlockedWeekdays[dt.weekday] =
+            (cumUnlockedWeekdays[dt.weekday] ?? 0) + 1;
+      }
 
       final dayItems = List<ForecastLineItem>.unmodifiable(
         itemsByIsoDate[slot.isoDate] ?? const <ForecastLineItem>[],
@@ -606,6 +654,7 @@ abstract final class GranularCashForecastProjector {
           monthKey: slot.monthKey,
           weekday: dt.weekday,
           isBusyDay: isBusy,
+          isLockedOverride: slot.isLockedOverride,
           regularIncomeMinor: regInc,
           whatIfInflowsMinor: wiInc,
           fixedBillsMinor: bills,
@@ -620,6 +669,12 @@ abstract final class GranularCashForecastProjector {
           cumHighDays: cumHighDays,
           cumLowDays: cumLowDays,
           cumWeekdayCounts: Map<int, int>.unmodifiable(cumWeekdays),
+          cumUnlockedDays: cumUnlockedDays,
+          cumUnlockedHighDays: cumUnlockedHighDays,
+          cumUnlockedLowDays: cumUnlockedLowDays,
+          cumUnlockedWeekdayCounts:
+              Map<int, int>.unmodifiable(cumUnlockedWeekdays),
+          cumLockedVarMinor: cumLockedVarMinor,
           lineItems: dayItems,
         ),
       );
@@ -733,6 +788,7 @@ abstract final class GranularCashForecastProjector {
     String? bottleneckKey;
     int? fallbackFlatCap;
     String? fallbackBottleneckKey;
+    var hasAnyUnlockedDay = false;
 
     for (final cp in checkpoints) {
       if (cp.fixedOnlyCashMinor < 0) {
@@ -749,6 +805,7 @@ abstract final class GranularCashForecastProjector {
         );
       }
       if (cp.cumDays > 0) {
+        hasAnyUnlockedDay = true;
         final flatCap = cp.fixedOnlyCashMinor ~/ cp.cumDays;
         if (fallbackFlatCap == null || flatCap < fallbackFlatCap) {
           fallbackFlatCap = flatCap;
@@ -766,6 +823,19 @@ abstract final class GranularCashForecastProjector {
           bottleneckKey = cp.key;
         }
       }
+    }
+
+    if (!hasAnyUnlockedDay) {
+      return (
+        solution: const BreakEvenSolution(
+          isFeasible: true,
+          dailyCapMinor: 0,
+          isDayByDayScaled: true,
+          dayByDayScaleFactor: 0.0,
+          scaledWeekdayCapsMinor: zeroCaps,
+        ),
+        bottleneckKey: null,
+      );
     }
 
     if (minK == null) {
@@ -967,6 +1037,7 @@ class _RawDay {
   final String monthKey;
   final int weekday;
   final bool isBusyDay;
+  final bool isLockedOverride;
   final int regularIncomeMinor;
   final int whatIfInflowsMinor;
   final int fixedBillsMinor;
@@ -981,6 +1052,11 @@ class _RawDay {
   final int cumHighDays;
   final int cumLowDays;
   final Map<int, int> cumWeekdayCounts;
+  final int cumUnlockedDays;
+  final int cumUnlockedHighDays;
+  final int cumUnlockedLowDays;
+  final Map<int, int> cumUnlockedWeekdayCounts;
+  final int cumLockedVarMinor;
   final List<ForecastLineItem> lineItems;
 
   const _RawDay({
@@ -989,6 +1065,7 @@ class _RawDay {
     required this.monthKey,
     required this.weekday,
     required this.isBusyDay,
+    required this.isLockedOverride,
     required this.regularIncomeMinor,
     required this.whatIfInflowsMinor,
     required this.fixedBillsMinor,
@@ -1003,6 +1080,11 @@ class _RawDay {
     required this.cumHighDays,
     required this.cumLowDays,
     required this.cumWeekdayCounts,
+    required this.cumUnlockedDays,
+    required this.cumUnlockedHighDays,
+    required this.cumUnlockedLowDays,
+    required this.cumUnlockedWeekdayCounts,
+    required this.cumLockedVarMinor,
     required this.lineItems,
   });
 

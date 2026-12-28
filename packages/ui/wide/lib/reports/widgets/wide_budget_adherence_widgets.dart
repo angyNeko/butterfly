@@ -52,6 +52,19 @@ WideBudgetAdherenceBundle watchWideBudgetAdherenceReport(
           ?.value ??
       const <DailyRollupBucket>[];
 
+  final dailyBudgetDays = ref
+          .watch(
+            dailyBudgetMapProvider(
+              DateRange(
+                startDate: formatIsoDate(start),
+                endDate: formatIsoDate(end),
+              ),
+            ),
+          )
+          .asData
+          ?.value ??
+      const <String, DailyBudgetDay>{};
+
   final report = ReportCalculator.buildDailyLimitAdherenceReport(
     today: today,
     endDate: end,
@@ -61,6 +74,7 @@ WideBudgetAdherenceBundle watchWideBudgetAdherenceReport(
     dailyLimitHistory: prefs.dailyLimitHistory,
     weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
     approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+    dailyBudgetDays: dailyBudgetDays,
     rollups: rollups,
   );
 

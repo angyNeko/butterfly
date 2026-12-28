@@ -150,7 +150,10 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
                   scenario: scenario,
                   result: result,
                   adjustments: adjustments,
-                  onScenarioChanged: repo.saveScenario,
+                  onScenarioChanged: (updated) => repo.saveScenario(
+                    updated,
+                    snapshotProjection: false,
+                  ),
                   onToggleAdjustment: repo.toggleAdjustment,
                   onEditAdjustment: (adj) async {
                     final updated = await showWhatIfEditorDialog(

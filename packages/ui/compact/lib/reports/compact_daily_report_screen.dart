@@ -168,6 +168,19 @@ class _CompactDailyReportScreenState
     final balances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
 
+    final dailyBudgetDays = ref
+            .watch(
+              dailyBudgetMapProvider(
+                DateRange(
+                  startDate: formatIsoDate(contextStart),
+                  endDate: selectedIso,
+                ),
+              ),
+            )
+            .asData
+            ?.value ??
+        const <String, DailyBudgetDay>{};
+
     final report = ReportCalculator.buildDailyReport(
       date: _selectedDate,
       today: today,
@@ -176,6 +189,7 @@ class _CompactDailyReportScreenState
       dailyLimitHistory: prefs.dailyLimitHistory,
       weekdayBudgetCapsMinor: prefs.weekdayBudgetCapsMinor,
       approvedDailyLimitsByDate: prefs.approvedDailyLimitsByDate,
+      dailyBudgetDays: dailyBudgetDays,
       rollups: rollups,
       baselineRollups: baselineRollups,
       accounts: accounts,
@@ -521,6 +535,34 @@ class _CompactDailyReportScreenState
                     badgeLabel: periodBadge.$1,
                     badgeColor: periodBadge.$2,
                     isOled: visual.isOled,
+                    dayBudgetRecord: dailyBudgetDays[selectedIso],
+                    onEditDayBudget: () async {
+                      final existing = dailyBudgetDays[selectedIso];
+                      final result = await showDailyBudgetDayEditSheet(
+                        context,
+                        date: _selectedDate,
+                        currentBudgetMinor: report.dailyLimitMinor,
+                        templateBudgetMinor:
+                            prefs.userDailyLimitForDate(_selectedDate),
+                        spec: spec,
+                        existingRecord: existing,
+                      );
+                      if (result == null) return;
+                      final actions = ref.read(preferencesActionsProvider);
+                      if (result.resetToTemplate) {
+                        await actions.clearDailyBudgetForDate(
+                          isoDate: selectedIso,
+                          currencyCode: spec.code,
+                        );
+                      } else if (result.budgetMinor != null) {
+                        await actions.setDailyBudgetForDate(
+                          isoDate: selectedIso,
+                          budgetMinor: result.budgetMinor!,
+                          currencyCode: spec.code,
+                          notes: result.notes,
+                        );
+                      }
+                    },
                   ),
                   const SizedBox(height: 18),
 
@@ -917,6 +959,8 @@ class _DailyHeroCard extends StatelessWidget {
   final String badgeLabel;
   final Color badgeColor;
   final bool isOled;
+  final DailyBudgetDay? dayBudgetRecord;
+  final VoidCallback? onEditDayBudget;
 
   const _DailyHeroCard({
     required this.report,
@@ -924,6 +968,8 @@ class _DailyHeroCard extends StatelessWidget {
     required this.badgeLabel,
     required this.badgeColor,
     required this.isOled,
+    this.dayBudgetRecord,
+    this.onEditDayBudget,
   });
 
   @override
@@ -1061,6 +1107,17 @@ class _DailyHeroCard extends StatelessWidget {
               ),
             ),
           ],
+          const SizedBox(height: 12),
+          DailyBudgetDayActionBar(
+            record: dayBudgetRecord,
+            actualMinor: report.actualDiscretionaryMinor,
+            projectedSpendMinor: report.snapshottedProjectedSpendMinor,
+            projectedEndingCashMinor:
+                report.snapshottedProjectedEndingCashMinor,
+            spec: spec,
+            isFuture: report.periodState == ReportPeriodState.future,
+            onEditBudget: onEditDayBudget,
+          ),
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,

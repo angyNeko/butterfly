@@ -12,42 +12,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze-and-test:
-    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'release:') && !startsWith(github.event.head_commit.message, 'Release '))
+    # Skip push CI only for automated release commits (github-actions[bot] with a
+    # `chore(release):` prefix) or commits explicitly opting out via `[skip release-ci]`.
+    # Manual commits and PRs are never skipped.
+    if: >-
+      github.event_name != 'push' ||
+      !(
+        (github.actor == 'github-actions[bot]' && startsWith(github.event.head_commit.message, 'chore(release):')) ||
+        contains(github.event.head_commit.message, '[skip release-ci]')
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.7'
-          channel: 'stable'
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze & test
-        run: |
-          dart analyze --fatal-infos --fatal-warnings
-          dart run tool/check_ui_repo_guard.dart
-          dart test packages/core/test
-          dart test apps/sync_host/test
-          (cd packages/theme && flutter test)
-          (cd packages/ui/compact && flutter test)
-          (cd packages/ui/wide && flutter test)
-          (cd apps/web && flutter test)
-          (cd apps/mobile && flutter test)
+      - name: Run Flutter analyze & test
+        uses: ./.github/actions/flutter-test
 
       - name: Build Flutter Web (release verification)
         working-directory: apps/web
         run: flutter build web --release
 
   build-android-dev:
-    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'release:') && !startsWith(github.event.head_commit.message, 'Release '))
+    # Keep skip guard aligned with analyze-and-test.
+    if: >-
+      github.event_name != 'push' ||
+      !(
+        (github.actor == 'github-actions[bot]' && startsWith(github.event.head_commit.message, 'chore(release):')) ||
+        contains(github.event.head_commit.message, '[skip release-ci]')
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

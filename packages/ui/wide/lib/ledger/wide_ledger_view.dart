@@ -1755,6 +1755,10 @@ class _WidePayCreditCardDialogState
   late String _date = todayIsoDate();
   String? _fromWalletUuid;
   String? _interestExpenseUuid;
+  CreditDueSettlementCandidate? _selectedDue;
+  bool _userTouchedDueSelection = false;
+  bool _splitRemainingDue = true;
+  String? _remainingDueDate;
   bool _init = false;
   bool _rateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
@@ -2067,6 +2071,73 @@ class _WidePayCreditCardDialogState
             controller: _memoCtrl,
             decoration: const InputDecoration(labelText: 'Note'),
           ),
+          () {
+            final groups =
+                ref.watch(accountGroupsProvider).asData?.value ?? const [];
+            final schedules =
+                ref.watch(schedulesProvider).asData?.value ?? const [];
+            final occurrences =
+                ref.watch(allScheduleOccurrencesProvider).asData?.value ??
+                    const [];
+            final groupById = {for (final g in groups) g.uuid: g};
+            final duesResult =
+                CreditPaymentReconciler.findCandidateDuesForLiability(
+              liability: card,
+              allAccounts: accounts,
+              groupById: groupById,
+              schedules: schedules,
+              occurrences: occurrences,
+              paymentAmountMinor: totalOutflow,
+            );
+            if (duesResult.candidates.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            final effectiveSelected = _userTouchedDueSelection
+                ? duesResult.candidates
+                    .where(
+                      (c) => c.selectionKey == _selectedDue?.selectionKey,
+                    )
+                    .firstOrNull
+                : duesResult.defaultSelected;
+            return Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: CreditDueSettlementSelector(
+                candidates: duesResult.candidates,
+                selected: effectiveSelected,
+                isRevolvingCreditCard: duesResult.isRevolvingCreditCard,
+                paymentAmountMinor: totalOutflow,
+                spec: spec,
+                splitRemaining: _splitRemainingDue,
+                remainingDueDate: _remainingDueDate,
+                onSelected: (cand) => setState(() {
+                  _userTouchedDueSelection = true;
+                  _selectedDue = cand;
+                  _remainingDueDate = cand?.dueDate;
+                }),
+                onSplitRemainingChanged: (v) =>
+                    setState(() => _splitRemainingDue = v),
+                onPickRemainingDueDate: effectiveSelected == null
+                    ? null
+                    : () async {
+                        final base = parseIsoDate(
+                              _remainingDueDate ?? effectiveSelected.dueDate,
+                            ) ??
+                            DateTime.now();
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: base,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2040),
+                        );
+                        if (picked != null && mounted) {
+                          setState(
+                            () => _remainingDueDate = formatIsoDate(picked),
+                          );
+                        }
+                      },
+              ),
+            );
+          }(),
           if (principalMinor > 0) ...[
             const SizedBox(height: 12),
             Text(
@@ -2101,6 +2172,36 @@ class _WidePayCreditCardDialogState
                           _saving = true;
                           _error = null;
                         });
+                        final groups =
+                            ref.read(accountGroupsProvider).asData?.value ??
+                                const [];
+                        final schedules =
+                            ref.read(schedulesProvider).asData?.value ??
+                                const [];
+                        final occurrences = ref
+                                .read(allScheduleOccurrencesProvider)
+                                .asData
+                                ?.value ??
+                            const [];
+                        final groupById = {for (final g in groups) g.uuid: g};
+                        final duesResult = CreditPaymentReconciler
+                            .findCandidateDuesForLiability(
+                          liability: card,
+                          allAccounts: accounts,
+                          groupById: groupById,
+                          schedules: schedules,
+                          occurrences: occurrences,
+                          paymentAmountMinor: totalOutflow,
+                        );
+                        final resolvedDue = _userTouchedDueSelection
+                            ? duesResult.candidates
+                                .where(
+                                  (c) =>
+                                      c.selectionKey ==
+                                      _selectedDue?.selectionKey,
+                                )
+                                .firstOrNull
+                            : duesResult.defaultSelected;
                         final result = await ref
                             .read(creditCardActionsProvider)
                             .payCard(
@@ -2115,6 +2216,16 @@ class _WidePayCreditCardDialogState
                               updateCardDefaultRate:
                                   rateChanged && _updateCardDefaultRate,
                               newInterestRateBps: normalizedBps,
+                              dueSettlement: resolvedDue == null
+                                  ? null
+                                  : CreditDueSettlementSelection(
+                                      scheduleUuid: resolvedDue.scheduleUuid,
+                                      occurrenceUuid:
+                                          resolvedDue.occurrenceUuid,
+                                      dueDate: resolvedDue.dueDate,
+                                      splitRemaining: _splitRemainingDue,
+                                      remainingDueDate: _remainingDueDate,
+                                    ),
                             );
                         if (!context.mounted) return;
                         if (result.isSuccess) {

@@ -3,6 +3,7 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../cards/credit_payment_reconciler.dart';
 import '../models/ledger_exceptions.dart';
 import '../models/masterdata_models.dart';
 import '../money/money.dart';
@@ -25,10 +26,14 @@ class CreditCardActionResult {
 class CreditCardActions {
   final LedgerRepository ledger;
   final AccountRepository accounts;
+  final ScheduleRepository? schedules;
+  final ScheduleCadenceRepository? cadences;
 
   const CreditCardActions({
     required this.ledger,
     required this.accounts,
+    this.schedules,
+    this.cadences,
   });
 
   static int? _parseMinor(String raw, CurrencySpec spec) {
@@ -38,7 +43,8 @@ class CreditCardActions {
   }
 
   /// Validates and posts a credit-card payment (principal + optional
-  /// interest/fee), optionally updating the card's default interest rate.
+  /// interest/fee), optionally updating the card's default interest rate and
+  /// settling a selected `Bills & Dues` occurrence with zero double-logging.
   Future<CreditCardActionResult> payCard({
     required LedgerAccount card,
     required CurrencySpec spec,
@@ -50,6 +56,7 @@ class CreditCardActions {
     String memoText = '',
     bool updateCardDefaultRate = false,
     int? newInterestRateBps,
+    CreditDueSettlementSelection? dueSettlement,
   }) async {
     final principal = _parseMinor(principalText, spec);
     final fee = _parseMinor(feeText, spec) ?? 0;
@@ -96,6 +103,24 @@ class CreditCardActions {
         currencyCode: spec.code,
         memo: memo.isEmpty ? 'Payment to ${card.name}' : memo,
       );
+      if (dueSettlement != null && schedules != null) {
+        final schedList = await schedules!.watchAll().first;
+        final occList = await schedules!.watchAllOccurrences().first;
+        final cadenceList = cadences != null
+            ? await cadences!.watchAll().first
+            : const <ScheduleCadence>[];
+        await CreditPaymentReconciler.applyOccurrenceSettlement(
+          scheduleRepo: schedules!,
+          schedules: schedList,
+          occurrences: occList,
+          cadences: cadenceList,
+          selection: dueSettlement,
+          entryUuid: entryUuid,
+          paidTotalMinor: principal + fee,
+          paidDate: date,
+          currencyCode: spec.code,
+        );
+      }
       if (updateCardDefaultRate && newInterestRateBps != card.interestRateBps) {
         await accounts.upsert(
           card.copyWith(
@@ -181,5 +206,7 @@ final creditCardActionsProvider = Provider<CreditCardActions>(
   (ref) => CreditCardActions(
     ledger: ref.watch(ledgerRepositoryProvider),
     accounts: ref.watch(accountRepositoryProvider),
+    schedules: ref.watch(scheduleRepositoryProvider),
+    cadences: ref.watch(scheduleCadenceRepositoryProvider),
   ),
 );

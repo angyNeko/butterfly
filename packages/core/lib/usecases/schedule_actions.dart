@@ -3,8 +3,10 @@
 
 import 'package:riverpod/riverpod.dart';
 
+import '../cards/credit_payment_reconciler.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
+import '../models/masterdata_models.dart';
 import '../repos/providers.dart';
 import '../repos/repositories.dart';
 import '../utils/schedule_template.dart';
@@ -13,8 +15,14 @@ import '../utils/uuid_v7.dart';
 /// Application-layer use cases for managing schedules and installment plans.
 class ScheduleActions {
   final ScheduleRepository schedules;
+  final LedgerRepository? ledger;
+  final ScheduleCadenceRepository? cadences;
 
-  const ScheduleActions({required this.schedules});
+  const ScheduleActions({
+    required this.schedules,
+    this.ledger,
+    this.cadences,
+  });
 
   /// Converts an already-booked liability purchase (e.g., a full BNPL or
   /// credit-card charge) into a monthly installment schedule linked to
@@ -36,6 +44,8 @@ class ScheduleActions {
     String? paymentAccountUuid,
     String? expenseCategoryAccountUuid,
     String? interestExpenseAccountUuid,
+    String? sourceEntryUuid,
+    String? sourceEntryDate,
     String? merchantUuid,
     String? providerUuid,
     List<String> tagUuids = const [],
@@ -115,6 +125,8 @@ class ScheduleActions {
       paymentOrDepositAccountUuid: paymentAccountUuid,
       liabilityAccountUuid: liabilityAccountUuid,
       interestExpenseAccountUuid: interestExpenseAccountUuid,
+      sourceEntryUuid: sourceEntryUuid,
+      sourceEntryDate: sourceEntryDate,
       tagUuids: tagUuids,
       memo: trimmedName,
     );
@@ -138,10 +150,105 @@ class ScheduleActions {
 
     return scheduleUuid;
   }
+
+  /// Links an already-posted debt payment entry to a scheduled due without
+  /// posting a second ledger transaction.
+  Future<void> linkExistingPaymentToDue({
+    required String entryUuid,
+    required int paidAmountMinor,
+    required String paidDate,
+    required String currencyCode,
+    required CreditDueSettlementSelection selection,
+  }) async {
+    final schedList = await schedules.watchAll().first;
+    final occList = await schedules.watchAllOccurrences().first;
+    final cadenceList =
+        cadences != null ? await cadences!.watchAll().first : const <ScheduleCadence>[];
+    await CreditPaymentReconciler.applyOccurrenceSettlement(
+      scheduleRepo: schedules,
+      schedules: schedList,
+      occurrences: occList,
+      cadences: cadenceList,
+      selection: selection,
+      entryUuid: entryUuid,
+      paidTotalMinor: paidAmountMinor,
+      paidDate: paidDate,
+      currencyCode: currencyCode,
+    );
+  }
+
+  /// Marks historical unpaid occurrences as already paid during schedule-vs-
+  /// ledger drift reconciliation without posting new ledger entries.
+  Future<void> markPastOccurrencesPaidForReconciliation({
+    required List<String> occurrenceUuids,
+    required String paidDate,
+  }) async {
+    for (final occUuid in occurrenceUuids) {
+      await schedules.markOccurrencePaid(
+        occUuid,
+        paidDate: paidDate,
+        linkedEntryUuid: null,
+      );
+    }
+  }
+
+  /// Books missing opening principal for an existing loan/BNPL schedule against
+  /// `SYS_OPENING_EQUITY` via [LedgerRepository.postLoanOpeningBalance],
+  /// optionally linking an unlinked installment schedule to
+  /// [liabilityAccountUuid] first.
+  Future<String> bookMissingLoanOpeningBalance({
+    required String date,
+    required String liabilityAccountUuid,
+    required int unpaidPrincipalMinor,
+    required String currencyCode,
+    String? linkUnlinkedScheduleUuid,
+    String? memo,
+  }) async {
+    if (ledger == null) {
+      throw StateError(
+        'ScheduleActions requires a LedgerRepository to book loan opening balance.',
+      );
+    }
+    if (linkUnlinkedScheduleUuid != null &&
+        linkUnlinkedScheduleUuid.isNotEmpty) {
+      final sched = await schedules.getByUuid(linkUnlinkedScheduleUuid);
+      if (sched != null) {
+        final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
+        final updatedTpl = ScheduleTemplate(
+          amountMinor: tmpl.amountMinor,
+          currencyCode: tmpl.currencyCode,
+          expenseOrIncomeAccountUuid: tmpl.expenseOrIncomeAccountUuid,
+          paymentOrDepositAccountUuid: tmpl.paymentOrDepositAccountUuid,
+          liabilityAccountUuid: liabilityAccountUuid,
+          interestExpenseAccountUuid: tmpl.interestExpenseAccountUuid,
+          sourceEntryUuid: tmpl.sourceEntryUuid,
+          sourceEntryDate: tmpl.sourceEntryDate,
+          tagUuids: tmpl.tagUuids,
+          memo: tmpl.memo,
+          isVariableAmount: tmpl.isVariableAmount,
+          useRollingAverage: tmpl.useRollingAverage,
+        );
+        await schedules.upsert(
+          sched.copyWith(
+            templateJson: updatedTpl.toJsonString(),
+          ),
+        );
+      }
+    }
+    return ledger!.postLoanOpeningBalance(
+      date: date,
+      loanLiabilityAccountUuid: liabilityAccountUuid,
+      unpaidPrincipalMinor: unpaidPrincipalMinor,
+      currencyCode: currencyCode,
+      memo: memo,
+    );
+  }
 }
 
 final scheduleActionsProvider = Provider<ScheduleActions>(
   (ref) => ScheduleActions(
     schedules: ref.watch(scheduleRepositoryProvider),
+    ledger: ref.watch(ledgerRepositoryProvider),
+    cadences: ref.watch(scheduleCadenceRepositoryProvider),
   ),
 );

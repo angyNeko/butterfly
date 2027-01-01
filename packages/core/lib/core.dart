@@ -6,6 +6,7 @@
 library;
 
 export 'cards/credit_card_cycle_calculator.dart';
+export 'cards/credit_payment_reconciler.dart';
 export 'forecast/cash_flow_projector.dart';
 export 'forecast/cash_forecast_excel_exporter.dart';
 export 'forecast/daily_budget_advisor.dart';
@@ -32,6 +33,7 @@ export 'reports/report_calculator.dart';
 export 'reports/report_glance.dart';
 export 'repos/providers.dart';
 export 'repos/repositories.dart';
+export 'schedules/schedule_occurrence_void_reconciler.dart';
 export 'sync/capabilities.dart';
 export 'sync/lan_sync_bridge.dart';
 export 'sync/lan_sync_crypto.dart';

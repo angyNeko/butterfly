@@ -103,11 +103,11 @@ abstract class ScheduleRepository extends BaseCrudRepository<LedgerSchedule> {
     List<ScheduleOccurrenceDraft> occurrences,
   );
 
-  /// Marks an existing child occurrence as paid and links its posted entry.
+  /// Marks an existing child occurrence as paid and optionally links its posted entry.
   Future<void> markOccurrencePaid(
     String occurrenceUuid, {
     required String paidDate,
-    required String linkedEntryUuid,
+    String? linkedEntryUuid,
     int? paidAmountMinor,
   });
 

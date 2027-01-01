@@ -1,6 +1,8 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:math' as math;
+
 import '../models/derived_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
@@ -18,8 +20,9 @@ class CreditCardStatementSummary {
   /// occurrences linked to this credit card that are not yet billed/posted.
   final int unbilledInstallmentPrincipalMinor;
 
-  /// Total credit line locked by posted balance + unbilled installment principal
-  /// (`currentBalanceMinor + unbilledInstallmentPrincipalMinor`).
+  /// Total credit line locked by posted balance (`currentBalanceMinor`).
+  /// Converted credit-card installment principal is already posted inside
+  /// [currentBalanceMinor] and is never added a second time.
   final int totalCreditLockedMinor;
 
   final int? creditLimitMinor;
@@ -70,8 +73,7 @@ class CreditCardStatementSummary {
     required this.paymentsSinceStatementMinor,
     required this.remainingStatementDueMinor,
     required this.unbilledChargesMinor,
-  }) : totalCreditLockedMinor = totalCreditLockedMinor ??
-            (currentBalanceMinor + unbilledInstallmentPrincipalMinor);
+  }) : totalCreditLockedMinor = totalCreditLockedMinor ?? currentBalanceMinor;
 
   bool get hasCreditLimit => creditLimitMinor != null && creditLimitMinor! > 0;
 
@@ -215,8 +217,7 @@ abstract final class CreditCardCycleCalculator {
       schedules: schedules,
       occurrences: occurrences,
     );
-    final totalCreditLocked =
-        currentBalanceMinor + unbilledInstallmentPrincipal;
+    final totalCreditLocked = currentBalanceMinor;
     final avail = (limit != null && account.nature == AccountNature.liability)
         ? limit - totalCreditLocked
         : null;
@@ -255,7 +256,8 @@ abstract final class CreditCardCycleCalculator {
         statementBalanceMinor: 0,
         paymentsSinceStatementMinor: 0,
         remainingStatementDueMinor: 0,
-        unbilledChargesMinor: currentBalanceMinor > 0 ? currentBalanceMinor : 0,
+        unbilledChargesMinor:
+            math.max(0, currentBalanceMinor - unbilledInstallmentPrincipal),
       );
     }
 
@@ -301,11 +303,82 @@ abstract final class CreditCardCycleCalculator {
         dueDay,
       );
     }
-
+    final activeCycleDueIso = dueDt != null ? formatIsoDate(dueDt) : lastStmtIso;
     final targetCcy = account.currencyCode.toUpperCase();
+
+    // Partition active card-linked installment schedules into pre-statement vs
+    // post-statement so unbilled converted principal is excluded from immediate
+    // statement due and post-statement installment repayments do not mark
+    // revolving statement spend as paid.
+    var convertedPrincipalAtLastStmt = 0;
+    var convertedPrincipalAfterLastStmt = 0;
+    final paidInstallmentEntryUuids = <String>{};
+    if (schedules.isNotEmpty && occurrences.isNotEmpty) {
+      final occsBySched = <String, List<ScheduleOccurrence>>{};
+      for (final occ in occurrences) {
+        if (occ.currencyCode.toUpperCase() != targetCcy) continue;
+        occsBySched.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
+      }
+      for (final sched in schedules) {
+        if (!sched.active || sched.kind != ScheduleKind.installment) continue;
+        final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
+        final matchesCard = tmpl.liabilityAccountUuid == account.uuid ||
+            tmpl.paymentOrDepositAccountUuid == account.uuid ||
+            sched.accountUuid == account.uuid;
+        if (!matchesCard) continue;
+        final schedOccs = occsBySched[sched.uuid];
+        if (schedOccs == null || schedOccs.isEmpty) continue;
+
+        String? earliestDueIso;
+        var hasPaidOnOrBeforeStmt = false;
+        for (final occ in schedOccs) {
+          if (earliestDueIso == null || occ.dueDate.compareTo(earliestDueIso) < 0) {
+            earliestDueIso = occ.dueDate;
+          }
+          if (occ.isPaid &&
+              occ.paidDate != null &&
+              occ.paidDate!.compareTo(lastStmtIso) <= 0) {
+            hasPaidOnOrBeforeStmt = true;
+          }
+        }
+        final isPostStatement = (tmpl.sourceEntryDate != null &&
+                tmpl.sourceEntryDate!.compareTo(lastStmtIso) > 0) ||
+            (tmpl.sourceEntryDate == null &&
+                earliestDueIso != null &&
+                earliestDueIso.compareTo(activeCycleDueIso) > 0 &&
+                !hasPaidOnOrBeforeStmt);
+
+        var unpaidPrincipal = 0;
+        var paidAfterStmtPrincipal = 0;
+        for (final occ in schedOccs) {
+          final principal = occ.effectivePrincipalMinor;
+          if (principal <= 0) continue;
+          if (occ.status == ScheduleOccurrenceStatus.unpaid &&
+              occ.linkedEntryUuid == null) {
+            unpaidPrincipal += principal;
+          } else if (occ.isPaid &&
+              occ.paidDate != null &&
+              occ.paidDate!.compareTo(lastStmtIso) > 0) {
+            paidAfterStmtPrincipal += principal;
+            if (occ.linkedEntryUuid != null &&
+                occ.linkedEntryUuid!.isNotEmpty) {
+              paidInstallmentEntryUuids.add(occ.linkedEntryUuid!);
+            }
+          }
+        }
+        if (isPostStatement) {
+          convertedPrincipalAfterLastStmt +=
+              unpaidPrincipal + paidAfterStmtPrincipal;
+        } else {
+          convertedPrincipalAtLastStmt +=
+              unpaidPrincipal + paidAfterStmtPrincipal;
+        }
+      }
+    }
+
     var balanceAtLastStmt = 0;
     var unbilledCharges = 0;
-    var paymentsSinceStmt = 0;
+    var revolvingPaymentsSinceStmt = 0;
 
     for (final detail in entries) {
       if (detail.entry.status != EntryStatus.posted ||
@@ -313,6 +386,8 @@ abstract final class CreditCardCycleCalculator {
         continue;
       }
       final isAfterLastStmt = detail.entry.date.compareTo(lastStmtIso) > 0;
+      final isInstallmentSettlement =
+          paidInstallmentEntryUuids.contains(detail.entry.uuid);
       for (final p in detail.postings) {
         if (p.accountUuid != account.uuid) continue;
         if (p.currencyCode.toUpperCase() != targetCcy) continue;
@@ -320,17 +395,27 @@ abstract final class CreditCardCycleCalculator {
           balanceAtLastStmt += p.creditMinor - p.debitMinor;
         } else {
           unbilledCharges += p.creditMinor;
-          paymentsSinceStmt += p.debitMinor;
+          if (!isInstallmentSettlement) {
+            revolvingPaymentsSinceStmt += p.debitMinor;
+          }
         }
       }
     }
 
-    final stmtBalPositive = balanceAtLastStmt > 0 ? balanceAtLastStmt : 0;
-    final maxPayable = currentBalanceMinor > 0 ? currentBalanceMinor : 0;
-    final rawRemainingDue = stmtBalPositive - paymentsSinceStmt;
+    final revolvingBalanceAtLastStmt =
+        balanceAtLastStmt - convertedPrincipalAtLastStmt;
+    final stmtBalPositive =
+        revolvingBalanceAtLastStmt > 0 ? revolvingBalanceAtLastStmt : 0;
+    final revolvingUnbilledCharges =
+        math.max(0, unbilledCharges - convertedPrincipalAfterLastStmt);
+    final maxRevolvingPayable =
+        math.max(0, currentBalanceMinor - unbilledInstallmentPrincipal);
+    final rawRemainingDue = stmtBalPositive - revolvingPaymentsSinceStmt;
     final remainingDue = rawRemainingDue <= 0
         ? 0
-        : (rawRemainingDue > maxPayable ? maxPayable : rawRemainingDue);
+        : (rawRemainingDue > maxRevolvingPayable
+            ? maxRevolvingPayable
+            : rawRemainingDue);
 
     // If the closed statement is already fully paid (or had 0 balance) and its
     // due date has already passed, show the upcoming cycle's due date instead.
@@ -356,9 +441,9 @@ abstract final class CreditCardCycleCalculator {
           nextCycleDueDt != null ? formatIsoDate(nextCycleDueDt) : null,
       daysUntilDue: dueDt?.difference(todayMidnight).inDays,
       statementBalanceMinor: stmtBalPositive,
-      paymentsSinceStatementMinor: paymentsSinceStmt,
+      paymentsSinceStatementMinor: revolvingPaymentsSinceStmt,
       remainingStatementDueMinor: remainingDue,
-      unbilledChargesMinor: unbilledCharges,
+      unbilledChargesMinor: revolvingUnbilledCharges,
     );
   }
 

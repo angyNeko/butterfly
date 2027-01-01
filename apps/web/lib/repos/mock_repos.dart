@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:butterfly_core/core.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -1499,7 +1500,9 @@ class _MockScheduleRepo implements ScheduleRepository {
   Stream<List<ScheduleOccurrence>> watchOccurrences(String scheduleUuid) =>
       _db._signal.watch(
         () => _db.scheduleOccurrences.values
-            .where((o) => o.scheduleUuid == scheduleUuid)
+            .where(
+              (o) => o.scheduleUuid == scheduleUuid && o.sync.deletedAt == null,
+            )
             .toList()
           ..sort((a, b) {
             final cmp = a.sequence.compareTo(b.sequence);
@@ -1509,7 +1512,9 @@ class _MockScheduleRepo implements ScheduleRepository {
 
   @override
   Stream<List<ScheduleOccurrence>> watchAllOccurrences() => _db._signal.watch(
-        () => _db.scheduleOccurrences.values.toList()
+        () => _db.scheduleOccurrences.values
+            .where((o) => o.sync.deletedAt == null)
+            .toList()
           ..sort((a, b) {
             final cmp = a.dueDate.compareTo(b.dueDate);
             return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
@@ -1521,6 +1526,7 @@ class _MockScheduleRepo implements ScheduleRepository {
     LedgerSchedule schedule,
     List<ScheduleOccurrenceDraft> occurrences,
   ) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
     final sorted = [...occurrences]..sort((a, b) {
         final cmp = a.dueDate.compareTo(b.dueDate);
         return cmp != 0 ? cmp : a.sequence.compareTo(b.sequence);
@@ -1541,13 +1547,28 @@ class _MockScheduleRepo implements ScheduleRepository {
       );
     }
 
-    _db.schedules[header.uuid] = header;
-    _db.scheduleOccurrences
-        .removeWhere((_, o) => o.scheduleUuid == header.uuid);
+    _db.schedules[header.uuid] = header.copyWith(
+      sync: header.sync.copyWith(updatedAt: now),
+    );
+    final keptIds = {
+      for (final d in sorted)
+        if (d.uuid != null) d.uuid!,
+    };
+    for (final entry in _db.scheduleOccurrences.entries.toList()) {
+      final existing = entry.value;
+      if (existing.scheduleUuid == header.uuid &&
+          existing.sync.deletedAt == null &&
+          !keptIds.contains(existing.uuid)) {
+        _db.scheduleOccurrences[entry.key] = existing.copyWith(
+          sync: existing.sync.copyWith(updatedAt: now, deletedAt: now),
+        );
+      }
+    }
     for (var i = 0; i < sorted.length; i++) {
       final d = sorted[i];
       d.validateSplit();
       final id = d.uuid ?? newUuidV7();
+      final prev = _db.scheduleOccurrences[id];
       _db.scheduleOccurrences[id] = ScheduleOccurrence(
         uuid: id,
         scheduleUuid: header.uuid,
@@ -1562,18 +1583,28 @@ class _MockScheduleRepo implements ScheduleRepository {
         paidDate: d.paidDate,
         linkedEntryUuid: d.linkedEntryUuid,
         memo: d.memo,
+        sync: (prev?.sync ?? const SyncMeta()).copyWith(
+          updatedAt: now,
+          clearDeletedAt: true,
+        ),
       );
     }
     _db._signal.notify();
   }
 
-  void _syncManualHeader(String scheduleUuid) {
+  void _syncManualHeader(String scheduleUuid, [int? nowMs]) {
     final sched = _db.schedules[scheduleUuid];
-    if (sched == null || !sched.timingMode.usesExplicitOccurrences) return;
+    if (sched == null ||
+        sched.sync.deletedAt != null ||
+        !sched.timingMode.usesExplicitOccurrences) {
+      return;
+    }
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final unpaid = _db.scheduleOccurrences.values
         .where(
           (o) =>
               o.scheduleUuid == scheduleUuid &&
+              o.sync.deletedAt == null &&
               o.status == ScheduleOccurrenceStatus.unpaid,
         )
         .toList()
@@ -1582,6 +1613,7 @@ class _MockScheduleRepo implements ScheduleRepository {
       nextRunDate: unpaid.firstOrNull?.dueDate ?? sched.nextRunDate,
       remainingCycles: unpaid.length,
       active: unpaid.isNotEmpty,
+      sync: sched.sync.copyWith(updatedAt: now),
     );
   }
 
@@ -1589,20 +1621,36 @@ class _MockScheduleRepo implements ScheduleRepository {
   Future<void> markOccurrencePaid(
     String occurrenceUuid, {
     required String paidDate,
-    required String linkedEntryUuid,
+    String? linkedEntryUuid,
     int? paidAmountMinor,
   }) async {
     final occ = _db.scheduleOccurrences[occurrenceUuid];
-    if (occ == null) return;
+    if (occ == null || occ.sync.deletedAt != null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final effectiveAmount =
+        paidAmountMinor != null && paidAmountMinor > 0
+            ? paidAmountMinor
+            : null;
+    final adjustSplit =
+        effectiveAmount != null &&
+        effectiveAmount != occ.amountMinor &&
+        occ.principalMinor != null;
+    final adjustedPrincipal =
+        adjustSplit ? math.min(occ.principalMinor!, effectiveAmount) : null;
+    final adjustedInterest =
+        adjustSplit ? (effectiveAmount - adjustedPrincipal!) : null;
     _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
       status: ScheduleOccurrenceStatus.paid,
       paidDate: paidDate,
       linkedEntryUuid: linkedEntryUuid,
-      amountMinor: paidAmountMinor != null && paidAmountMinor > 0
-          ? paidAmountMinor
-          : occ.amountMinor,
+      clearLinkedEntryUuid: linkedEntryUuid == null,
+      amountMinor: effectiveAmount ?? occ.amountMinor,
+      principalMinor: adjustSplit ? adjustedPrincipal : occ.principalMinor,
+      interestMinor: adjustSplit ? adjustedInterest : occ.interestMinor,
+      feeMinor: adjustSplit ? 0 : occ.feeMinor,
+      sync: occ.sync.copyWith(updatedAt: now),
     );
-    _syncManualHeader(occ.scheduleUuid);
+    _syncManualHeader(occ.scheduleUuid, now);
     _db._signal.notify();
   }
 
@@ -1626,18 +1674,34 @@ class _MockScheduleRepo implements ScheduleRepository {
       return null;
     }
     final occ = _db.scheduleOccurrences[occurrenceUuid];
-    if (occ == null) return null;
+    if (occ == null || occ.sync.deletedAt != null) return null;
+    final now = DateTime.now().millisecondsSinceEpoch;
     final baseLabel = occ.memo?.trim().isNotEmpty == true
         ? occ.memo!.trim()
         : 'Payment #${occ.sequence}';
+    final split = ScheduleOccurrenceVoidReconciler.splitPartialOccurrence(
+      totalAmountMinor: occ.amountMinor,
+      principalMinor: occ.principalMinor,
+      interestMinor: occ.interestMinor,
+      feeMinor: occ.feeMinor,
+      paidAmountMinor: paidAmountMinor,
+      remainingAmountMinor: remainingAmountMinor,
+    );
     _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
       status: ScheduleOccurrenceStatus.paid,
       paidDate: paidDate,
       linkedEntryUuid: linkedEntryUuid,
       amountMinor: paidAmountMinor,
+      principalMinor: split.paidPrincipalMinor,
+      clearPrincipalMinor: split.paidPrincipalMinor == null,
+      interestMinor: split.paidInterestMinor,
+      clearInterestMinor: split.paidInterestMinor == null,
+      feeMinor: split.paidFeeMinor,
+      clearFeeMinor: split.paidFeeMinor == null,
       memo: baseLabel.contains('(Partial)')
           ? baseLabel
           : '$baseLabel (Partial)',
+      sync: occ.sync.copyWith(updatedAt: now),
     );
     final newOccUuid = newUuidV7();
     _db.scheduleOccurrences[newOccUuid] = ScheduleOccurrence(
@@ -1646,11 +1710,15 @@ class _MockScheduleRepo implements ScheduleRepository {
       sequence: occ.sequence,
       dueDate: remainingDueDate ?? occ.dueDate,
       amountMinor: remainingAmountMinor,
+      principalMinor: split.remainingPrincipalMinor,
+      interestMinor: split.remainingInterestMinor,
+      feeMinor: split.remainingFeeMinor,
       currencyCode: occ.currencyCode,
       status: ScheduleOccurrenceStatus.unpaid,
       memo: remainingMemo ?? 'Remaining balance (#${occ.sequence})',
+      sync: SyncMeta(updatedAt: now),
     );
-    _syncManualHeader(occ.scheduleUuid);
+    _syncManualHeader(occ.scheduleUuid, now);
     _db._signal.notify();
     return newOccUuid;
   }
@@ -1667,6 +1735,7 @@ class _MockScheduleRepo implements ScheduleRepository {
     int? remainingCycles,
     String? memo,
   }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
     final id = newUuidV7();
     _db.scheduleOccurrences[id] = ScheduleOccurrence(
       uuid: id,
@@ -1679,6 +1748,7 @@ class _MockScheduleRepo implements ScheduleRepository {
       paidDate: paidDate,
       linkedEntryUuid: linkedEntryUuid,
       memo: memo,
+      sync: SyncMeta(updatedAt: now),
     );
     if (nextRunDate != null) {
       final existing = _db.schedules[scheduleUuid];
@@ -1687,6 +1757,7 @@ class _MockScheduleRepo implements ScheduleRepository {
           nextRunDate: nextRunDate,
           remainingCycles: remainingCycles,
           active: remainingCycles == null || remainingCycles > 0,
+          sync: existing.sync.copyWith(updatedAt: now),
         );
       }
     }
@@ -1696,11 +1767,13 @@ class _MockScheduleRepo implements ScheduleRepository {
   @override
   Future<void> skipOccurrence(String occurrenceUuid) async {
     final occ = _db.scheduleOccurrences[occurrenceUuid];
-    if (occ == null) return;
+    if (occ == null || occ.sync.deletedAt != null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
     _db.scheduleOccurrences[occurrenceUuid] = occ.copyWith(
       status: ScheduleOccurrenceStatus.skipped,
+      sync: occ.sync.copyWith(updatedAt: now),
     );
-    _syncManualHeader(occ.scheduleUuid);
+    _syncManualHeader(occ.scheduleUuid, now);
     _db._signal.notify();
   }
 
@@ -2504,11 +2577,75 @@ class _MockLedgerRepo implements LedgerRepository {
           _db.stagedEvents[e.key] = e.value.copyWith(linkedEntryUuid: newUuid);
         }
       }
+      _reconcileScheduleOccurrencesOnVoid(
+        originalEntry: orig,
+        originalPostings: origLines,
+        replacement: replacement,
+        replacementEntryUuid: newUuid,
+      );
       _db._signal.notify();
       return newUuid;
     }
+    _reconcileScheduleOccurrencesOnVoid(
+      originalEntry: orig,
+      originalPostings: origLines,
+    );
     _db._signal.notify();
     return revUuid;
+  }
+
+  void _reconcileScheduleOccurrencesOnVoid({
+    required LedgerEntry originalEntry,
+    required List<LedgerPosting> originalPostings,
+    EntryDraft? replacement,
+    String? replacementEntryUuid,
+  }) {
+    final affectedScheduleUuids = _db.scheduleOccurrences.values
+        .where(
+          (o) =>
+              o.sync.deletedAt == null &&
+              o.linkedEntryUuid == originalEntry.uuid,
+        )
+        .map((o) => o.scheduleUuid)
+        .toSet();
+    if (affectedScheduleUuids.isEmpty) return;
+
+    final plan = ScheduleOccurrenceVoidReconciler.plan(
+      originalEntryUuid: originalEntry.uuid,
+      originalEntryDate: originalEntry.date,
+      originalPostings: originalPostings,
+      replacement: replacement,
+      replacementEntryUuid: replacementEntryUuid,
+      schedules: _db.schedules.values
+          .where(
+            (s) =>
+                s.sync.deletedAt == null &&
+                affectedScheduleUuids.contains(s.uuid),
+          )
+          .toList(growable: false),
+      liveOccurrences: _db.scheduleOccurrences.values
+          .where(
+            (o) =>
+                o.sync.deletedAt == null &&
+                affectedScheduleUuids.contains(o.scheduleUuid),
+          )
+          .toList(growable: false),
+      accounts: _db.accounts.values
+          .where((a) => a.sync.deletedAt == null)
+          .toList(growable: false),
+      nowEpochMs: DateTime.now().millisecondsSinceEpoch,
+    );
+
+    // Keep soft-deleted partial slices as tombstones (never remove from map).
+    for (final delOcc in plan.softDeletedOccurrences) {
+      _db.scheduleOccurrences[delOcc.uuid] = delOcc;
+    }
+    for (final updOcc in plan.updatedOccurrences) {
+      _db.scheduleOccurrences[updOcc.uuid] = updOcc;
+    }
+    for (final updSched in plan.updatedSchedules) {
+      _db.schedules[updSched.uuid] = updSched;
+    }
   }
 
   @override
@@ -3132,91 +3269,55 @@ class _MockLedgerRepo implements LedgerRepository {
       );
     }
     final currency = currencyCode.toUpperCase();
-    final postings = <PostingDraft>[];
-    final EntryKind kind;
-    if (isCreditCardInstallment) {
-      if (principalMinor > 0 &&
-          (expenseAccountUuid == null || expenseAccountUuid.isEmpty)) {
-        throw const InvalidPostingException(
-          'Select an expense category for the credit-card installment slice.',
-        );
-      }
-      kind = EntryKind.expense;
-      if (principalMinor > 0) {
-        postings.add(
-          PostingDraft.debit(
-            accountUuid: expenseAccountUuid!,
-            amountMinor: principalMinor,
-            currencyCode: currency,
-            tagUuids: tagUuids,
-          ),
-        );
-      }
-      if (financeChargeMinor > 0) {
-        postings.add(
-          PostingDraft.debit(
-            accountUuid: interestExpenseAccountUuid!,
-            amountMinor: financeChargeMinor,
-            currencyCode: currency,
-          ),
-        );
-      }
-      postings.add(
-        PostingDraft.credit(
-          accountUuid: paymentAccountUuid,
-          amountMinor: totalMinor,
-          currencyCode: currency,
-        ),
-      );
-    } else {
-      if (principalMinor > 0 &&
-          (loanLiabilityAccountUuid == null ||
-              loanLiabilityAccountUuid.isEmpty)) {
-        throw const InvalidPostingException(
-          'Select a Loan / BNPL liability account for standalone loan settlement.',
-        );
-      }
-      if (loanLiabilityAccountUuid != null &&
-          loanLiabilityAccountUuid.isNotEmpty) {
-        final loanAcc = _db.accounts[loanLiabilityAccountUuid];
-        if (loanAcc == null || loanAcc.nature != AccountNature.liability) {
-          throw const InvalidPostingException(
-            'Standalone installment settlement target must be a liability account.',
-          );
-        }
-      }
-      kind = EntryKind.transfer;
-      if (principalMinor > 0) {
-        postings.add(
-          PostingDraft.debit(
-            accountUuid: loanLiabilityAccountUuid!,
-            amountMinor: principalMinor,
-            currencyCode: currency,
-            tagUuids: tagUuids,
-          ),
-        );
-      }
-      if (financeChargeMinor > 0) {
-        postings.add(
-          PostingDraft.debit(
-            accountUuid: interestExpenseAccountUuid!,
-            amountMinor: financeChargeMinor,
-            currencyCode: currency,
-          ),
-        );
-      }
-      postings.add(
-        PostingDraft.credit(
-          accountUuid: paymentAccountUuid,
-          amountMinor: totalMinor,
-          currencyCode: currency,
-        ),
+    // Both standalone Loan/BNPL installments AND converted revolving credit-
+    // card installments settle against the linked liability account as an
+    // `EntryKind.transfer` (`DR Liability principal + DR Interest/Fee /
+    // CR Payment Account`), never posting a second `DR Expense`.
+    if (principalMinor > 0 &&
+        (loanLiabilityAccountUuid == null ||
+            loanLiabilityAccountUuid.isEmpty)) {
+      throw const InvalidPostingException(
+        'Select a Credit Card, Loan, or BNPL liability account for installment settlement.',
       );
     }
+    if (loanLiabilityAccountUuid != null &&
+        loanLiabilityAccountUuid.isNotEmpty) {
+      if (paymentAccountUuid == loanLiabilityAccountUuid) {
+        throw const InvalidPostingException(
+          'Paying wallet and liability account must differ.',
+        );
+      }
+      final loanAcc = _db.accounts[loanLiabilityAccountUuid];
+      if (loanAcc == null || loanAcc.nature != AccountNature.liability) {
+        throw const InvalidPostingException(
+          'Installment settlement target must be a liability account.',
+        );
+      }
+    }
+    final postings = <PostingDraft>[
+      if (principalMinor > 0)
+        PostingDraft.debit(
+          accountUuid: loanLiabilityAccountUuid!,
+          amountMinor: principalMinor,
+          currencyCode: currency,
+          tagUuids: tagUuids,
+        ),
+      if (financeChargeMinor > 0)
+        PostingDraft.debit(
+          accountUuid: interestExpenseAccountUuid!,
+          amountMinor: financeChargeMinor,
+          currencyCode: currency,
+        ),
+      PostingDraft.credit(
+        accountUuid: paymentAccountUuid,
+        amountMinor: totalMinor,
+        currencyCode: currency,
+      ),
+    ];
     return _postSync(
       EntryDraft(
         date: date,
-        kind: kind,
+        kind: EntryKind.transfer,
         merchantUuid: merchantUuid,
         memo: memo,
         externalRef: externalRef,
@@ -3658,12 +3759,13 @@ class _MockLedgerRepo implements LedgerRepository {
 
         final materializedDatesBySchedule = <String, Set<String>>{};
         for (final o in _db.scheduleOccurrences.values) {
+          if (o.sync.deletedAt != null) continue;
           if (o.dueDate.compareTo(monthStart) < 0 ||
               o.dueDate.compareTo(monthEnd) > 0) {
             continue;
           }
           final s = _db.schedules[o.scheduleUuid];
-          if (s == null) continue;
+          if (s == null || s.sync.deletedAt != null) continue;
           if (!s.active && !o.isPaid) continue;
           materializedDatesBySchedule
               .putIfAbsent(s.uuid, () => <String>{})

@@ -1047,14 +1047,28 @@ class _EntryDetailSheetState extends ConsumerState<_EntryDetailSheet> {
                                     const Icon(Icons.block_rounded, size: 18),
                                 label: const Text('Cancel'),
                                 onPressed: () async {
+                                  final linkedDueCount = (ref
+                                              .read(
+                                                allScheduleOccurrencesProvider,
+                                              )
+                                              .asData
+                                              ?.value ??
+                                          const [])
+                                      .where(
+                                        (o) => o.linkedEntryUuid == entry.uuid,
+                                      )
+                                      .length;
                                   final ok = await showDialog<bool>(
                                     context: context,
                                     builder: (dCtx) => AlertDialog(
                                       title: const Text(
                                         'Cancel this transaction?',
                                       ),
-                                      content: const Text(
-                                        'This undoes the amounts so your balances stay accurate while keeping your history intact.',
+                                      content: Text(
+                                        CreditReconciliationTheme
+                                            .voidTransactionDialogBody(
+                                          linkedDueCount: linkedDueCount,
+                                        ),
                                       ),
                                       actions: [
                                         TextButton(

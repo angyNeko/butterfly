@@ -417,6 +417,8 @@ class _ConvertToInstallmentSheetState
                                         totalInterestMinor > 0
                                             ? _interestExpenseUuid
                                             : null,
+                                    sourceEntryUuid: widget.details.entry.uuid,
+                                    sourceEntryDate: widget.details.entry.date,
                                     merchantUuid:
                                         widget.details.entry.merchantUuid,
                                     providerUuid:

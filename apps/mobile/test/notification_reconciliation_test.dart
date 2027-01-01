@@ -880,6 +880,103 @@ void main() {
   );
 
   test(
+    'BNPL repayment alert auto-matches liability account and settles/splits linked ScheduleOccurrence',
+    () async {
+      final env = await createEnv();
+      addTearDown(env.db.close);
+
+      final groups = await env.db.select(env.db.accountGroups).get();
+      final bnplGrp = groups.firstWhere(
+        (g) => g.name.toLowerCase().contains('bnpl'),
+      );
+      final lazPay = LedgerAccount(
+        uuid: newUuidV7(),
+        accountGroupUuid: bnplGrp.uuid,
+        currencyCode: 'PHP',
+        name: 'LazPayLater',
+        nature: AccountNature.liability,
+      );
+      await DriftAccountRepository(env.db).upsert(lazPay);
+
+      final schedRepo = DriftScheduleRepository(env.db);
+      final schedUuid = newUuidV7();
+      await schedRepo.upsertWithOccurrences(
+        LedgerSchedule(
+          uuid: schedUuid,
+          name: 'LazPayLater',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: lazPay.uuid,
+          nextRunDate: '2027-01-16',
+          remainingCycles: 1,
+          templateJson: ScheduleTemplate(
+            amountMinor: 694253,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: lazPay.uuid,
+          ).toJsonString(),
+        ),
+        const [
+          ScheduleOccurrenceDraft(
+            sequence: 1,
+            dueDate: '2027-01-16',
+            amountMinor: 694253,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+
+      final parsed = NotificationParserV2.parse(
+        RawAndroidNotification(
+          packageName: 'com.paymaya',
+          title: 'Maya',
+          text: 'Success! You paid PHP3000.00 at LazPayLater.',
+          postTimeMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      expect(parsed?.isCardPayment, isTrue);
+
+      final event = StagedEvent(
+        uuid: newUuidV7(),
+        receivedAt: DateTime.now().millisecondsSinceEpoch,
+        androidPackage: 'com.paymaya',
+        rawTitle: 'Maya',
+        rawBody: 'Success! You paid PHP3000.00 at LazPayLater.',
+        parsedAmountMinor: 300000,
+        parsedCurrency: 'PHP',
+        dedupeHash: 'hash-laz-3000',
+      );
+      await env.staged.insertIfNew(event);
+
+      final suggestion = await env.service.prepareStagedEventReview(event);
+      expect(suggestion.suggestedAction, StagedEventActionKind.cardPayment);
+      expect(suggestion.suggestedToWalletUuid, lazPay.uuid);
+      expect(suggestion.defaultSelectedScheduleDue, isNotNull);
+      final due = suggestion.defaultSelectedScheduleDue!;
+
+      final entryUuid = await env.service.confirmStagedEvent(
+        event: event,
+        paymentAccountUuid: env.bpiSavings.uuid,
+        transferToAccountUuid: lazPay.uuid,
+        isCardPayment: true,
+        dueSettlement: CreditDueSettlementSelection(
+          scheduleUuid: due.scheduleUuid,
+          occurrenceUuid: due.occurrenceUuid,
+          dueDate: due.dueDate,
+          splitRemaining: true,
+        ),
+      );
+
+      final occsAfter = await schedRepo.watchOccurrences(schedUuid).first;
+      expect(occsAfter, hasLength(2));
+      final paid = occsAfter.firstWhere((o) => o.isPaid);
+      final unpaid = occsAfter.firstWhere((o) => !o.isPaid);
+      expect(paid.amountMinor, 300000);
+      expect(paid.linkedEntryUuid, entryUuid);
+      expect(unpaid.amountMinor, 394253);
+    },
+  );
+
+  test(
     'Google Wallet tap notification ("7-Eleven-ST0870" / "₱99.00 with Maya Landers") parses, matches Maya Landers card, and ingests cleanly',
     () async {
       final env = await createEnv();

@@ -351,6 +351,7 @@ class WebRowCodec {
       });
     }
     for (final s in db.schedules.values) {
+      if (s.sync.deletedAt != null) continue;
       put('schedules', s.uuid, s.sync, {
         'name': s.name,
         'kind': s.kind.dbValue,
@@ -366,6 +367,7 @@ class WebRowCodec {
       });
     }
     for (final o in db.scheduleOccurrences.values) {
+      if (o.sync.deletedAt != null) continue;
       put('schedule_occurrences', o.uuid, o.sync, {
         'schedule_uuid': o.scheduleUuid,
         'sequence': o.sequence,

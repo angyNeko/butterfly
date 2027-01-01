@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag != '' && (startsWith(inputs.tag, 'refs/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest
@@ -21,29 +25,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag != '' && (startsWith(inputs.tag, 'refs/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.7'
-          channel: 'stable'
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze & test
-        run: |
-          dart analyze --fatal-infos --fatal-warnings
-          dart run tool/check_ui_repo_guard.dart
-          dart test packages/core/test
-          dart test apps/sync_host/test
-          (cd packages/theme && flutter test)
-          (cd packages/ui/compact && flutter test)
-          (cd packages/ui/wide && flutter test)
-          (cd apps/web && flutter test)
-          (cd apps/mobile && flutter test)
+      - name: Run Flutter analyze & test
+        uses: ./.github/actions/flutter-test
 
   build-android:
     runs-on: ubuntu-latest
@@ -55,7 +40,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag != '' && (startsWith(inputs.tag, 'refs/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
 
       - name: Set up Java 21
         uses: actions/setup-java@v5
@@ -117,7 +102,11 @@ jobs:
         with:
           name: release-android-apk-${{ matrix.flavor }}
           path: apps/mobile/build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-release.apk
-          retention-days: 1
+          retention-days: 7
+
+      - name: Clean up signing artifacts
+        if: always()
+        run: rm -f apps/mobile/android/app/upload-keystore.jks apps/mobile/android/key.properties
 
   publish-release:
     needs: [analyze-and-test, build-android]
@@ -126,18 +115,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag != '' && (startsWith(inputs.tag, 'refs/') && inputs.tag || format('refs/tags/{0}', inputs.tag)) || github.ref }}
 
-      - name: Download Android auto APK
+      - name: Download Android release APKs
         uses: actions/download-artifact@v4
         with:
-          name: release-android-apk-auto
-          path: dist/apks
-
-      - name: Download Android standard APK
-        uses: actions/download-artifact@v4
-        with:
-          name: release-android-apk-standard
+          pattern: release-android-apk-*
+          merge-multiple: true
           path: dist/apks
 
       - name: Assemble release artifacts
@@ -146,15 +130,26 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          TAG="${TAG#refs/tags/}"
           mkdir -p release_out
 
-          AUTO_APK="red-cracker-${TAG}-auto-release.apk"
-          STANDARD_APK="red-cracker-${TAG}-standard-release.apk"
+          shopt -s nullglob
+          apk_files=()
+          for src in dist/apks/app-*-release.apk; do
+            base="$(basename "$src")"
+            flavor="${base#app-}"
+            flavor="${flavor%-release.apk}"
+            dest="red-cracker-${TAG}-${flavor}-release.apk"
+            cp "$src" "release_out/$dest"
+            apk_files+=("$dest")
+          done
 
-          cp dist/apks/app-auto-release.apk "release_out/$AUTO_APK"
-          cp dist/apks/app-standard-release.apk "release_out/$STANDARD_APK"
+          if [ "${#apk_files[@]}" -eq 0 ]; then
+            echo "::error::No release APKs found in dist/apks."
+            exit 1
+          fi
 
-          (cd release_out && sha256sum "$AUTO_APK" "$STANDARD_APK" > SHA256SUMS.txt)
+          (cd release_out && sha256sum "${apk_files[@]}" > SHA256SUMS.txt)
 
           NOTES_FILE="docs/releases/${TAG}.md"
           if [ -f "$NOTES_FILE" ]; then
@@ -165,8 +160,6 @@ jobs:
             echo "generate_notes=true" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "auto_apk=release_out/$AUTO_APK" >> "$GITHUB_OUTPUT"
-          echo "standard_apk=release_out/$STANDARD_APK" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -176,6 +169,5 @@ jobs:
           body_path: ${{ steps.artifacts.outputs.body_path }}
           generate_release_notes: ${{ steps.artifacts.outputs.generate_notes == 'true' }}
           files: |
-            ${{ steps.artifacts.outputs.auto_apk }}
-            ${{ steps.artifacts.outputs.standard_apk }}
+            release_out/*.apk
             release_out/SHA256SUMS.txt

@@ -358,6 +358,213 @@ void main() {
         expect(forecastRepo.saveCount, 0);
       },
     );
+
+    test(
+      'Decision #2 & #3: unscheduled BNPL projects, excess schedules stay un-capped with drift warning, and converted CC installments are not double-counted',
+      () async {
+        const cashGroup = AccountGroup(
+          uuid: 'g-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const ccGroup = AccountGroup(
+          uuid: 'g-cc',
+          name: 'Credit Card',
+          nature: AccountNature.liability,
+        );
+        const bnplGroup = AccountGroup(
+          uuid: 'g-bnpl',
+          name: 'BNPL & Loans',
+          nature: AccountNature.liability,
+        );
+        const cashAcc = LedgerAccount(
+          uuid: 'acc-cash',
+          accountGroupUuid: 'g-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+          currencyCode: 'PHP',
+        );
+        const luvit = LedgerAccount(
+          uuid: 'acc-luvit',
+          accountGroupUuid: 'g-bnpl',
+          name: 'Luvit',
+          nature: AccountNature.liability,
+          currencyCode: 'PHP',
+          dueDay: 15,
+        );
+        const lazPay = LedgerAccount(
+          uuid: 'acc-laz',
+          accountGroupUuid: 'g-bnpl',
+          name: 'LazPayLater',
+          nature: AccountNature.liability,
+          currencyCode: 'PHP',
+        );
+        const cc = LedgerAccount(
+          uuid: 'acc-cc',
+          accountGroupUuid: 'g-cc',
+          name: 'BPI Visa',
+          nature: AccountNature.liability,
+          currencyCode: 'PHP',
+          creditLimitMinor: 10000000,
+        );
+        final lazSched = LedgerSchedule(
+          uuid: 's-laz',
+          name: 'LazPayLater',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: lazPay.uuid,
+          nextRunDate: '2027-01-16',
+          templateJson: ScheduleTemplate(
+            amountMinor: 1000000,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: lazPay.uuid,
+          ).toJsonString(),
+        );
+        final ccSched = LedgerSchedule(
+          uuid: 's-cc',
+          name: 'Phone Installment',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: cc.uuid,
+          nextRunDate: '2027-01-20',
+          templateJson: ScheduleTemplate(
+            amountMinor: 400000,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: cc.uuid,
+          ).toJsonString(),
+        );
+        const occs = [
+          // LazPayLater schedule (₱10,000) exceeds ledger balance (₱2,000) — must stay un-capped!
+          ScheduleOccurrence(
+            uuid: 'o-laz',
+            scheduleUuid: 's-laz',
+            sequence: 1,
+            dueDate: '2027-01-16',
+            amountMinor: 1000000,
+            currencyCode: 'PHP',
+          ),
+          // CC converted installment (₱4,000 unpaid) out of ₱10,000 posted CC balance
+          ScheduleOccurrence(
+            uuid: 'o-cc',
+            scheduleUuid: 's-cc',
+            sequence: 1,
+            dueDate: '2027-01-20',
+            amountMinor: 400000,
+            principalMinor: 400000,
+            currencyCode: 'PHP',
+          ),
+        ];
+        final balances = const [
+          AccountBalance(account: cashAcc, balanceMinor: 5000000),
+          AccountBalance(account: luvit, balanceMinor: 612901),
+          AccountBalance(account: lazPay, balanceMinor: 200000),
+          AccountBalance(account: cc, balanceMinor: 1000000),
+        ];
+
+        final container = ProviderContainer(
+          overrides: [
+            accountBalancesProvider.overrideWith((ref) => Stream.value(balances)),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [cashGroup, ccGroup, bnplGroup]),
+            ),
+            accountsProvider.overrideWith(
+              (ref) => Stream.value(const [cashAcc, luvit, lazPay, cc]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith(
+              (ref) => Stream.value([lazSched, ccSched]),
+            ),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => Stream.value(occs),
+            ),
+            projectionScenarioProvider.overrideWith(
+              (ref) => Stream.value(const ProjectionScenario(horizonMonths: 3)),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(30).overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+            activityFeedProvider(
+              const ActivityFilter(
+                accountUuid: 'acc-cc',
+                startDate: '2026-10-18',
+              ),
+            ).overrideWith((ref) => Stream.value(const [])),
+            activityFeedProvider(
+              const ActivityFilter(
+                accountUuid: 'acc-laz',
+                limit: 120,
+              ),
+            ).overrideWith((ref) => Stream.value(const [])),
+            currentLocalDateProvider.overrideWith(
+              () => _FixedDateNotifier('2027-01-01'),
+            ),
+            currentBudgetCycleDateProvider.overrideWith(
+              () => _FixedBudgetCycleNotifier('2027-01-01'),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final snapCompleter = Completer<ForecastInputSnapshot>();
+        final sub = container.listen(forecastInputSnapshotProvider, (_, next) {
+          if (next is AsyncData<ForecastInputSnapshot> &&
+              !snapCompleter.isCompleted) {
+            snapCompleter.complete(next.value);
+          }
+        });
+        addTearDown(sub.close);
+        final snap = await snapCompleter.future.timeout(
+          const Duration(seconds: 2),
+        );
+
+        // Decision #2a: Unscheduled Luvit (₱6,129.01) projects on dueDay 2027-01-15.
+        final luvitDue = snap.existingCardBalancesDue
+            .where((d) => d.accountUuid == luvit.uuid)
+            .single;
+        expect(luvitDue.amountMinor, 612901);
+        expect(luvitDue.dueDate, '2027-01-15');
+
+        // Scheduled LazPayLater must NOT also appear in existingCardBalancesDue.
+        expect(
+          snap.existingCardBalancesDue.where((d) => d.accountUuid == lazPay.uuid),
+          isEmpty,
+        );
+
+        // Decision #3: CC existingCardBalancesDue deducts ₱4,000 unpaid converted installment principal -> ₱6,000.
+        final ccDue = snap.existingCardBalancesDue
+            .where((d) => d.accountUuid == cc.uuid)
+            .single;
+        expect(ccDue.amountMinor, 600000);
+
+        // Decision #2b: Drift provider surfaces LazPayLater mismatch without capping forecast.
+        final drift = container.read(creditScheduleDriftProvider);
+        expect(drift, hasLength(1));
+        expect(drift.single.liabilityAccountUuid, lazPay.uuid);
+        expect(drift.single.excessScheduledPrincipalMinor, 800000);
+      },
+    );
   });
 }
 

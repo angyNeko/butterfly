@@ -93,6 +93,10 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
   late String _date = todayIsoDate();
   String? _fromWalletUuid;
   String? _interestExpenseUuid;
+  CreditDueSettlementCandidate? _selectedDue;
+  bool _userTouchedDueSelection = false;
+  bool _splitRemainingDue = true;
+  String? _remainingDueDate;
   bool _initialized = false;
   bool _rateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
@@ -146,6 +150,10 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
     final balances =
         ref.watch(accountBalancesProvider).asData?.value ?? const [];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final groups = ref.watch(accountGroupsProvider).asData?.value ?? const [];
+    final schedules = ref.watch(schedulesProvider).asData?.value ?? const [];
+    final occurrences =
+        ref.watch(allScheduleOccurrencesProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
 
     final liveCardBal = balances
@@ -155,6 +163,7 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
     final card = liveCardBal.account;
     final spec = resolveCurrencySpec(currencies, card.currencyCode);
     final cardCcy = card.currencyCode.toUpperCase();
+    final groupById = {for (final g in groups) g.uuid: g};
 
     final matchingWallets = balances
         .where(
@@ -485,6 +494,65 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
                 hintText: 'e.g. Maya Easy Credit Payment',
               ),
             ),
+            () {
+              final duesResult =
+                  CreditPaymentReconciler.findCandidateDuesForLiability(
+                liability: card,
+                allAccounts: accounts,
+                groupById: groupById,
+                schedules: schedules,
+                occurrences: occurrences,
+                paymentAmountMinor: totalOutflowMinor,
+              );
+              if (duesResult.candidates.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              final effectiveSelected = _userTouchedDueSelection
+                  ? duesResult.candidates
+                      .where(
+                        (c) => c.selectionKey == _selectedDue?.selectionKey,
+                      )
+                      .firstOrNull
+                  : duesResult.defaultSelected;
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: CreditDueSettlementSelector(
+                  candidates: duesResult.candidates,
+                  selected: effectiveSelected,
+                  isRevolvingCreditCard: duesResult.isRevolvingCreditCard,
+                  paymentAmountMinor: totalOutflowMinor,
+                  spec: spec,
+                  splitRemaining: _splitRemainingDue,
+                  remainingDueDate: _remainingDueDate,
+                  onSelected: (cand) => setState(() {
+                    _userTouchedDueSelection = true;
+                    _selectedDue = cand;
+                    _remainingDueDate = cand?.dueDate;
+                  }),
+                  onSplitRemainingChanged: (v) =>
+                      setState(() => _splitRemainingDue = v),
+                  onPickRemainingDueDate: effectiveSelected == null
+                      ? null
+                      : () async {
+                          final base = parseIsoDate(
+                                _remainingDueDate ?? effectiveSelected.dueDate,
+                              ) ??
+                              DateTime.now();
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: base,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2040),
+                          );
+                          if (picked != null && mounted) {
+                            setState(
+                              () => _remainingDueDate = formatIsoDate(picked),
+                            );
+                          }
+                        },
+                ),
+              );
+            }(),
             if (principalMinor > 0 && selectedWallet != null) ...[
               const SizedBox(height: 14),
               HyperGlassCard(
@@ -576,6 +644,24 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
                         _saving = true;
                         _error = null;
                       });
+                      final duesResult = CreditPaymentReconciler
+                          .findCandidateDuesForLiability(
+                        liability: card,
+                        allAccounts: accounts,
+                        groupById: groupById,
+                        schedules: schedules,
+                        occurrences: occurrences,
+                        paymentAmountMinor: totalOutflowMinor,
+                      );
+                      final resolvedDue = _userTouchedDueSelection
+                          ? duesResult.candidates
+                              .where(
+                                (c) =>
+                                    c.selectionKey ==
+                                    _selectedDue?.selectionKey,
+                              )
+                              .firstOrNull
+                          : duesResult.defaultSelected;
                       final result = await ref
                           .read(creditCardActionsProvider)
                           .payCard(
@@ -590,6 +676,15 @@ class _PayCreditCardSheetState extends ConsumerState<_PayCreditCardSheet> {
                             updateCardDefaultRate:
                                 rateChangedFromCard && _updateCardDefaultRate,
                             newInterestRateBps: normalizedNewBps,
+                            dueSettlement: resolvedDue == null
+                                ? null
+                                : CreditDueSettlementSelection(
+                                    scheduleUuid: resolvedDue.scheduleUuid,
+                                    occurrenceUuid: resolvedDue.occurrenceUuid,
+                                    dueDate: resolvedDue.dueDate,
+                                    splitRemaining: _splitRemainingDue,
+                                    remainingDueDate: _remainingDueDate,
+                                  ),
                           );
                       if (!context.mounted) return;
                       if (result.isSuccess) {

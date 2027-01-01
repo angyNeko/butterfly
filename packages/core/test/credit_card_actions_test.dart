@@ -204,4 +204,103 @@ void main() {
       expect(accounts.upserted.single.interestRateBps, isNull);
     });
   });
+
+  group('payCard with dueSettlement', () {
+    test('settles selected occurrence atomically using the posted entry UUID',
+        () async {
+      final schedRepo = _FakeScheduleRepo(
+        schedules: [
+          LedgerSchedule(
+            uuid: 's-1',
+            name: 'BillEase',
+            kind: ScheduleKind.installment,
+            timingMode: ScheduleTimingMode.manual,
+            accountUuid: 'card-1',
+            nextRunDate: '2027-01-15',
+            templateJson: const ScheduleTemplate(
+              amountMinor: 103804,
+              currencyCode: 'PHP',
+              liabilityAccountUuid: 'card-1',
+            ).toJsonString(),
+          ),
+        ],
+        occurrences: const [
+          ScheduleOccurrence(
+            uuid: 'occ-1',
+            scheduleUuid: 's-1',
+            sequence: 1,
+            dueDate: '2027-01-15',
+            amountMinor: 103804,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+      final actionsWithSched = CreditCardActions(
+        ledger: ledger,
+        accounts: accounts,
+        schedules: schedRepo,
+      );
+
+      final result = await actionsWithSched.payCard(
+        card: _card(),
+        spec: CurrencySpec.php,
+        date: '2027-01-10',
+        fromWalletUuid: 'w-1',
+        principalText: '500',
+        dueSettlement: const CreditDueSettlementSelection(
+          scheduleUuid: 's-1',
+          occurrenceUuid: 'occ-1',
+          dueDate: '2027-01-15',
+          splitRemaining: true,
+        ),
+      );
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(schedRepo.partialSplits, hasLength(1));
+      expect(schedRepo.partialSplits.single.entryUuid, 'cc-entry-1');
+      expect(schedRepo.partialSplits.single.paidAmount, 50000);
+      expect(schedRepo.partialSplits.single.remAmount, 53804);
+    });
+  });
+}
+
+class _FakeScheduleRepo implements ScheduleRepository {
+  final List<LedgerSchedule> schedules;
+  final List<ScheduleOccurrence> occurrences;
+  final List<({String occUuid, String entryUuid, int paidAmount, int remAmount})>
+      partialSplits = [];
+
+  _FakeScheduleRepo({
+    required this.schedules,
+    required this.occurrences,
+  });
+
+  @override
+  Stream<List<LedgerSchedule>> watchAll({bool includeArchived = false}) =>
+      Stream.value(schedules);
+
+  @override
+  Stream<List<ScheduleOccurrence>> watchAllOccurrences() =>
+      Stream.value(occurrences);
+
+  @override
+  Future<String?> recordPartialOccurrencePayment(
+    String occurrenceUuid, {
+    required String paidDate,
+    required String linkedEntryUuid,
+    required int paidAmountMinor,
+    required int remainingAmountMinor,
+    String? remainingDueDate,
+    String? remainingMemo,
+  }) async {
+    partialSplits.add((
+      occUuid: occurrenceUuid,
+      entryUuid: linkedEntryUuid,
+      paidAmount: paidAmountMinor,
+      remAmount: remainingAmountMinor,
+    ));
+    return 'occ-rem';
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => Future<void>.value();
 }

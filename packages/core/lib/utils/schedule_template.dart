@@ -26,6 +26,15 @@ class ScheduleTemplate {
   /// installment settlements with interest or fees.
   final String? interestExpenseAccountUuid;
 
+  /// Optional original posted entry UUID when converted from an existing
+  /// credit-card or BNPL purchase.
+  final String? sourceEntryUuid;
+
+  /// Optional ISO `YYYY-MM-DD` date of [sourceEntryUuid] so statement cycle
+  /// calculations know whether the converted purchase closed on an earlier
+  /// statement or posted in the current cycle.
+  final String? sourceEntryDate;
+
   final List<String> tagUuids;
   final String? memo;
 
@@ -45,6 +54,8 @@ class ScheduleTemplate {
     this.paymentOrDepositAccountUuid,
     this.liabilityAccountUuid,
     this.interestExpenseAccountUuid,
+    this.sourceEntryUuid,
+    this.sourceEntryDate,
     this.tagUuids = const [],
     this.memo,
     this.isVariableAmount = false,
@@ -88,6 +99,12 @@ class ScheduleTemplate {
           interestExpenseAccountUuid: (decoded['interestExpenseAccountUuid'] ??
                   decoded['interest_expense_account_uuid'])
               ?.toString(),
+          sourceEntryUuid: (decoded['sourceEntryUuid'] ??
+                  decoded['source_entry_uuid'])
+              ?.toString(),
+          sourceEntryDate: (decoded['sourceEntryDate'] ??
+                  decoded['source_entry_date'])
+              ?.toString(),
           tagUuids: tags,
           memo: decoded['memo']?.toString(),
           isVariableAmount: isVar,
@@ -109,6 +126,8 @@ class ScheduleTemplate {
           'liabilityAccountUuid': liabilityAccountUuid,
         if (interestExpenseAccountUuid != null)
           'interestExpenseAccountUuid': interestExpenseAccountUuid,
+        if (sourceEntryUuid != null) 'sourceEntryUuid': sourceEntryUuid,
+        if (sourceEntryDate != null) 'sourceEntryDate': sourceEntryDate,
         if (tagUuids.isNotEmpty) 'tagUuids': tagUuids,
         if (memo != null && memo!.trim().isNotEmpty) 'memo': memo!.trim(),
         if (isVariableAmount) 'isVariableAmount': true,

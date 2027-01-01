@@ -432,10 +432,35 @@ void main() {
         ),
       ];
 
+      final convertedPurchase = EntryWithDetails(
+        entry: const LedgerEntry(
+          uuid: 'e-phone-conv',
+          date: '2026-12-12',
+          kind: EntryKind.expense,
+          status: EntryStatus.posted,
+        ),
+        postings: const [
+          LedgerPosting(
+            uuid: 'p-pc-1',
+            entryUuid: 'e-phone-conv',
+            accountUuid: 'exp-shop',
+            debitMinor: 1000000,
+            currencyCode: 'PHP',
+          ),
+          LedgerPosting(
+            uuid: 'p-pc-2',
+            entryUuid: 'e-phone-conv',
+            accountUuid: 'cc-bpi',
+            creditMinor: 1000000,
+            currencyCode: 'PHP',
+          ),
+        ],
+      );
+
       final summary = CreditCardCycleCalculator.compute(
         account: bpiCard,
-        currentBalanceMinor: 1000000, // ₱10,000 posted
-        entries: [stmtCharge],
+        currentBalanceMinor: 2000000, // ₱10k revolving + ₱10k converted unpaid installments already posted
+        entries: [stmtCharge, convertedPurchase],
         schedules: [ccInstallment, otherLoan],
         occurrences: occurrences,
         today: DateTime(2026, 12, 20),
@@ -446,12 +471,163 @@ void main() {
       expect(summary.remainingStatementDueMinor, 1000000);
       // Unbilled installment principal = ₱5,000 + ₱5,000 = ₱10,000 (not ₱11,000 with interest!)
       expect(summary.unbilledInstallmentPrincipalMinor, 1000000);
-      // Total credit locked = ₱10,000 posted + ₱10,000 unbilled principal = ₱20,000
+      // Decision #3: totalCreditLockedMinor does NOT add converted installment principal on top of currentBalanceMinor!
       expect(summary.totalCreditLockedMinor, 2000000);
       expect(summary.availableCreditMinor, 8000000); // ₱80,000
       expect(summary.utilizationPercent, 20);
       expect(summary.dueDate, '2027-01-05');
       expect(summary.nextCycleDueDate, '2027-02-05');
+    });
+
+    test('paying a converted CC installment after statement close does not mark revolving statement spend paid', () {
+      const bpiCard = LedgerAccount(
+        uuid: 'cc-bpi',
+        accountGroupUuid: 'grp-cc',
+        currencyCode: 'PHP',
+        name: 'BPI Visa',
+        nature: AccountNature.liability,
+        creditLimitMinor: 10000000,
+        statementDay: 15,
+        dueDay: 5,
+      );
+      final entries = [
+        // Revolving grocery swipe before Dec 15 close: ₱4,000
+        const EntryWithDetails(
+          entry: LedgerEntry(
+            uuid: 'e-groc',
+            date: '2026-12-05',
+            kind: EntryKind.expense,
+            status: EntryStatus.posted,
+          ),
+          postings: [
+            LedgerPosting(
+              uuid: 'p-g1',
+              entryUuid: 'e-groc',
+              accountUuid: 'exp-food',
+              debitMinor: 400000,
+              currencyCode: 'PHP',
+            ),
+            LedgerPosting(
+              uuid: 'p-g2',
+              entryUuid: 'e-groc',
+              accountUuid: 'cc-bpi',
+              creditMinor: 400000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+        // Original phone purchase converted to installment before close: ₱12,000
+        const EntryWithDetails(
+          entry: LedgerEntry(
+            uuid: 'e-phone',
+            date: '2026-12-10',
+            kind: EntryKind.expense,
+            status: EntryStatus.posted,
+          ),
+          postings: [
+            LedgerPosting(
+              uuid: 'p-ph1',
+              entryUuid: 'e-phone',
+              accountUuid: 'exp-shop',
+              debitMinor: 1200000,
+              currencyCode: 'PHP',
+            ),
+            LedgerPosting(
+              uuid: 'p-ph2',
+              entryUuid: 'e-phone',
+              accountUuid: 'cc-bpi',
+              creditMinor: 1200000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+        // Installment #1 settled after Dec 15 close: ₱4,000
+        const EntryWithDetails(
+          entry: LedgerEntry(
+            uuid: 'e-inst-pay-1',
+            date: '2026-12-18',
+            kind: EntryKind.transfer,
+            status: EntryStatus.posted,
+          ),
+          postings: [
+            LedgerPosting(
+              uuid: 'p-ip1',
+              entryUuid: 'e-inst-pay-1',
+              accountUuid: 'cc-bpi',
+              debitMinor: 400000,
+              currencyCode: 'PHP',
+            ),
+            LedgerPosting(
+              uuid: 'p-ip2',
+              entryUuid: 'e-inst-pay-1',
+              accountUuid: 'w-bank',
+              creditMinor: 400000,
+              currencyCode: 'PHP',
+            ),
+          ],
+        ),
+      ];
+      final ccInst = LedgerSchedule(
+        uuid: 's-phone',
+        name: 'Phone 3m',
+        kind: ScheduleKind.installment,
+        timingMode: ScheduleTimingMode.manual,
+        nextRunDate: '2027-01-05',
+        templateJson: const ScheduleTemplate(
+          amountMinor: 400000,
+          currencyCode: 'PHP',
+          liabilityAccountUuid: 'cc-bpi',
+          sourceEntryUuid: 'e-phone',
+          sourceEntryDate: '2026-12-10',
+        ).toJsonString(),
+      );
+      const occs = [
+        ScheduleOccurrence(
+          uuid: 'o-1',
+          scheduleUuid: 's-phone',
+          sequence: 1,
+          dueDate: '2027-01-05',
+          amountMinor: 400000,
+          principalMinor: 400000,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.paid,
+          paidDate: '2026-12-18',
+          linkedEntryUuid: 'e-inst-pay-1',
+        ),
+        ScheduleOccurrence(
+          uuid: 'o-2',
+          scheduleUuid: 's-phone',
+          sequence: 2,
+          dueDate: '2027-02-05',
+          amountMinor: 400000,
+          principalMinor: 400000,
+          currencyCode: 'PHP',
+        ),
+        ScheduleOccurrence(
+          uuid: 'o-3',
+          scheduleUuid: 's-phone',
+          sequence: 3,
+          dueDate: '2027-03-05',
+          amountMinor: 400000,
+          principalMinor: 400000,
+          currencyCode: 'PHP',
+        ),
+      ];
+
+      final summary = CreditCardCycleCalculator.compute(
+        account: bpiCard,
+        currentBalanceMinor: 1200000, // ₱4k groceries + ₱8k remaining phone principal
+        entries: entries,
+        schedules: [ccInst],
+        occurrences: occs,
+        today: DateTime(2026, 12, 20),
+      );
+
+      expect(summary.totalCreditLockedMinor, 1200000);
+      expect(summary.unbilledInstallmentPrincipalMinor, 800000);
+      expect(summary.statementBalanceMinor, 400000);
+      expect(summary.paymentsSinceStatementMinor, 0);
+      expect(summary.remainingStatementDueMinor, 400000);
     });
   });
 }

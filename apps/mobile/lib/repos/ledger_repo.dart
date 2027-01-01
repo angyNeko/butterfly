@@ -224,12 +224,198 @@ class DriftLedgerRepository implements LedgerRepository {
         await (db.update(db.stagedEvents)
               ..where((t) => t.linkedEntryUuid.equals(originalEntryUuid)))
             .write(StagedEventsCompanion(linkedEntryUuid: Value(newUuid)));
+        await _reconcileScheduleOccurrencesOnVoidInTx(
+          original: original,
+          originalPostings: originalPostings,
+          replacement: replacement,
+          replacementEntryUuid: newUuid,
+          now: now,
+        );
         await _queries.refreshDailyRollupDateInTx(original.date);
         return newUuid;
       }
+      await _reconcileScheduleOccurrencesOnVoidInTx(
+        original: original,
+        originalPostings: originalPostings,
+        now: now,
+      );
       await _queries.refreshDailyRollupDateInTx(original.date);
       return reversalUuid;
     });
+  }
+
+  Future<void> _reconcileScheduleOccurrencesOnVoidInTx({
+    required EntryRow original,
+    required List<PostingRow> originalPostings,
+    EntryDraft? replacement,
+    String? replacementEntryUuid,
+    required int now,
+  }) async {
+    final linkedRows = await (db.select(db.scheduleOccurrences)
+          ..where(
+            (t) =>
+                t.linkedEntryUuid.equals(original.uuid) & t.deletedAt.isNull(),
+          ))
+        .get();
+    if (linkedRows.isEmpty) return;
+
+    final scheduleUuids = linkedRows.map((r) => r.scheduleUuid).toSet();
+    final schedRows = await (db.select(db.schedules)
+          ..where(
+            (t) => t.uuid.isIn(scheduleUuids) & t.deletedAt.isNull(),
+          ))
+        .get();
+    final occRows = await (db.select(db.scheduleOccurrences)
+          ..where(
+            (t) => t.scheduleUuid.isIn(scheduleUuids) & t.deletedAt.isNull(),
+          ))
+        .get();
+    final accountRows = replacement != null
+        ? await (db.select(db.accounts)..where((t) => t.deletedAt.isNull()))
+            .get()
+        : const <AccountRow>[];
+
+    final plan = ScheduleOccurrenceVoidReconciler.plan(
+      originalEntryUuid: original.uuid,
+      originalEntryDate: original.date,
+      originalPostings: [
+        for (final p in originalPostings)
+          LedgerPosting(
+            uuid: p.uuid,
+            entryUuid: p.entryUuid,
+            accountUuid: p.accountUuid,
+            personUuid: p.personUuid,
+            debitMinor: p.debitMinor,
+            creditMinor: p.creditMinor,
+            currencyCode: p.currencyCode,
+            dueDate: p.dueDate,
+            sync: syncMetaFromColumns(
+              ownerId: p.ownerId,
+              syncSeq: p.syncSeq,
+              updatedAt: p.updatedAt,
+              deletedAt: p.deletedAt,
+              syncScope: p.syncScope,
+            ),
+          ),
+      ],
+      replacement: replacement,
+      replacementEntryUuid: replacementEntryUuid,
+      schedules: [
+        for (final s in schedRows)
+          LedgerSchedule(
+            uuid: s.uuid,
+            name: s.name,
+            kind: ScheduleKind.fromDbValue(s.kind),
+            timingMode: ScheduleTimingMode.fromDbValue(s.timingMode),
+            cadenceUuid: s.cadenceUuid,
+            providerUuid: s.providerUuid,
+            merchantUuid: s.merchantUuid,
+            accountUuid: s.accountUuid,
+            nextRunDate: s.nextRunDate,
+            remainingCycles: s.remainingCycles,
+            templateJson: s.templateJson,
+            active: s.active,
+            sync: syncMetaFromColumns(
+              ownerId: s.ownerId,
+              syncSeq: s.syncSeq,
+              updatedAt: s.updatedAt,
+              deletedAt: s.deletedAt,
+              syncScope: s.syncScope,
+            ),
+          ),
+      ],
+      liveOccurrences: [
+        for (final o in occRows)
+          ScheduleOccurrence(
+            uuid: o.uuid,
+            scheduleUuid: o.scheduleUuid,
+            sequence: o.sequence,
+            dueDate: o.dueDate,
+            amountMinor: o.amountMinor,
+            principalMinor: o.principalMinor,
+            interestMinor: o.interestMinor,
+            feeMinor: o.feeMinor,
+            currencyCode: o.currencyCode,
+            status: ScheduleOccurrenceStatus.fromDbValue(o.status),
+            paidDate: o.paidDate,
+            linkedEntryUuid: o.linkedEntryUuid,
+            memo: o.memo,
+            sync: syncMetaFromColumns(
+              ownerId: o.ownerId,
+              syncSeq: o.syncSeq,
+              updatedAt: o.updatedAt,
+              deletedAt: o.deletedAt,
+              syncScope: o.syncScope,
+            ),
+          ),
+      ],
+      accounts: [
+        for (final a in accountRows)
+          LedgerAccount(
+            uuid: a.uuid,
+            accountGroupUuid: a.accountGroupUuid,
+            currencyCode: a.currencyCode,
+            name: a.name,
+            nature: AccountNature.fromDbValue(a.nature),
+            providerUuid: a.providerUuid,
+            isSystem: a.isSystem,
+            archived: a.archived,
+            sync: syncMetaFromColumns(
+              ownerId: a.ownerId,
+              syncSeq: a.syncSeq,
+              updatedAt: a.updatedAt,
+              deletedAt: a.deletedAt,
+              syncScope: a.syncScope,
+            ),
+          ),
+      ],
+      nowEpochMs: now,
+    );
+
+    // Soft-delete voided partial slices (never hard-delete) for LAN sync LWW safety.
+    for (final delOcc in plan.softDeletedOccurrences) {
+      await (db.update(db.scheduleOccurrences)
+            ..where((t) => t.uuid.equals(delOcc.uuid)))
+          .write(
+        ScheduleOccurrencesCompanion(
+          linkedEntryUuid: const Value(null),
+          deletedAt: Value(delOcc.sync.deletedAt),
+          updatedAt: Value(delOcc.sync.updatedAt),
+        ),
+      );
+    }
+
+    for (final updOcc in plan.updatedOccurrences) {
+      await (db.update(db.scheduleOccurrences)
+            ..where((t) => t.uuid.equals(updOcc.uuid)))
+          .write(
+        ScheduleOccurrencesCompanion(
+          dueDate: Value(updOcc.dueDate),
+          amountMinor: Value(updOcc.amountMinor),
+          principalMinor: Value(updOcc.principalMinor),
+          interestMinor: Value(updOcc.interestMinor),
+          feeMinor: Value(updOcc.feeMinor),
+          status: Value(updOcc.status.dbValue),
+          paidDate: Value(updOcc.paidDate),
+          linkedEntryUuid: Value(updOcc.linkedEntryUuid),
+          memo: Value(updOcc.memo),
+          updatedAt: Value(updOcc.sync.updatedAt),
+        ),
+      );
+    }
+
+    for (final updSched in plan.updatedSchedules) {
+      await (db.update(db.schedules)
+            ..where((t) => t.uuid.equals(updSched.uuid)))
+          .write(
+        SchedulesCompanion(
+          nextRunDate: Value(updSched.nextRunDate),
+          remainingCycles: Value(updSched.remainingCycles),
+          active: Value(updSched.active),
+          updatedAt: Value(updSched.sync.updatedAt),
+        ),
+      );
+    }
   }
 
   @override
@@ -915,99 +1101,57 @@ class DriftLedgerRepository implements LedgerRepository {
         );
       }
       final currency = currencyCode.toUpperCase();
-      final postings = <PostingDraft>[];
-      final EntryKind kind;
-
-      if (isCreditCardInstallment) {
-        if (principalMinor > 0 &&
-            (expenseAccountUuid == null || expenseAccountUuid.isEmpty)) {
-          throw const InvalidPostingException(
-            'Select an expense category for the credit-card installment slice.',
-          );
-        }
-        kind = EntryKind.expense;
-        if (principalMinor > 0) {
-          postings.add(
-            PostingDraft.debit(
-              accountUuid: expenseAccountUuid!,
-              amountMinor: principalMinor,
-              currencyCode: currency,
-              tagUuids: tagUuids,
-            ),
-          );
-        }
-        if (financeChargeMinor > 0) {
-          postings.add(
-            PostingDraft.debit(
-              accountUuid: interestExpenseAccountUuid!,
-              amountMinor: financeChargeMinor,
-              currencyCode: currency,
-            ),
-          );
-        }
-        postings.add(
-          PostingDraft.credit(
-            accountUuid: paymentAccountUuid,
-            amountMinor: totalMinor,
-            currencyCode: currency,
-          ),
-        );
-      } else {
-        if (principalMinor > 0 &&
-            (loanLiabilityAccountUuid == null ||
-                loanLiabilityAccountUuid.isEmpty)) {
-          throw const InvalidPostingException(
-            'Select a Loan / BNPL liability account for standalone loan settlement.',
-          );
-        }
-        if (loanLiabilityAccountUuid != null &&
-            loanLiabilityAccountUuid.isNotEmpty) {
-          if (paymentAccountUuid == loanLiabilityAccountUuid) {
-            throw const InvalidPostingException(
-              'Paying wallet and loan/BNPL liability account must differ.',
-            );
-          }
-          final loanAcc = await _requireAccountByUuid(loanLiabilityAccountUuid);
-          if (AccountNature.fromDbValue(loanAcc.nature) !=
-              AccountNature.liability) {
-            throw const InvalidPostingException(
-              'Standalone installment settlement target must be a liability account.',
-            );
-          }
-        }
-        kind = EntryKind.transfer;
-        if (principalMinor > 0) {
-          postings.add(
-            PostingDraft.debit(
-              accountUuid: loanLiabilityAccountUuid!,
-              amountMinor: principalMinor,
-              currencyCode: currency,
-              tagUuids: tagUuids,
-            ),
-          );
-        }
-        if (financeChargeMinor > 0) {
-          postings.add(
-            PostingDraft.debit(
-              accountUuid: interestExpenseAccountUuid!,
-              amountMinor: financeChargeMinor,
-              currencyCode: currency,
-            ),
-          );
-        }
-        postings.add(
-          PostingDraft.credit(
-            accountUuid: paymentAccountUuid,
-            amountMinor: totalMinor,
-            currencyCode: currency,
-          ),
+      // Both standalone Loan/BNPL installments AND converted revolving credit-
+      // card installments settle against the linked liability account as an
+      // `EntryKind.transfer` (`DR Liability principal + DR Interest/Fee /
+      // CR Payment Account`), never posting a second `DR Expense`.
+      if (principalMinor > 0 &&
+          (loanLiabilityAccountUuid == null ||
+              loanLiabilityAccountUuid.isEmpty)) {
+        throw const InvalidPostingException(
+          'Select a Credit Card, Loan, or BNPL liability account for installment settlement.',
         );
       }
+      if (loanLiabilityAccountUuid != null &&
+          loanLiabilityAccountUuid.isNotEmpty) {
+        if (paymentAccountUuid == loanLiabilityAccountUuid) {
+          throw const InvalidPostingException(
+            'Paying wallet and liability account must differ.',
+          );
+        }
+        final loanAcc = await _requireAccountByUuid(loanLiabilityAccountUuid);
+        if (AccountNature.fromDbValue(loanAcc.nature) !=
+            AccountNature.liability) {
+          throw const InvalidPostingException(
+            'Installment settlement target must be a liability account.',
+          );
+        }
+      }
+      final postings = <PostingDraft>[
+        if (principalMinor > 0)
+          PostingDraft.debit(
+            accountUuid: loanLiabilityAccountUuid!,
+            amountMinor: principalMinor,
+            currencyCode: currency,
+            tagUuids: tagUuids,
+          ),
+        if (financeChargeMinor > 0)
+          PostingDraft.debit(
+            accountUuid: interestExpenseAccountUuid!,
+            amountMinor: financeChargeMinor,
+            currencyCode: currency,
+          ),
+        PostingDraft.credit(
+          accountUuid: paymentAccountUuid,
+          amountMinor: totalMinor,
+          currencyCode: currency,
+        ),
+      ];
 
       return postEntry(
         EntryDraft(
           date: date,
-          kind: kind,
+          kind: EntryKind.transfer,
           merchantUuid: merchantUuid,
           memo: memo,
           externalRef: externalRef,

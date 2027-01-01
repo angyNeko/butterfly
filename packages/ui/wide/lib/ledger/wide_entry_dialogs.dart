@@ -2129,10 +2129,41 @@ class _WideEntryDetailBodyState extends ConsumerState<_WideEntryDetailBody> {
                         foregroundColor: theme.colorScheme.error,
                       ),
                       onPressed: () async {
-                        await ref
-                            .read(entryActionsProvider)
-                            .voidEntry(entry.uuid);
-                        if (context.mounted) Navigator.pop(context);
+                        final linkedDueCount = (ref
+                                    .read(allScheduleOccurrencesProvider)
+                                    .asData
+                                    ?.value ??
+                                const [])
+                            .where((o) => o.linkedEntryUuid == entry.uuid)
+                            .length;
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Cancel this transaction?'),
+                            content: Text(
+                              CreditReconciliationTheme
+                                  .voidTransactionDialogBody(
+                                linkedDueCount: linkedDueCount,
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx, false),
+                                child: const Text('Keep'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(dCtx, true),
+                                child: const Text('Cancel It'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          await ref
+                              .read(entryActionsProvider)
+                              .voidEntry(entry.uuid);
+                          if (context.mounted) Navigator.pop(context);
+                        }
                       },
                       icon: const Icon(Icons.block_rounded, size: 18),
                       label: const Text('Cancel Transaction'),

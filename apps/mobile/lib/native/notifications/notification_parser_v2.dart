@@ -583,6 +583,8 @@ class NotificationParserV2 {
     r'|bill\s+payment[^\n]{0,40}?(?:maya\s+credit\s+cards?|maya\s+easy\s+credit|easy\s+credit)'
     r'|maya\s+credit\s+cards?'
     r'|maya\s+easy\s+credit'
+    r'|billease|lazpaylater|spaylater|gloan|ggives|home\s+credit|maya\s+personal\s+loan'
+    r'|(?:paid|payment|bill\s+payment)[^\n]{0,40}?\b(?:atome|luvit)'
     r')\b',
     caseSensitive: false,
   );

@@ -956,21 +956,27 @@ class MobileNotificationCaptureService
     String? suggestedWalletUuid =
         matchedWallet?.uuid ?? refundMatchedWalletUuid;
     String? suggestedToWalletUuid;
+    List<CreditDueSettlementCandidate> candidateScheduleDues = const [];
+    CreditDueSettlementCandidate? defaultSelectedScheduleDue;
     if (parsed?.isCardPayment == true &&
         assetWallets.isNotEmpty &&
         liabilityCards.isNotEmpty) {
       LedgerAccount? targetCard;
-      if (rawHaystack.contains('easy credit')) {
-        targetCard = liabilityCards
-            .where((c) => c.name.toLowerCase().contains('easy credit'))
-            .firstOrNull;
-      } else if (rawHaystack.contains('personal loan')) {
-        targetCard = liabilityCards
-            .where((c) => c.name.toLowerCase().contains('personal loan'))
-            .firstOrNull;
-      } else if (rawHaystack.contains('landers')) {
-        targetCard = liabilityCards
-            .where((c) => c.name.toLowerCase().contains('landers'))
+      // Dynamically match any active liability account by normalized name or
+      // well-known BNPL merchant alias (longest match wins so "Maya Easy
+      // Credit" beats "Maya").
+      final sortedLiabilities = List<LedgerAccount>.of(liabilityCards)
+        ..sort((a, b) => b.name.length.compareTo(a.name.length));
+      for (final c in sortedLiabilities) {
+        final lowerName = c.name.trim().toLowerCase();
+        if (lowerName.length >= 3 && rawHaystack.contains(lowerName)) {
+          targetCard = c;
+          break;
+        }
+      }
+      if (targetCard == null && rawHaystack.contains('lazada')) {
+        targetCard = sortedLiabilities
+            .where((c) => c.name.toLowerCase().contains('lazpaylater'))
             .firstOrNull;
       }
       targetCard ??= (matchedWallet != null &&
@@ -1015,6 +1021,24 @@ class MobileNotificationCaptureService
       }
       suggestedWalletUuid = fromWallet?.uuid;
       suggestedToWalletUuid = targetCard?.uuid;
+
+      if (targetCard != null) {
+        final groups = await DriftAccountGroupRepository(db).watchAll().first;
+        final groupById = {for (final g in groups) g.uuid: g};
+        final schedRepo = DriftScheduleRepository(db);
+        final schedList = await schedRepo.watchAll().first;
+        final occList = await schedRepo.watchAllOccurrences().first;
+        final duesResult = CreditPaymentReconciler.findCandidateDuesForLiability(
+          liability: targetCard,
+          allAccounts: accounts,
+          groupById: groupById,
+          schedules: schedList,
+          occurrences: occList,
+          paymentAmountMinor: amount,
+        );
+        candidateScheduleDues = duesResult.candidates;
+        defaultSelectedScheduleDue = duesResult.defaultSelected;
+      }
     } else if (parsed?.isTransfer == true && assetWallets.length >= 2) {
       final pair = NotificationParserV2.resolveTransferAccounts(
         parsed: parsed!,
@@ -1056,6 +1080,8 @@ class MobileNotificationCaptureService
       suggestedPersonName: bestScore >= 25 ? bestPerson?.name : null,
       suggestedPersonBalanceMinor: bestScore >= 25 ? bestPersonBal : null,
       existingEntryMatches: existingMatches,
+      candidateScheduleDues: candidateScheduleDues,
+      defaultSelectedScheduleDue: defaultSelectedScheduleDue,
     );
   }
 
@@ -1355,6 +1381,7 @@ class MobileNotificationCaptureService
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,
     String? cardPaymentInterestAccountUuid,
+    CreditDueSettlementSelection? dueSettlement,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,
@@ -1513,6 +1540,24 @@ class MobileNotificationCaptureService
             : effectiveMemo,
         externalRef: 'notif:${event.uuid}',
       );
+      if (dueSettlement != null) {
+        final schedRepo = DriftScheduleRepository(db);
+        final cadenceRepo = DriftScheduleCadenceRepository(db);
+        final schedList = await schedRepo.watchAll().first;
+        final occList = await schedRepo.watchAllOccurrences().first;
+        final cadenceList = await cadenceRepo.watchAll().first;
+        await CreditPaymentReconciler.applyOccurrenceSettlement(
+          scheduleRepo: schedRepo,
+          schedules: schedList,
+          occurrences: occList,
+          cadences: cadenceList,
+          selection: dueSettlement,
+          entryUuid: entryUuid,
+          paidTotalMinor: amount,
+          paidDate: dateIso,
+          currencyCode: currency,
+        );
+      }
       await stagedEventRepo.updateStatus(
         event.uuid,
         StagedEventStatus.confirmed,

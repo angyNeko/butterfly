@@ -137,6 +137,70 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
             ],
           ),
           const SizedBox(height: 18),
+          () {
+            final driftItems = ref.watch(creditScheduleDriftProvider);
+            if (driftItems.isEmpty) return const SizedBox.shrink();
+            final allAccs =
+                ref.watch(accountsProvider).asData?.value ?? const [];
+            final liabilityAccounts = allAccs
+                .where(
+                  (a) =>
+                      !a.isSystem &&
+                      !a.archived &&
+                      a.nature == AccountNature.liability,
+                )
+                .toList(growable: false);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: CreditScheduleDriftBanner(
+                items: driftItems,
+                spec: spec,
+                onReconcile: (item) =>
+                    showCreditScheduleDriftReconcileDialog(
+                  context,
+                  item: item,
+                  spec: spec,
+                  liabilityAccounts: liabilityAccounts,
+                  onLinkUnlinkedPayment: (payment, occ) => ref
+                      .read(scheduleActionsProvider)
+                      .linkExistingPaymentToDue(
+                        entryUuid: payment.entryUuid,
+                        paidAmountMinor: payment.totalOutflowMinor,
+                        paidDate: payment.date,
+                        currencyCode: payment.currencyCode,
+                        selection: CreditDueSettlementSelection(
+                          scheduleUuid: occ.scheduleUuid,
+                          occurrenceUuid: occ.uuid,
+                          dueDate: occ.dueDate,
+                        ),
+                      ),
+                  onMarkPastOccurrencesPaid: (occUuids) => ref
+                      .read(scheduleActionsProvider)
+                      .markPastOccurrencesPaidForReconciliation(
+                        occurrenceUuids: occUuids,
+                        paidDate: todayIsoDate(),
+                      ),
+                  onBookMissingOpeningPrincipal: ({
+                    required String liabilityAccountUuid,
+                    required int unpaidPrincipalMinor,
+                    String? linkUnlinkedScheduleUuid,
+                  }) =>
+                      ref
+                          .read(scheduleActionsProvider)
+                          .bookMissingLoanOpeningBalance(
+                            date: todayIsoDate(),
+                            liabilityAccountUuid: liabilityAccountUuid,
+                            unpaidPrincipalMinor: unpaidPrincipalMinor,
+                            currencyCode: item.currencyCode,
+                            linkUnlinkedScheduleUuid:
+                                linkUnlinkedScheduleUuid,
+                            memo:
+                                'Opening principal reconciliation · ${item.liabilityAccountName}',
+                          ),
+                ),
+              ),
+            );
+          }(),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -885,21 +949,15 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
         : null;
     final isIncome = widget.schedule?.kind == ScheduleKind.income;
     final accById = {for (final a in accounts) a.uuid: a};
-    final groups = ref.watch(accountGroupsProvider).asData?.value ?? const [];
-    final groupById = {for (final g in groups) g.uuid: g};
     final isCardPayment = widget.schedule?.kind == ScheduleKind.cardPayment ||
         (tpl?.expenseOrIncomeAccountUuid != null &&
             accById[tpl!.expenseOrIncomeAccountUuid!]?.nature ==
                 AccountNature.liability);
-    final isStandaloneLoanInstallment =
+    final isLiabilityLinkedInstallment =
         widget.schedule?.kind == ScheduleKind.installment &&
             tpl?.liabilityAccountUuid != null &&
-            accById.containsKey(tpl!.liabilityAccountUuid) &&
-            !isRevolvingCreditCardAccount(
-              accById[tpl.liabilityAccountUuid!]!,
-              groupById,
-            );
-    final mustPayFromAsset = isCardPayment || isStandaloneLoanInstallment;
+            accById.containsKey(tpl!.liabilityAccountUuid);
+    final mustPayFromAsset = isCardPayment || isLiabilityLinkedInstallment;
     final user = accounts.where((a) => !a.isSystem && !a.archived).toList();
     final expenseAccounts = user
         .where(
@@ -1048,6 +1106,64 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
             alignment: Alignment.centerLeft,
             child: HyperRequiredLegend(),
           ),
+          if (!isIncome && widget.schedule != null)
+            () {
+              final targetLiabilityUuid = isCardPayment
+                  ? _catAccountUuid
+                  : (isLiabilityLinkedInstallment
+                      ? tpl.liabilityAccountUuid
+                      : null);
+              if (targetLiabilityUuid == null) return const SizedBox.shrink();
+              final unlinked = ref.watch(
+                unlinkedDebtPaymentsForLiabilityProvider((
+                  liabilityAccountUuid: targetLiabilityUuid,
+                  currencyCode: spec.code,
+                  targetAmountMinor: widget.due.amountMinor,
+                  referenceDateIso: widget.due.dueDate,
+                )),
+              );
+              if (unlinked.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: ExistingDebtPaymentLinkBanner(
+                  unlinkedPayments: unlinked,
+                  dueAmountMinor: widget.due.amountMinor,
+                  spec: spec,
+                  busy: _saving,
+                  onLinkPayment: (payment) async {
+                    setState(() => _saving = true);
+                    try {
+                      await ref
+                          .read(scheduleActionsProvider)
+                          .linkExistingPaymentToDue(
+                            entryUuid: payment.entryUuid,
+                            paidAmountMinor: payment.totalOutflowMinor,
+                            paidDate: payment.date,
+                            currencyCode: payment.currencyCode,
+                            selection: CreditDueSettlementSelection(
+                              scheduleUuid: widget.schedule!.uuid,
+                              occurrenceUuid: widget.due.occurrenceUuid,
+                              dueDate: widget.due.dueDate,
+                              splitRemaining: _keepRemainingUnpaid,
+                              remainingDueDate: _remainingDueDate,
+                            ),
+                          );
+                      if (context.mounted) Navigator.pop(context);
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Could not link payment: $e'),
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                  },
+                ),
+              );
+            }(),
           if (isCardPayment) ...[
             const SizedBox(height: 10),
             Text(
@@ -1513,12 +1629,8 @@ class _WidePayDueBodyState extends ConsumerState<_WidePayDueBody> {
                                           isCreditCardInstallment:
                                               isCcInstallment,
                                           loanLiabilityAccountUuid:
-                                              isCcInstallment
-                                                  ? null
-                                                  : liabAcc.uuid,
-                                          expenseAccountUuid: isCcInstallment
-                                              ? _catAccountUuid
-                                              : null,
+                                              liabAcc.uuid,
+                                          expenseAccountUuid: null,
                                           interestExpenseAccountUuid: fee > 0
                                               ? _interestExpenseUuid
                                               : null,
@@ -1798,8 +1910,6 @@ class _WideScheduleEditorBodyState
         ref.watch(providersListProvider).asData?.value ?? const [];
     final merchants = ref.watch(merchantsProvider).asData?.value ?? const [];
     final accounts = ref.watch(accountsProvider).asData?.value ?? const [];
-    final groups = ref.watch(accountGroupsProvider).asData?.value ?? const [];
-    final groupById = {for (final g in groups) g.uuid: g};
     final tags = ref.watch(ledgerTagsProvider).asData?.value ?? const [];
     final currencies = ref.watch(currenciesProvider).asData?.value ?? const [];
     final prefs =
@@ -1816,9 +1926,7 @@ class _WideScheduleEditorBodyState
         isInstallment && _liabilityAccountUuid != null
             ? accById[_liabilityAccountUuid!]
             : null;
-    final isStandaloneLoan = linkedLiability != null &&
-        !isRevolvingCreditCardAccount(linkedLiability, groupById);
-    final mustPayFromAsset = isCardPayment || isStandaloneLoan;
+    final mustPayFromAsset = isCardPayment || linkedLiability != null;
     final liquid = mustPayFromAsset
         ? user.where((a) => a.nature == AccountNature.asset).toList()
         : user
@@ -2370,16 +2478,11 @@ class _WideScheduleEditorBodyState
                     ],
                     onChanged: (v) => setState(() {
                       _liabilityAccountUuid = v;
-                      if (v != null) {
-                        final target = accById[v];
-                        final standalone = target != null &&
-                            !isRevolvingCreditCardAccount(target, groupById);
-                        if (standalone &&
-                            _paymentAccountUuid != null &&
-                            accById[_paymentAccountUuid!]?.nature !=
-                                AccountNature.asset) {
-                          _paymentAccountUuid = null;
-                        }
+                      if (v != null &&
+                          _paymentAccountUuid != null &&
+                          accById[_paymentAccountUuid!]?.nature !=
+                              AccountNature.asset) {
+                        _paymentAccountUuid = null;
                       }
                     }),
                   ),

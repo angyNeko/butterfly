@@ -48,6 +48,16 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
   Widget build(BuildContext context) {
     final forecastAsync = ref.watch(cashFlowForecastProvider);
     final granular = ref.watch(granularCashForecastProvider).asData?.value;
+    final driftItems = ref.watch(creditScheduleDriftProvider);
+    final allAccounts = ref.watch(accountsProvider).asData?.value ?? const [];
+    final liabilityAccounts = allAccounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.liability,
+        )
+        .toList(growable: false);
     final scenario =
         ref.watch(projectionScenarioProvider).asData?.value ??
             const ProjectionScenario();
@@ -129,6 +139,56 @@ class _CompactForecastScreenState extends ConsumerState<CompactForecastScreen> {
                 ForecastVerdictBanner(verdict: verdict, isWide: false),
                 const SizedBox(height: 14),
                 ForecastKpiStrip(result: result, isWide: false),
+                if (driftItems.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  CreditScheduleDriftBanner(
+                    items: driftItems,
+                    spec: result.currencySpec,
+                    onReconcile: (item) =>
+                        showCreditScheduleDriftReconcileDialog(
+                      context,
+                      item: item,
+                      spec: result.currencySpec,
+                      liabilityAccounts: liabilityAccounts,
+                      onLinkUnlinkedPayment: (payment, occ) => ref
+                          .read(scheduleActionsProvider)
+                          .linkExistingPaymentToDue(
+                            entryUuid: payment.entryUuid,
+                            paidAmountMinor: payment.totalOutflowMinor,
+                            paidDate: payment.date,
+                            currencyCode: payment.currencyCode,
+                            selection: CreditDueSettlementSelection(
+                              scheduleUuid: occ.scheduleUuid,
+                              occurrenceUuid: occ.uuid,
+                              dueDate: occ.dueDate,
+                            ),
+                          ),
+                      onMarkPastOccurrencesPaid: (occUuids) => ref
+                          .read(scheduleActionsProvider)
+                          .markPastOccurrencesPaidForReconciliation(
+                            occurrenceUuids: occUuids,
+                            paidDate: todayIsoDate(),
+                          ),
+                      onBookMissingOpeningPrincipal: ({
+                        required String liabilityAccountUuid,
+                        required int unpaidPrincipalMinor,
+                        String? linkUnlinkedScheduleUuid,
+                      }) =>
+                          ref
+                              .read(scheduleActionsProvider)
+                              .bookMissingLoanOpeningBalance(
+                                date: todayIsoDate(),
+                                liabilityAccountUuid: liabilityAccountUuid,
+                                unpaidPrincipalMinor: unpaidPrincipalMinor,
+                                currencyCode: item.currencyCode,
+                                linkUnlinkedScheduleUuid:
+                                    linkUnlinkedScheduleUuid,
+                                memo:
+                                    'Opening principal reconciliation · ${item.liabilityAccountName}',
+                              ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 _GranularForecastShortcutCard(
                   granular: granular,

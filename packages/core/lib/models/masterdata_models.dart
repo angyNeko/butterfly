@@ -128,6 +128,21 @@ class AccountGroup {
         lower.contains('credit card');
   }
 
+  /// Whether this group holds general payables (e.g. friends / bills AP).
+  bool get isPayableGroup {
+    if (nature != AccountNature.liability) return false;
+    final lower = name.trim().toLowerCase();
+    return lower == 'payable' ||
+        lower == 'payables' ||
+        lower.contains('payable');
+  }
+
+  /// Whether this group holds standalone BNPL, credit-line, or loan liabilities.
+  bool get isBnplOrLoanGroup =>
+      nature == AccountNature.liability &&
+      !isCreditCardGroup &&
+      !isPayableGroup;
+
   AccountGroup copyWith({
     String? uuid,
     String? name,
@@ -559,4 +574,17 @@ bool isRevolvingCreditCardAccount(
   final group = groupById[account.accountGroupUuid];
   if (group == null) return false;
   return group.isCreditCardGroup;
+}
+
+/// Returns `true` if [account] is an active standalone BNPL, credit-line, or
+/// loan liability (excluding revolving Credit Cards and system/user Payables).
+bool isBnplOrLoanAccount(
+  LedgerAccount account,
+  Map<String, AccountGroup> groupById,
+) {
+  if (account.isSystem || account.archived) return false;
+  if (account.nature != AccountNature.liability) return false;
+  final group = groupById[account.accountGroupUuid];
+  if (group == null) return false;
+  return group.isBnplOrLoanGroup;
 }

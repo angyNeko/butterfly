@@ -1,9 +1,12 @@
 // Copyright (C) 2026 angyNeko
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:math' as math;
+
 import 'package:riverpod/riverpod.dart';
 
 import '../cards/credit_card_cycle_calculator.dart';
+import '../cards/credit_payment_reconciler.dart';
 import '../forecast/cash_flow_projector.dart';
 import '../forecast/daily_budget_advisor.dart';
 import '../forecast/granular_cash_forecast_projector.dart';
@@ -609,18 +612,76 @@ final forecastInputSnapshotProvider =
         entry.key: entry.value.budgetMinor!,
   };
 
-  // Build one-off existing posted balance obligations strictly for revolving
-  // credit cards (never standalone BNPL/loans, and never unbilled installment
-  // principal already projected under `loansInstallmentsMinor`).
+  // Build one-off existing posted balance obligations for:
+  // 1) Revolving credit cards (deducting unpaid converted CC installment
+  //    principal so it is never double-counted with `loansInstallmentsMinor`).
+  // 2) Unscheduled BNPL / Loan accounts with `balanceMinor > 0` and zero active
+  //    unpaid scheduled occurrences (projected on `dueDay`, fallback month-end).
+  // Active installment schedules are NEVER silently capped to ledger balance.
   final existingCardBalancesDue = <ExistingCardBalanceDue>[];
+  final allBalanceAccounts = <LedgerAccount>[
+    for (final b in balances) b.account,
+  ];
+  final todayMidnight = DateTime(asOfDate.year, asOfDate.month, asOfDate.day);
   final currentMonthEndIso = formatIsoDate(
     DateTime(asOfDate.year, asOfDate.month + 1, 0),
   );
   final cardCycleWindowStartIso =
       formatIsoDate(addCalendarDays(asOfDate, -75));
   for (final bal in balances) {
-    if (!isRevolvingCreditCardAccount(bal.account, groupById)) continue;
     if (bal.balanceMinor <= 0) continue;
+    final isRevolvingCc = isRevolvingCreditCardAccount(bal.account, groupById);
+    final isBnplLoan =
+        !isRevolvingCc && isBnplOrLoanAccount(bal.account, groupById);
+    if (!isRevolvingCc && !isBnplLoan) continue;
+
+    if (isBnplLoan) {
+      final hasScheduledDues =
+          CreditPaymentReconciler.hasActiveUnpaidOccurrencesForLiability(
+        liability: bal.account,
+        allAccounts: allBalanceAccounts,
+        schedules: schedules,
+        occurrences: occurrences,
+      );
+      if (hasScheduledDues) continue;
+      final dueDay = bal.account.dueDay;
+      String dueIso = currentMonthEndIso;
+      if (dueDay != null && dueDay >= 1 && dueDay <= 31) {
+        final thisMonthDue =
+            clampCalendarDate(todayMidnight.year, todayMidnight.month, dueDay);
+        final nextDue = thisMonthDue.isBefore(todayMidnight)
+            ? clampCalendarDate(
+                todayMidnight.year,
+                todayMidnight.month + 1,
+                dueDay,
+              )
+            : thisMonthDue;
+        dueIso = formatIsoDate(nextDue);
+      }
+      existingCardBalancesDue.add(
+        ExistingCardBalanceDue(
+          accountUuid: bal.account.uuid,
+          accountName: bal.account.name,
+          dueDate: dueIso,
+          amountMinor: bal.balanceMinor,
+          currencyCode: bal.account.currencyCode,
+          subtitle: 'Unscheduled BNPL / loan balance',
+        ),
+      );
+      continue;
+    }
+
+    final unpaidConvertedPrincipal =
+        CreditCardCycleCalculator.computeUnbilledInstallmentPrincipal(
+      cardAccountUuid: bal.account.uuid,
+      currencyCode: bal.account.currencyCode,
+      schedules: schedules,
+      occurrences: occurrences,
+    );
+    final revolvingPostedMinor =
+        math.max(0, bal.balanceMinor - unpaidConvertedPrincipal);
+    if (revolvingPostedMinor <= 0) continue;
+
     final cardEntriesAsync = ref.watch(
       activityFeedProvider(
         ActivityFilter(
@@ -643,7 +704,8 @@ final forecastInputSnapshotProvider =
       today: asOfDate,
     );
     if (summary.hasStatementCycle && summary.hasDueDate) {
-      final stmtDue = summary.remainingStatementDueMinor;
+      final stmtDue =
+          math.min(summary.remainingStatementDueMinor, revolvingPostedMinor);
       if (stmtDue > 0) {
         existingCardBalancesDue.add(
           ExistingCardBalanceDue(
@@ -656,13 +718,7 @@ final forecastInputSnapshotProvider =
           ),
         );
       }
-      final remainingPosted = bal.balanceMinor - stmtDue;
-      final unbilledPortion = remainingPosted <= 0
-          ? 0
-          : (summary.unbilledChargesMinor > 0 &&
-                  summary.unbilledChargesMinor < remainingPosted
-              ? summary.unbilledChargesMinor
-              : remainingPosted);
+      final unbilledPortion = revolvingPostedMinor - stmtDue;
       if (unbilledPortion > 0) {
         existingCardBalancesDue.add(
           ExistingCardBalanceDue(
@@ -683,7 +739,7 @@ final forecastInputSnapshotProvider =
           accountUuid: bal.account.uuid,
           accountName: bal.account.name,
           dueDate: summary.dueDate ?? currentMonthEndIso,
-          amountMinor: bal.balanceMinor,
+          amountMinor: revolvingPostedMinor,
           currencyCode: bal.account.currencyCode,
           subtitle: 'Existing card balance',
         ),
@@ -829,3 +885,122 @@ final dailyBudgetSuggestionProvider =
     ),
   );
 });
+
+/// Posted, non-reversed debt payment transfers for a liability account that are
+/// not yet linked to any `ScheduleOccurrence`.
+final unlinkedDebtPaymentsForLiabilityProvider = Provider.family<
+    List<UnlinkedPostedDebtPayment>,
+    ({
+      String liabilityAccountUuid,
+      String currencyCode,
+      int? targetAmountMinor,
+      String? referenceDateIso,
+    })>((ref, arg) {
+  final accounts =
+      ref.watch(accountsProvider).asData?.value ?? const <LedgerAccount>[];
+  final occurrences = ref.watch(allScheduleOccurrencesProvider).asData?.value ??
+      const <ScheduleOccurrence>[];
+  List<EntryWithDetails> entries = const [];
+  try {
+    entries = ref
+            .watch(
+              activityFeedProvider(
+                ActivityFilter(
+                  accountUuid: arg.liabilityAccountUuid,
+                  limit: 120,
+                ),
+              ),
+            )
+            .asData
+            ?.value ??
+        const <EntryWithDetails>[];
+  } catch (_) {
+    entries = const [];
+  }
+  return CreditPaymentReconciler.findUnlinkedPostedDebtPayments(
+    liabilityAccountUuid: arg.liabilityAccountUuid,
+    currencyCode: arg.currencyCode,
+    allAccounts: accounts,
+    entries: entries,
+    allOccurrences: occurrences,
+    targetAmountMinor: arg.targetAmountMinor,
+    referenceDateIso: arg.referenceDateIso,
+  );
+});
+
+/// Surfaces active `ScheduleKind.installment` schedules whose unpaid principal
+/// exceeds the linked liability account's actual posted ledger balance (or
+/// active installment schedules not yet linked to a liability account), without
+/// silently capping projected outflows in Cash Forecast.
+final creditScheduleDriftProvider = Provider<List<CreditScheduleDriftItem>>(
+  (ref) {
+    final balances = ref.watch(accountBalancesProvider).asData?.value ??
+        const <AccountBalance>[];
+    final groups =
+        ref.watch(accountGroupsProvider).asData?.value ?? const <AccountGroup>[];
+    final accounts =
+        ref.watch(accountsProvider).asData?.value ?? const <LedgerAccount>[];
+    final schedules =
+        ref.watch(schedulesProvider).asData?.value ?? const <LedgerSchedule>[];
+    final occurrences = ref.watch(allScheduleOccurrencesProvider).asData?.value ??
+        const <ScheduleOccurrence>[];
+    if (schedules.isEmpty || occurrences.isEmpty) return const [];
+
+    final groupById = {for (final g in groups) g.uuid: g};
+    final effectiveAccounts = accounts.isNotEmpty
+        ? accounts
+        : <LedgerAccount>[for (final b in balances) b.account];
+    final initialDrift = CreditPaymentReconciler.detectScheduleLedgerDrift(
+      balances: balances,
+      groupById: groupById,
+      allAccounts: effectiveAccounts,
+      schedules: schedules,
+      occurrences: occurrences,
+    );
+    if (initialDrift.isEmpty) return const [];
+
+    final unlinkedByLiability = <String, List<UnlinkedPostedDebtPayment>>{};
+    for (final item in initialDrift) {
+      final liabUuid = item.liabilityAccountUuid;
+      if (liabUuid == null) continue;
+      List<EntryWithDetails> entries = const [];
+      try {
+        entries = ref
+                .watch(
+                  activityFeedProvider(
+                    ActivityFilter(
+                      accountUuid: liabUuid,
+                      limit: 120,
+                    ),
+                  ),
+                )
+                .asData
+                ?.value ??
+            const <EntryWithDetails>[];
+      } catch (_) {
+        entries = const [];
+      }
+      final unlinked = CreditPaymentReconciler.findUnlinkedPostedDebtPayments(
+        liabilityAccountUuid: liabUuid,
+        currencyCode: item.currencyCode,
+        allAccounts: effectiveAccounts,
+        entries: entries,
+        allOccurrences: occurrences,
+        targetAmountMinor: item.unpaidOccurrences.firstOrNull?.amountMinor,
+        referenceDateIso: item.unpaidOccurrences.firstOrNull?.dueDate,
+      );
+      if (unlinked.isNotEmpty) {
+        unlinkedByLiability[liabUuid] = unlinked;
+      }
+    }
+
+    return CreditPaymentReconciler.detectScheduleLedgerDrift(
+      balances: balances,
+      groupById: groupById,
+      allAccounts: effectiveAccounts,
+      schedules: schedules,
+      occurrences: occurrences,
+      unlinkedPaymentsByLiability: unlinkedByLiability,
+    );
+  },
+);

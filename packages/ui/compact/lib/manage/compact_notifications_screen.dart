@@ -384,6 +384,10 @@ class _StagedEventConfirmSheetState
   String? _selectedInterestExpenseUuid;
   String? _selectedPersonUuid;
   String? _seededCardFeeKey;
+  CreditDueSettlementCandidate? _selectedDue;
+  bool _userTouchedDueSelection = false;
+  bool _splitRemainingDue = true;
+  String? _remainingDueDate;
   bool _cardRateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
   bool _closeFullBalanceWithRounding = true;
@@ -1303,6 +1307,9 @@ class _StagedEventConfirmSheetState
                   ],
                   onChanged: (v) => setState(() {
                     _selectedToWallet = v;
+                    _userTouchedDueSelection = false;
+                    _selectedDue = null;
+                    _remainingDueDate = null;
                     final nextCard =
                         liabilityCards.where((c) => c.uuid == v).firstOrNull;
                     _seedCardInterestFromCard(
@@ -1451,6 +1458,82 @@ class _StagedEventConfirmSheetState
                         setState(() => _selectedInterestExpenseUuid = v),
                   ),
                 ],
+                if (selectedCardForPayment != null)
+                  () {
+                    final allAccs =
+                        ref.watch(accountsProvider).asData?.value ?? const [];
+                    final groups =
+                        ref.watch(accountGroupsProvider).asData?.value ??
+                            const [];
+                    final schedules =
+                        ref.watch(schedulesProvider).asData?.value ?? const [];
+                    final occurrences = ref
+                            .watch(allScheduleOccurrencesProvider)
+                            .asData
+                            ?.value ??
+                        const [];
+                    final groupById = {for (final g in groups) g.uuid: g};
+                    final duesResult = CreditPaymentReconciler
+                        .findCandidateDuesForLiability(
+                      liability: selectedCardForPayment,
+                      allAccounts: allAccs,
+                      groupById: groupById,
+                      schedules: schedules,
+                      occurrences: occurrences,
+                      paymentAmountMinor: effectiveAmountForCalc,
+                    );
+                    if (duesResult.candidates.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    final effectiveSelected = _userTouchedDueSelection
+                        ? duesResult.candidates
+                            .where(
+                              (c) =>
+                                  c.selectionKey == _selectedDue?.selectionKey,
+                            )
+                            .firstOrNull
+                        : duesResult.defaultSelected;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: CreditDueSettlementSelector(
+                        candidates: duesResult.candidates,
+                        selected: effectiveSelected,
+                        isRevolvingCreditCard: duesResult.isRevolvingCreditCard,
+                        paymentAmountMinor: effectiveAmountForCalc,
+                        spec: effectiveSpecForCalc,
+                        splitRemaining: _splitRemainingDue,
+                        remainingDueDate: _remainingDueDate,
+                        onSelected: (cand) => setState(() {
+                          _userTouchedDueSelection = true;
+                          _selectedDue = cand;
+                          _remainingDueDate = cand?.dueDate;
+                        }),
+                        onSplitRemainingChanged: (v) =>
+                            setState(() => _splitRemainingDue = v),
+                        onPickRemainingDueDate: effectiveSelected == null
+                            ? null
+                            : () async {
+                                final base = parseIsoDate(
+                                      _remainingDueDate ??
+                                          effectiveSelected.dueDate,
+                                    ) ??
+                                    DateTime.now();
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: base,
+                                  firstDate: DateTime(2020),
+                                  lastDate: DateTime(2040),
+                                );
+                                if (picked != null && mounted) {
+                                  setState(
+                                    () => _remainingDueDate =
+                                        formatIsoDate(picked),
+                                  );
+                                }
+                              },
+                      ),
+                    );
+                  }(),
               ],
               const SizedBox(height: 10),
               TextField(
@@ -1737,6 +1820,10 @@ class _StagedEventConfirmSheetState
                                 ? selectedCardForPayment
                                 : null,
                         newCardRateBps: normalizedCardRateBps,
+                        selectedCardForDueSettlement:
+                            _mode == StagedEventActionKind.cardPayment
+                                ? selectedCardForPayment
+                                : null,
                         logAsPendingPayslip:
                             _mode == StagedEventActionKind.income &&
                                 shouldLogAsPendingPayslip,
@@ -1973,6 +2060,7 @@ class _StagedEventConfirmSheetState
     String? cardPaymentInterestAccountUuid,
     LedgerAccount? cardToUpdateRate,
     int? newCardRateBps,
+    LedgerAccount? selectedCardForDueSettlement,
     bool logAsPendingPayslip = false,
     PayrollProfile? payrollProfile,
   }) async {
@@ -2028,6 +2116,40 @@ class _StagedEventConfirmSheetState
         }
       }
 
+      CreditDueSettlementSelection? dueSettlement;
+      if (_mode == StagedEventActionKind.cardPayment &&
+          selectedCardForDueSettlement != null) {
+        final allAccs = ref.read(accountsProvider).asData?.value ?? const [];
+        final groups =
+            ref.read(accountGroupsProvider).asData?.value ?? const [];
+        final schedules = ref.read(schedulesProvider).asData?.value ?? const [];
+        final occurrences =
+            ref.read(allScheduleOccurrencesProvider).asData?.value ?? const [];
+        final groupById = {for (final g in groups) g.uuid: g};
+        final duesResult = CreditPaymentReconciler.findCandidateDuesForLiability(
+          liability: selectedCardForDueSettlement,
+          allAccounts: allAccs,
+          groupById: groupById,
+          schedules: schedules,
+          occurrences: occurrences,
+          paymentAmountMinor: overrideAmountMinor ?? sourceAmountMinor,
+        );
+        final resolvedDue = _userTouchedDueSelection
+            ? duesResult.candidates
+                .where((c) => c.selectionKey == _selectedDue?.selectionKey)
+                .firstOrNull
+            : duesResult.defaultSelected;
+        if (resolvedDue != null) {
+          dueSettlement = CreditDueSettlementSelection(
+            scheduleUuid: resolvedDue.scheduleUuid,
+            occurrenceUuid: resolvedDue.occurrenceUuid,
+            dueDate: resolvedDue.dueDate,
+            splitRemaining: _splitRemainingDue,
+            remainingDueDate: _remainingDueDate,
+          );
+        }
+      }
+
       final createdEntryUuid = await bridge.confirmStagedEvent(
         event: widget.event,
         expenseOrIncomeAccountUuid: _selectedCategory,
@@ -2043,6 +2165,7 @@ class _StagedEventConfirmSheetState
         isCardPayment: _mode == StagedEventActionKind.cardPayment,
         cardPaymentInterestMinor: cardPaymentInterestMinor,
         cardPaymentInterestAccountUuid: cardPaymentInterestAccountUuid,
+        dueSettlement: dueSettlement,
         isCollection: _mode == StagedEventActionKind.collection,
         collectionIsReceiving: _collectionIsReceiving,
         collectionPersonUuid: _selectedPersonUuid,

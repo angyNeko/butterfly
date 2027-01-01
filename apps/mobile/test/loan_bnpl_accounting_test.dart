@@ -187,11 +187,19 @@ void main() {
       expect(await balanceOf(sysRounding.uuid), 0);
     });
 
-    test('CC-linked installment slice posts Expense + Interest / CR Credit Card (never debits CC below zero)', () async {
+    test('CC-linked converted installment settles DR Credit Card + DR Interest / CR Wallet without double-logging Expense', () async {
       final ccAcc = await createLiabilityAccount(
         name: 'BPI Visa',
         groupName: 'Credit Card',
         creditLimitMinor: 10000000,
+      );
+      final cash = (await accountRepo.getByCode('1000'))!;
+      await ledgerRepo.reconcileAccountBalance(
+        accountUuid: cash.uuid,
+        targetBalanceMinor: 1000000,
+        currencyCode: 'PHP',
+        date: '2026-12-01',
+        reason: BalanceReconciliationReason.startingBalance,
       );
       final expenses = (await accountRepo.watchAll().first)
           .where((a) => a.nature == AccountNature.expense && !a.isSystem)
@@ -199,26 +207,43 @@ void main() {
       final shoppingExp = expenses.first;
       final interestExp = expenses.length > 1 ? expenses[1] : expenses.first;
 
-      // CC starts at ₱0 posted balance (unbilled principal is NOT posted upfront)
-      expect(await balanceOf(ccAcc.uuid), 0);
-
-      // Monthly slice bills to CC statement: ₱2,000 principal + ₱100 interest
-      await ledgerRepo.postInstallmentSettlement(
-        date: '2026-12-15',
+      // 1. Original purchase already posted on credit card (`DR Expense / CR Credit Card`).
+      await ledgerRepo.postExpense(
+        date: '2026-12-05',
+        expenseAccountUuid: shoppingExp.uuid,
         paymentAccountUuid: ccAcc.uuid,
+        amountMinor: 600000,
+        currencyCode: 'PHP',
+        memo: 'Phone Purchase',
+      );
+      expect(await balanceOf(ccAcc.uuid), 600000);
+      expect(await balanceOf(shoppingExp.uuid), 600000);
+
+      // 2. Monthly installment settlement from cash wallet: ₱2,000 principal + ₱100 interest.
+      final entryUuid = await ledgerRepo.postInstallmentSettlement(
+        date: '2026-12-15',
+        paymentAccountUuid: cash.uuid,
         principalMinor: 200000,
         interestMinor: 10000,
         currencyCode: 'PHP',
         isCreditCardInstallment: true,
-        expenseAccountUuid: shoppingExp.uuid,
+        loanLiabilityAccountUuid: ccAcc.uuid,
         interestExpenseAccountUuid: interestExp.uuid,
         memo: 'Phone Installment #1',
       );
 
-      expect(await balanceOf(ccAcc.uuid), 210000); // positive owed on CC!
-      expect(await balanceOf(shoppingExp.uuid), 200000);
+      final details = await ledgerRepo.watchEntryDetails(entryUuid).first;
+      expect(details?.entry.kind, EntryKind.transfer);
+      // CC balance drops strictly by ₱2,000 principal -> ₱4,000 remaining!
+      expect(await balanceOf(ccAcc.uuid), 400000);
+      // Wallet cash drops by ₱2,100 (principal + interest)
+      expect(await balanceOf(cash.uuid), 1000000 - 210000);
+      // Original Shopping expense is NOT doubled!
       if (interestExp.uuid != shoppingExp.uuid) {
+        expect(await balanceOf(shoppingExp.uuid), 600000);
         expect(await balanceOf(interestExp.uuid), 10000);
+      } else {
+        expect(await balanceOf(shoppingExp.uuid), 610000);
       }
     });
   });

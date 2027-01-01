@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod/riverpod.dart';
 
+import '../cards/credit_payment_reconciler.dart';
 import '../models/derived_models.dart';
 import '../models/enums.dart';
 import '../models/ledger_models.dart';
@@ -554,6 +555,14 @@ class StagedEventReviewSuggestion {
   final int? suggestedPersonBalanceMinor;
   final List<StagedEventReceiptMatch> existingEntryMatches;
 
+  /// Open `Bills & Dues` items matching the suggested liability account when
+  /// reviewing a `cardPayment` alert.
+  final List<CreditDueSettlementCandidate> candidateScheduleDues;
+
+  /// Default pre-selected due (`null` = "Balance payment only", e.g. for
+  /// revolving credit card statement payments without a matching installment).
+  final CreditDueSettlementCandidate? defaultSelectedScheduleDue;
+
   const StagedEventReviewSuggestion({
     this.suggestedAction = StagedEventActionKind.expense,
     this.collectionIsReceiving = true,
@@ -565,6 +574,8 @@ class StagedEventReviewSuggestion {
     this.suggestedPersonName,
     this.suggestedPersonBalanceMinor,
     this.existingEntryMatches = const [],
+    this.candidateScheduleDues = const [],
+    this.defaultSelectedScheduleDue,
   });
 }
 
@@ -671,6 +682,7 @@ abstract class NotificationCaptureBridgeContract {
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,
     String? cardPaymentInterestAccountUuid,
+    CreditDueSettlementSelection? dueSettlement,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,
@@ -769,6 +781,7 @@ class UnsupportedNotificationCaptureBridge
     bool isCardPayment = false,
     int cardPaymentInterestMinor = 0,
     String? cardPaymentInterestAccountUuid,
+    CreditDueSettlementSelection? dueSettlement,
     bool isCollection = false,
     bool collectionIsReceiving = true,
     String? collectionPersonUuid,

@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:butterfly_core/core.dart';
 import 'package:drift/drift.dart';
@@ -1450,7 +1451,7 @@ class DriftScheduleRepository
   Future<void> markOccurrencePaid(
     String occurrenceUuid, {
     required String paidDate,
-    required String linkedEntryUuid,
+    String? linkedEntryUuid,
     int? paidAmountMinor,
   }) async {
     await db.transaction(() async {
@@ -1461,6 +1462,18 @@ class DriftScheduleRepository
           .getSingleOrNull();
       if (row == null) return;
       final now = nowEpochMs();
+      final effectiveAmount =
+          paidAmountMinor != null && paidAmountMinor > 0
+              ? paidAmountMinor
+              : null;
+      final adjustSplit =
+          effectiveAmount != null &&
+          effectiveAmount != row.amountMinor &&
+          row.principalMinor != null;
+      final adjustedPrincipal =
+          adjustSplit ? math.min(row.principalMinor!, effectiveAmount) : null;
+      final adjustedInterest =
+          adjustSplit ? (effectiveAmount - adjustedPrincipal!) : null;
       await (db.update(db.scheduleOccurrences)
             ..where((t) => t.uuid.equals(occurrenceUuid)))
           .write(
@@ -1468,9 +1481,16 @@ class DriftScheduleRepository
           status: Value(ScheduleOccurrenceStatus.paid.dbValue),
           paidDate: Value(paidDate),
           linkedEntryUuid: Value(linkedEntryUuid),
-          amountMinor: paidAmountMinor != null && paidAmountMinor > 0
-              ? Value(paidAmountMinor)
+          amountMinor: effectiveAmount != null
+              ? Value(effectiveAmount)
               : const Value.absent(),
+          principalMinor: adjustSplit
+              ? Value(adjustedPrincipal)
+              : const Value.absent(),
+          interestMinor: adjustSplit
+              ? Value(adjustedInterest)
+              : const Value.absent(),
+          feeMinor: adjustSplit ? const Value(0) : const Value.absent(),
           updatedAt: Value(now),
         ),
       );
@@ -1508,6 +1528,16 @@ class DriftScheduleRepository
       final baseLabel = row.memo?.trim().isNotEmpty == true
           ? row.memo!.trim()
           : 'Payment #${row.sequence}';
+
+      final split = ScheduleOccurrenceVoidReconciler.splitPartialOccurrence(
+        totalAmountMinor: row.amountMinor,
+        principalMinor: row.principalMinor,
+        interestMinor: row.interestMinor,
+        feeMinor: row.feeMinor,
+        paidAmountMinor: paidAmountMinor,
+        remainingAmountMinor: remainingAmountMinor,
+      );
+
       await (db.update(db.scheduleOccurrences)
             ..where((t) => t.uuid.equals(occurrenceUuid)))
           .write(
@@ -1516,9 +1546,9 @@ class DriftScheduleRepository
           paidDate: Value(paidDate),
           linkedEntryUuid: Value(linkedEntryUuid),
           amountMinor: Value(paidAmountMinor),
-          principalMinor: const Value(null),
-          interestMinor: const Value(null),
-          feeMinor: const Value(null),
+          principalMinor: Value(split.paidPrincipalMinor),
+          interestMinor: Value(split.paidInterestMinor),
+          feeMinor: Value(split.paidFeeMinor),
           memo: Value(
             baseLabel.contains('(Partial)')
                 ? baseLabel
@@ -1535,6 +1565,9 @@ class DriftScheduleRepository
               sequence: Value(row.sequence),
               dueDate: remainingDueDate ?? row.dueDate,
               amountMinor: remainingAmountMinor,
+              principalMinor: Value(split.remainingPrincipalMinor),
+              interestMinor: Value(split.remainingInterestMinor),
+              feeMinor: Value(split.remainingFeeMinor),
               currencyCode: row.currencyCode,
               status: Value(ScheduleOccurrenceStatus.unpaid.dbValue),
               memo: Value(

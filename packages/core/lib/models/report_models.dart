@@ -34,9 +34,23 @@ enum ReportPeriodState {
   future,
 }
 
-/// Synthetic category UUID used in **Cash Flow** mode to group principal
-/// payments made from liquid accounts toward Credit Cards, BNPL, and Loans.
+/// Legacy combined synthetic category UUID for debt payments.
 const String cardAndLoanPaymentsCategoryUuid = '__card_and_loan_payments__';
+
+/// Synthetic category UUID used in **Cash Flow** mode for principal payments
+/// made from liquid accounts toward revolving **Credit Card** accounts.
+const String creditCardPaymentsCategoryUuid = '__credit_card_payments__';
+
+/// Synthetic category UUID used in **Cash Flow** mode for principal payments
+/// made from liquid accounts toward **BNPL & Loans** (non-card liabilities).
+const String loansAndBnplPaymentsCategoryUuid = '__loans_and_bnpl_payments__';
+
+/// Returns `true` when [uuid] is one of the synthetic Cash Flow debt-payment
+/// category buckets (`Credit Card Payments`, `Loans & BNPL`, or legacy).
+bool isDebtPaymentCategoryUuid(String uuid) =>
+    uuid == creditCardPaymentsCategoryUuid ||
+    uuid == loansAndBnplPaymentsCategoryUuid ||
+    uuid == cardAndLoanPaymentsCategoryUuid;
 
 /// Aggregated daily ledger fact row derived from posted/non-voided postings.
 ///

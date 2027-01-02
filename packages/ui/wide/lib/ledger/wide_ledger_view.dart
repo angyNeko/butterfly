@@ -15,6 +15,7 @@ import '../reports/wide_monthly_report_view.dart';
 import '../reports/wide_weekly_report_view.dart';
 import '../schedules/wide_schedules_view.dart';
 import '../shared/wide_helpers.dart';
+import 'wide_convert_to_installment_dialog.dart';
 import 'wide_entry_dialogs.dart';
 
 enum _WideFinanceSection {
@@ -1040,6 +1041,31 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                   icon: const Icon(Icons.call_received_rounded, size: 16),
                   label: const Text('Draw'),
                 ),
+                if (selectedBalance.balanceMinor > 0 &&
+                    isRevolvingCreditCardAccount(
+                      selectedBalance.account,
+                      {
+                        for (final g in ref.watch(accountGroupsProvider).asData?.value ??
+                            const <AccountGroup>[])
+                          g.uuid: g,
+                      },
+                    )) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => showWideConvertToInstallmentDialog(
+                      context,
+                      liabilityAccount: selectedBalance.account,
+                      principalMinor: cardSummary != null &&
+                              cardSummary.remainingStatementDueMinor > 0
+                          ? cardSummary.remainingStatementDueMinor
+                          : selectedBalance.balanceMinor,
+                      anchorDate: cardSummary?.lastStatementDate ??
+                          formatIsoDate(DateTime.now()),
+                    ),
+                    icon: const Icon(Icons.calendar_month_rounded, size: 16),
+                    label: const Text('Convert Balance'),
+                  ),
+                ],
               ],
               if (selectedBalance != null) ...[
                 const SizedBox(width: 8),

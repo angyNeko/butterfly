@@ -724,6 +724,136 @@ void main() {
         expect(drift.single.ledgerBalanceMinor, 798519);
       },
     );
+
+    test(
+      'reclassifying a BNPL & Loans account with active schedules to Credit Card preserves forecast math without double-counting',
+      () async {
+        const ccGroup = AccountGroup(
+          uuid: 'grp-cc',
+          name: 'Credit Card',
+          nature: AccountNature.liability,
+        );
+        // Previously BNPL & Loans (no statementDay, only dueDay: 11), now moved to Credit Card.
+        const atomeAsCard = LedgerAccount(
+          uuid: 'liab-atome',
+          accountGroupUuid: 'grp-cc',
+          currencyCode: 'PHP',
+          name: 'Atome',
+          nature: AccountNature.liability,
+          dueDay: 11,
+        );
+        const wallet = LedgerAccount(
+          uuid: 'asset-maya',
+          accountGroupUuid: 'grp-ewallet',
+          currencyCode: 'PHP',
+          name: 'Maya Wallet',
+          nature: AccountNature.asset,
+        );
+
+        final sched = LedgerSchedule(
+          uuid: 's-atome',
+          name: 'Atome Auto Installment',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: atomeAsCard.uuid,
+          nextRunDate: '2027-02-11',
+          remainingCycles: 1,
+          templateJson: ScheduleTemplate(
+            amountMinor: 200000,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: atomeAsCard.uuid,
+          ).toJsonString(),
+        );
+        const occ = ScheduleOccurrence(
+          uuid: 'o-atome-1',
+          scheduleUuid: 's-atome',
+          sequence: 1,
+          dueDate: '2027-02-11',
+          amountMinor: 200000,
+          principalMinor: 200000,
+          currencyCode: 'PHP',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            currentLocalDateProvider.overrideWith(
+              () => _FixedDateNotifier('2027-01-02'),
+            ),
+            currentBudgetCycleDateProvider.overrideWith(
+              () => _FixedBudgetCycleNotifier('2027-01-02'),
+            ),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [ccGroup]),
+            ),
+            accountBalancesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                AccountBalance(account: wallet, balanceMinor: 1000000),
+                // Total owed ₱3,500.00: ₱2,000.00 in active installment + ₱1,500.00 revolving
+                AccountBalance(account: atomeAsCard, balanceMinor: 350000),
+              ]),
+            ),
+            accountsProvider.overrideWith(
+              (ref) => Stream.value(const [wallet, atomeAsCard]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith((ref) => Stream.value([sched])),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => Stream.value(const [occ]),
+            ),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            projectionScenarioProvider.overrideWith(
+              (ref) => Stream.value(const ProjectionScenario()),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(30).overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+            activityFeedProvider.overrideWith(
+              (ref, _) => Stream.value(const <EntryWithDetails>[]),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final snapCompleter = Completer<ForecastInputSnapshot>();
+        final sub = container.listen(forecastInputSnapshotProvider, (_, next) {
+          if (next is AsyncData<ForecastInputSnapshot> &&
+              !snapCompleter.isCompleted) {
+            snapCompleter.complete(next.value);
+          }
+        });
+        addTearDown(sub.close);
+        final snap = await snapCompleter.future.timeout(
+          const Duration(seconds: 2),
+        );
+        // Only the unconverted revolving portion (₱3,500 - ₱2,000 = ₱1,500) is emitted in existingCardBalancesDue.
+        final atomeDue = snap.existingCardBalancesDue
+            .where((d) => d.accountUuid == atomeAsCard.uuid)
+            .single;
+        expect(atomeDue.amountMinor, 150000);
+        expect(atomeDue.dueDate, '2027-01-11');
+      },
+    );
   });
 }
 

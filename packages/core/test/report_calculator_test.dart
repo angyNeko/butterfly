@@ -1343,11 +1343,69 @@ void main() {
       );
       expect(
         cashFlowDaily.categories
-            .any((c) => c.accountUuid == cardAndLoanPaymentsCategoryUuid),
+            .any((c) => c.accountUuid == creditCardPaymentsCategoryUuid),
         isTrue,
       );
       expect(cashFlowDaily.debtPaymentsByAccount.single.name, 'Maya Landers');
       expect(cashFlowDaily.debtPaymentsByAccount.single.amountMinor, 984380);
+
+      // Verify Credit Card Payments vs Loans & BNPL split with explicit accountGroups.
+      final ccAccGroupUuid = accounts
+          .firstWhere((a) => a.uuid == 'liab-landers')
+          .accountGroupUuid;
+      final grpCc = AccountGroup(
+        uuid: ccAccGroupUuid,
+        name: 'Credit Card',
+        nature: AccountNature.liability,
+      );
+      const grpBnpl = AccountGroup(
+        uuid: 'g-bnpl',
+        name: 'BNPL & Loans',
+        nature: AccountNature.liability,
+      );
+      const bnplAcc = LedgerAccount(
+        uuid: 'liab-atome',
+        accountGroupUuid: 'g-bnpl',
+        currencyCode: 'PHP',
+        name: 'Atome',
+        nature: AccountNature.liability,
+      );
+      final splitRollups = [
+        ...rollups,
+        const DailyRollupBucket(
+          date: '2026-12-24',
+          currencyCode: 'PHP',
+          accountUuid: 'liab-atome',
+          paymentAccountUuid: 'asset-maya',
+          debtPaymentMinor: 150000,
+          excludedFromDaily: true,
+          entryCount: 1,
+        ),
+      ];
+      final splitDaily = ReportCalculator.buildDailyReport(
+        date: today,
+        today: today,
+        currencyCode: 'PHP',
+        dailyLimitMinor: 50000,
+        rollups: splitRollups,
+        baselineRollups: splitRollups,
+        accounts: [...accounts, bnplAcc],
+        accountGroups: [grpCc, grpBnpl],
+        merchants: const [],
+        schedules: const [],
+        occurrences: const [],
+        cadences: const [],
+        lens: ReportLedgerLens.cashFlow,
+      );
+      expect(splitDaily.actualDebtPaymentsMinor, 984380 + 150000);
+      final ccSlice = splitDaily.categories
+          .firstWhere((c) => c.accountUuid == creditCardPaymentsCategoryUuid);
+      final bnplSlice = splitDaily.categories
+          .firstWhere((c) => c.accountUuid == loansAndBnplPaymentsCategoryUuid);
+      expect(ccSlice.name, 'Credit Card Payments');
+      expect(ccSlice.amountMinor, 984380);
+      expect(bnplSlice.name, 'Loans & BNPL');
+      expect(bnplSlice.amountMinor, 150000);
 
       // Combined lens never double-counts the card payment with credit swipes!
       final combinedDaily = ReportCalculator.buildDailyReport(

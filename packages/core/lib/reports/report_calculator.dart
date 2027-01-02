@@ -274,6 +274,7 @@ abstract final class ReportCalculator {
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
+    List<AccountGroup> accountGroups = const [],
     required List<Merchant> merchants,
     required List<LedgerSchedule> schedules,
     required List<ScheduleOccurrence> occurrences,
@@ -305,6 +306,7 @@ abstract final class ReportCalculator {
             : ReportPeriodState.current);
 
     final accById = {for (final a in accounts) a.uuid: a};
+    final groupById = {for (final g in accountGroups) g.uuid: g};
     final merchantById = {for (final m in merchants) m.uuid: m};
 
     final historicalDailyAvg = computeRollingDailyBaseline(
@@ -393,12 +395,15 @@ abstract final class ReportCalculator {
           actualDebtByDay[b.date] =
               (actualDebtByDay[b.date] ?? 0) + b.debtPaymentMinor;
           if (spendMode == ReportSpendMode.actual) {
-            catCurr[cardAndLoanPaymentsCategoryUuid] =
-                (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                    b.debtPaymentMinor;
-            catCurrCount[cardAndLoanPaymentsCategoryUuid] =
-                (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                    b.entryCount;
+            final debtCatUuid = _debtPaymentCategoryUuidFor(
+              b.accountUuid,
+              accById,
+              groupById,
+            );
+            catCurr[debtCatUuid] =
+                (catCurr[debtCatUuid] ?? 0) + b.debtPaymentMinor;
+            catCurrCount[debtCatUuid] =
+                (catCurrCount[debtCatUuid] ?? 0) + b.entryCount;
             debtByAcc[b.accountUuid] =
                 (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
             debtCountByAcc[b.accountUuid] =
@@ -428,10 +433,14 @@ abstract final class ReportCalculator {
         if (isCashFlow &&
             b.debtPaymentMinor > 0 &&
             spendMode == ReportSpendMode.actual) {
+          final debtCatUuid = _debtPaymentCategoryUuidFor(
+            b.accountUuid,
+            accById,
+            groupById,
+          );
           prevWeekSpend += b.debtPaymentMinor;
-          catPrev[cardAndLoanPaymentsCategoryUuid] =
-              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                  b.debtPaymentMinor;
+          catPrev[debtCatUuid] =
+              (catPrev[debtCatUuid] ?? 0) + b.debtPaymentMinor;
         }
         final prevIncDelta = isCashFlow
             ? (b.incomeMinor - b.taxWithholdingMinor - b.statutoryMinor)
@@ -629,6 +638,7 @@ abstract final class ReportCalculator {
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
+    List<AccountGroup> accountGroups = const [],
     required List<Merchant> merchants,
     required List<LedgerSchedule> schedules,
     required List<ScheduleOccurrence> occurrences,
@@ -664,6 +674,7 @@ abstract final class ReportCalculator {
         formatIsoDate(endOfMonth(prevWindowEnd.year, prevWindowEnd.month));
 
     final accById = {for (final a in accounts) a.uuid: a};
+    final groupById = {for (final g in accountGroups) g.uuid: g};
     final merchantById = {for (final m in merchants) m.uuid: m};
 
     final historicalDailyAvg = computeRollingDailyBaseline(
@@ -767,12 +778,15 @@ abstract final class ReportCalculator {
           dayActualDebt[b.date] =
               (dayActualDebt[b.date] ?? 0) + b.debtPaymentMinor;
           if (spendMode == ReportSpendMode.actual) {
-            catCurr[cardAndLoanPaymentsCategoryUuid] =
-                (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                    b.debtPaymentMinor;
-            catCurrCount[cardAndLoanPaymentsCategoryUuid] =
-                (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                    b.entryCount;
+            final debtCatUuid = _debtPaymentCategoryUuidFor(
+              b.accountUuid,
+              accById,
+              groupById,
+            );
+            catCurr[debtCatUuid] =
+                (catCurr[debtCatUuid] ?? 0) + b.debtPaymentMinor;
+            catCurrCount[debtCatUuid] =
+                (catCurrCount[debtCatUuid] ?? 0) + b.entryCount;
             debtByAcc[b.accountUuid] =
                 (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
             debtCountByAcc[b.accountUuid] =
@@ -805,10 +819,14 @@ abstract final class ReportCalculator {
         if (isCashFlow &&
             b.debtPaymentMinor > 0 &&
             spendMode == ReportSpendMode.actual) {
+          final debtCatUuid = _debtPaymentCategoryUuidFor(
+            b.accountUuid,
+            accById,
+            groupById,
+          );
           prevWindowSpend += b.debtPaymentMinor;
-          catPrev[cardAndLoanPaymentsCategoryUuid] =
-              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                  b.debtPaymentMinor;
+          catPrev[debtCatUuid] =
+              (catPrev[debtCatUuid] ?? 0) + b.debtPaymentMinor;
         }
       }
     }
@@ -1097,6 +1115,28 @@ abstract final class ReportCalculator {
     );
   }
 
+  static String _debtPaymentCategoryUuidFor(
+    String liabilityAccountUuid,
+    Map<String, LedgerAccount> accById,
+    Map<String, AccountGroup> groupById,
+  ) {
+    final acc = accById[liabilityAccountUuid];
+    if (acc == null) return loansAndBnplPaymentsCategoryUuid;
+    if (groupById.isNotEmpty) {
+      return isRevolvingCreditCardAccount(acc, groupById)
+          ? creditCardPaymentsCategoryUuid
+          : loansAndBnplPaymentsCategoryUuid;
+    }
+    // Fallback when caller omits accountGroups: treat accounts with a credit
+    // limit or statement cycle day as revolving credit cards.
+    final looksLikeCard = (acc.creditLimitMinor != null &&
+            acc.creditLimitMinor! > 0) ||
+        acc.statementDay != null;
+    return looksLikeCard
+        ? creditCardPaymentsCategoryUuid
+        : loansAndBnplPaymentsCategoryUuid;
+  }
+
   static List<ReportCategorySlice> _buildCategorySlices({
     required Map<String, int> currentByAcc,
     required Map<String, int> currentCountByAcc,
@@ -1115,12 +1155,18 @@ abstract final class ReportCalculator {
       for (final e in entries)
         ReportCategorySlice(
           accountUuid: e.key,
-          name: e.key == cardAndLoanPaymentsCategoryUuid
-              ? 'Card & Loan Payments'
-              : (accById[e.key]?.name ?? 'Other'),
-          colorHex: e.key == cardAndLoanPaymentsCategoryUuid
-              ? '#0EA5E9'
-              : accById[e.key]?.colorHex,
+          name: switch (e.key) {
+            creditCardPaymentsCategoryUuid => 'Credit Card Payments',
+            loansAndBnplPaymentsCategoryUuid => 'Loans & BNPL',
+            cardAndLoanPaymentsCategoryUuid => 'Card & Loan Payments',
+            _ => accById[e.key]?.name ?? 'Other',
+          },
+          colorHex: switch (e.key) {
+            creditCardPaymentsCategoryUuid => '#0EA5E9',
+            loansAndBnplPaymentsCategoryUuid => '#8B5CF6',
+            cardAndLoanPaymentsCategoryUuid => '#0EA5E9',
+            _ => accById[e.key]?.colorHex,
+          },
           amountMinor: e.value,
           previousAmountMinor: (prevByAcc[e.key] ?? 0).clamp(0, _kMaxSafeMinor),
           shareFraction: total > 0 ? e.value / total : 0.0,
@@ -1381,6 +1427,7 @@ abstract final class ReportCalculator {
     required List<DailyRollupBucket> rollups,
     required List<DailyRollupBucket> baselineRollups,
     required List<LedgerAccount> accounts,
+    List<AccountGroup> accountGroups = const [],
     required List<Merchant> merchants,
     required List<LedgerSchedule> schedules,
     required List<ScheduleOccurrence> occurrences,
@@ -1408,6 +1455,7 @@ abstract final class ReportCalculator {
             : ReportPeriodState.current);
 
     final accById = {for (final a in accounts) a.uuid: a};
+    final groupById = {for (final g in accountGroups) g.uuid: g};
     final merchantById = {for (final m in merchants) m.uuid: m};
 
     final historicalDailyAvg = computeRollingDailyBaseline(
@@ -1564,13 +1612,16 @@ abstract final class ReportCalculator {
         if (isCashFlow &&
             b.debtPaymentMinor > 0 &&
             spendMode == ReportSpendMode.actual) {
+          final debtCatUuid = _debtPaymentCategoryUuidFor(
+            b.accountUuid,
+            accById,
+            groupById,
+          );
           dayEntryCount += b.entryCount;
-          catCurr[cardAndLoanPaymentsCategoryUuid] =
-              (catCurr[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                  b.debtPaymentMinor;
-          catCurrCount[cardAndLoanPaymentsCategoryUuid] =
-              (catCurrCount[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                  b.entryCount;
+          catCurr[debtCatUuid] =
+              (catCurr[debtCatUuid] ?? 0) + b.debtPaymentMinor;
+          catCurrCount[debtCatUuid] =
+              (catCurrCount[debtCatUuid] ?? 0) + b.entryCount;
           debtByAcc[b.accountUuid] =
               (debtByAcc[b.accountUuid] ?? 0) + b.debtPaymentMinor;
           debtCountByAcc[b.accountUuid] =
@@ -1595,10 +1646,14 @@ abstract final class ReportCalculator {
         if (isCashFlow &&
             b.debtPaymentMinor > 0 &&
             spendMode == ReportSpendMode.actual) {
+          final debtCatUuid = _debtPaymentCategoryUuidFor(
+            b.accountUuid,
+            accById,
+            groupById,
+          );
           prevDaySpend += b.debtPaymentMinor;
-          catPrev[cardAndLoanPaymentsCategoryUuid] =
-              (catPrev[cardAndLoanPaymentsCategoryUuid] ?? 0) +
-                  b.debtPaymentMinor;
+          catPrev[debtCatUuid] =
+              (catPrev[debtCatUuid] ?? 0) + b.debtPaymentMinor;
         }
         if (incDelta != 0) {
           prevDayIncome += incDelta;

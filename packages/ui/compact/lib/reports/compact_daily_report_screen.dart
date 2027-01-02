@@ -193,6 +193,8 @@ class _CompactDailyReportScreenState
       rollups: rollups,
       baselineRollups: baselineRollups,
       accounts: accounts,
+      accountGroups:
+          ref.watch(accountGroupsProvider).asData?.value ?? const [],
       merchants: merchants,
       schedules: schedules,
       occurrences: occurrences,
@@ -503,8 +505,7 @@ class _CompactDailyReportScreenState
                                     onTap: () {
                                       final catUuid =
                                           report.categories[i].accountUuid;
-                                      if (catUuid ==
-                                          cardAndLoanPaymentsCategoryUuid) {
+                                      if (isDebtPaymentCategoryUuid(catUuid)) {
                                         setState(
                                           () => _lensOverride =
                                               ReportLedgerLens.creditCard,

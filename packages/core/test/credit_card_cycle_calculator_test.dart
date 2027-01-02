@@ -629,5 +629,153 @@ void main() {
       expect(summary.paymentsSinceStatementMinor, 0);
       expect(summary.remainingStatementDueMinor, 400000);
     });
+
+    test(
+      'statement balance conversion (sourceEntryUuid == null): full & partial ₱5,000 / 6 rounding and cycle math',
+      () {
+        const bpiCard = LedgerAccount(
+          uuid: 'card-bpi',
+          accountGroupUuid: 'grp-cc',
+          currencyCode: 'PHP',
+          name: 'BPI Blue',
+          nature: AccountNature.liability,
+          creditLimitMinor: 5000000,
+          statementDay: 10,
+          dueDay: 5,
+        );
+
+        // Multiple swipes totaling ₱5,000.00 before statement close (2026-12-10).
+        final entries = [
+          const EntryWithDetails(
+            entry: LedgerEntry(
+              uuid: 'e-swipe-1',
+              date: '2026-12-01',
+              kind: EntryKind.expense,
+              status: EntryStatus.posted,
+            ),
+            postings: [
+              LedgerPosting(
+                uuid: 'p-s1',
+                entryUuid: 'e-swipe-1',
+                accountUuid: 'card-bpi',
+                creditMinor: 320000,
+                currencyCode: 'PHP',
+              ),
+            ],
+          ),
+          const EntryWithDetails(
+            entry: LedgerEntry(
+              uuid: 'e-swipe-2',
+              date: '2026-12-06',
+              kind: EntryKind.expense,
+              status: EntryStatus.posted,
+            ),
+            postings: [
+              LedgerPosting(
+                uuid: 'p-s2',
+                entryUuid: 'e-swipe-2',
+                accountUuid: 'card-bpi',
+                creditMinor: 180000,
+                currencyCode: 'PHP',
+              ),
+            ],
+          ),
+        ];
+
+        // Full ₱5,000.00 converted into 6 monthly installments with interest:
+        // 500000 ~/ 6 = 83333 for months 1..5, last month absorbs +2 -> 83335.
+        final fullSched = LedgerSchedule(
+          uuid: 's-bal-full',
+          name: 'BPI Blue Balance Installment',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: 'card-bpi',
+          nextRunDate: '2027-01-05',
+          remainingCycles: 6,
+          templateJson: const ScheduleTemplate(
+            amountMinor: 88333,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: 'card-bpi',
+            sourceEntryUuid: null,
+            sourceEntryDate: '2026-12-10',
+          ).toJsonString(),
+        );
+        final fullOccs = List.generate(6, (i) {
+          final principal = i == 5 ? 83335 : 83333;
+          const interest = 5000;
+          return ScheduleOccurrence(
+            uuid: 'o-full-${i + 1}',
+            scheduleUuid: 's-bal-full',
+            sequence: i + 1,
+            dueDate: '2027-0${i + 1}-05',
+            amountMinor: principal + interest,
+            principalMinor: principal,
+            interestMinor: interest,
+            currencyCode: 'PHP',
+          );
+        });
+
+        expect(
+          fullOccs.fold<int>(0, (s, o) => s + o.effectivePrincipalMinor),
+          500000,
+        );
+
+        final fullSummary = CreditCardCycleCalculator.compute(
+          account: bpiCard,
+          currentBalanceMinor: 500000,
+          entries: entries,
+          schedules: [fullSched],
+          occurrences: fullOccs,
+          today: DateTime(2026, 12, 15),
+        );
+        expect(fullSummary.totalCreditLockedMinor, 500000);
+        expect(fullSummary.unbilledInstallmentPrincipalMinor, 500000);
+        expect(fullSummary.remainingStatementDueMinor, 0);
+
+        // Partial conversion: ₱3,000.00 of ₱5,000.00 converted -> ₱2,000.00 remains due now.
+        final partialSched = LedgerSchedule(
+          uuid: 's-bal-partial',
+          name: 'BPI Blue Partial Balance',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: 'card-bpi',
+          nextRunDate: '2027-01-05',
+          remainingCycles: 3,
+          templateJson: const ScheduleTemplate(
+            amountMinor: 105000,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: 'card-bpi',
+            sourceEntryUuid: null,
+            sourceEntryDate: '2026-12-10',
+          ).toJsonString(),
+        );
+        final partialOccs = List.generate(
+          3,
+          (i) => ScheduleOccurrence(
+            uuid: 'o-part-${i + 1}',
+            scheduleUuid: 's-bal-partial',
+            sequence: i + 1,
+            dueDate: '2027-0${i + 1}-05',
+            amountMinor: 105000,
+            principalMinor: 100000,
+            interestMinor: 5000,
+            currencyCode: 'PHP',
+          ),
+        );
+
+        final partialSummary = CreditCardCycleCalculator.compute(
+          account: bpiCard,
+          currentBalanceMinor: 500000,
+          entries: entries,
+          schedules: [partialSched],
+          occurrences: partialOccs,
+          today: DateTime(2026, 12, 15),
+        );
+        expect(partialSummary.totalCreditLockedMinor, 500000);
+        expect(partialSummary.unbilledInstallmentPrincipalMinor, 300000);
+        expect(partialSummary.statementBalanceMinor, 200000);
+        expect(partialSummary.remainingStatementDueMinor, 200000);
+      },
+    );
   });
 }

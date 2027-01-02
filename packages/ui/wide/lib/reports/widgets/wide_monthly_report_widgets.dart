@@ -147,6 +147,8 @@ WideMonthlyReportBundle watchWideMonthlyReport(
     rollups: rollups,
     baselineRollups: baselineRollups,
     accounts: accounts,
+    accountGroups:
+        ref.watch(accountGroupsProvider).asData?.value ?? const [],
     merchants: merchants,
     schedules: schedules,
     occurrences: occurrences,

@@ -20,6 +20,7 @@ import '../reports/compact_monthly_report_screen.dart';
 import '../reports/compact_weekly_report_screen.dart';
 import '../schedules/compact_schedules_view.dart';
 import '../shared/ui_helpers.dart';
+import 'convert_to_installment_sheet.dart';
 import 'entry_composer_sheet.dart';
 import 'entry_detail_sheet.dart';
 import 'pay_credit_card_sheet.dart';
@@ -1428,6 +1429,31 @@ class _AccountLedgerSheet extends ConsumerWidget {
                     ),
                   ],
                 ),
+                if (bal.balanceMinor > 0 &&
+                    isRevolvingCreditCardAccount(
+                      acc,
+                      {
+                        for (final g in ref.watch(accountGroupsProvider).asData?.value ??
+                            const <AccountGroup>[])
+                          g.uuid: g,
+                      },
+                    )) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => showConvertToInstallmentSheet(
+                      context,
+                      liabilityAccount: acc,
+                      principalMinor: cardSummary != null &&
+                              cardSummary.remainingStatementDueMinor > 0
+                          ? cardSummary.remainingStatementDueMinor
+                          : bal.balanceMinor,
+                      anchorDate: cardSummary?.lastStatementDate ??
+                          formatIsoDate(DateTime.now()),
+                    ),
+                    icon: const Icon(Icons.calendar_month_rounded, size: 16),
+                    label: const Text('Convert Balance to Installment'),
+                  ),
+                ],
                 const SizedBox(height: 8),
               ],
               Row(

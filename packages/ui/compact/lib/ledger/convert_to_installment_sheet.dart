@@ -9,14 +9,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../shared/ui_helpers.dart';
 
 /// Opens a bottom sheet to convert an already-posted liability expense (e.g.
-/// a full BNPL or credit-card purchase) into a monthly installment schedule
-/// linked to [liabilityAccount] without double-counting the original expense.
+/// a full BNPL or credit-card purchase) — or, when [details] is null, a full
+/// or partial revolving credit-card statement balance — into a monthly
+/// installment schedule linked to [liabilityAccount] without double-counting
+/// the original expense.
 Future<bool?> showConvertToInstallmentSheet(
   BuildContext context, {
-  required EntryWithDetails details,
+  EntryWithDetails? details,
   required LedgerAccount liabilityAccount,
   required int principalMinor,
   String? expenseCategoryAccountUuid,
+  String? anchorDate,
 }) {
   return showModalBottomSheet<bool>(
     context: context,
@@ -27,21 +30,24 @@ Future<bool?> showConvertToInstallmentSheet(
       liabilityAccount: liabilityAccount,
       principalMinor: principalMinor,
       expenseCategoryAccountUuid: expenseCategoryAccountUuid,
+      anchorDate: anchorDate,
     ),
   );
 }
 
 class _ConvertToInstallmentSheet extends ConsumerStatefulWidget {
-  final EntryWithDetails details;
+  final EntryWithDetails? details;
   final LedgerAccount liabilityAccount;
   final int principalMinor;
   final String? expenseCategoryAccountUuid;
+  final String? anchorDate;
 
   const _ConvertToInstallmentSheet({
-    required this.details,
+    this.details,
     required this.liabilityAccount,
     required this.principalMinor,
     this.expenseCategoryAccountUuid,
+    this.anchorDate,
   });
 
   @override
@@ -54,8 +60,10 @@ class _ConvertToInstallmentSheetState
   static const _presetTerms = [3, 6, 9, 12];
 
   late final TextEditingController _nameCtrl;
+  final TextEditingController _principalCtrl = TextEditingController();
   late final TextEditingController _monthsCtrl;
   final TextEditingController _monthlyCtrl = TextEditingController();
+  late String _anchorDate;
   late String _firstDueDate;
   String? _paymentAccountUuid;
   String? _interestExpenseUuid;
@@ -63,18 +71,26 @@ class _ConvertToInstallmentSheetState
   bool _submitted = false;
   bool _saving = false;
 
+  bool get _isBalanceConversion => widget.details == null;
+
   @override
   void initState() {
     super.initState();
     final memo =
-        (widget.details.entry.memo ?? widget.details.merchantName ?? '').trim();
-    final defaultName = memo.isEmpty
-        ? '${widget.liabilityAccount.name} Installment'
-        : '${widget.liabilityAccount.name} · $memo';
+        (widget.details?.entry.memo ?? widget.details?.merchantName ?? '')
+            .trim();
+    final defaultName = _isBalanceConversion
+        ? '${widget.liabilityAccount.name} Balance Installment'
+        : (memo.isEmpty
+            ? '${widget.liabilityAccount.name} Installment'
+            : '${widget.liabilityAccount.name} · $memo');
     _nameCtrl = TextEditingController(text: defaultName);
     _monthsCtrl = TextEditingController(text: '3');
+    _anchorDate = widget.details?.entry.date ??
+        widget.anchorDate ??
+        formatIsoDate(DateTime.now());
     _firstDueDate = _suggestFirstDueDate(
-      widget.details.entry.date,
+      _anchorDate,
       widget.liabilityAccount.dueDay,
     );
   }
@@ -82,6 +98,7 @@ class _ConvertToInstallmentSheetState
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _principalCtrl.dispose();
     _monthsCtrl.dispose();
     _monthlyCtrl.dispose();
     super.dispose();
@@ -103,7 +120,10 @@ class _ConvertToInstallmentSheetState
 
   void _applyTerm(int months, CurrencySpec spec) {
     _monthsCtrl.text = months.toString();
-    final perMonth = widget.principalMinor ~/ months;
+    final effectivePrincipal = _isBalanceConversion
+        ? (parseMinorInput(_principalCtrl.text, spec) ?? widget.principalMinor)
+        : widget.principalMinor;
+    final perMonth = effectivePrincipal ~/ months;
     _monthlyCtrl.text = editableMajor(perMonth, spec);
   }
 
@@ -144,6 +164,9 @@ class _ConvertToInstallmentSheetState
 
     if (!_init && accounts.isNotEmpty) {
       _init = true;
+      if (_isBalanceConversion) {
+        _principalCtrl.text = editableMajor(widget.principalMinor, spec);
+      }
       _applyTerm(3, spec);
       _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
     }
@@ -151,18 +174,23 @@ class _ConvertToInstallmentSheetState
       _interestExpenseUuid = _defaultInterestExpenseUuid(expenseAccounts);
     }
 
+    final effectivePrincipalMinor = _isBalanceConversion
+        ? (parseMinorInput(_principalCtrl.text, spec) ?? 0)
+        : widget.principalMinor;
     final months = int.tryParse(_monthsCtrl.text.trim()) ?? 0;
     final monthlyMinor = parseMinorInput(_monthlyCtrl.text, spec) ?? 0;
     final totalPayableMinor =
         months > 0 && monthlyMinor > 0 ? monthlyMinor * months : 0;
     final isZeroPercentFloor = totalPayableMinor > 0 &&
-        totalPayableMinor < widget.principalMinor &&
-        (widget.principalMinor - totalPayableMinor) < months;
-    final totalInterestMinor = totalPayableMinor > widget.principalMinor
-        ? totalPayableMinor - widget.principalMinor
+        effectivePrincipalMinor > 0 &&
+        totalPayableMinor < effectivePrincipalMinor &&
+        (effectivePrincipalMinor - totalPayableMinor) < months;
+    final totalInterestMinor = totalPayableMinor > effectivePrincipalMinor
+        ? totalPayableMinor - effectivePrincipalMinor
         : 0;
 
     final nameHasError = _submitted && _nameCtrl.text.trim().isEmpty;
+    final principalHasError = _submitted && effectivePrincipalMinor <= 0;
     final monthsHasError = _submitted && months < 1;
     final monthlyHasError = _submitted && monthlyMinor <= 0;
 
@@ -180,7 +208,9 @@ class _ConvertToInstallmentSheetState
           children: [
             const HyperSheetHandle(),
             Text(
-              'Convert to Installment',
+              _isBalanceConversion
+                  ? 'Convert Balance to Installment'
+                  : 'Convert to Installment',
               style: theme.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
@@ -210,7 +240,7 @@ class _ConvertToInstallmentSheetState
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '${widget.liabilityAccount.name} · ${formatMinor(widget.principalMinor, spec)}',
+                          '${widget.liabilityAccount.name} · ${formatMinor(effectivePrincipalMinor > 0 ? effectivePrincipalMinor : widget.principalMinor, spec)}',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
                             color: ReportLensColors.cardAndLoanPayments,
@@ -221,9 +251,11 @@ class _ConvertToInstallmentSheetState
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    isRevolvingCc
-                        ? 'Creates a monthly installment plan on ${widget.liabilityAccount.name}.'
-                        : 'Creates a monthly installment plan linked to ${widget.liabilityAccount.name}. Zero duplicate expense is logged — each future payment reduces your balance owed.',
+                    _isBalanceConversion
+                        ? 'Converts a full or partial statement balance on ${widget.liabilityAccount.name} into monthly installments. Zero ledger entry is posted today — future payments reduce card liability and book interest as paid.'
+                        : (isRevolvingCc
+                            ? 'Creates a monthly installment plan on ${widget.liabilityAccount.name}.'
+                            : 'Creates a monthly installment plan linked to ${widget.liabilityAccount.name}. Zero duplicate expense is logged — each future payment reduces your balance owed.'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -231,6 +263,42 @@ class _ConvertToInstallmentSheetState
                 ],
               ),
             ),
+            if (_isBalanceConversion) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _principalCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() {}),
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Principal to Convert (${spec.code})',
+                  prefixText: '${spec.symbol} ',
+                  required: true,
+                  hasError: principalHasError,
+                  errorText: 'Enter a valid amount',
+                ),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Statement / Anchor Date'),
+                subtitle: Text(_anchorDate),
+                trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                onTap: () async {
+                  final initial = parseIsoDate(_anchorDate) ?? DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: initial,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100),
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _anchorDate = formatIsoDate(picked));
+                  }
+                },
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: _nameCtrl,
@@ -392,6 +460,7 @@ class _ConvertToInstallmentSheetState
                         : () async {
                             final name = _nameCtrl.text.trim();
                             if (name.isEmpty ||
+                                effectivePrincipalMinor <= 0 ||
                                 months < 1 ||
                                 monthlyMinor <= 0) {
                               setState(() => _submitted = true);
@@ -405,7 +474,8 @@ class _ConvertToInstallmentSheetState
                                     name: name,
                                     liabilityAccountUuid:
                                         widget.liabilityAccount.uuid,
-                                    totalPrincipalMinor: widget.principalMinor,
+                                    totalPrincipalMinor:
+                                        effectivePrincipalMinor,
                                     months: months,
                                     monthlyAmountMinor: monthlyMinor,
                                     firstDueDate: _firstDueDate,
@@ -417,10 +487,10 @@ class _ConvertToInstallmentSheetState
                                         totalInterestMinor > 0
                                             ? _interestExpenseUuid
                                             : null,
-                                    sourceEntryUuid: widget.details.entry.uuid,
-                                    sourceEntryDate: widget.details.entry.date,
+                                    sourceEntryUuid: widget.details?.entry.uuid,
+                                    sourceEntryDate: _anchorDate,
                                     merchantUuid:
-                                        widget.details.entry.merchantUuid,
+                                        widget.details?.entry.merchantUuid,
                                     providerUuid:
                                         widget.liabilityAccount.providerUuid,
                                   );

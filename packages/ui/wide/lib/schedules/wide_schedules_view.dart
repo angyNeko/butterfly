@@ -161,6 +161,16 @@ class _WideSchedulesViewState extends ConsumerState<WideSchedulesView> {
                   item: item,
                   spec: spec,
                   liabilityAccounts: liabilityAccounts,
+                  onLinkScheduleToLiability: ({
+                    required String scheduleUuid,
+                    required String liabilityAccountUuid,
+                  }) =>
+                      ref
+                          .read(scheduleActionsProvider)
+                          .linkScheduleToLiability(
+                            scheduleUuid: scheduleUuid,
+                            liabilityAccountUuid: liabilityAccountUuid,
+                          ),
                   onLinkUnlinkedPayment: (payment, occ) => ref
                       .read(scheduleActionsProvider)
                       .linkExistingPaymentToDue(

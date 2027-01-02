@@ -565,6 +565,165 @@ void main() {
         expect(drift.single.excessScheduledPrincipalMinor, 800000);
       },
     );
+
+    test(
+      'unlinked installment schedule matching a BNPL account is NOT double-counted as unscheduled balance while staying in drift provider',
+      () async {
+        const cashGroup = AccountGroup(
+          uuid: 'g-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const bnplGroup = AccountGroup(
+          uuid: 'g-bnpl',
+          name: 'BNPL & Loans',
+          nature: AccountNature.liability,
+        );
+        const cash = LedgerAccount(
+          uuid: 'a-cash',
+          accountGroupUuid: 'g-cash',
+          currencyCode: 'PHP',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const lazPay = LedgerAccount(
+          uuid: 'a-laz',
+          accountGroupUuid: 'g-bnpl',
+          currencyCode: 'PHP',
+          name: 'LazPayLater',
+          nature: AccountNature.liability,
+        );
+        const luvit = LedgerAccount(
+          uuid: 'a-luvit',
+          accountGroupUuid: 'g-bnpl',
+          currencyCode: 'PHP',
+          name: 'Luvit',
+          nature: AccountNature.liability,
+          dueDay: 30,
+        );
+
+        // Unlinked LazPayLater schedule (liabilityAccountUuid == null, accountUuid == null).
+        final unlinkedLazSched = LedgerSchedule(
+          uuid: 's-laz-unlinked',
+          name: 'LazPayLater',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          nextRunDate: '2027-01-16',
+          remainingCycles: 1,
+          templateJson: const ScheduleTemplate(
+            amountMinor: 694253,
+            currencyCode: 'PHP',
+          ).toJsonString(),
+        );
+        const lazOcc = ScheduleOccurrence(
+          uuid: 'occ-laz-unlinked',
+          scheduleUuid: 's-laz-unlinked',
+          sequence: 1,
+          dueDate: '2027-01-16',
+          amountMinor: 694253,
+          principalMinor: 694253,
+          currencyCode: 'PHP',
+          status: ScheduleOccurrenceStatus.unpaid,
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            accountBalancesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                AccountBalance(account: cash, balanceMinor: 4213424),
+                AccountBalance(account: lazPay, balanceMinor: 798519),
+                AccountBalance(account: luvit, balanceMinor: 612901),
+              ]),
+            ),
+            accountsProvider.overrideWith(
+              (ref) => Stream.value(const [cash, lazPay, luvit]),
+            ),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [cashGroup, bnplGroup]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith(
+              (ref) => Stream.value([unlinkedLazSched]),
+            ),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => Stream.value(const [lazOcc]),
+            ),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            projectionScenarioProvider.overrideWith(
+              (ref) => Stream.value(const ProjectionScenario()),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(30).overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+            activityFeedProvider(
+              const ActivityFilter(
+                accountUuid: 'a-laz',
+                limit: 120,
+              ),
+            ).overrideWith((ref) => Stream.value(const [])),
+            currentLocalDateProvider.overrideWith(
+              () => _FixedDateNotifier('2027-01-02'),
+            ),
+            currentBudgetCycleDateProvider.overrideWith(
+              () => _FixedBudgetCycleNotifier('2027-01-02'),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final snapCompleter = Completer<ForecastInputSnapshot>();
+        final sub = container.listen(forecastInputSnapshotProvider, (_, next) {
+          if (next is AsyncData<ForecastInputSnapshot> &&
+              !snapCompleter.isCompleted) {
+            snapCompleter.complete(next.value);
+          }
+        });
+        addTearDown(sub.close);
+        final snap = await snapCompleter.future.timeout(
+          const Duration(seconds: 2),
+        );
+
+        // LazPayLater must NOT be double-counted as an unscheduled BNPL balance.
+        expect(
+          snap.existingCardBalancesDue.where((d) => d.accountUuid == lazPay.uuid),
+          isEmpty,
+        );
+        // Luvit still has no matching schedule, so it stays projected.
+        final luvitDue = snap.existingCardBalancesDue
+            .where((d) => d.accountUuid == luvit.uuid)
+            .single;
+        expect(luvitDue.amountMinor, 612901);
+
+        // Drift provider still flags the unlinked LazPayLater schedule with suggested account.
+        final drift = container.read(creditScheduleDriftProvider);
+        expect(drift, hasLength(1));
+        expect(drift.single.isUnlinkedSchedule, isTrue);
+        expect(drift.single.suggestedLiabilityAccountUuid, lazPay.uuid);
+        expect(drift.single.suggestedLiabilityAccountName, 'LazPayLater');
+        expect(drift.single.ledgerBalanceMinor, 798519);
+      },
+    );
   });
 }
 

@@ -156,6 +156,11 @@ class CreditScheduleDriftItem {
   /// liability account (e.g. legacy `XIAOMI Loan` before linking `Home Credit`).
   final String? liabilityAccountUuid;
   final String liabilityAccountName;
+  /// Best-guess matching liability account for an unlinked installment schedule
+  /// (e.g., `LazPayLater` schedule -> `LazPayLater` BNPL account), used for
+  /// 1-tap linking and surfacing unlinked payments without mutating the DB.
+  final String? suggestedLiabilityAccountUuid;
+  final String? suggestedLiabilityAccountName;
   final bool isRevolvingCreditCard;
   final int ledgerBalanceMinor;
   final int scheduledUnpaidPrincipalMinor;
@@ -168,6 +173,8 @@ class CreditScheduleDriftItem {
   const CreditScheduleDriftItem({
     required this.liabilityAccountUuid,
     required this.liabilityAccountName,
+    this.suggestedLiabilityAccountUuid,
+    this.suggestedLiabilityAccountName,
     this.isRevolvingCreditCard = false,
     required this.ledgerBalanceMinor,
     required this.scheduledUnpaidPrincipalMinor,
@@ -289,14 +296,122 @@ abstract final class CreditPaymentReconciler {
     return null;
   }
 
+  static String _normalizeLabel(String raw) =>
+      raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+  static const Map<String, List<String>> _bnplAliasGroups = {
+    'lazpaylater': ['lazpaylater', 'lazada'],
+    'lazada': ['lazpaylater', 'lazada'],
+    'spaylater': ['spaylater', 'shopee'],
+    'shopee': ['spaylater', 'shopee'],
+    'gloan': ['gloan', 'gcashloan'],
+    'ggives': ['ggives', 'gcashgives'],
+    'billease': ['billease'],
+    'atome': ['atome'],
+    'homecredit': ['homecredit'],
+  };
+
+  /// Best-effort match from an active **unlinked** `ScheduleKind.installment`
+  /// schedule to an active user liability account by normalized name,
+  /// `matchKeywords`, or known BNPL aliases (e.g. `Lazada` ↔ `LazPayLater`).
+  ///
+  /// Returns `null` if [schedule] is already linked, inactive, not an
+  /// installment, or has no confident name/keyword match.
+  static LedgerAccount? suggestLiabilityForUnlinkedSchedule({
+    required LedgerSchedule schedule,
+    required List<LedgerAccount> allAccounts,
+  }) {
+    if (!schedule.active || schedule.kind != ScheduleKind.installment) {
+      return null;
+    }
+    if (resolveScheduleLiabilityUuid(
+          schedule: schedule,
+          allAccounts: allAccounts,
+        ) !=
+        null) {
+      return null;
+    }
+
+    final tmpl = ScheduleTemplate.fromJsonString(schedule.templateJson);
+    final schedCcy = tmpl.currencyCode.trim().toUpperCase();
+    final schedNorm = _normalizeLabel(schedule.name);
+    if (schedNorm.length < 3) return null;
+
+    final schedTokens = <String>{schedNorm};
+    for (final entry in _bnplAliasGroups.entries) {
+      if (schedNorm.contains(entry.key)) {
+        schedTokens.addAll(entry.value);
+      }
+    }
+
+    final candidates = allAccounts
+        .where(
+          (a) =>
+              !a.isSystem &&
+              !a.archived &&
+              a.nature == AccountNature.liability &&
+              (schedCcy.isEmpty ||
+                  a.currencyCode.trim().toUpperCase() == schedCcy),
+        )
+        .toList(growable: false);
+
+    LedgerAccount? best;
+    var bestScore = 0;
+
+    for (final acc in candidates) {
+      final accNorm = _normalizeLabel(acc.name);
+      if (accNorm.length < 3) continue;
+
+      var score = 0;
+      if (accNorm == schedNorm) {
+        score = 1000 + accNorm.length;
+      } else if (accNorm.length >= 4 && schedNorm.contains(accNorm)) {
+        score = 600 + accNorm.length;
+      } else if (schedNorm.length >= 4 && accNorm.contains(schedNorm)) {
+        score = 500 + schedNorm.length;
+      } else {
+        for (final kw in acc.matchKeywords) {
+          final kwNorm = _normalizeLabel(kw);
+          if (kwNorm.length >= 4 && schedNorm.contains(kwNorm)) {
+            score = math.max(score, 400 + kwNorm.length);
+          }
+        }
+        if (score == 0) {
+          for (final tok in schedTokens) {
+            if (tok.length >= 4 && accNorm.contains(tok)) {
+              score = math.max(score, 300 + tok.length);
+            }
+          }
+        }
+      }
+
+      if (score > bestScore ||
+          (score > 0 &&
+              score == bestScore &&
+              best != null &&
+              acc.uuid.compareTo(best.uuid) < 0)) {
+        best = acc;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
   /// Returns `true` when [liability] has at least one active unpaid child
   /// `ScheduleOccurrence` or an active static `ScheduleKind.installment`
   /// schedule with remaining cycles.
+  ///
+  /// When [includeMatchingUnlinkedInstallments] is `true` (default), also
+  /// returns `true` if an active unlinked `ScheduleKind.installment` schedule
+  /// with unpaid occurrences in the same currency matches [liability] by
+  /// name/alias (preventing `forecastInputSnapshotProvider` from projecting a
+  /// duplicate unscheduled BNPL balance on top of the active schedule).
   static bool hasActiveUnpaidOccurrencesForLiability({
     required LedgerAccount liability,
     required List<LedgerAccount> allAccounts,
     required List<LedgerSchedule> schedules,
     required List<ScheduleOccurrence> occurrences,
+    bool includeMatchingUnlinkedInstallments = true,
   }) {
     final targetCcy = liability.currencyCode.toUpperCase();
     final unpaidSchedUuids = <String>{
@@ -308,11 +423,19 @@ abstract final class CreditPaymentReconciler {
     };
 
     for (final sched in schedules) {
-      if (!isScheduleLinkedToLiability(
+      final isDirectlyLinked = isScheduleLinkedToLiability(
         schedule: sched,
         liability: liability,
         allAccounts: allAccounts,
-      )) {
+      );
+      final isMatchingUnlinked = !isDirectlyLinked &&
+          includeMatchingUnlinkedInstallments &&
+          suggestLiabilityForUnlinkedSchedule(
+                schedule: sched,
+                allAccounts: allAccounts,
+              )?.uuid ==
+              liability.uuid;
+      if (!isDirectlyLinked && !isMatchingUnlinked) {
         continue;
       }
       if (unpaidSchedUuids.contains(sched.uuid)) return true;
@@ -808,17 +931,32 @@ abstract final class CreditPaymentReconciler {
         );
         if (unpaidPrincipal <= 0) continue;
         final ccy = occs.first.currencyCode.toUpperCase();
+        final suggested = suggestLiabilityForUnlinkedSchedule(
+          schedule: sched,
+          allAccounts: allAccounts,
+        );
+        final suggestedBal =
+            suggested != null ? (balByUuid[suggested.uuid]?.balanceMinor ?? 0) : 0;
+        final suggestedUnlinkedPayments = suggested != null
+            ? (unlinkedPaymentsByLiability[suggested.uuid] ?? const [])
+            : const <UnlinkedPostedDebtPayment>[];
         items.add(
           CreditScheduleDriftItem(
             liabilityAccountUuid: null,
             liabilityAccountName: sched.name,
-            isRevolvingCreditCard: false,
-            ledgerBalanceMinor: 0,
+            suggestedLiabilityAccountUuid: suggested?.uuid,
+            suggestedLiabilityAccountName: suggested?.name,
+            isRevolvingCreditCard: suggested != null &&
+                isRevolvingCreditCardAccount(suggested, groupById),
+            ledgerBalanceMinor: suggestedBal,
             scheduledUnpaidPrincipalMinor: unpaidPrincipal,
-            excessScheduledPrincipalMinor: unpaidPrincipal,
+            excessScheduledPrincipalMinor:
+                math.max(0, unpaidPrincipal - math.max(0, suggestedBal)),
             schedules: List<LedgerSchedule>.unmodifiable([sched]),
             unpaidOccurrences: List<ScheduleOccurrence>.unmodifiable(occs),
-            unlinkedPayments: const [],
+            unlinkedPayments: List<UnlinkedPostedDebtPayment>.unmodifiable(
+              suggestedUnlinkedPayments,
+            ),
             currencyCode: ccy,
           ),
         );

@@ -192,6 +192,37 @@ class ScheduleActions {
     }
   }
 
+  /// Links an unlinked installment/card-payment [scheduleUuid] to
+  /// [liabilityAccountUuid] without posting any ledger entry.
+  Future<void> linkScheduleToLiability({
+    required String scheduleUuid,
+    required String liabilityAccountUuid,
+  }) async {
+    final sched = await schedules.getByUuid(scheduleUuid);
+    if (sched == null) return;
+    final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
+    final updatedTpl = ScheduleTemplate(
+      amountMinor: tmpl.amountMinor,
+      currencyCode: tmpl.currencyCode,
+      expenseOrIncomeAccountUuid: tmpl.expenseOrIncomeAccountUuid,
+      paymentOrDepositAccountUuid: tmpl.paymentOrDepositAccountUuid,
+      liabilityAccountUuid: liabilityAccountUuid,
+      interestExpenseAccountUuid: tmpl.interestExpenseAccountUuid,
+      sourceEntryUuid: tmpl.sourceEntryUuid,
+      sourceEntryDate: tmpl.sourceEntryDate,
+      tagUuids: tmpl.tagUuids,
+      memo: tmpl.memo,
+      isVariableAmount: tmpl.isVariableAmount,
+      useRollingAverage: tmpl.useRollingAverage,
+    );
+    await schedules.upsert(
+      sched.copyWith(
+        accountUuid: liabilityAccountUuid,
+        templateJson: updatedTpl.toJsonString(),
+      ),
+    );
+  }
+
   /// Books missing opening principal for an existing loan/BNPL schedule against
   /// `SYS_OPENING_EQUITY` via [LedgerRepository.postLoanOpeningBalance],
   /// optionally linking an unlinked installment schedule to
@@ -211,29 +242,10 @@ class ScheduleActions {
     }
     if (linkUnlinkedScheduleUuid != null &&
         linkUnlinkedScheduleUuid.isNotEmpty) {
-      final sched = await schedules.getByUuid(linkUnlinkedScheduleUuid);
-      if (sched != null) {
-        final tmpl = ScheduleTemplate.fromJsonString(sched.templateJson);
-        final updatedTpl = ScheduleTemplate(
-          amountMinor: tmpl.amountMinor,
-          currencyCode: tmpl.currencyCode,
-          expenseOrIncomeAccountUuid: tmpl.expenseOrIncomeAccountUuid,
-          paymentOrDepositAccountUuid: tmpl.paymentOrDepositAccountUuid,
-          liabilityAccountUuid: liabilityAccountUuid,
-          interestExpenseAccountUuid: tmpl.interestExpenseAccountUuid,
-          sourceEntryUuid: tmpl.sourceEntryUuid,
-          sourceEntryDate: tmpl.sourceEntryDate,
-          tagUuids: tmpl.tagUuids,
-          memo: tmpl.memo,
-          isVariableAmount: tmpl.isVariableAmount,
-          useRollingAverage: tmpl.useRollingAverage,
-        );
-        await schedules.upsert(
-          sched.copyWith(
-            templateJson: updatedTpl.toJsonString(),
-          ),
-        );
-      }
+      await linkScheduleToLiability(
+        scheduleUuid: linkUnlinkedScheduleUuid,
+        liabilityAccountUuid: liabilityAccountUuid,
+      );
     }
     return ledger!.postLoanOpeningBalance(
       date: date,

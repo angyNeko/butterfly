@@ -961,8 +961,11 @@ final creditScheduleDriftProvider = Provider<List<CreditScheduleDriftItem>>(
 
     final unlinkedByLiability = <String, List<UnlinkedPostedDebtPayment>>{};
     for (final item in initialDrift) {
-      final liabUuid = item.liabilityAccountUuid;
-      if (liabUuid == null) continue;
+      final liabUuid =
+          item.liabilityAccountUuid ?? item.suggestedLiabilityAccountUuid;
+      if (liabUuid == null || unlinkedByLiability.containsKey(liabUuid)) {
+        continue;
+      }
       List<EntryWithDetails> entries = const [];
       try {
         entries = ref

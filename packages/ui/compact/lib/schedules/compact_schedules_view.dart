@@ -266,6 +266,16 @@ class _CompactSchedulesBodyState extends ConsumerState<CompactSchedulesBody> {
                       item: item,
                       spec: defaultSpec,
                       liabilityAccounts: liabilityAccounts,
+                      onLinkScheduleToLiability: ({
+                        required String scheduleUuid,
+                        required String liabilityAccountUuid,
+                      }) =>
+                          ref
+                              .read(scheduleActionsProvider)
+                              .linkScheduleToLiability(
+                                scheduleUuid: scheduleUuid,
+                                liabilityAccountUuid: liabilityAccountUuid,
+                              ),
                       onLinkUnlinkedPayment: (payment, occ) => ref
                           .read(scheduleActionsProvider)
                           .linkExistingPaymentToDue(

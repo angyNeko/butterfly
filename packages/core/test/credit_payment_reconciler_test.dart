@@ -532,5 +532,75 @@ void main() {
       );
       expect(noDrift, isEmpty);
     });
+
+    test('suggestLiabilityForUnlinkedSchedule matches BNPL aliases and prevents duplicate unscheduled projection', () {
+      final unlinkedLazada = LedgerSchedule(
+        uuid: 's-laz-unlinked',
+        name: 'Lazada Installment',
+        kind: ScheduleKind.installment,
+        timingMode: ScheduleTimingMode.manual,
+        nextRunDate: '2027-01-16',
+        remainingCycles: 1,
+        templateJson: const ScheduleTemplate(
+          amountMinor: 694253,
+          currencyCode: 'PHP',
+        ).toJsonString(),
+      );
+      const occ = ScheduleOccurrence(
+        uuid: 'o-laz-u1',
+        scheduleUuid: 's-laz-unlinked',
+        sequence: 1,
+        dueDate: '2027-01-16',
+        amountMinor: 694253,
+        principalMinor: 694253,
+        currencyCode: 'PHP',
+      );
+
+      final suggested =
+          CreditPaymentReconciler.suggestLiabilityForUnlinkedSchedule(
+        schedule: unlinkedLazada,
+        allAccounts: allAccounts,
+      );
+      expect(suggested?.uuid, lazPay.uuid);
+
+      expect(
+        CreditPaymentReconciler.hasActiveUnpaidOccurrencesForLiability(
+          liability: lazPay,
+          allAccounts: allAccounts,
+          schedules: [unlinkedLazada],
+          occurrences: const [occ],
+        ),
+        isTrue,
+      );
+
+      final drift = CreditPaymentReconciler.detectScheduleLedgerDrift(
+        balances: const [
+          AccountBalance(account: lazPay, balanceMinor: 798519),
+        ],
+        groupById: groupById,
+        allAccounts: allAccounts,
+        schedules: [unlinkedLazada],
+        occurrences: const [occ],
+        unlinkedPaymentsByLiability: {
+          lazPay.uuid: const [
+            UnlinkedPostedDebtPayment(
+              entryUuid: 'e-dec24',
+              date: '2026-12-24',
+              principalMinor: 300000,
+              totalOutflowMinor: 300000,
+              currencyCode: 'PHP',
+              fromWalletUuid: 'w-maya',
+              fromWalletName: 'Maya Wallet',
+              liabilityAccountUuid: 'loan-laz',
+            ),
+          ],
+        },
+      );
+      expect(drift, hasLength(1));
+      expect(drift.single.isUnlinkedSchedule, isTrue);
+      expect(drift.single.suggestedLiabilityAccountUuid, lazPay.uuid);
+      expect(drift.single.ledgerBalanceMinor, 798519);
+      expect(drift.single.unlinkedPayments, hasLength(1));
+    });
   });
 }

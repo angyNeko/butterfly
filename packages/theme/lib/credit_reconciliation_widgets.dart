@@ -518,15 +518,21 @@ class _DriftItemRow extends StatelessWidget {
 
 /// Interactive reconciliation sheet allowing users to resolve a
 /// [CreditScheduleDriftItem] by:
-/// 1) Linking already-posted unlinked debt payments to unpaid occurrences,
-/// 2) Marking historical unpaid occurrences paid (zero new ledger entries), or
-/// 3) Booking missing opening principal via `postLoanOpeningBalance` (with a
-///    liability picker when [item.isUnlinkedSchedule] is true).
+/// 1) Linking an unlinked installment schedule to its Loan/BNPL account (no
+///    ledger entry posted),
+/// 2) Linking already-posted unlinked debt payments to unpaid occurrences,
+/// 3) Marking historical/stale unpaid occurrences paid (zero new ledger
+///    entries), or
+/// 4) Booking missing opening **principal only** via `postLoanOpeningBalance`.
 Future<void> showCreditScheduleDriftReconcileDialog(
   BuildContext context, {
   required CreditScheduleDriftItem item,
   required CurrencySpec spec,
   required List<LedgerAccount> liabilityAccounts,
+  Future<void> Function({
+    required String scheduleUuid,
+    required String liabilityAccountUuid,
+  })? onLinkScheduleToLiability,
   required Future<void> Function(
     UnlinkedPostedDebtPayment payment,
     ScheduleOccurrence occurrence,
@@ -547,6 +553,7 @@ Future<void> showCreditScheduleDriftReconcileDialog(
       item: item,
       spec: spec,
       liabilityAccounts: liabilityAccounts,
+      onLinkScheduleToLiability: onLinkScheduleToLiability,
       onLinkUnlinkedPayment: onLinkUnlinkedPayment,
       onMarkPastOccurrencesPaid: onMarkPastOccurrencesPaid,
       onBookMissingOpeningPrincipal: onBookMissingOpeningPrincipal,
@@ -558,6 +565,10 @@ class _CreditScheduleDriftReconcileSheet extends StatefulWidget {
   final CreditScheduleDriftItem item;
   final CurrencySpec spec;
   final List<LedgerAccount> liabilityAccounts;
+  final Future<void> Function({
+    required String scheduleUuid,
+    required String liabilityAccountUuid,
+  })? onLinkScheduleToLiability;
   final Future<void> Function(
     UnlinkedPostedDebtPayment payment,
     ScheduleOccurrence occurrence,
@@ -574,6 +585,7 @@ class _CreditScheduleDriftReconcileSheet extends StatefulWidget {
     required this.item,
     required this.spec,
     required this.liabilityAccounts,
+    this.onLinkScheduleToLiability,
     required this.onLinkUnlinkedPayment,
     required this.onMarkPastOccurrencesPaid,
     required this.onBookMissingOpeningPrincipal,
@@ -587,6 +599,7 @@ class _CreditScheduleDriftReconcileSheet extends StatefulWidget {
 class _CreditScheduleDriftReconcileSheetState
     extends State<_CreditScheduleDriftReconcileSheet> {
   final Set<String> _selectedOccUuids = {};
+  late final TextEditingController _openingPrincipalCtrl;
   String? _selectedLiabilityUuid;
   bool _busy = false;
   String? _error;
@@ -595,7 +608,35 @@ class _CreditScheduleDriftReconcileSheetState
   void initState() {
     super.initState();
     _selectedLiabilityUuid = widget.item.liabilityAccountUuid ??
+        widget.item.suggestedLiabilityAccountUuid ??
         widget.liabilityAccounts.firstOrNull?.uuid;
+    final defaultPrincipalMinor = widget.item.isUnlinkedSchedule
+        ? widget.item.scheduledUnpaidPrincipalMinor
+        : widget.item.excessScheduledPrincipalMinor;
+    _openingPrincipalCtrl = TextEditingController(
+      text: _formatMajorForInput(defaultPrincipalMinor, widget.spec),
+    );
+  }
+
+  @override
+  void dispose() {
+    _openingPrincipalCtrl.dispose();
+    super.dispose();
+  }
+
+  static String _formatMajorForInput(int minor, CurrencySpec spec) {
+    final factor = spec.minorUnitFactor;
+    if (factor <= 1) return minor.toString();
+    final decimals = factor == 100 ? 2 : (factor == 1000 ? 3 : 2);
+    return (minor / factor).toStringAsFixed(decimals);
+  }
+
+  static int? _parseMajorToMinor(String raw, CurrencySpec spec) {
+    final cleaned = raw.replaceAll(',', '').trim();
+    if (cleaned.isEmpty) return null;
+    final parsed = double.tryParse(cleaned);
+    if (parsed == null || parsed <= 0) return null;
+    return (parsed * spec.minorUnitFactor).round();
   }
 
   Future<void> _runAction(Future<void> Function() action) async {
@@ -621,12 +662,23 @@ class _CreditScheduleDriftReconcileSheetState
     final t = CreditReconciliationTheme.of(context);
     final item = widget.item;
     final firstUnpaid = item.unpaidOccurrences.firstOrNull;
+    final firstScheduleUuid = item.schedules.firstOrNull?.uuid;
     final missingPrincipalMinor = item.isUnlinkedSchedule
         ? item.scheduledUnpaidPrincipalMinor
         : item.excessScheduledPrincipalMinor;
+    final selectedAccount = widget.liabilityAccounts
+        .where((a) => a.uuid == _selectedLiabilityUuid)
+        .firstOrNull;
+    final canLinkOnly = item.isUnlinkedSchedule &&
+        widget.onLinkScheduleToLiability != null &&
+        firstScheduleUuid != null &&
+        _selectedLiabilityUuid != null;
     final canBookOpening = _selectedLiabilityUuid != null &&
         missingPrincipalMinor > 0 &&
-        !item.isRevolvingCreditCard;
+        !item.isRevolvingCreditCard &&
+        (!item.isUnlinkedSchedule || item.ledgerBalanceMinor == 0);
+    final allSelected = item.unpaidOccurrences.isNotEmpty &&
+        _selectedOccUuids.length == item.unpaidOccurrences.length;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -650,43 +702,24 @@ class _CreditScheduleDriftReconcileSheetState
             const SizedBox(height: 6),
             Text(
               item.isUnlinkedSchedule
-                  ? 'This installment plan is not linked to a Loan/BNPL account yet (${CreditReconciliationTheme.formatMoney(item.scheduledUnpaidPrincipalMinor, widget.spec)} remaining).'
+                  ? (item.suggestedLiabilityAccountName != null
+                      ? 'Unlinked schedule (${CreditReconciliationTheme.formatMoney(item.scheduledUnpaidPrincipalMinor, widget.spec)} remaining) · '
+                          '${item.suggestedLiabilityAccountName} ledger owed: '
+                          '${CreditReconciliationTheme.formatMoney(item.ledgerBalanceMinor, widget.spec)}'
+                      : 'This installment plan is not linked to a Loan/BNPL account yet (${CreditReconciliationTheme.formatMoney(item.scheduledUnpaidPrincipalMinor, widget.spec)} remaining).')
                   : 'Ledger owed: ${CreditReconciliationTheme.formatMoney(item.ledgerBalanceMinor, widget.spec)} · '
                       'Scheduled principal: ${CreditReconciliationTheme.formatMoney(item.scheduledUnpaidPrincipalMinor, widget.spec)}',
               style: t.subtitleStyle,
             ),
-            if (item.unlinkedPayments.isNotEmpty && firstUnpaid != null) ...[
+            if (canLinkOnly) ...[
               SizedBox(height: t.sectionGap + 4),
-              Text('1. Link Unlinked Debt Payments', style: t.titleStyle),
-              SizedBox(height: t.itemGap),
-              for (final payment in item.unlinkedPayments.take(3)) ...[
-                _UnlinkedPaymentRow(
-                  payment: payment,
-                  dueAmountMinor: firstUnpaid.amountMinor,
-                  spec: widget.spec,
-                  busy: _busy,
-                  onTap: () => _runAction(
-                    () => widget.onLinkUnlinkedPayment(payment, firstUnpaid),
-                  ),
-                ),
-                SizedBox(height: t.itemGap),
-              ],
-            ],
-            if (canBookOpening) ...[
-              SizedBox(height: t.sectionGap + 2),
-              Text(
-                item.isUnlinkedSchedule
-                    ? 'Link Account & Book Opening Principal'
-                    : 'Book Missing Opening Principal',
-                style: t.titleStyle,
-              ),
+              Text('Link Schedule to Loan / BNPL Account', style: t.titleStyle),
               const SizedBox(height: 4),
               Text(
-                'Posts ${CreditReconciliationTheme.formatMoney(missingPrincipalMinor, widget.spec)} against Opening Balance Equity without affecting wallet cash or spending.',
+                'Links this schedule to your account without creating any ledger entry.',
                 style: t.subtitleStyle,
               ),
-              if (item.isUnlinkedSchedule &&
-                  widget.liabilityAccounts.isNotEmpty) ...[
+              if (widget.liabilityAccounts.isNotEmpty) ...[
                 SizedBox(height: t.itemGap),
                 DropdownButtonFormField<String>(
                   initialValue: widget.liabilityAccounts
@@ -710,31 +743,127 @@ class _CreditScheduleDriftReconcileSheetState
                 onPressed: _busy
                     ? null
                     : () => _runAction(
-                          () => widget.onBookMissingOpeningPrincipal(
+                          () => widget.onLinkScheduleToLiability!(
+                            scheduleUuid: firstScheduleUuid,
                             liabilityAccountUuid: _selectedLiabilityUuid!,
-                            unpaidPrincipalMinor: missingPrincipalMinor,
-                            linkUnlinkedScheduleUuid: item.isUnlinkedSchedule
-                                ? item.schedules.firstOrNull?.uuid
-                                : null,
                           ),
                         ),
+                icon: const Icon(Icons.link_rounded, size: 18),
+                label: Text(
+                  selectedAccount != null
+                      ? 'Link to ${selectedAccount.name} (No Ledger Entry)'
+                      : 'Link Schedule to Account',
+                  style: t.actionLabelStyle,
+                ),
+              ),
+            ],
+            if (item.unlinkedPayments.isNotEmpty && firstUnpaid != null) ...[
+              SizedBox(height: t.sectionGap + 4),
+              Text('Link Unlinked Debt Payments', style: t.titleStyle),
+              SizedBox(height: t.itemGap),
+              for (final payment in item.unlinkedPayments.take(5)) ...[
+                _UnlinkedPaymentRow(
+                  payment: payment,
+                  dueAmountMinor: firstUnpaid.amountMinor,
+                  spec: widget.spec,
+                  busy: _busy,
+                  onTap: () => _runAction(
+                    () => widget.onLinkUnlinkedPayment(payment, firstUnpaid),
+                  ),
+                ),
+                SizedBox(height: t.itemGap),
+              ],
+            ],
+            if (canBookOpening) ...[
+              SizedBox(height: t.sectionGap + 2),
+              Text(
+                item.isUnlinkedSchedule
+                    ? 'Link Account & Book Opening Principal (Principal Only)'
+                    : 'Book Missing Opening Principal (Principal Only)',
+                style: t.titleStyle,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Enter remaining principal only — exclude future interest or fees. Posts against Opening Balance Equity without affecting wallet cash or spending.',
+                style: t.subtitleStyle,
+              ),
+              SizedBox(height: t.itemGap),
+              TextField(
+                controller: _openingPrincipalCtrl,
+                enabled: !_busy,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Remaining Principal Only (${widget.spec.code})',
+                  prefixText: '${widget.spec.symbol} ',
+                ),
+              ),
+              SizedBox(height: t.itemGap),
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () {
+                        final parsedMinor = _parseMajorToMinor(
+                          _openingPrincipalCtrl.text,
+                          widget.spec,
+                        );
+                        if (parsedMinor == null || parsedMinor <= 0) {
+                          setState(
+                            () => _error =
+                                'Enter a valid principal amount greater than 0.',
+                          );
+                          return;
+                        }
+                        _runAction(
+                          () => widget.onBookMissingOpeningPrincipal(
+                            liabilityAccountUuid: _selectedLiabilityUuid!,
+                            unpaidPrincipalMinor: parsedMinor,
+                            linkUnlinkedScheduleUuid: item.isUnlinkedSchedule
+                                ? firstScheduleUuid
+                                : null,
+                          ),
+                        );
+                      },
                 icon: const Icon(Icons.account_balance_rounded, size: 18),
                 label: Text(
-                  'Book ${CreditReconciliationTheme.formatMoney(missingPrincipalMinor, widget.spec)} Opening Principal',
+                  'Book Opening Principal Only',
                   style: t.actionLabelStyle,
                 ),
               ),
             ],
             if (item.unpaidOccurrences.isNotEmpty) ...[
               SizedBox(height: t.sectionGap + 6),
-              Text('Mark Already-Paid Occurrences', style: t.titleStyle),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Mark Already-Paid Occurrences (${item.unpaidOccurrences.length})',
+                      style: t.titleStyle,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                              if (allSelected) {
+                                _selectedOccUuids.clear();
+                              } else {
+                                _selectedOccUuids.addAll(
+                                  item.unpaidOccurrences.map((o) => o.uuid),
+                                );
+                              }
+                            }),
+                    child: Text(allSelected ? 'Clear' : 'Select All'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 2),
               Text(
-                'Checks off past dues without creating duplicate wallet deductions.',
+                'Checks off past or stale dues without creating duplicate wallet deductions.',
                 style: t.subtitleStyle,
               ),
               SizedBox(height: t.itemGap),
-              for (final occ in item.unpaidOccurrences.take(8))
+              for (final occ in item.unpaidOccurrences)
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

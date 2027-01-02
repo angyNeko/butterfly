@@ -163,6 +163,16 @@ class _WideForecastViewState extends ConsumerState<WideForecastView> {
                       item: item,
                       spec: result.currencySpec,
                       liabilityAccounts: liabilityAccounts,
+                      onLinkScheduleToLiability: ({
+                        required String scheduleUuid,
+                        required String liabilityAccountUuid,
+                      }) =>
+                          ref
+                              .read(scheduleActionsProvider)
+                              .linkScheduleToLiability(
+                                scheduleUuid: scheduleUuid,
+                                liabilityAccountUuid: liabilityAccountUuid,
+                              ),
                       onLinkUnlinkedPayment: (payment, occ) => ref
                           .read(scheduleActionsProvider)
                           .linkExistingPaymentToDue(

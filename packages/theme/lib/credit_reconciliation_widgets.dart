@@ -21,6 +21,7 @@ class CreditDueSettlementSelector extends StatelessWidget {
   final ValueChanged<CreditDueSettlementCandidate?> onSelected;
   final ValueChanged<bool> onSplitRemainingChanged;
   final VoidCallback? onPickRemainingDueDate;
+  final bool showBalanceOnlyOption;
 
   const CreditDueSettlementSelector({
     super.key,
@@ -34,6 +35,7 @@ class CreditDueSettlementSelector extends StatelessWidget {
     required this.onSelected,
     required this.onSplitRemainingChanged,
     this.onPickRemainingDueDate,
+    this.showBalanceOnlyOption = true,
   });
 
   @override
@@ -86,15 +88,18 @@ class CreditDueSettlementSelector extends StatelessWidget {
                 : 'Marks the linked due paid in the same entry so it is never double-logged.',
             style: t.subtitleStyle,
           ),
-          SizedBox(height: t.sectionGap),
-          _DueOptionTile(
-            title: 'Balance payment only',
-            subtitle: 'Reduce owed balance without marking a scheduled due',
-            amountLabel: null,
-            selected: selected == null,
-            showMatchBadge: false,
-            onTap: () => onSelected(null),
-          ),
+          if (showBalanceOnlyOption) ...[
+            SizedBox(height: t.sectionGap),
+            _DueOptionTile(
+              title: 'Balance payment only',
+              subtitle: 'Reduce owed balance without marking a scheduled due',
+              amountLabel: null,
+              selected: selected == null,
+              showMatchBadge: false,
+              onTap: () => onSelected(null),
+            ),
+          ] else
+            SizedBox(height: t.sectionGap),
           for (final cand in candidates.take(4)) ...[
             SizedBox(height: t.itemGap),
             _DueOptionTile(

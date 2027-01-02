@@ -2154,6 +2154,8 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
   String? _categoryAccountUuid;
   String? _liabilityAccountUuid;
   String? _interestExpenseAccountUuid;
+  InstallmentOriginationMode _originationMode =
+      InstallmentOriginationMode.newPurchaseAccrual;
   final Set<String> _tagUuids = {};
   bool _isVariableAmount = false;
   bool _useRollingAverage = true;
@@ -2803,10 +2805,18 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
+                if (widget.existing == null) ...[
+                  const SizedBox(height: 10),
+                  InstallmentOriginationModeSelector(
+                    value: _originationMode,
+                    onChanged: (m) => setState(() => _originationMode = m),
+                  ),
+                ],
               ],
             ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: cats.any((a) => a.uuid == _categoryAccountUuid)
                   ? _categoryAccountUuid
                   : null,
@@ -2817,12 +2827,20 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
               ),
               items: [
                 for (final a in cats)
-                  DropdownMenuItem<String?>(value: a.uuid, child: Text(a.name)),
+                  DropdownMenuItem<String?>(
+                    value: a.uuid,
+                    child: Text(
+                      a.name,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  ),
               ],
               onChanged: (v) => setState(() => _categoryAccountUuid = v),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: liquid.any((a) => a.uuid == _paymentAccountUuid)
                   ? _paymentAccountUuid
                   : null,
@@ -2836,22 +2854,48 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
               items: [
                 const DropdownMenuItem<String?>(
                   value: null,
-                  child: Text('Choose when paying'),
+                  child: Text(
+                    'Choose when paying',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
                 ),
                 for (final a in liquid)
-                  DropdownMenuItem<String?>(value: a.uuid, child: Text(a.name)),
+                  DropdownMenuItem<String?>(
+                    value: a.uuid,
+                    child: Text(
+                      a.name,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  ),
               ],
               onChanged: (v) => setState(() => _paymentAccountUuid = v),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: _merchantUuid,
               decoration:
                   const InputDecoration(labelText: 'Biller / Store (optional)'),
               items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('None')),
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text(
+                    'None',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+                ),
                 for (final m in merchants)
-                  DropdownMenuItem<String?>(value: m.uuid, child: Text(m.name)),
+                  DropdownMenuItem<String?>(
+                    value: m.uuid,
+                    child: Text(
+                      m.name,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
+                  ),
               ],
               onChanged: (v) => setState(() => _merchantUuid = v),
             ),
@@ -2968,45 +3012,81 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                                   drafts.first.amountMinor;
 
                               setState(() => _saving = true);
-                              final tpl = ScheduleTemplate(
-                                amountMinor: headerMinor,
-                                currencyCode: spec.code,
-                                expenseOrIncomeAccountUuid:
-                                    _categoryAccountUuid,
-                                paymentOrDepositAccountUuid:
-                                    _paymentAccountUuid,
-                                liabilityAccountUuid: isInstallment
-                                    ? _liabilityAccountUuid
-                                    : null,
-                                interestExpenseAccountUuid: isInstallment
-                                    ? _interestExpenseAccountUuid
-                                    : null,
-                                tagUuids: _tagUuids.toList(),
-                                memo: name,
-                              );
-                              await schedRepo.upsertWithOccurrences(
-                                LedgerSchedule(
-                                  uuid: scheduleUuid,
-                                  name: name,
-                                  kind: _kind,
-                                  timingMode: ScheduleTimingMode.manual,
-                                  cadenceUuid: null,
-                                  providerUuid: _providerUuid,
-                                  merchantUuid: _merchantUuid,
-                                  accountUuid: _paymentAccountUuid,
-                                  nextRunDate: firstUnpaid?.dueDate ??
-                                      drafts.last.dueDate,
-                                  remainingCycles: drafts
-                                      .where(
-                                        (d) =>
-                                            d.status ==
-                                            ScheduleOccurrenceStatus.unpaid,
-                                      )
-                                      .length,
-                                  templateJson: tpl.toJsonString(),
-                                ),
-                                drafts,
-                              );
+                              if (widget.existing == null &&
+                                  isInstallment &&
+                                  _liabilityAccountUuid != null &&
+                                  _originationMode !=
+                                      InstallmentOriginationMode.scheduleOnly) {
+                                final totalPrincipal = drafts.fold<int>(
+                                  0,
+                                  (s, d) => s + d.amountMinor,
+                                );
+                                await ref
+                                    .read(scheduleActionsProvider)
+                                    .originateInstallmentPlan(
+                                      name: name,
+                                      liabilityAccountUuid:
+                                          _liabilityAccountUuid!,
+                                      totalPrincipalMinor: totalPrincipal,
+                                      months: drafts.length,
+                                      monthlyAmountMinor: headerMinor,
+                                      purchaseDate: todayIsoDate(),
+                                      firstDueDate: firstUnpaid?.dueDate ??
+                                          drafts.first.dueDate,
+                                      currencyCode: spec.code,
+                                      isPreExisting: _originationMode ==
+                                          InstallmentOriginationMode
+                                              .preExistingLoan,
+                                      expenseCategoryAccountUuid:
+                                          _categoryAccountUuid,
+                                      paymentAccountUuid: _paymentAccountUuid,
+                                      interestExpenseAccountUuid:
+                                          _interestExpenseAccountUuid,
+                                      merchantUuid: _merchantUuid,
+                                      providerUuid: _providerUuid,
+                                      tagUuids: _tagUuids.toList(),
+                                    );
+                              } else {
+                                final tpl = ScheduleTemplate(
+                                  amountMinor: headerMinor,
+                                  currencyCode: spec.code,
+                                  expenseOrIncomeAccountUuid:
+                                      _categoryAccountUuid,
+                                  paymentOrDepositAccountUuid:
+                                      _paymentAccountUuid,
+                                  liabilityAccountUuid: isInstallment
+                                      ? _liabilityAccountUuid
+                                      : null,
+                                  interestExpenseAccountUuid: isInstallment
+                                      ? _interestExpenseAccountUuid
+                                      : null,
+                                  tagUuids: _tagUuids.toList(),
+                                  memo: name,
+                                );
+                                await schedRepo.upsertWithOccurrences(
+                                  LedgerSchedule(
+                                    uuid: scheduleUuid,
+                                    name: name,
+                                    kind: _kind,
+                                    timingMode: ScheduleTimingMode.manual,
+                                    cadenceUuid: null,
+                                    providerUuid: _providerUuid,
+                                    merchantUuid: _merchantUuid,
+                                    accountUuid: _paymentAccountUuid,
+                                    nextRunDate: firstUnpaid?.dueDate ??
+                                        drafts.last.dueDate,
+                                    remainingCycles: drafts
+                                        .where(
+                                          (d) =>
+                                              d.status ==
+                                              ScheduleOccurrenceStatus.unpaid,
+                                        )
+                                        .length,
+                                    templateJson: tpl.toJsonString(),
+                                  ),
+                                  drafts,
+                                );
+                              }
                             } else if (_timingMode ==
                                 ScheduleTimingMode.oneTime) {
                               final minor =
@@ -3016,52 +3096,84 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                                 return;
                               }
                               setState(() => _saving = true);
-                              final existingLine = _lines.firstOrNull;
-                              final draft = ScheduleOccurrenceDraft(
-                                uuid: existingLine?.uuid,
-                                sequence: 1,
-                                dueDate: _nextRunDate,
-                                amountMinor: minor,
-                                currencyCode: spec.code,
-                                status: existingLine?.status ??
-                                    ScheduleOccurrenceStatus.unpaid,
-                                paidDate: existingLine?.paidDate,
-                                linkedEntryUuid: existingLine?.linkedEntryUuid,
-                                memo: existingLine?.memo,
-                              );
-                              final tpl = ScheduleTemplate(
-                                amountMinor: minor,
-                                currencyCode: spec.code,
-                                expenseOrIncomeAccountUuid:
-                                    _categoryAccountUuid,
-                                paymentOrDepositAccountUuid:
-                                    _paymentAccountUuid,
-                                liabilityAccountUuid: isInstallment
-                                    ? _liabilityAccountUuid
-                                    : null,
-                                interestExpenseAccountUuid: isInstallment
-                                    ? _interestExpenseAccountUuid
-                                    : null,
-                                tagUuids: _tagUuids.toList(),
-                                memo: name,
-                              );
-                              await schedRepo.upsertWithOccurrences(
-                                LedgerSchedule(
-                                  uuid: scheduleUuid,
-                                  name: name,
-                                  kind: _kind,
-                                  timingMode: ScheduleTimingMode.oneTime,
-                                  cadenceUuid: null,
-                                  providerUuid: _providerUuid,
-                                  merchantUuid: _merchantUuid,
-                                  accountUuid: _paymentAccountUuid,
-                                  nextRunDate: _nextRunDate,
-                                  remainingCycles:
-                                      existingLine?.isPaid == true ? 0 : 1,
-                                  templateJson: tpl.toJsonString(),
-                                ),
-                                [draft],
-                              );
+                              if (widget.existing == null &&
+                                  isInstallment &&
+                                  _liabilityAccountUuid != null &&
+                                  _originationMode !=
+                                      InstallmentOriginationMode.scheduleOnly) {
+                                await ref
+                                    .read(scheduleActionsProvider)
+                                    .originateInstallmentPlan(
+                                      name: name,
+                                      liabilityAccountUuid:
+                                          _liabilityAccountUuid!,
+                                      totalPrincipalMinor: minor,
+                                      months: 1,
+                                      monthlyAmountMinor: minor,
+                                      purchaseDate: todayIsoDate(),
+                                      firstDueDate: _nextRunDate,
+                                      currencyCode: spec.code,
+                                      isPreExisting: _originationMode ==
+                                          InstallmentOriginationMode
+                                              .preExistingLoan,
+                                      expenseCategoryAccountUuid:
+                                          _categoryAccountUuid,
+                                      paymentAccountUuid: _paymentAccountUuid,
+                                      interestExpenseAccountUuid:
+                                          _interestExpenseAccountUuid,
+                                      merchantUuid: _merchantUuid,
+                                      providerUuid: _providerUuid,
+                                      tagUuids: _tagUuids.toList(),
+                                    );
+                              } else {
+                                final existingLine = _lines.firstOrNull;
+                                final draft = ScheduleOccurrenceDraft(
+                                  uuid: existingLine?.uuid,
+                                  sequence: 1,
+                                  dueDate: _nextRunDate,
+                                  amountMinor: minor,
+                                  currencyCode: spec.code,
+                                  status: existingLine?.status ??
+                                      ScheduleOccurrenceStatus.unpaid,
+                                  paidDate: existingLine?.paidDate,
+                                  linkedEntryUuid:
+                                      existingLine?.linkedEntryUuid,
+                                  memo: existingLine?.memo,
+                                );
+                                final tpl = ScheduleTemplate(
+                                  amountMinor: minor,
+                                  currencyCode: spec.code,
+                                  expenseOrIncomeAccountUuid:
+                                      _categoryAccountUuid,
+                                  paymentOrDepositAccountUuid:
+                                      _paymentAccountUuid,
+                                  liabilityAccountUuid: isInstallment
+                                      ? _liabilityAccountUuid
+                                      : null,
+                                  interestExpenseAccountUuid: isInstallment
+                                      ? _interestExpenseAccountUuid
+                                      : null,
+                                  tagUuids: _tagUuids.toList(),
+                                  memo: name,
+                                );
+                                await schedRepo.upsertWithOccurrences(
+                                  LedgerSchedule(
+                                    uuid: scheduleUuid,
+                                    name: name,
+                                    kind: _kind,
+                                    timingMode: ScheduleTimingMode.oneTime,
+                                    cadenceUuid: null,
+                                    providerUuid: _providerUuid,
+                                    merchantUuid: _merchantUuid,
+                                    accountUuid: _paymentAccountUuid,
+                                    nextRunDate: _nextRunDate,
+                                    remainingCycles:
+                                        existingLine?.isPaid == true ? 0 : 1,
+                                    templateJson: tpl.toJsonString(),
+                                  ),
+                                  [draft],
+                                );
+                              }
                             } else {
                               final parsedMinor =
                                   parseMinorInput(_amountCtrl.text, spec);
@@ -3080,41 +3192,75 @@ class _ScheduleEditorSheetState extends ConsumerState<_ScheduleEditorSheet> {
                               final cycles = _kind == ScheduleKind.installment
                                   ? int.tryParse(_cyclesCtrl.text.trim())
                                   : null;
-                              final tpl = ScheduleTemplate(
-                                amountMinor: minor ?? 0,
-                                currencyCode: spec.code,
-                                expenseOrIncomeAccountUuid:
-                                    _categoryAccountUuid,
-                                paymentOrDepositAccountUuid:
-                                    _paymentAccountUuid,
-                                liabilityAccountUuid: isInstallment
-                                    ? _liabilityAccountUuid
-                                    : null,
-                                interestExpenseAccountUuid: isInstallment
-                                    ? _interestExpenseAccountUuid
-                                    : null,
-                                tagUuids: _tagUuids.toList(),
-                                memo: name,
-                                isVariableAmount: _isVariableAmount,
-                                useRollingAverage:
-                                    _isVariableAmount && _useRollingAverage,
-                              );
-                              await schedRepo.upsertWithOccurrences(
-                                LedgerSchedule(
-                                  uuid: scheduleUuid,
-                                  name: name,
-                                  kind: _kind,
-                                  timingMode: ScheduleTimingMode.staticTiming,
-                                  cadenceUuid: _cadenceUuid,
-                                  providerUuid: _providerUuid,
-                                  merchantUuid: _merchantUuid,
-                                  accountUuid: _paymentAccountUuid,
-                                  nextRunDate: _nextRunDate,
-                                  remainingCycles: cycles,
-                                  templateJson: tpl.toJsonString(),
-                                ),
-                                const [],
-                              );
+                              if (widget.existing == null &&
+                                  isInstallment &&
+                                  _liabilityAccountUuid != null &&
+                                  _originationMode !=
+                                      InstallmentOriginationMode.scheduleOnly &&
+                                  (minor ?? 0) > 0) {
+                                final months =
+                                    (cycles != null && cycles > 0) ? cycles : 1;
+                                await ref
+                                    .read(scheduleActionsProvider)
+                                    .originateInstallmentPlan(
+                                      name: name,
+                                      liabilityAccountUuid:
+                                          _liabilityAccountUuid!,
+                                      totalPrincipalMinor: minor! * months,
+                                      months: months,
+                                      monthlyAmountMinor: minor,
+                                      purchaseDate: todayIsoDate(),
+                                      firstDueDate: _nextRunDate,
+                                      currencyCode: spec.code,
+                                      isPreExisting: _originationMode ==
+                                          InstallmentOriginationMode
+                                              .preExistingLoan,
+                                      expenseCategoryAccountUuid:
+                                          _categoryAccountUuid,
+                                      paymentAccountUuid: _paymentAccountUuid,
+                                      interestExpenseAccountUuid:
+                                          _interestExpenseAccountUuid,
+                                      merchantUuid: _merchantUuid,
+                                      providerUuid: _providerUuid,
+                                      tagUuids: _tagUuids.toList(),
+                                    );
+                              } else {
+                                final tpl = ScheduleTemplate(
+                                  amountMinor: minor ?? 0,
+                                  currencyCode: spec.code,
+                                  expenseOrIncomeAccountUuid:
+                                      _categoryAccountUuid,
+                                  paymentOrDepositAccountUuid:
+                                      _paymentAccountUuid,
+                                  liabilityAccountUuid: isInstallment
+                                      ? _liabilityAccountUuid
+                                      : null,
+                                  interestExpenseAccountUuid: isInstallment
+                                      ? _interestExpenseAccountUuid
+                                      : null,
+                                  tagUuids: _tagUuids.toList(),
+                                  memo: name,
+                                  isVariableAmount: _isVariableAmount,
+                                  useRollingAverage:
+                                      _isVariableAmount && _useRollingAverage,
+                                );
+                                await schedRepo.upsertWithOccurrences(
+                                  LedgerSchedule(
+                                    uuid: scheduleUuid,
+                                    name: name,
+                                    kind: _kind,
+                                    timingMode: ScheduleTimingMode.staticTiming,
+                                    cadenceUuid: _cadenceUuid,
+                                    providerUuid: _providerUuid,
+                                    merchantUuid: _merchantUuid,
+                                    accountUuid: _paymentAccountUuid,
+                                    nextRunDate: _nextRunDate,
+                                    remainingCycles: cycles,
+                                    templateJson: tpl.toJsonString(),
+                                  ),
+                                  const [],
+                                );
+                              }
                             }
                             if (context.mounted) Navigator.pop(context);
                             } catch (e) {

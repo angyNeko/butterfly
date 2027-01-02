@@ -17,11 +17,13 @@ class ScheduleActions {
   final ScheduleRepository schedules;
   final LedgerRepository? ledger;
   final ScheduleCadenceRepository? cadences;
+  final LedgerTagRepository? tags;
 
   const ScheduleActions({
     required this.schedules,
     this.ledger,
     this.cadences,
+    this.tags,
   });
 
   /// Converts an already-booked liability purchase (e.g., a full BNPL or
@@ -255,6 +257,130 @@ class ScheduleActions {
       memo: memo,
     );
   }
+
+  /// Originates a new installment plan under **Option A (Accrual)** accounting:
+  /// - When [isPreExisting] is `false` (new purchase): posts
+  ///   `DR expenseCategoryAccountUuid / CR liabilityAccountUuid` once on
+  ///   [purchaseDate] and auto-attaches a tag with `excludeFromDailyGauge = true`
+  ///   so Day 1's Daily Limit Gauge does not spike.
+  /// - When [isPreExisting] is `true` (migrated / pre-existing loan): posts
+  ///   `DR SYS_OPENING_EQUITY / CR liabilityAccountUuid` (never `DR Expense`).
+  /// Then creates the linked `ScheduleKind.installment` schedule and its
+  /// monthly occurrences.
+  Future<({String entryUuid, String scheduleUuid, String? excludedTagUuid})>
+      originateInstallmentPlan({
+    required String name,
+    required String liabilityAccountUuid,
+    required int totalPrincipalMinor,
+    required int months,
+    required int monthlyAmountMinor,
+    required String purchaseDate,
+    required String firstDueDate,
+    required String currencyCode,
+    required bool isPreExisting,
+    String? expenseCategoryAccountUuid,
+    String? paymentAccountUuid,
+    String? interestExpenseAccountUuid,
+    String? merchantUuid,
+    String? providerUuid,
+    List<String> tagUuids = const [],
+  }) async {
+    if (ledger == null) {
+      throw StateError(
+        'ScheduleActions requires a LedgerRepository to originate an installment plan.',
+      );
+    }
+
+    String entryUuid;
+    String? autoExcludedTagUuid;
+    final effectiveTags = List<String>.from(tagUuids);
+
+    if (isPreExisting) {
+      entryUuid = await ledger!.postLoanOpeningBalance(
+        date: purchaseDate,
+        loanLiabilityAccountUuid: liabilityAccountUuid,
+        unpaidPrincipalMinor: totalPrincipalMinor,
+        currencyCode: currencyCode,
+        memo: 'Opening balance · $name',
+      );
+    } else {
+      if (expenseCategoryAccountUuid == null ||
+          expenseCategoryAccountUuid.isEmpty) {
+        throw ArgumentError(
+          'expenseCategoryAccountUuid is required for a new purchase installment.',
+        );
+      }
+      if (tags != null) {
+        final existingTags = await tags!.watchAll().first;
+        final hit = existingTags
+            .where((t) => t.excludeFromDailyGauge && t.active)
+            .firstOrNull;
+        if (hit != null) {
+          autoExcludedTagUuid = hit.uuid;
+        } else {
+          autoExcludedTagUuid = newUuidV7();
+          await tags!.upsert(
+            LedgerTag(
+              uuid: autoExcludedTagUuid,
+              name: 'Installment (Accrual)',
+              scope: TagScope.posting,
+              excludeFromDailyGauge: true,
+              active: true,
+            ),
+          );
+        }
+        if (!effectiveTags.contains(autoExcludedTagUuid)) {
+          effectiveTags.add(autoExcludedTagUuid);
+        }
+      }
+      entryUuid = await ledger!.postEntry(
+        EntryDraft(
+          date: purchaseDate,
+          kind: EntryKind.expense,
+          merchantUuid: merchantUuid,
+          memo: name.trim(),
+          postings: [
+            PostingDraft.debit(
+              accountUuid: expenseCategoryAccountUuid,
+              amountMinor: totalPrincipalMinor,
+              currencyCode: currencyCode,
+              tagUuids: effectiveTags,
+            ),
+            PostingDraft.credit(
+              accountUuid: liabilityAccountUuid,
+              amountMinor: totalPrincipalMinor,
+              currencyCode: currencyCode,
+              tagUuids: effectiveTags,
+            ),
+          ],
+        ),
+      );
+    }
+
+    final scheduleUuid = await convertLiabilityChargeToInstallment(
+      name: name,
+      liabilityAccountUuid: liabilityAccountUuid,
+      totalPrincipalMinor: totalPrincipalMinor,
+      months: months,
+      monthlyAmountMinor: monthlyAmountMinor,
+      firstDueDate: firstDueDate,
+      currencyCode: currencyCode,
+      paymentAccountUuid: paymentAccountUuid,
+      expenseCategoryAccountUuid: expenseCategoryAccountUuid,
+      interestExpenseAccountUuid: interestExpenseAccountUuid,
+      sourceEntryUuid: entryUuid,
+      sourceEntryDate: purchaseDate,
+      merchantUuid: merchantUuid,
+      providerUuid: providerUuid,
+      tagUuids: effectiveTags,
+    );
+
+    return (
+      entryUuid: entryUuid,
+      scheduleUuid: scheduleUuid,
+      excludedTagUuid: autoExcludedTagUuid,
+    );
+  }
 }
 
 final scheduleActionsProvider = Provider<ScheduleActions>(
@@ -262,5 +388,6 @@ final scheduleActionsProvider = Provider<ScheduleActions>(
     schedules: ref.watch(scheduleRepositoryProvider),
     ledger: ref.watch(ledgerRepositoryProvider),
     cadences: ref.watch(scheduleCadenceRepositoryProvider),
+    tags: ref.watch(ledgerTagRepositoryProvider),
   ),
 );

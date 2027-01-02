@@ -33,6 +33,130 @@ enum AccountNature {
   }
 }
 
+/// Behavioral classification of an account, decoupled from UI [AccountGroup].
+enum AccountSubtype {
+  cash('cash'),
+  bank('bank'),
+  eWallet('e_wallet'),
+  creditCard('credit_card'),
+  creditLine('credit_line'),
+  installmentLoan('installment_loan'),
+  income('income'),
+  expense('expense'),
+  equity('equity');
+
+  final String dbValue;
+  const AccountSubtype(this.dbValue);
+
+  bool get isLiquidCash =>
+      this == AccountSubtype.cash ||
+      this == AccountSubtype.bank ||
+      this == AccountSubtype.eWallet;
+
+  bool get isLiability =>
+      this == AccountSubtype.creditCard ||
+      this == AccountSubtype.creditLine ||
+      this == AccountSubtype.installmentLoan;
+
+  bool get isRevolvingCredit =>
+      this == AccountSubtype.creditCard || this == AccountSubtype.creditLine;
+
+  String get displayLabel => switch (this) {
+        AccountSubtype.cash => 'Cash',
+        AccountSubtype.bank => 'Bank Account',
+        AccountSubtype.eWallet => 'E-Wallet',
+        AccountSubtype.creditCard => 'Credit Card (Revolving)',
+        AccountSubtype.creditLine => 'Credit Line (BNPL)',
+        AccountSubtype.installmentLoan => 'Installment Loan (Fixed)',
+        AccountSubtype.income => 'Income',
+        AccountSubtype.expense => 'Expense',
+        AccountSubtype.equity => 'Equity',
+      };
+
+  static AccountSubtype defaultForNature(AccountNature nature) => switch (nature) {
+        AccountNature.asset => AccountSubtype.bank,
+        AccountNature.liability => AccountSubtype.creditLine,
+        AccountNature.income => AccountSubtype.income,
+        AccountNature.expense => AccountSubtype.expense,
+        AccountNature.equity => AccountSubtype.equity,
+      };
+
+  static AccountSubtype? tryFromDbValue(String? value) {
+    if (value == null || value.isEmpty) return null;
+    for (final e in AccountSubtype.values) {
+      if (e.dbValue == value) return e;
+    }
+    return null;
+  }
+
+  static AccountSubtype fromDbValue(String value) {
+    return tryFromDbValue(value) ??
+        (throw ArgumentError('Unknown AccountSubtype: $value'));
+  }
+}
+
+/// Repayment behavior for a liability account's [CreditProfile].
+enum CreditRepaymentMode {
+  statementRevolving('statement_revolving'),
+  scheduleOnly('schedule_only'),
+  hybrid('hybrid');
+
+  final String dbValue;
+  const CreditRepaymentMode(this.dbValue);
+
+  String get displayLabel => switch (this) {
+        CreditRepaymentMode.statementRevolving => 'Statement Revolving',
+        CreditRepaymentMode.scheduleOnly => 'Schedule Only (Fixed Loan)',
+        CreditRepaymentMode.hybrid => 'Hybrid (Revolving + Installments)',
+      };
+
+  static CreditRepaymentMode fromDbValue(String value) {
+    return CreditRepaymentMode.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => CreditRepaymentMode.hybrid,
+    );
+  }
+}
+
+/// Kind of credit limit adjustment stored in `credit_limit_history`.
+enum CreditLimitChangeKind {
+  increase('increase'),
+  decrease('decrease'),
+  temporary('temporary');
+
+  final String dbValue;
+  const CreditLimitChangeKind(this.dbValue);
+
+  String get displayLabel => switch (this) {
+        CreditLimitChangeKind.increase => 'Permanent Increase',
+        CreditLimitChangeKind.decrease => 'Decrease',
+        CreditLimitChangeKind.temporary => 'Temporary Increase',
+      };
+
+  static CreditLimitChangeKind fromDbValue(String value) {
+    return CreditLimitChangeKind.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => CreditLimitChangeKind.increase,
+    );
+  }
+}
+
+/// Kind of allocation row in `occurrence_allocations`.
+enum OccurrenceAllocationKind {
+  payment('payment'),
+  manualSettlement('manual_settlement');
+
+  final String dbValue;
+  const OccurrenceAllocationKind(this.dbValue);
+
+  static OccurrenceAllocationKind fromDbValue(String value) {
+    return OccurrenceAllocationKind.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => OccurrenceAllocationKind.payment,
+    );
+  }
+}
+
 /// Philippine tax and statutory classification tag on an account.
 enum TaxTag {
   none('none'),

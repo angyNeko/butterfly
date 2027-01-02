@@ -20,6 +20,8 @@ import '../utils/uuid_v7.dart';
 class AccountDraft {
   final LedgerAccount? existing;
   final AccountGroup group;
+  final AccountSubtype? accountSubtype;
+  final CreditRepaymentMode? repaymentMode;
   final String? providerUuid;
   final String currencyCode;
   final TaxTag taxTag;
@@ -39,6 +41,8 @@ class AccountDraft {
   const AccountDraft({
     this.existing,
     required this.group,
+    this.accountSubtype,
+    this.repaymentMode,
     this.providerUuid,
     required this.currencyCode,
     this.taxTag = TaxTag.none,
@@ -81,8 +85,13 @@ class ReconcileOutcome {
 class AccountActions {
   final AccountRepository accounts;
   final LedgerRepository ledger;
+  final CreditProfileRepository? creditProfiles;
 
-  const AccountActions({required this.accounts, required this.ledger});
+  const AccountActions({
+    required this.accounts,
+    required this.ledger,
+    this.creditProfiles,
+  });
 
   static CurrencySpec specFor(
     List<CurrencyRecord> currencies,
@@ -128,6 +137,9 @@ class AccountActions {
       code: _blankToNull(draft.code),
       name: draft.name.trim(),
       nature: draft.group.nature,
+      accountSubtype: draft.accountSubtype ??
+          e?.accountSubtype ??
+          AccountSubtype.defaultForNature(draft.group.nature),
       taxTag: draft.taxTag,
       creditLimitMinor: creditLimitMinor,
       statementDay: int.tryParse(draft.statementDay.trim()),
@@ -155,6 +167,27 @@ class AccountActions {
   ) async {
     final account = buildAccount(draft, currencies);
     await accounts.upsert(account);
+    if (account.nature == AccountNature.liability && creditProfiles != null) {
+      final existingProfile =
+          await creditProfiles!.getByAccountUuid(account.uuid);
+      final mode = draft.repaymentMode ??
+          existingProfile?.repaymentMode ??
+          (account.effectiveSubtype == AccountSubtype.creditCard
+              ? CreditRepaymentMode.statementRevolving
+              : account.effectiveSubtype == AccountSubtype.installmentLoan
+                  ? CreditRepaymentMode.scheduleOnly
+                  : CreditRepaymentMode.hybrid);
+      await creditProfiles!.upsert(
+        CreditProfile(
+          accountUuid: account.uuid,
+          creditLimitMinor: account.creditLimitMinor,
+          statementDay: account.statementDay,
+          dueDay: account.dueDay,
+          interestRateBps: account.interestRateBps,
+          repaymentMode: mode,
+        ),
+      );
+    }
     return account;
   }
 
@@ -342,5 +375,6 @@ final accountActionsProvider = Provider<AccountActions>(
   (ref) => AccountActions(
     accounts: ref.watch(accountRepositoryProvider),
     ledger: ref.watch(ledgerRepositoryProvider),
+    creditProfiles: ref.watch(creditProfileRepositoryProvider),
   ),
 );

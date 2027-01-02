@@ -43,6 +43,8 @@ class SafBackupService implements BackupBridge {
     'provider_packages',
     'accounts',
     'account_qr_images',
+    'credit_profiles',
+    'credit_limit_history',
     'ledger_tags',
     'schedule_cadences',
     'people',
@@ -62,6 +64,7 @@ class SafBackupService implements BackupBridge {
     'salary_history',
     'schedules',
     'schedule_occurrences',
+    'occurrence_allocations',
   ];
 
   final AppDatabase db;

@@ -9,6 +9,8 @@ import '../models/ledger_models.dart';
 import '../models/masterdata_models.dart';
 import '../repos/repositories.dart';
 import '../utils/schedule_template.dart';
+import '../utils/uuid_v7.dart';
+import 'credit_payment_allocator.dart';
 
 /// A candidate unpaid `Bills & Dues` occurrence (or next static `cardPayment`
 /// run date) that can be settled alongside a credit-card, credit-line, or
@@ -484,16 +486,25 @@ abstract final class CreditPaymentReconciler {
     required Map<String, AccountGroup> groupById,
     required List<LedgerSchedule> schedules,
     required List<ScheduleOccurrence> occurrences,
+    List<OccurrenceAllocation> existingAllocations = const [],
     int paymentAmountMinor = 0,
   }) {
     final targetCcy = liability.currencyCode.toUpperCase();
     final isRevolvingCc = isRevolvingCreditCardAccount(liability, groupById);
     final candidates = <CreditDueSettlementCandidate>[];
+    final allocatedByOcc = <String, int>{};
+    for (final alloc in existingAllocations) {
+      if (alloc.sync.deletedAt != null) continue;
+      allocatedByOcc[alloc.occurrenceUuid] =
+          (allocatedByOcc[alloc.occurrenceUuid] ?? 0) + alloc.totalMinor;
+    }
     final occsBySchedule = <String, List<ScheduleOccurrence>>{};
     for (final occ in occurrences) {
       if (occ.status == ScheduleOccurrenceStatus.unpaid &&
           occ.linkedEntryUuid == null &&
           occ.currencyCode.toUpperCase() == targetCcy) {
+        final rem = occ.amountMinor - (allocatedByOcc[occ.uuid] ?? 0);
+        if (rem <= 0) continue;
         occsBySchedule.putIfAbsent(occ.scheduleUuid, () => []).add(occ);
       }
     }
@@ -509,8 +520,14 @@ abstract final class CreditPaymentReconciler {
       final unpaid = occsBySchedule[sched.uuid] ?? const <ScheduleOccurrence>[];
       if (unpaid.isNotEmpty) {
         for (final occ in unpaid) {
+          final allocated = allocatedByOcc[occ.uuid] ?? 0;
+          final remainingAmount =
+              (occ.amountMinor - allocated).clamp(0, occ.amountMinor);
           final principal = occ.effectivePrincipalMinor;
-          final finance = occ.effectiveFinanceChargeMinor;
+          final remainingPrincipal =
+              (principal - allocated).clamp(0, remainingAmount);
+          final remainingFinance =
+              (remainingAmount - remainingPrincipal).clamp(0, remainingAmount);
           candidates.add(
             CreditDueSettlementCandidate(
               scheduleUuid: sched.uuid,
@@ -519,14 +536,14 @@ abstract final class CreditPaymentReconciler {
               occurrenceUuid: occ.uuid,
               sequence: occ.sequence,
               dueDate: occ.dueDate,
-              amountMinor: occ.amountMinor,
-              principalMinor: principal,
-              financeChargeMinor: finance,
+              amountMinor: remainingAmount,
+              principalMinor: remainingPrincipal,
+              financeChargeMinor: remainingFinance,
               currencyCode: occ.currencyCode,
               isCloseAmountMatch: isCloseInstallmentAmountMatch(
                 paymentMinor: paymentAmountMinor,
-                targetMinor: occ.amountMinor,
-                principalMinor: principal,
+                targetMinor: remainingAmount,
+                principalMinor: remainingPrincipal,
               ),
             ),
           );
@@ -729,6 +746,46 @@ abstract final class CreditPaymentReconciler {
           paidAmountMinor: remaining,
         );
         remaining = 0;
+      }
+    }
+  }
+
+  /// Persists a [CreditWaterfallPlan] as `occurrence_allocations` rows (zero
+  /// occurrence row-splitting!) for a single payment [entryUuid], flipping each
+  /// fully-allocated occurrence to `paid` and marking completed installment
+  /// schedules inactive (`Paid Off`).
+  static Future<void> applyWaterfallPayment({
+    required OccurrenceAllocationRepository allocationRepo,
+    required ScheduleRepository scheduleRepo,
+    required CreditWaterfallPlan plan,
+    required String entryUuid,
+    required String paidDate,
+  }) async {
+    if (plan.occurrenceAllocations.isEmpty) return;
+    for (final item in plan.occurrenceAllocations) {
+      await allocationRepo.upsert(
+        OccurrenceAllocation(
+          uuid: newUuidV7(),
+          occurrenceUuid: item.occurrence.uuid,
+          entryUuid: entryUuid,
+          allocationKind: OccurrenceAllocationKind.payment,
+          principalMinor: item.principalMinor,
+          interestMinor: item.interestMinor,
+          feeMinor: item.feeMinor,
+          allocatedAt: paidDate,
+        ),
+      );
+      final allForOcc =
+          await allocationRepo.getByOccurrenceUuid(item.occurrence.uuid);
+      final totalAlloc = allForOcc
+          .where((a) => a.sync.deletedAt == null)
+          .fold<int>(0, (s, a) => s + a.totalMinor);
+      if (totalAlloc >= item.occurrence.amountMinor) {
+        await scheduleRepo.markOccurrencePaid(
+          item.occurrence.uuid,
+          paidDate: paidDate,
+          linkedEntryUuid: entryUuid,
+        );
       }
     }
   }

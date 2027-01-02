@@ -1122,6 +1122,12 @@ abstract final class ReportCalculator {
   ) {
     final acc = accById[liabilityAccountUuid];
     if (acc == null) return loansAndBnplPaymentsCategoryUuid;
+    // Prefer explicit account_subtype (decoupled from UI account_groups).
+    if (acc.accountSubtype != null) {
+      return acc.accountSubtype == AccountSubtype.creditCard
+          ? creditCardPaymentsCategoryUuid
+          : loansAndBnplPaymentsCategoryUuid;
+    }
     if (groupById.isNotEmpty) {
       return isRevolvingCreditCardAccount(acc, groupById)
           ? creditCardPaymentsCategoryUuid

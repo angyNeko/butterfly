@@ -168,6 +168,8 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
 
   late String _groupUuid;
   String? _providerUuid;
+  AccountSubtype? _accountSubtype;
+  CreditRepaymentMode? _repaymentMode;
   late String _currencyCode;
   late TaxTag _taxTag;
   late bool _showOnHome;
@@ -201,6 +203,14 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
       text: e?.matchKeywords.join(', ') ?? '',
     );
     _groupUuid = e?.accountGroupUuid ?? widget.groups.first.uuid;
+    _accountSubtype = e?.accountSubtype;
+    _repaymentMode = e?.nature == AccountNature.liability
+        ? (e?.effectiveSubtype == AccountSubtype.creditCard
+            ? CreditRepaymentMode.statementRevolving
+            : e?.effectiveSubtype == AccountSubtype.installmentLoan
+                ? CreditRepaymentMode.scheduleOnly
+                : CreditRepaymentMode.hybrid)
+        : null;
     _providerUuid = e?.providerUuid;
     _currencyCode = e?.currencyCode ??
         (widget.currencies.isNotEmpty ? widget.currencies.first.code : 'PHP');
@@ -235,6 +245,10 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
         AccountDraft(
           existing: widget.existing,
           group: _selectedGroup,
+          accountSubtype: _accountSubtype,
+          repaymentMode: _selectedGroup.nature == AccountNature.liability
+              ? _repaymentMode
+              : null,
           providerUuid: _providerUuid,
           currencyCode: _currencyCode,
           taxTag: _taxTag,
@@ -317,6 +331,7 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _groupUuid,
               decoration: hyperInputDecoration(
                 context,
@@ -327,7 +342,11 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                 for (final g in widget.groups)
                   DropdownMenuItem(
                     value: g.uuid,
-                    child: Text('${g.name} (${g.nature.dbValue})'),
+                    child: Text(
+                      '${g.name} (${g.nature.dbValue})',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
               ],
               onChanged: widget.existing?.isSystem == true
@@ -336,11 +355,75 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                       if (v != null) setState(() => _groupUuid = v);
                     },
             ),
+            if (_selectedGroup.nature == AccountNature.asset ||
+                _selectedGroup.nature == AccountNature.liability) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<AccountSubtype>(
+                isExpanded: true,
+                initialValue: _accountSubtype != null &&
+                        ((_selectedGroup.nature == AccountNature.asset &&
+                                _accountSubtype!.isLiquidCash) ||
+                            (_selectedGroup.nature == AccountNature.liability &&
+                                _accountSubtype!.isLiability))
+                    ? _accountSubtype
+                    : AccountSubtype.defaultForNature(_selectedGroup.nature),
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Account Subtype (Engine Behavior)',
+                ),
+                items: [
+                  for (final s in _selectedGroup.nature == AccountNature.asset
+                      ? const [
+                          AccountSubtype.cash,
+                          AccountSubtype.bank,
+                          AccountSubtype.eWallet,
+                        ]
+                      : const [
+                          AccountSubtype.creditCard,
+                          AccountSubtype.creditLine,
+                          AccountSubtype.installmentLoan,
+                        ])
+                    DropdownMenuItem(
+                      value: s,
+                      child: Text(
+                        s.displayLabel,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _accountSubtype = v),
+              ),
+            ],
+            if (_selectedGroup.nature == AccountNature.liability) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<CreditRepaymentMode>(
+                isExpanded: true,
+                initialValue: _repaymentMode ?? CreditRepaymentMode.hybrid,
+                decoration: hyperInputDecoration(
+                  context,
+                  label: 'Repayment Mode',
+                ),
+                items: [
+                  for (final m in CreditRepaymentMode.values)
+                    DropdownMenuItem(
+                      value: m,
+                      child: Text(
+                        m.displayLabel,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _repaymentMode = v),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _currencyCode,
                     decoration: hyperInputDecoration(
                       context,
@@ -351,7 +434,11 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                       for (final c in widget.currencies)
                         DropdownMenuItem(
                           value: c.code,
-                          child: Text('${c.code} (${c.symbol})'),
+                          child: Text(
+                            '${c.code} (${c.symbol})',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
                         ),
                     ],
                     onChanged: (v) {
@@ -362,17 +449,26 @@ class _AccountEditorSheetState extends State<_AccountEditorSheet> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<String?>(
+                    isExpanded: true,
                     initialValue: _providerUuid,
                     decoration: const InputDecoration(labelText: 'Provider'),
                     items: [
                       const DropdownMenuItem<String?>(
                         value: null,
-                        child: Text('None'),
+                        child: Text(
+                          'None',
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                        ),
                       ),
                       for (final p in widget.providers)
                         DropdownMenuItem<String?>(
                           value: p.uuid,
-                          child: Text(p.name),
+                          child: Text(
+                            p.name,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
                         ),
                     ],
                     onChanged: (v) => setState(() => _providerUuid = v),

@@ -1045,3 +1045,224 @@ class ActivityFilter {
         limit,
       );
 }
+
+/// 1:1 credit/loan behavioral profile (`credit_profiles`).
+class CreditProfile {
+  final String accountUuid;
+  final int? creditLimitMinor;
+  final int? statementDay;
+  final int? dueDay;
+  final int? interestRateBps;
+  final CreditRepaymentMode repaymentMode;
+  final SyncMeta sync;
+
+  const CreditProfile({
+    required this.accountUuid,
+    this.creditLimitMinor,
+    this.statementDay,
+    this.dueDay,
+    this.interestRateBps,
+    this.repaymentMode = CreditRepaymentMode.hybrid,
+    this.sync = const SyncMeta(),
+  });
+
+  CreditProfile copyWith({
+    String? accountUuid,
+    int? creditLimitMinor,
+    int? statementDay,
+    int? dueDay,
+    int? interestRateBps,
+    CreditRepaymentMode? repaymentMode,
+    SyncMeta? sync,
+  }) {
+    return CreditProfile(
+      accountUuid: accountUuid ?? this.accountUuid,
+      creditLimitMinor: creditLimitMinor ?? this.creditLimitMinor,
+      statementDay: statementDay ?? this.statementDay,
+      dueDay: dueDay ?? this.dueDay,
+      interestRateBps: interestRateBps ?? this.interestRateBps,
+      repaymentMode: repaymentMode ?? this.repaymentMode,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreditProfile &&
+          accountUuid == other.accountUuid &&
+          creditLimitMinor == other.creditLimitMinor &&
+          statementDay == other.statementDay &&
+          dueDay == other.dueDay &&
+          interestRateBps == other.interestRateBps &&
+          repaymentMode == other.repaymentMode &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        accountUuid,
+        creditLimitMinor,
+        statementDay,
+        dueDay,
+        interestRateBps,
+        repaymentMode,
+        sync,
+      );
+}
+
+/// Many-to-many allocation row (`occurrence_allocations`) linking payments or
+/// manual settlements to an immutable [ScheduleOccurrence].
+class OccurrenceAllocation {
+  final String uuid;
+  final String occurrenceUuid;
+  final String? entryUuid;
+  final OccurrenceAllocationKind allocationKind;
+  final int principalMinor;
+  final int interestMinor;
+  final int feeMinor;
+  final String allocatedAt;
+  final SyncMeta sync;
+
+  const OccurrenceAllocation({
+    required this.uuid,
+    required this.occurrenceUuid,
+    this.entryUuid,
+    this.allocationKind = OccurrenceAllocationKind.payment,
+    this.principalMinor = 0,
+    this.interestMinor = 0,
+    this.feeMinor = 0,
+    required this.allocatedAt,
+    this.sync = const SyncMeta(),
+  });
+
+  int get totalMinor => principalMinor + interestMinor + feeMinor;
+
+  OccurrenceAllocation copyWith({
+    String? uuid,
+    String? occurrenceUuid,
+    String? entryUuid,
+    OccurrenceAllocationKind? allocationKind,
+    int? principalMinor,
+    int? interestMinor,
+    int? feeMinor,
+    String? allocatedAt,
+    SyncMeta? sync,
+  }) {
+    return OccurrenceAllocation(
+      uuid: uuid ?? this.uuid,
+      occurrenceUuid: occurrenceUuid ?? this.occurrenceUuid,
+      entryUuid: entryUuid ?? this.entryUuid,
+      allocationKind: allocationKind ?? this.allocationKind,
+      principalMinor: principalMinor ?? this.principalMinor,
+      interestMinor: interestMinor ?? this.interestMinor,
+      feeMinor: feeMinor ?? this.feeMinor,
+      allocatedAt: allocatedAt ?? this.allocatedAt,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OccurrenceAllocation &&
+          uuid == other.uuid &&
+          occurrenceUuid == other.occurrenceUuid &&
+          entryUuid == other.entryUuid &&
+          allocationKind == other.allocationKind &&
+          principalMinor == other.principalMinor &&
+          interestMinor == other.interestMinor &&
+          feeMinor == other.feeMinor &&
+          allocatedAt == other.allocatedAt &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        uuid,
+        occurrenceUuid,
+        entryUuid,
+        allocationKind,
+        principalMinor,
+        interestMinor,
+        feeMinor,
+        allocatedAt,
+        sync,
+      );
+}
+
+/// Historical credit limit adjustment (`credit_limit_history`).
+class CreditLimitHistoryEntry {
+  final String uuid;
+  final String accountUuid;
+  final String effectiveDate;
+  final int? previousLimitMinor;
+  final int newLimitMinor;
+  final CreditLimitChangeKind kind;
+  final String? expiresOn;
+  final String? notes;
+  final SyncMeta sync;
+
+  const CreditLimitHistoryEntry({
+    required this.uuid,
+    required this.accountUuid,
+    required this.effectiveDate,
+    this.previousLimitMinor,
+    required this.newLimitMinor,
+    this.kind = CreditLimitChangeKind.increase,
+    this.expiresOn,
+    this.notes,
+    this.sync = const SyncMeta(),
+  });
+
+  int get deltaMinor => newLimitMinor - (previousLimitMinor ?? 0);
+
+  CreditLimitHistoryEntry copyWith({
+    String? uuid,
+    String? accountUuid,
+    String? effectiveDate,
+    int? previousLimitMinor,
+    int? newLimitMinor,
+    CreditLimitChangeKind? kind,
+    String? expiresOn,
+    String? notes,
+    SyncMeta? sync,
+  }) {
+    return CreditLimitHistoryEntry(
+      uuid: uuid ?? this.uuid,
+      accountUuid: accountUuid ?? this.accountUuid,
+      effectiveDate: effectiveDate ?? this.effectiveDate,
+      previousLimitMinor: previousLimitMinor ?? this.previousLimitMinor,
+      newLimitMinor: newLimitMinor ?? this.newLimitMinor,
+      kind: kind ?? this.kind,
+      expiresOn: expiresOn ?? this.expiresOn,
+      notes: notes ?? this.notes,
+      sync: sync ?? this.sync,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreditLimitHistoryEntry &&
+          uuid == other.uuid &&
+          accountUuid == other.accountUuid &&
+          effectiveDate == other.effectiveDate &&
+          previousLimitMinor == other.previousLimitMinor &&
+          newLimitMinor == other.newLimitMinor &&
+          kind == other.kind &&
+          expiresOn == other.expiresOn &&
+          notes == other.notes &&
+          sync == other.sync;
+
+  @override
+  int get hashCode => Object.hash(
+        uuid,
+        accountUuid,
+        effectiveDate,
+        previousLimitMinor,
+        newLimitMinor,
+        kind,
+        expiresOn,
+        notes,
+        sync,
+      );
+}

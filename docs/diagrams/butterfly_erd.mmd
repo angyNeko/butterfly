@@ -1,0 +1,380 @@
+erDiagram
+    %% =========================================================================
+    %% Butterfly (Red Cracker) — Drift SQLite Database ERD
+    %% SyncableTable mixin = PK uuid, owner_id, sync_seq, updated_at, deleted_at, sync_scope
+    %% =========================================================================
+
+    %% --- A. Core Masterdata & Chart of Accounts [Synced] ---
+    CURRENCIES {
+        text uuid PK "SyncableTable"
+        text code UK "ISO 4217 e.g. PHP"
+        text symbol
+        int minor_units
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    ACCOUNT_GROUPS {
+        text uuid PK "SyncableTable"
+        text name "Cash/Bank/Credit Card/BNPL & Loans"
+        text nature "asset|liability|income|expense|equity"
+        int sort_order
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    PROVIDERS {
+        text uuid PK "SyncableTable"
+        text name "Maya/BPI/Atome/Luvit/Home Credit"
+        text kind
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    PROVIDER_PACKAGES {
+        text uuid PK "SyncableTable"
+        text provider_uuid FK
+        text android_package_name
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    ACCOUNTS {
+        text uuid PK "SyncableTable"
+        text parent_uuid FK "self-ref"
+        text provider_uuid FK
+        text account_group_uuid FK
+        text currency_code FK
+        text name
+        text nature "asset|liability|income|expense|equity"
+        int credit_limit_minor
+        int statement_day
+        int due_day
+        int interest_rate_bps
+        text last_four_digits
+        int archived
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    ACCOUNT_QR_IMAGES {
+        text uuid PK "SyncableTable (1:1 account)"
+        text account_uuid FK
+        blob image_bytes
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    LEDGER_TAGS {
+        text uuid PK "SyncableTable"
+        text name
+        int exclude_from_daily
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    %% --- B. People & Merchants [Synced] ---
+    PEOPLE {
+        text uuid PK "SyncableTable"
+        text name
+        text default_collection_account_uuid FK
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    PERSON_CONTACTS {
+        text uuid PK "SyncableTable"
+        text person_uuid FK
+        text kind
+        text value
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    PERSON_CHANNELS {
+        text uuid PK "SyncableTable"
+        text person_uuid FK
+        text provider_uuid FK
+        text account_number
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    MERCHANTS {
+        text uuid PK "SyncableTable"
+        text parent_uuid FK "self-ref"
+        text name
+        text default_expense_account_uuid FK
+        text default_tag_uuid FK
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    MERCHANT_ALIASES {
+        text uuid PK "SyncableTable"
+        text merchant_uuid FK
+        text pattern
+        text default_account_uuid FK
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    %% --- C. Double-Entry Ledger & Receipts [Synced] ---
+    ENTRIES {
+        text uuid PK "SyncableTable"
+        text date "YYYY-MM-DD"
+        text kind "expense|income|transfer|opening|receipt"
+        text status "posted|void"
+        text merchant_uuid FK
+        text memo
+        text external_ref
+        text reversed_entry_uuid FK "self-ref"
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    POSTINGS {
+        text uuid PK "SyncableTable"
+        text entry_uuid FK
+        text account_uuid FK
+        text person_uuid FK
+        int debit_minor
+        int credit_minor
+        text currency_code FK
+        text due_date
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    POSTING_TAGS {
+        text posting_uuid PK,FK
+        text tag_uuid PK,FK
+    }
+
+    RECEIPT_ITEMS {
+        text uuid PK "SyncableTable"
+        text entry_uuid FK
+        text expense_account_uuid FK
+        text description
+        int amount_minor
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    RECEIPT_ITEM_ASSIGNEES {
+        text receipt_item_uuid PK,FK
+        text person_uuid PK,FK
+    }
+
+    ATTACHMENTS {
+        text uuid PK "SyncableTable"
+        text entry_uuid FK
+        text mime_type
+        text local_path
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    %% --- D. Schedules, Bills & Installments [Synced] ---
+    SCHEDULE_CADENCES {
+        text uuid PK "SyncableTable"
+        text name
+        text rule_json
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    SCHEDULES {
+        text uuid PK "SyncableTable"
+        text name
+        text kind "bill|income|installment|card_payment"
+        text timing_mode
+        text cadence_uuid FK
+        text provider_uuid FK
+        text merchant_uuid FK
+        text account_uuid FK
+        text next_run_date
+        int remaining_cycles
+        text template_json "liabilityAccountUuid, sourceEntryUuid"
+        int active
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    SCHEDULE_OCCURRENCES {
+        text uuid PK "SyncableTable"
+        text schedule_uuid FK
+        int sequence
+        text due_date
+        int amount_minor
+        int principal_minor
+        int interest_minor
+        int fee_minor
+        text currency_code FK
+        text status "unpaid|paid|skipped"
+        text paid_date
+        text linked_entry_uuid FK
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone (partial split)"
+    }
+
+    %% --- E. Payroll & Payslips [Synced] ---
+    PAYROLL_PROFILES {
+        text uuid PK "SyncableTable"
+        text deposit_account_uuid FK
+        text name
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    SALARY_HISTORY {
+        text uuid PK "SyncableTable"
+        text profile_uuid FK
+        text effective_date
+        int gross_minor
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    PAYSLIPS {
+        text uuid PK "SyncableTable"
+        text deposit_account_uuid FK
+        text currency_code FK
+        text linked_entry_uuid FK
+        text attachment_uuid FK
+        text pay_date
+        int net_pay_minor
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    %% --- F. Per-Day Budgets [Synced] & Forecast Snapshots [Local-Only] ---
+    DAILY_BUDGET_DAYS {
+        text uuid PK "SyncableTable (date_ccy)"
+        text date
+        text currency_code FK
+        int budget_minor
+        int user_limit_minor
+        text budget_source "template|manual|safe_cap"
+        int updated_at "LAN Sync LWW"
+        int deleted_at "Soft-delete tombstone"
+    }
+
+    DAILY_PROJECTION_SNAPSHOTS {
+        text date PK "Local-Only"
+        text currency_code PK,FK
+        int actual_spend_minor
+        int projected_spend_minor
+        int projected_ending_cash_minor
+        int projected_at
+        int updated_at
+    }
+
+    PROJECTION_SCENARIOS {
+        text uuid PK "Local-Only"
+        text name
+        int updated_at
+    }
+
+    PROJECTION_ADJUSTMENTS {
+        text uuid PK "Local-Only"
+        text scenario_uuid FK
+        text title
+        text direction "inflow|outflow"
+        text target_date
+        int amount_minor
+        int updated_at
+    }
+
+    %% --- G. Local-Only Operational & AI Tables ---
+    STAGED_EVENTS {
+        text uuid PK "Local-Only Notification Capture"
+        text source_package
+        text resolved_provider_uuid
+        text resolved_merchant_uuid
+        text linked_entry_uuid
+        text status "pending|confirmed|dismissed"
+    }
+
+    DAILY_LEDGER_ROLLUPS {
+        text date PK "Local-Only Report Cache"
+        text currency_code PK
+        text account_uuid PK
+        text merchant_uuid PK
+        text payment_account_uuid PK
+        int expense_minor
+        int income_minor
+        int debt_payment_minor
+    }
+
+    AI_PROVIDERS {
+        text uuid PK "Local-Only"
+        text name
+    }
+
+    AI_MODELS {
+        text uuid PK "Local-Only"
+        text provider_uuid FK
+        text model_id
+    }
+
+    AI_PIPELINE_STEPS {
+        text uuid PK "Local-Only"
+        text model_uuid FK
+        int step_order
+    }
+
+    %% --- Relationships ---
+    ACCOUNT_GROUPS ||--o{ ACCOUNTS : classifies
+    CURRENCIES ||--o{ ACCOUNTS : denominates
+    PROVIDERS ||--o{ ACCOUNTS : issues
+    PROVIDERS ||--o{ PROVIDER_PACKAGES : maps_to
+    ACCOUNTS ||--o| ACCOUNT_QR_IMAGES : has_qr
+    ACCOUNTS ||--o{ ACCOUNTS : parent_of
+
+    PEOPLE ||--o{ PERSON_CONTACTS : has
+    PEOPLE ||--o{ PERSON_CHANNELS : has
+    PROVIDERS ||--o{ PERSON_CHANNELS : via
+    ACCOUNTS ||--o{ PEOPLE : default_collection
+
+    MERCHANTS ||--o{ MERCHANT_ALIASES : matches
+    MERCHANTS ||--o{ MERCHANTS : parent_of
+    ACCOUNTS ||--o{ MERCHANTS : default_expense
+    LEDGER_TAGS ||--o{ MERCHANTS : default_tag
+
+    ENTRIES ||--|{ POSTINGS : contains
+    ENTRIES ||--o{ ENTRIES : reverses
+    MERCHANTS ||--o{ ENTRIES : at_merchant
+    ACCOUNTS ||--o{ POSTINGS : debits_or_credits
+    PEOPLE ||--o{ POSTINGS : counterparty
+    CURRENCIES ||--o{ POSTINGS : in_currency
+    POSTINGS ||--o{ POSTING_TAGS : tagged
+    LEDGER_TAGS ||--o{ POSTING_TAGS : applies_to
+
+    ENTRIES ||--o{ RECEIPT_ITEMS : itemizes
+    ACCOUNTS ||--o{ RECEIPT_ITEMS : expense_category
+    RECEIPT_ITEMS ||--o{ RECEIPT_ITEM_ASSIGNEES : split_with
+    PEOPLE ||--o{ RECEIPT_ITEM_ASSIGNEES : assigned
+    ENTRIES ||--o{ ATTACHMENTS : attaches
+
+    SCHEDULE_CADENCES ||--o{ SCHEDULES : repeats
+    PROVIDERS ||--o{ SCHEDULES : provider
+    MERCHANTS ||--o{ SCHEDULES : merchant
+    ACCOUNTS ||--o{ SCHEDULES : linked_account
+    SCHEDULES ||--o{ SCHEDULE_OCCURRENCES : generates
+    CURRENCIES ||--o{ SCHEDULE_OCCURRENCES : in_currency
+    ENTRIES ||--o{ SCHEDULE_OCCURRENCES : settles
+
+    ACCOUNTS ||--o{ PAYROLL_PROFILES : deposits_to
+    PAYROLL_PROFILES ||--o{ SALARY_HISTORY : tracks
+    ACCOUNTS ||--o{ PAYSLIPS : deposits_to
+    CURRENCIES ||--o{ PAYSLIPS : in_currency
+    ENTRIES ||--o| PAYSLIPS : linked_entry
+    ATTACHMENTS ||--o| PAYSLIPS : attachment
+
+    CURRENCIES ||--o{ DAILY_BUDGET_DAYS : currency
+    CURRENCIES ||--o{ DAILY_PROJECTION_SNAPSHOTS : currency
+    PROJECTION_SCENARIOS ||--o{ PROJECTION_ADJUSTMENTS : adjusts
+
+    AI_PROVIDERS ||--o{ AI_MODELS : hosts
+    AI_MODELS ||--o{ AI_PIPELINE_STEPS : ordered_in

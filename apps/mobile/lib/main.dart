@@ -25,6 +25,7 @@ import 'native/ota/ota_update_bridge_impl.dart';
 import 'native/saf_backup_service.dart';
 import 'native/widgets/home_widget_bridge.dart';
 import 'repos/ai_config_repo.dart';
+import 'repos/credit_v16_repos.dart';
 import 'repos/daily_budget_repo.dart';
 import 'repos/entity_repos.dart';
 import 'repos/forecast_repo.dart';
@@ -109,6 +110,15 @@ List<Override> buildMobileRepositoryOverrides({
       DriftAccountGroupRepository(db),
     ),
     accountRepositoryProvider.overrideWithValue(DriftAccountRepository(db)),
+    creditProfileRepositoryProvider.overrideWithValue(
+      DriftCreditProfileRepository(db),
+    ),
+    occurrenceAllocationRepositoryProvider.overrideWithValue(
+      DriftOccurrenceAllocationRepository(db),
+    ),
+    creditLimitHistoryRepositoryProvider.overrideWithValue(
+      DriftCreditLimitHistoryRepository(db),
+    ),
     ledgerTagRepositoryProvider.overrideWithValue(DriftLedgerTagRepository(db)),
     scheduleCadenceRepositoryProvider.overrideWithValue(
       DriftScheduleCadenceRepository(db),

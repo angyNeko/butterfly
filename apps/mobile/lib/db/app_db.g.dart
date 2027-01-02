@@ -2005,6 +2005,18 @@ class $AccountsTable extends Accounts
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _accountSubtypeMeta = const VerificationMeta(
+    'accountSubtype',
+  );
+  @override
+  late final GeneratedColumn<String> accountSubtype = GeneratedColumn<String>(
+    'account_subtype',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('bank'),
+  );
   static const VerificationMeta _taxTagMeta = const VerificationMeta('taxTag');
   @override
   late final GeneratedColumn<String> taxTag = GeneratedColumn<String>(
@@ -2222,6 +2234,7 @@ class $AccountsTable extends Accounts
     code,
     name,
     nature,
+    accountSubtype,
     taxTag,
     creditLimitMinor,
     statementDay,
@@ -2350,6 +2363,15 @@ class $AccountsTable extends Accounts
       );
     } else if (isInserting) {
       context.missing(_natureMeta);
+    }
+    if (data.containsKey('account_subtype')) {
+      context.handle(
+        _accountSubtypeMeta,
+        accountSubtype.isAcceptableOrUnknown(
+          data['account_subtype']!,
+          _accountSubtypeMeta,
+        ),
+      );
     }
     if (data.containsKey('tax_tag')) {
       context.handle(
@@ -2541,6 +2563,10 @@ class $AccountsTable extends Accounts
         DriftSqlType.string,
         data['${effectivePrefix}nature'],
       )!,
+      accountSubtype: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_subtype'],
+      )!,
       taxTag: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}tax_tag'],
@@ -2643,6 +2669,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   final String? code;
   final String name;
   final String nature;
+  final String accountSubtype;
   final String taxTag;
   final int? creditLimitMinor;
   final int? statementDay;
@@ -2674,6 +2701,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     this.code,
     required this.name,
     required this.nature,
+    required this.accountSubtype,
     required this.taxTag,
     this.creditLimitMinor,
     this.statementDay,
@@ -2716,6 +2744,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     }
     map['name'] = Variable<String>(name);
     map['nature'] = Variable<String>(nature);
+    map['account_subtype'] = Variable<String>(accountSubtype);
     map['tax_tag'] = Variable<String>(taxTag);
     if (!nullToAbsent || creditLimitMinor != null) {
       map['credit_limit_minor'] = Variable<int>(creditLimitMinor);
@@ -2779,6 +2808,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       code: code == null && nullToAbsent ? const Value.absent() : Value(code),
       name: Value(name),
       nature: Value(nature),
+      accountSubtype: Value(accountSubtype),
       taxTag: Value(taxTag),
       creditLimitMinor: creditLimitMinor == null && nullToAbsent
           ? const Value.absent()
@@ -2840,6 +2870,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       code: serializer.fromJson<String?>(json['code']),
       name: serializer.fromJson<String>(json['name']),
       nature: serializer.fromJson<String>(json['nature']),
+      accountSubtype: serializer.fromJson<String>(json['accountSubtype']),
       taxTag: serializer.fromJson<String>(json['taxTag']),
       creditLimitMinor: serializer.fromJson<int?>(json['creditLimitMinor']),
       statementDay: serializer.fromJson<int?>(json['statementDay']),
@@ -2878,6 +2909,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       'code': serializer.toJson<String?>(code),
       'name': serializer.toJson<String>(name),
       'nature': serializer.toJson<String>(nature),
+      'accountSubtype': serializer.toJson<String>(accountSubtype),
       'taxTag': serializer.toJson<String>(taxTag),
       'creditLimitMinor': serializer.toJson<int?>(creditLimitMinor),
       'statementDay': serializer.toJson<int?>(statementDay),
@@ -2912,6 +2944,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     Value<String?> code = const Value.absent(),
     String? name,
     String? nature,
+    String? accountSubtype,
     String? taxTag,
     Value<int?> creditLimitMinor = const Value.absent(),
     Value<int?> statementDay = const Value.absent(),
@@ -2943,6 +2976,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     code: code.present ? code.value : this.code,
     name: name ?? this.name,
     nature: nature ?? this.nature,
+    accountSubtype: accountSubtype ?? this.accountSubtype,
     taxTag: taxTag ?? this.taxTag,
     creditLimitMinor: creditLimitMinor.present
         ? creditLimitMinor.value
@@ -2996,6 +3030,9 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
       code: data.code.present ? data.code.value : this.code,
       name: data.name.present ? data.name.value : this.name,
       nature: data.nature.present ? data.nature.value : this.nature,
+      accountSubtype: data.accountSubtype.present
+          ? data.accountSubtype.value
+          : this.accountSubtype,
       taxTag: data.taxTag.present ? data.taxTag.value : this.taxTag,
       creditLimitMinor: data.creditLimitMinor.present
           ? data.creditLimitMinor.value
@@ -3050,6 +3087,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           ..write('code: $code, ')
           ..write('name: $name, ')
           ..write('nature: $nature, ')
+          ..write('accountSubtype: $accountSubtype, ')
           ..write('taxTag: $taxTag, ')
           ..write('creditLimitMinor: $creditLimitMinor, ')
           ..write('statementDay: $statementDay, ')
@@ -3086,6 +3124,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     code,
     name,
     nature,
+    accountSubtype,
     taxTag,
     creditLimitMinor,
     statementDay,
@@ -3121,6 +3160,7 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
           other.code == this.code &&
           other.name == this.name &&
           other.nature == this.nature &&
+          other.accountSubtype == this.accountSubtype &&
           other.taxTag == this.taxTag &&
           other.creditLimitMinor == this.creditLimitMinor &&
           other.statementDay == this.statementDay &&
@@ -3154,6 +3194,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
   final Value<String?> code;
   final Value<String> name;
   final Value<String> nature;
+  final Value<String> accountSubtype;
   final Value<String> taxTag;
   final Value<int?> creditLimitMinor;
   final Value<int?> statementDay;
@@ -3186,6 +3227,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.code = const Value.absent(),
     this.name = const Value.absent(),
     this.nature = const Value.absent(),
+    this.accountSubtype = const Value.absent(),
     this.taxTag = const Value.absent(),
     this.creditLimitMinor = const Value.absent(),
     this.statementDay = const Value.absent(),
@@ -3219,6 +3261,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     this.code = const Value.absent(),
     required String name,
     required String nature,
+    this.accountSubtype = const Value.absent(),
     this.taxTag = const Value.absent(),
     this.creditLimitMinor = const Value.absent(),
     this.statementDay = const Value.absent(),
@@ -3257,6 +3300,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Expression<String>? code,
     Expression<String>? name,
     Expression<String>? nature,
+    Expression<String>? accountSubtype,
     Expression<String>? taxTag,
     Expression<int>? creditLimitMinor,
     Expression<int>? statementDay,
@@ -3290,6 +3334,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       if (code != null) 'code': code,
       if (name != null) 'name': name,
       if (nature != null) 'nature': nature,
+      if (accountSubtype != null) 'account_subtype': accountSubtype,
       if (taxTag != null) 'tax_tag': taxTag,
       if (creditLimitMinor != null) 'credit_limit_minor': creditLimitMinor,
       if (statementDay != null) 'statement_day': statementDay,
@@ -3325,6 +3370,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     Value<String?>? code,
     Value<String>? name,
     Value<String>? nature,
+    Value<String>? accountSubtype,
     Value<String>? taxTag,
     Value<int?>? creditLimitMinor,
     Value<int?>? statementDay,
@@ -3358,6 +3404,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
       code: code ?? this.code,
       name: name ?? this.name,
       nature: nature ?? this.nature,
+      accountSubtype: accountSubtype ?? this.accountSubtype,
       taxTag: taxTag ?? this.taxTag,
       creditLimitMinor: creditLimitMinor ?? this.creditLimitMinor,
       statementDay: statementDay ?? this.statementDay,
@@ -3420,6 +3467,9 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
     }
     if (nature.present) {
       map['nature'] = Variable<String>(nature.value);
+    }
+    if (accountSubtype.present) {
+      map['account_subtype'] = Variable<String>(accountSubtype.value);
     }
     if (taxTag.present) {
       map['tax_tag'] = Variable<String>(taxTag.value);
@@ -3494,6 +3544,7 @@ class AccountsCompanion extends UpdateCompanion<AccountRow> {
           ..write('code: $code, ')
           ..write('name: $name, ')
           ..write('nature: $nature, ')
+          ..write('accountSubtype: $accountSubtype, ')
           ..write('taxTag: $taxTag, ')
           ..write('creditLimitMinor: $creditLimitMinor, ')
           ..write('statementDay: $statementDay, ')
@@ -4046,6 +4097,1539 @@ class AccountQrImagesCompanion extends UpdateCompanion<AccountQrImageRow> {
           ..write('syncScope: $syncScope, ')
           ..write('accountUuid: $accountUuid, ')
           ..write('qrImageBase64: $qrImageBase64, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CreditProfilesTable extends CreditProfiles
+    with TableInfo<$CreditProfilesTable, CreditProfileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CreditProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _accountUuidMeta = const VerificationMeta(
+    'accountUuid',
+  );
+  @override
+  late final GeneratedColumn<String> accountUuid = GeneratedColumn<String>(
+    'account_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES accounts (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _creditLimitMinorMeta = const VerificationMeta(
+    'creditLimitMinor',
+  );
+  @override
+  late final GeneratedColumn<int> creditLimitMinor = GeneratedColumn<int>(
+    'credit_limit_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statementDayMeta = const VerificationMeta(
+    'statementDay',
+  );
+  @override
+  late final GeneratedColumn<int> statementDay = GeneratedColumn<int>(
+    'statement_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _dueDayMeta = const VerificationMeta('dueDay');
+  @override
+  late final GeneratedColumn<int> dueDay = GeneratedColumn<int>(
+    'due_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _interestRateBpsMeta = const VerificationMeta(
+    'interestRateBps',
+  );
+  @override
+  late final GeneratedColumn<int> interestRateBps = GeneratedColumn<int>(
+    'interest_rate_bps',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _repaymentModeMeta = const VerificationMeta(
+    'repaymentMode',
+  );
+  @override
+  late final GeneratedColumn<String> repaymentMode = GeneratedColumn<String>(
+    'repayment_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('hybrid'),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    creditLimitMinor,
+    statementDay,
+    dueDay,
+    interestRateBps,
+    repaymentMode,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'credit_profiles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CreditProfileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('account_uuid')) {
+      context.handle(
+        _accountUuidMeta,
+        accountUuid.isAcceptableOrUnknown(
+          data['account_uuid']!,
+          _accountUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_accountUuidMeta);
+    }
+    if (data.containsKey('credit_limit_minor')) {
+      context.handle(
+        _creditLimitMinorMeta,
+        creditLimitMinor.isAcceptableOrUnknown(
+          data['credit_limit_minor']!,
+          _creditLimitMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('statement_day')) {
+      context.handle(
+        _statementDayMeta,
+        statementDay.isAcceptableOrUnknown(
+          data['statement_day']!,
+          _statementDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('due_day')) {
+      context.handle(
+        _dueDayMeta,
+        dueDay.isAcceptableOrUnknown(data['due_day']!, _dueDayMeta),
+      );
+    }
+    if (data.containsKey('interest_rate_bps')) {
+      context.handle(
+        _interestRateBpsMeta,
+        interestRateBps.isAcceptableOrUnknown(
+          data['interest_rate_bps']!,
+          _interestRateBpsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('repayment_mode')) {
+      context.handle(
+        _repaymentModeMeta,
+        repaymentMode.isAcceptableOrUnknown(
+          data['repayment_mode']!,
+          _repaymentModeMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  CreditProfileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CreditProfileRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      accountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_uuid'],
+      )!,
+      creditLimitMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}credit_limit_minor'],
+      ),
+      statementDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}statement_day'],
+      ),
+      dueDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}due_day'],
+      ),
+      interestRateBps: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}interest_rate_bps'],
+      ),
+      repaymentMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}repayment_mode'],
+      )!,
+    );
+  }
+
+  @override
+  $CreditProfilesTable createAlias(String alias) {
+    return $CreditProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class CreditProfileRow extends DataClass
+    implements Insertable<CreditProfileRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String accountUuid;
+  final int? creditLimitMinor;
+  final int? statementDay;
+  final int? dueDay;
+  final int? interestRateBps;
+  final String repaymentMode;
+  const CreditProfileRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.accountUuid,
+    this.creditLimitMinor,
+    this.statementDay,
+    this.dueDay,
+    this.interestRateBps,
+    required this.repaymentMode,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['account_uuid'] = Variable<String>(accountUuid);
+    if (!nullToAbsent || creditLimitMinor != null) {
+      map['credit_limit_minor'] = Variable<int>(creditLimitMinor);
+    }
+    if (!nullToAbsent || statementDay != null) {
+      map['statement_day'] = Variable<int>(statementDay);
+    }
+    if (!nullToAbsent || dueDay != null) {
+      map['due_day'] = Variable<int>(dueDay);
+    }
+    if (!nullToAbsent || interestRateBps != null) {
+      map['interest_rate_bps'] = Variable<int>(interestRateBps);
+    }
+    map['repayment_mode'] = Variable<String>(repaymentMode);
+    return map;
+  }
+
+  CreditProfilesCompanion toCompanion(bool nullToAbsent) {
+    return CreditProfilesCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      accountUuid: Value(accountUuid),
+      creditLimitMinor: creditLimitMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(creditLimitMinor),
+      statementDay: statementDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(statementDay),
+      dueDay: dueDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(dueDay),
+      interestRateBps: interestRateBps == null && nullToAbsent
+          ? const Value.absent()
+          : Value(interestRateBps),
+      repaymentMode: Value(repaymentMode),
+    );
+  }
+
+  factory CreditProfileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CreditProfileRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      accountUuid: serializer.fromJson<String>(json['accountUuid']),
+      creditLimitMinor: serializer.fromJson<int?>(json['creditLimitMinor']),
+      statementDay: serializer.fromJson<int?>(json['statementDay']),
+      dueDay: serializer.fromJson<int?>(json['dueDay']),
+      interestRateBps: serializer.fromJson<int?>(json['interestRateBps']),
+      repaymentMode: serializer.fromJson<String>(json['repaymentMode']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'accountUuid': serializer.toJson<String>(accountUuid),
+      'creditLimitMinor': serializer.toJson<int?>(creditLimitMinor),
+      'statementDay': serializer.toJson<int?>(statementDay),
+      'dueDay': serializer.toJson<int?>(dueDay),
+      'interestRateBps': serializer.toJson<int?>(interestRateBps),
+      'repaymentMode': serializer.toJson<String>(repaymentMode),
+    };
+  }
+
+  CreditProfileRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? accountUuid,
+    Value<int?> creditLimitMinor = const Value.absent(),
+    Value<int?> statementDay = const Value.absent(),
+    Value<int?> dueDay = const Value.absent(),
+    Value<int?> interestRateBps = const Value.absent(),
+    String? repaymentMode,
+  }) => CreditProfileRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    accountUuid: accountUuid ?? this.accountUuid,
+    creditLimitMinor: creditLimitMinor.present
+        ? creditLimitMinor.value
+        : this.creditLimitMinor,
+    statementDay: statementDay.present ? statementDay.value : this.statementDay,
+    dueDay: dueDay.present ? dueDay.value : this.dueDay,
+    interestRateBps: interestRateBps.present
+        ? interestRateBps.value
+        : this.interestRateBps,
+    repaymentMode: repaymentMode ?? this.repaymentMode,
+  );
+  CreditProfileRow copyWithCompanion(CreditProfilesCompanion data) {
+    return CreditProfileRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      accountUuid: data.accountUuid.present
+          ? data.accountUuid.value
+          : this.accountUuid,
+      creditLimitMinor: data.creditLimitMinor.present
+          ? data.creditLimitMinor.value
+          : this.creditLimitMinor,
+      statementDay: data.statementDay.present
+          ? data.statementDay.value
+          : this.statementDay,
+      dueDay: data.dueDay.present ? data.dueDay.value : this.dueDay,
+      interestRateBps: data.interestRateBps.present
+          ? data.interestRateBps.value
+          : this.interestRateBps,
+      repaymentMode: data.repaymentMode.present
+          ? data.repaymentMode.value
+          : this.repaymentMode,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditProfileRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('creditLimitMinor: $creditLimitMinor, ')
+          ..write('statementDay: $statementDay, ')
+          ..write('dueDay: $dueDay, ')
+          ..write('interestRateBps: $interestRateBps, ')
+          ..write('repaymentMode: $repaymentMode')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    creditLimitMinor,
+    statementDay,
+    dueDay,
+    interestRateBps,
+    repaymentMode,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CreditProfileRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.accountUuid == this.accountUuid &&
+          other.creditLimitMinor == this.creditLimitMinor &&
+          other.statementDay == this.statementDay &&
+          other.dueDay == this.dueDay &&
+          other.interestRateBps == this.interestRateBps &&
+          other.repaymentMode == this.repaymentMode);
+}
+
+class CreditProfilesCompanion extends UpdateCompanion<CreditProfileRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> accountUuid;
+  final Value<int?> creditLimitMinor;
+  final Value<int?> statementDay;
+  final Value<int?> dueDay;
+  final Value<int?> interestRateBps;
+  final Value<String> repaymentMode;
+  final Value<int> rowid;
+  const CreditProfilesCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.accountUuid = const Value.absent(),
+    this.creditLimitMinor = const Value.absent(),
+    this.statementDay = const Value.absent(),
+    this.dueDay = const Value.absent(),
+    this.interestRateBps = const Value.absent(),
+    this.repaymentMode = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CreditProfilesCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String accountUuid,
+    this.creditLimitMinor = const Value.absent(),
+    this.statementDay = const Value.absent(),
+    this.dueDay = const Value.absent(),
+    this.interestRateBps = const Value.absent(),
+    this.repaymentMode = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       accountUuid = Value(accountUuid);
+  static Insertable<CreditProfileRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? accountUuid,
+    Expression<int>? creditLimitMinor,
+    Expression<int>? statementDay,
+    Expression<int>? dueDay,
+    Expression<int>? interestRateBps,
+    Expression<String>? repaymentMode,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (accountUuid != null) 'account_uuid': accountUuid,
+      if (creditLimitMinor != null) 'credit_limit_minor': creditLimitMinor,
+      if (statementDay != null) 'statement_day': statementDay,
+      if (dueDay != null) 'due_day': dueDay,
+      if (interestRateBps != null) 'interest_rate_bps': interestRateBps,
+      if (repaymentMode != null) 'repayment_mode': repaymentMode,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CreditProfilesCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? accountUuid,
+    Value<int?>? creditLimitMinor,
+    Value<int?>? statementDay,
+    Value<int?>? dueDay,
+    Value<int?>? interestRateBps,
+    Value<String>? repaymentMode,
+    Value<int>? rowid,
+  }) {
+    return CreditProfilesCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      accountUuid: accountUuid ?? this.accountUuid,
+      creditLimitMinor: creditLimitMinor ?? this.creditLimitMinor,
+      statementDay: statementDay ?? this.statementDay,
+      dueDay: dueDay ?? this.dueDay,
+      interestRateBps: interestRateBps ?? this.interestRateBps,
+      repaymentMode: repaymentMode ?? this.repaymentMode,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (accountUuid.present) {
+      map['account_uuid'] = Variable<String>(accountUuid.value);
+    }
+    if (creditLimitMinor.present) {
+      map['credit_limit_minor'] = Variable<int>(creditLimitMinor.value);
+    }
+    if (statementDay.present) {
+      map['statement_day'] = Variable<int>(statementDay.value);
+    }
+    if (dueDay.present) {
+      map['due_day'] = Variable<int>(dueDay.value);
+    }
+    if (interestRateBps.present) {
+      map['interest_rate_bps'] = Variable<int>(interestRateBps.value);
+    }
+    if (repaymentMode.present) {
+      map['repayment_mode'] = Variable<String>(repaymentMode.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditProfilesCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('creditLimitMinor: $creditLimitMinor, ')
+          ..write('statementDay: $statementDay, ')
+          ..write('dueDay: $dueDay, ')
+          ..write('interestRateBps: $interestRateBps, ')
+          ..write('repaymentMode: $repaymentMode, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CreditLimitHistoryTable extends CreditLimitHistory
+    with TableInfo<$CreditLimitHistoryTable, CreditLimitHistoryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CreditLimitHistoryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _accountUuidMeta = const VerificationMeta(
+    'accountUuid',
+  );
+  @override
+  late final GeneratedColumn<String> accountUuid = GeneratedColumn<String>(
+    'account_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES accounts (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _effectiveDateMeta = const VerificationMeta(
+    'effectiveDate',
+  );
+  @override
+  late final GeneratedColumn<String> effectiveDate = GeneratedColumn<String>(
+    'effective_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _previousLimitMinorMeta =
+      const VerificationMeta('previousLimitMinor');
+  @override
+  late final GeneratedColumn<int> previousLimitMinor = GeneratedColumn<int>(
+    'previous_limit_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _newLimitMinorMeta = const VerificationMeta(
+    'newLimitMinor',
+  );
+  @override
+  late final GeneratedColumn<int> newLimitMinor = GeneratedColumn<int>(
+    'new_limit_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresOnMeta = const VerificationMeta(
+    'expiresOn',
+  );
+  @override
+  late final GeneratedColumn<String> expiresOn = GeneratedColumn<String>(
+    'expires_on',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    effectiveDate,
+    previousLimitMinor,
+    newLimitMinor,
+    kind,
+    expiresOn,
+    notes,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'credit_limit_history';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CreditLimitHistoryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('account_uuid')) {
+      context.handle(
+        _accountUuidMeta,
+        accountUuid.isAcceptableOrUnknown(
+          data['account_uuid']!,
+          _accountUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_accountUuidMeta);
+    }
+    if (data.containsKey('effective_date')) {
+      context.handle(
+        _effectiveDateMeta,
+        effectiveDate.isAcceptableOrUnknown(
+          data['effective_date']!,
+          _effectiveDateMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_effectiveDateMeta);
+    }
+    if (data.containsKey('previous_limit_minor')) {
+      context.handle(
+        _previousLimitMinorMeta,
+        previousLimitMinor.isAcceptableOrUnknown(
+          data['previous_limit_minor']!,
+          _previousLimitMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('new_limit_minor')) {
+      context.handle(
+        _newLimitMinorMeta,
+        newLimitMinor.isAcceptableOrUnknown(
+          data['new_limit_minor']!,
+          _newLimitMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_newLimitMinorMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('expires_on')) {
+      context.handle(
+        _expiresOnMeta,
+        expiresOn.isAcceptableOrUnknown(data['expires_on']!, _expiresOnMeta),
+      );
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  CreditLimitHistoryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CreditLimitHistoryRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      accountUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_uuid'],
+      )!,
+      effectiveDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}effective_date'],
+      )!,
+      previousLimitMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}previous_limit_minor'],
+      ),
+      newLimitMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}new_limit_minor'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      expiresOn: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}expires_on'],
+      ),
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      ),
+    );
+  }
+
+  @override
+  $CreditLimitHistoryTable createAlias(String alias) {
+    return $CreditLimitHistoryTable(attachedDatabase, alias);
+  }
+}
+
+class CreditLimitHistoryRow extends DataClass
+    implements Insertable<CreditLimitHistoryRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String accountUuid;
+  final String effectiveDate;
+  final int? previousLimitMinor;
+  final int newLimitMinor;
+  final String kind;
+  final String? expiresOn;
+  final String? notes;
+  const CreditLimitHistoryRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.accountUuid,
+    required this.effectiveDate,
+    this.previousLimitMinor,
+    required this.newLimitMinor,
+    required this.kind,
+    this.expiresOn,
+    this.notes,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['account_uuid'] = Variable<String>(accountUuid);
+    map['effective_date'] = Variable<String>(effectiveDate);
+    if (!nullToAbsent || previousLimitMinor != null) {
+      map['previous_limit_minor'] = Variable<int>(previousLimitMinor);
+    }
+    map['new_limit_minor'] = Variable<int>(newLimitMinor);
+    map['kind'] = Variable<String>(kind);
+    if (!nullToAbsent || expiresOn != null) {
+      map['expires_on'] = Variable<String>(expiresOn);
+    }
+    if (!nullToAbsent || notes != null) {
+      map['notes'] = Variable<String>(notes);
+    }
+    return map;
+  }
+
+  CreditLimitHistoryCompanion toCompanion(bool nullToAbsent) {
+    return CreditLimitHistoryCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      accountUuid: Value(accountUuid),
+      effectiveDate: Value(effectiveDate),
+      previousLimitMinor: previousLimitMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(previousLimitMinor),
+      newLimitMinor: Value(newLimitMinor),
+      kind: Value(kind),
+      expiresOn: expiresOn == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expiresOn),
+      notes: notes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notes),
+    );
+  }
+
+  factory CreditLimitHistoryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CreditLimitHistoryRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      accountUuid: serializer.fromJson<String>(json['accountUuid']),
+      effectiveDate: serializer.fromJson<String>(json['effectiveDate']),
+      previousLimitMinor: serializer.fromJson<int?>(json['previousLimitMinor']),
+      newLimitMinor: serializer.fromJson<int>(json['newLimitMinor']),
+      kind: serializer.fromJson<String>(json['kind']),
+      expiresOn: serializer.fromJson<String?>(json['expiresOn']),
+      notes: serializer.fromJson<String?>(json['notes']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'accountUuid': serializer.toJson<String>(accountUuid),
+      'effectiveDate': serializer.toJson<String>(effectiveDate),
+      'previousLimitMinor': serializer.toJson<int?>(previousLimitMinor),
+      'newLimitMinor': serializer.toJson<int>(newLimitMinor),
+      'kind': serializer.toJson<String>(kind),
+      'expiresOn': serializer.toJson<String?>(expiresOn),
+      'notes': serializer.toJson<String?>(notes),
+    };
+  }
+
+  CreditLimitHistoryRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? accountUuid,
+    String? effectiveDate,
+    Value<int?> previousLimitMinor = const Value.absent(),
+    int? newLimitMinor,
+    String? kind,
+    Value<String?> expiresOn = const Value.absent(),
+    Value<String?> notes = const Value.absent(),
+  }) => CreditLimitHistoryRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    accountUuid: accountUuid ?? this.accountUuid,
+    effectiveDate: effectiveDate ?? this.effectiveDate,
+    previousLimitMinor: previousLimitMinor.present
+        ? previousLimitMinor.value
+        : this.previousLimitMinor,
+    newLimitMinor: newLimitMinor ?? this.newLimitMinor,
+    kind: kind ?? this.kind,
+    expiresOn: expiresOn.present ? expiresOn.value : this.expiresOn,
+    notes: notes.present ? notes.value : this.notes,
+  );
+  CreditLimitHistoryRow copyWithCompanion(CreditLimitHistoryCompanion data) {
+    return CreditLimitHistoryRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      accountUuid: data.accountUuid.present
+          ? data.accountUuid.value
+          : this.accountUuid,
+      effectiveDate: data.effectiveDate.present
+          ? data.effectiveDate.value
+          : this.effectiveDate,
+      previousLimitMinor: data.previousLimitMinor.present
+          ? data.previousLimitMinor.value
+          : this.previousLimitMinor,
+      newLimitMinor: data.newLimitMinor.present
+          ? data.newLimitMinor.value
+          : this.newLimitMinor,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      expiresOn: data.expiresOn.present ? data.expiresOn.value : this.expiresOn,
+      notes: data.notes.present ? data.notes.value : this.notes,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditLimitHistoryRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('effectiveDate: $effectiveDate, ')
+          ..write('previousLimitMinor: $previousLimitMinor, ')
+          ..write('newLimitMinor: $newLimitMinor, ')
+          ..write('kind: $kind, ')
+          ..write('expiresOn: $expiresOn, ')
+          ..write('notes: $notes')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    accountUuid,
+    effectiveDate,
+    previousLimitMinor,
+    newLimitMinor,
+    kind,
+    expiresOn,
+    notes,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CreditLimitHistoryRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.accountUuid == this.accountUuid &&
+          other.effectiveDate == this.effectiveDate &&
+          other.previousLimitMinor == this.previousLimitMinor &&
+          other.newLimitMinor == this.newLimitMinor &&
+          other.kind == this.kind &&
+          other.expiresOn == this.expiresOn &&
+          other.notes == this.notes);
+}
+
+class CreditLimitHistoryCompanion
+    extends UpdateCompanion<CreditLimitHistoryRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> accountUuid;
+  final Value<String> effectiveDate;
+  final Value<int?> previousLimitMinor;
+  final Value<int> newLimitMinor;
+  final Value<String> kind;
+  final Value<String?> expiresOn;
+  final Value<String?> notes;
+  final Value<int> rowid;
+  const CreditLimitHistoryCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.accountUuid = const Value.absent(),
+    this.effectiveDate = const Value.absent(),
+    this.previousLimitMinor = const Value.absent(),
+    this.newLimitMinor = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.expiresOn = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CreditLimitHistoryCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String accountUuid,
+    required String effectiveDate,
+    this.previousLimitMinor = const Value.absent(),
+    required int newLimitMinor,
+    required String kind,
+    this.expiresOn = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       accountUuid = Value(accountUuid),
+       effectiveDate = Value(effectiveDate),
+       newLimitMinor = Value(newLimitMinor),
+       kind = Value(kind);
+  static Insertable<CreditLimitHistoryRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? accountUuid,
+    Expression<String>? effectiveDate,
+    Expression<int>? previousLimitMinor,
+    Expression<int>? newLimitMinor,
+    Expression<String>? kind,
+    Expression<String>? expiresOn,
+    Expression<String>? notes,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (accountUuid != null) 'account_uuid': accountUuid,
+      if (effectiveDate != null) 'effective_date': effectiveDate,
+      if (previousLimitMinor != null)
+        'previous_limit_minor': previousLimitMinor,
+      if (newLimitMinor != null) 'new_limit_minor': newLimitMinor,
+      if (kind != null) 'kind': kind,
+      if (expiresOn != null) 'expires_on': expiresOn,
+      if (notes != null) 'notes': notes,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CreditLimitHistoryCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? accountUuid,
+    Value<String>? effectiveDate,
+    Value<int?>? previousLimitMinor,
+    Value<int>? newLimitMinor,
+    Value<String>? kind,
+    Value<String?>? expiresOn,
+    Value<String?>? notes,
+    Value<int>? rowid,
+  }) {
+    return CreditLimitHistoryCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      accountUuid: accountUuid ?? this.accountUuid,
+      effectiveDate: effectiveDate ?? this.effectiveDate,
+      previousLimitMinor: previousLimitMinor ?? this.previousLimitMinor,
+      newLimitMinor: newLimitMinor ?? this.newLimitMinor,
+      kind: kind ?? this.kind,
+      expiresOn: expiresOn ?? this.expiresOn,
+      notes: notes ?? this.notes,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (accountUuid.present) {
+      map['account_uuid'] = Variable<String>(accountUuid.value);
+    }
+    if (effectiveDate.present) {
+      map['effective_date'] = Variable<String>(effectiveDate.value);
+    }
+    if (previousLimitMinor.present) {
+      map['previous_limit_minor'] = Variable<int>(previousLimitMinor.value);
+    }
+    if (newLimitMinor.present) {
+      map['new_limit_minor'] = Variable<int>(newLimitMinor.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (expiresOn.present) {
+      map['expires_on'] = Variable<String>(expiresOn.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditLimitHistoryCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('accountUuid: $accountUuid, ')
+          ..write('effectiveDate: $effectiveDate, ')
+          ..write('previousLimitMinor: $previousLimitMinor, ')
+          ..write('newLimitMinor: $newLimitMinor, ')
+          ..write('kind: $kind, ')
+          ..write('expiresOn: $expiresOn, ')
+          ..write('notes: $notes, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -15579,6 +17163,798 @@ class ScheduleOccurrencesCompanion
   }
 }
 
+class $OccurrenceAllocationsTable extends OccurrenceAllocations
+    with TableInfo<$OccurrenceAllocationsTable, OccurrenceAllocationRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OccurrenceAllocationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+    'uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
+  static const VerificationMeta _syncSeqMeta = const VerificationMeta(
+    'syncSeq',
+  );
+  @override
+  late final GeneratedColumn<int> syncSeq = GeneratedColumn<int>(
+    'sync_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _syncScopeMeta = const VerificationMeta(
+    'syncScope',
+  );
+  @override
+  late final GeneratedColumn<String> syncScope = GeneratedColumn<String>(
+    'sync_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('cloud_private'),
+  );
+  static const VerificationMeta _occurrenceUuidMeta = const VerificationMeta(
+    'occurrenceUuid',
+  );
+  @override
+  late final GeneratedColumn<String> occurrenceUuid = GeneratedColumn<String>(
+    'occurrence_uuid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES schedule_occurrences (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _entryUuidMeta = const VerificationMeta(
+    'entryUuid',
+  );
+  @override
+  late final GeneratedColumn<String> entryUuid = GeneratedColumn<String>(
+    'entry_uuid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES entries (uuid) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _allocationKindMeta = const VerificationMeta(
+    'allocationKind',
+  );
+  @override
+  late final GeneratedColumn<String> allocationKind = GeneratedColumn<String>(
+    'allocation_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('payment'),
+  );
+  static const VerificationMeta _principalMinorMeta = const VerificationMeta(
+    'principalMinor',
+  );
+  @override
+  late final GeneratedColumn<int> principalMinor = GeneratedColumn<int>(
+    'principal_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _interestMinorMeta = const VerificationMeta(
+    'interestMinor',
+  );
+  @override
+  late final GeneratedColumn<int> interestMinor = GeneratedColumn<int>(
+    'interest_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _feeMinorMeta = const VerificationMeta(
+    'feeMinor',
+  );
+  @override
+  late final GeneratedColumn<int> feeMinor = GeneratedColumn<int>(
+    'fee_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _allocatedAtMeta = const VerificationMeta(
+    'allocatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> allocatedAt = GeneratedColumn<String>(
+    'allocated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    occurrenceUuid,
+    entryUuid,
+    allocationKind,
+    principalMinor,
+    interestMinor,
+    feeMinor,
+    allocatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'occurrence_allocations';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OccurrenceAllocationRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('uuid')) {
+      context.handle(
+        _uuidMeta,
+        uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uuidMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('sync_seq')) {
+      context.handle(
+        _syncSeqMeta,
+        syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('sync_scope')) {
+      context.handle(
+        _syncScopeMeta,
+        syncScope.isAcceptableOrUnknown(data['sync_scope']!, _syncScopeMeta),
+      );
+    }
+    if (data.containsKey('occurrence_uuid')) {
+      context.handle(
+        _occurrenceUuidMeta,
+        occurrenceUuid.isAcceptableOrUnknown(
+          data['occurrence_uuid']!,
+          _occurrenceUuidMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_occurrenceUuidMeta);
+    }
+    if (data.containsKey('entry_uuid')) {
+      context.handle(
+        _entryUuidMeta,
+        entryUuid.isAcceptableOrUnknown(data['entry_uuid']!, _entryUuidMeta),
+      );
+    }
+    if (data.containsKey('allocation_kind')) {
+      context.handle(
+        _allocationKindMeta,
+        allocationKind.isAcceptableOrUnknown(
+          data['allocation_kind']!,
+          _allocationKindMeta,
+        ),
+      );
+    }
+    if (data.containsKey('principal_minor')) {
+      context.handle(
+        _principalMinorMeta,
+        principalMinor.isAcceptableOrUnknown(
+          data['principal_minor']!,
+          _principalMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('interest_minor')) {
+      context.handle(
+        _interestMinorMeta,
+        interestMinor.isAcceptableOrUnknown(
+          data['interest_minor']!,
+          _interestMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('fee_minor')) {
+      context.handle(
+        _feeMinorMeta,
+        feeMinor.isAcceptableOrUnknown(data['fee_minor']!, _feeMinorMeta),
+      );
+    }
+    if (data.containsKey('allocated_at')) {
+      context.handle(
+        _allocatedAtMeta,
+        allocatedAt.isAcceptableOrUnknown(
+          data['allocated_at']!,
+          _allocatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_allocatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {uuid};
+  @override
+  OccurrenceAllocationRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OccurrenceAllocationRow(
+      uuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}uuid'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      syncSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_seq'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      syncScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_scope'],
+      )!,
+      occurrenceUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}occurrence_uuid'],
+      )!,
+      entryUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entry_uuid'],
+      ),
+      allocationKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}allocation_kind'],
+      )!,
+      principalMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}principal_minor'],
+      )!,
+      interestMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}interest_minor'],
+      )!,
+      feeMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fee_minor'],
+      )!,
+      allocatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}allocated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $OccurrenceAllocationsTable createAlias(String alias) {
+    return $OccurrenceAllocationsTable(attachedDatabase, alias);
+  }
+}
+
+class OccurrenceAllocationRow extends DataClass
+    implements Insertable<OccurrenceAllocationRow> {
+  /// Client-generated UUIDv7 primary key (never AUTOINCREMENT).
+  final String uuid;
+
+  /// Single-user placeholder; re-keyed on future cloud sign-in.
+  final String ownerId;
+
+  /// Monotonic server cursor watermark.
+  final int syncSeq;
+
+  /// Last modification timestamp in epoch milliseconds.
+  final int updatedAt;
+
+  /// Soft-delete tombstone in epoch milliseconds (`null` = live row).
+  final int? deletedAt;
+
+  /// `'local_only'` | `'cloud_private'`.
+  final String syncScope;
+  final String occurrenceUuid;
+  final String? entryUuid;
+  final String allocationKind;
+  final int principalMinor;
+  final int interestMinor;
+  final int feeMinor;
+  final String allocatedAt;
+  const OccurrenceAllocationRow({
+    required this.uuid,
+    required this.ownerId,
+    required this.syncSeq,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncScope,
+    required this.occurrenceUuid,
+    this.entryUuid,
+    required this.allocationKind,
+    required this.principalMinor,
+    required this.interestMinor,
+    required this.feeMinor,
+    required this.allocatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['uuid'] = Variable<String>(uuid);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['sync_seq'] = Variable<int>(syncSeq);
+    map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    map['sync_scope'] = Variable<String>(syncScope);
+    map['occurrence_uuid'] = Variable<String>(occurrenceUuid);
+    if (!nullToAbsent || entryUuid != null) {
+      map['entry_uuid'] = Variable<String>(entryUuid);
+    }
+    map['allocation_kind'] = Variable<String>(allocationKind);
+    map['principal_minor'] = Variable<int>(principalMinor);
+    map['interest_minor'] = Variable<int>(interestMinor);
+    map['fee_minor'] = Variable<int>(feeMinor);
+    map['allocated_at'] = Variable<String>(allocatedAt);
+    return map;
+  }
+
+  OccurrenceAllocationsCompanion toCompanion(bool nullToAbsent) {
+    return OccurrenceAllocationsCompanion(
+      uuid: Value(uuid),
+      ownerId: Value(ownerId),
+      syncSeq: Value(syncSeq),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      syncScope: Value(syncScope),
+      occurrenceUuid: Value(occurrenceUuid),
+      entryUuid: entryUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(entryUuid),
+      allocationKind: Value(allocationKind),
+      principalMinor: Value(principalMinor),
+      interestMinor: Value(interestMinor),
+      feeMinor: Value(feeMinor),
+      allocatedAt: Value(allocatedAt),
+    );
+  }
+
+  factory OccurrenceAllocationRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OccurrenceAllocationRow(
+      uuid: serializer.fromJson<String>(json['uuid']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      syncScope: serializer.fromJson<String>(json['syncScope']),
+      occurrenceUuid: serializer.fromJson<String>(json['occurrenceUuid']),
+      entryUuid: serializer.fromJson<String?>(json['entryUuid']),
+      allocationKind: serializer.fromJson<String>(json['allocationKind']),
+      principalMinor: serializer.fromJson<int>(json['principalMinor']),
+      interestMinor: serializer.fromJson<int>(json['interestMinor']),
+      feeMinor: serializer.fromJson<int>(json['feeMinor']),
+      allocatedAt: serializer.fromJson<String>(json['allocatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'uuid': serializer.toJson<String>(uuid),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'syncSeq': serializer.toJson<int>(syncSeq),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'deletedAt': serializer.toJson<int?>(deletedAt),
+      'syncScope': serializer.toJson<String>(syncScope),
+      'occurrenceUuid': serializer.toJson<String>(occurrenceUuid),
+      'entryUuid': serializer.toJson<String?>(entryUuid),
+      'allocationKind': serializer.toJson<String>(allocationKind),
+      'principalMinor': serializer.toJson<int>(principalMinor),
+      'interestMinor': serializer.toJson<int>(interestMinor),
+      'feeMinor': serializer.toJson<int>(feeMinor),
+      'allocatedAt': serializer.toJson<String>(allocatedAt),
+    };
+  }
+
+  OccurrenceAllocationRow copyWith({
+    String? uuid,
+    String? ownerId,
+    int? syncSeq,
+    int? updatedAt,
+    Value<int?> deletedAt = const Value.absent(),
+    String? syncScope,
+    String? occurrenceUuid,
+    Value<String?> entryUuid = const Value.absent(),
+    String? allocationKind,
+    int? principalMinor,
+    int? interestMinor,
+    int? feeMinor,
+    String? allocatedAt,
+  }) => OccurrenceAllocationRow(
+    uuid: uuid ?? this.uuid,
+    ownerId: ownerId ?? this.ownerId,
+    syncSeq: syncSeq ?? this.syncSeq,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    syncScope: syncScope ?? this.syncScope,
+    occurrenceUuid: occurrenceUuid ?? this.occurrenceUuid,
+    entryUuid: entryUuid.present ? entryUuid.value : this.entryUuid,
+    allocationKind: allocationKind ?? this.allocationKind,
+    principalMinor: principalMinor ?? this.principalMinor,
+    interestMinor: interestMinor ?? this.interestMinor,
+    feeMinor: feeMinor ?? this.feeMinor,
+    allocatedAt: allocatedAt ?? this.allocatedAt,
+  );
+  OccurrenceAllocationRow copyWithCompanion(
+    OccurrenceAllocationsCompanion data,
+  ) {
+    return OccurrenceAllocationRow(
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      syncScope: data.syncScope.present ? data.syncScope.value : this.syncScope,
+      occurrenceUuid: data.occurrenceUuid.present
+          ? data.occurrenceUuid.value
+          : this.occurrenceUuid,
+      entryUuid: data.entryUuid.present ? data.entryUuid.value : this.entryUuid,
+      allocationKind: data.allocationKind.present
+          ? data.allocationKind.value
+          : this.allocationKind,
+      principalMinor: data.principalMinor.present
+          ? data.principalMinor.value
+          : this.principalMinor,
+      interestMinor: data.interestMinor.present
+          ? data.interestMinor.value
+          : this.interestMinor,
+      feeMinor: data.feeMinor.present ? data.feeMinor.value : this.feeMinor,
+      allocatedAt: data.allocatedAt.present
+          ? data.allocatedAt.value
+          : this.allocatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OccurrenceAllocationRow(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('occurrenceUuid: $occurrenceUuid, ')
+          ..write('entryUuid: $entryUuid, ')
+          ..write('allocationKind: $allocationKind, ')
+          ..write('principalMinor: $principalMinor, ')
+          ..write('interestMinor: $interestMinor, ')
+          ..write('feeMinor: $feeMinor, ')
+          ..write('allocatedAt: $allocatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uuid,
+    ownerId,
+    syncSeq,
+    updatedAt,
+    deletedAt,
+    syncScope,
+    occurrenceUuid,
+    entryUuid,
+    allocationKind,
+    principalMinor,
+    interestMinor,
+    feeMinor,
+    allocatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OccurrenceAllocationRow &&
+          other.uuid == this.uuid &&
+          other.ownerId == this.ownerId &&
+          other.syncSeq == this.syncSeq &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt &&
+          other.syncScope == this.syncScope &&
+          other.occurrenceUuid == this.occurrenceUuid &&
+          other.entryUuid == this.entryUuid &&
+          other.allocationKind == this.allocationKind &&
+          other.principalMinor == this.principalMinor &&
+          other.interestMinor == this.interestMinor &&
+          other.feeMinor == this.feeMinor &&
+          other.allocatedAt == this.allocatedAt);
+}
+
+class OccurrenceAllocationsCompanion
+    extends UpdateCompanion<OccurrenceAllocationRow> {
+  final Value<String> uuid;
+  final Value<String> ownerId;
+  final Value<int> syncSeq;
+  final Value<int> updatedAt;
+  final Value<int?> deletedAt;
+  final Value<String> syncScope;
+  final Value<String> occurrenceUuid;
+  final Value<String?> entryUuid;
+  final Value<String> allocationKind;
+  final Value<int> principalMinor;
+  final Value<int> interestMinor;
+  final Value<int> feeMinor;
+  final Value<String> allocatedAt;
+  final Value<int> rowid;
+  const OccurrenceAllocationsCompanion({
+    this.uuid = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    this.occurrenceUuid = const Value.absent(),
+    this.entryUuid = const Value.absent(),
+    this.allocationKind = const Value.absent(),
+    this.principalMinor = const Value.absent(),
+    this.interestMinor = const Value.absent(),
+    this.feeMinor = const Value.absent(),
+    this.allocatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OccurrenceAllocationsCompanion.insert({
+    required String uuid,
+    this.ownerId = const Value.absent(),
+    this.syncSeq = const Value.absent(),
+    required int updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.syncScope = const Value.absent(),
+    required String occurrenceUuid,
+    this.entryUuid = const Value.absent(),
+    this.allocationKind = const Value.absent(),
+    this.principalMinor = const Value.absent(),
+    this.interestMinor = const Value.absent(),
+    this.feeMinor = const Value.absent(),
+    required String allocatedAt,
+    this.rowid = const Value.absent(),
+  }) : uuid = Value(uuid),
+       updatedAt = Value(updatedAt),
+       occurrenceUuid = Value(occurrenceUuid),
+       allocatedAt = Value(allocatedAt);
+  static Insertable<OccurrenceAllocationRow> custom({
+    Expression<String>? uuid,
+    Expression<String>? ownerId,
+    Expression<int>? syncSeq,
+    Expression<int>? updatedAt,
+    Expression<int>? deletedAt,
+    Expression<String>? syncScope,
+    Expression<String>? occurrenceUuid,
+    Expression<String>? entryUuid,
+    Expression<String>? allocationKind,
+    Expression<int>? principalMinor,
+    Expression<int>? interestMinor,
+    Expression<int>? feeMinor,
+    Expression<String>? allocatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (uuid != null) 'uuid': uuid,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (syncSeq != null) 'sync_seq': syncSeq,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (syncScope != null) 'sync_scope': syncScope,
+      if (occurrenceUuid != null) 'occurrence_uuid': occurrenceUuid,
+      if (entryUuid != null) 'entry_uuid': entryUuid,
+      if (allocationKind != null) 'allocation_kind': allocationKind,
+      if (principalMinor != null) 'principal_minor': principalMinor,
+      if (interestMinor != null) 'interest_minor': interestMinor,
+      if (feeMinor != null) 'fee_minor': feeMinor,
+      if (allocatedAt != null) 'allocated_at': allocatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OccurrenceAllocationsCompanion copyWith({
+    Value<String>? uuid,
+    Value<String>? ownerId,
+    Value<int>? syncSeq,
+    Value<int>? updatedAt,
+    Value<int?>? deletedAt,
+    Value<String>? syncScope,
+    Value<String>? occurrenceUuid,
+    Value<String?>? entryUuid,
+    Value<String>? allocationKind,
+    Value<int>? principalMinor,
+    Value<int>? interestMinor,
+    Value<int>? feeMinor,
+    Value<String>? allocatedAt,
+    Value<int>? rowid,
+  }) {
+    return OccurrenceAllocationsCompanion(
+      uuid: uuid ?? this.uuid,
+      ownerId: ownerId ?? this.ownerId,
+      syncSeq: syncSeq ?? this.syncSeq,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      syncScope: syncScope ?? this.syncScope,
+      occurrenceUuid: occurrenceUuid ?? this.occurrenceUuid,
+      entryUuid: entryUuid ?? this.entryUuid,
+      allocationKind: allocationKind ?? this.allocationKind,
+      principalMinor: principalMinor ?? this.principalMinor,
+      interestMinor: interestMinor ?? this.interestMinor,
+      feeMinor: feeMinor ?? this.feeMinor,
+      allocatedAt: allocatedAt ?? this.allocatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (syncSeq.present) {
+      map['sync_seq'] = Variable<int>(syncSeq.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<int>(deletedAt.value);
+    }
+    if (syncScope.present) {
+      map['sync_scope'] = Variable<String>(syncScope.value);
+    }
+    if (occurrenceUuid.present) {
+      map['occurrence_uuid'] = Variable<String>(occurrenceUuid.value);
+    }
+    if (entryUuid.present) {
+      map['entry_uuid'] = Variable<String>(entryUuid.value);
+    }
+    if (allocationKind.present) {
+      map['allocation_kind'] = Variable<String>(allocationKind.value);
+    }
+    if (principalMinor.present) {
+      map['principal_minor'] = Variable<int>(principalMinor.value);
+    }
+    if (interestMinor.present) {
+      map['interest_minor'] = Variable<int>(interestMinor.value);
+    }
+    if (feeMinor.present) {
+      map['fee_minor'] = Variable<int>(feeMinor.value);
+    }
+    if (allocatedAt.present) {
+      map['allocated_at'] = Variable<String>(allocatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OccurrenceAllocationsCompanion(')
+          ..write('uuid: $uuid, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('syncScope: $syncScope, ')
+          ..write('occurrenceUuid: $occurrenceUuid, ')
+          ..write('entryUuid: $entryUuid, ')
+          ..write('allocationKind: $allocationKind, ')
+          ..write('principalMinor: $principalMinor, ')
+          ..write('interestMinor: $interestMinor, ')
+          ..write('feeMinor: $feeMinor, ')
+          ..write('allocatedAt: $allocatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $StagedEventsTable extends StagedEvents
     with TableInfo<$StagedEventsTable, StagedEventRow> {
   @override
@@ -25969,6 +28345,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AccountQrImagesTable accountQrImages = $AccountQrImagesTable(
     this,
   );
+  late final $CreditProfilesTable creditProfiles = $CreditProfilesTable(this);
+  late final $CreditLimitHistoryTable creditLimitHistory =
+      $CreditLimitHistoryTable(this);
   late final $LedgerTagsTable ledgerTags = $LedgerTagsTable(this);
   late final $MerchantsTable merchants = $MerchantsTable(this);
   late final $EntriesTable entries = $EntriesTable(this);
@@ -25996,6 +28375,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SchedulesTable schedules = $SchedulesTable(this);
   late final $ScheduleOccurrencesTable scheduleOccurrences =
       $ScheduleOccurrencesTable(this);
+  late final $OccurrenceAllocationsTable occurrenceAllocations =
+      $OccurrenceAllocationsTable(this);
   late final $StagedEventsTable stagedEvents = $StagedEventsTable(this);
   late final $AiProvidersTable aiProviders = $AiProvidersTable(this);
   late final $AiModelsTable aiModels = $AiModelsTable(this);
@@ -26044,6 +28425,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index idxAccountQrImagesAccount = Index(
     'idx_account_qr_images_account',
     'CREATE INDEX idx_account_qr_images_account ON account_qr_images (account_uuid)',
+  );
+  late final Index idxCreditProfilesAccount = Index(
+    'idx_credit_profiles_account',
+    'CREATE UNIQUE INDEX idx_credit_profiles_account ON credit_profiles (account_uuid)',
+  );
+  late final Index idxCreditLimitHistoryAccountDate = Index(
+    'idx_credit_limit_history_account_date',
+    'CREATE INDEX idx_credit_limit_history_account_date ON credit_limit_history (account_uuid, effective_date)',
   );
   late final Index idxLedgerTagsScopeActive = Index(
     'idx_ledger_tags_scope_active',
@@ -26149,6 +28538,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_sched_occ_due_status',
     'CREATE INDEX idx_sched_occ_due_status ON schedule_occurrences (due_date, status)',
   );
+  late final Index idxScheduleOccurrencesSchedStatusDue = Index(
+    'idx_schedule_occurrences_sched_status_due',
+    'CREATE INDEX idx_schedule_occurrences_sched_status_due ON schedule_occurrences (schedule_uuid, status, due_date)',
+  );
+  late final Index idxOccAllocOccurrence = Index(
+    'idx_occ_alloc_occurrence',
+    'CREATE INDEX idx_occ_alloc_occurrence ON occurrence_allocations (occurrence_uuid)',
+  );
+  late final Index idxOccAllocEntry = Index(
+    'idx_occ_alloc_entry',
+    'CREATE INDEX idx_occ_alloc_entry ON occurrence_allocations (entry_uuid)',
+  );
   late final Index idxStagedEventsStatusReceived = Index(
     'idx_staged_events_status_received',
     'CREATE INDEX idx_staged_events_status_received ON staged_events (status, received_at)',
@@ -26215,6 +28616,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     providers,
     accounts,
     accountQrImages,
+    creditProfiles,
+    creditLimitHistory,
     ledgerTags,
     merchants,
     entries,
@@ -26232,6 +28635,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     attachments,
     schedules,
     scheduleOccurrences,
+    occurrenceAllocations,
     stagedEvents,
     aiProviders,
     aiModels,
@@ -26251,6 +28655,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxAccountsProvider,
     idxAccountsCode,
     idxAccountQrImagesAccount,
+    idxCreditProfilesAccount,
+    idxCreditLimitHistoryAccountDate,
     idxLedgerTagsScopeActive,
     idxScheduleCadencesActive,
     idxPeopleSelfArchived,
@@ -26277,6 +28683,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxSchedulesActiveNextRun,
     idxSchedOccScheduleSeq,
     idxSchedOccDueStatus,
+    idxScheduleOccurrencesSchedStatusDue,
+    idxOccAllocOccurrence,
+    idxOccAllocEntry,
     idxStagedEventsStatusReceived,
     idxStagedEventsDedupeHash,
     idxStagedEventsNotifKey,
@@ -26307,6 +28716,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('account_qr_images', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'accounts',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('credit_profiles', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'accounts',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('credit_limit_history', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -26454,6 +28877,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('schedule_occurrences', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'schedule_occurrences',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('occurrence_allocations', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'entries',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('occurrence_allocations', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -28493,6 +30930,7 @@ typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
   Value<String?> code,
   required String name,
   required String nature,
+  Value<String> accountSubtype,
   Value<String> taxTag,
   Value<int?> creditLimitMinor,
   Value<int?> statementDay,
@@ -28526,6 +30964,7 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<String?> code,
   Value<String> name,
   Value<String> nature,
+  Value<String> accountSubtype,
   Value<String> taxTag,
   Value<int?> creditLimitMinor,
   Value<int?> statementDay,
@@ -28633,6 +31072,51 @@ final class $$AccountsTableReferences
 
     final cache = $_typedResult.readTableOrNull(
       _accountQrImagesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$CreditProfilesTable, List<CreditProfileRow>>
+  _creditProfilesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.creditProfiles,
+    aliasName: 'accounts__uuid__credit_profiles__account_uuid',
+  );
+
+  $$CreditProfilesTableProcessedTableManager get creditProfilesRefs {
+    final manager = $$CreditProfilesTableTableManager($_db, $_db.creditProfiles)
+        .filter(
+          (f) => f.accountUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(_creditProfilesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $CreditLimitHistoryTable,
+    List<CreditLimitHistoryRow>
+  >
+  _creditLimitHistoryRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.creditLimitHistory,
+        aliasName: 'accounts__uuid__credit_limit_history__account_uuid',
+      );
+
+  $$CreditLimitHistoryTableProcessedTableManager get creditLimitHistoryRefs {
+    final manager =
+        $$CreditLimitHistoryTableTableManager(
+          $_db,
+          $_db.creditLimitHistory,
+        ).filter(
+          (f) => f.accountUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _creditLimitHistoryRefsTable($_db),
     );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
@@ -28848,6 +31332,11 @@ class $$AccountsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get accountSubtype => $composableBuilder(
+    column: $table.accountSubtype,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get taxTag => $composableBuilder(
     column: $table.taxTag,
     builder: (column) => ColumnFilters(column),
@@ -29041,6 +31530,56 @@ class $$AccountsTableFilterComposer
           }) => $$AccountQrImagesTableFilterComposer(
             $db: $db,
             $table: $db.accountQrImages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> creditProfilesRefs(
+    Expression<bool> Function($$CreditProfilesTableFilterComposer f) f,
+  ) {
+    final $$CreditProfilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.creditProfiles,
+      getReferencedColumn: (t) => t.accountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CreditProfilesTableFilterComposer(
+            $db: $db,
+            $table: $db.creditProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> creditLimitHistoryRefs(
+    Expression<bool> Function($$CreditLimitHistoryTableFilterComposer f) f,
+  ) {
+    final $$CreditLimitHistoryTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.creditLimitHistory,
+      getReferencedColumn: (t) => t.accountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CreditLimitHistoryTableFilterComposer(
+            $db: $db,
+            $table: $db.creditLimitHistory,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -29305,6 +31844,11 @@ class $$AccountsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get accountSubtype => $composableBuilder(
+    column: $table.accountSubtype,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get taxTag => $composableBuilder(
     column: $table.taxTag,
     builder: (column) => ColumnOrderings(column),
@@ -29519,6 +32063,11 @@ class $$AccountsTableAnnotationComposer
   GeneratedColumn<String> get nature =>
       $composableBuilder(column: $table.nature, builder: (column) => column);
 
+  GeneratedColumn<String> get accountSubtype => $composableBuilder(
+    column: $table.accountSubtype,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get taxTag =>
       $composableBuilder(column: $table.taxTag, builder: (column) => column);
 
@@ -29702,6 +32251,57 @@ class $$AccountsTableAnnotationComposer
                 $removeJoinBuilderFromRootComposer,
           ),
     );
+    return f(composer);
+  }
+
+  Expression<T> creditProfilesRefs<T extends Object>(
+    Expression<T> Function($$CreditProfilesTableAnnotationComposer a) f,
+  ) {
+    final $$CreditProfilesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.uuid,
+      referencedTable: $db.creditProfiles,
+      getReferencedColumn: (t) => t.accountUuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CreditProfilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.creditProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> creditLimitHistoryRefs<T extends Object>(
+    Expression<T> Function($$CreditLimitHistoryTableAnnotationComposer a) f,
+  ) {
+    final $$CreditLimitHistoryTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.creditLimitHistory,
+          getReferencedColumn: (t) => t.accountUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$CreditLimitHistoryTableAnnotationComposer(
+                $db: $db,
+                $table: $db.creditLimitHistory,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
     return f(composer);
   }
 
@@ -29925,6 +32525,8 @@ class $$AccountsTableTableManager
             bool accountGroupUuid,
             bool currencyCode,
             bool accountQrImagesRefs,
+            bool creditProfilesRefs,
+            bool creditLimitHistoryRefs,
             bool merchantsRefs,
             bool peopleRefs,
             bool postingsRefs,
@@ -29961,6 +32563,7 @@ class $$AccountsTableTableManager
                 Value<String?> code = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> nature = const Value.absent(),
+                Value<String> accountSubtype = const Value.absent(),
                 Value<String> taxTag = const Value.absent(),
                 Value<int?> creditLimitMinor = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
@@ -29993,6 +32596,7 @@ class $$AccountsTableTableManager
                 code: code,
                 name: name,
                 nature: nature,
+                accountSubtype: accountSubtype,
                 taxTag: taxTag,
                 creditLimitMinor: creditLimitMinor,
                 statementDay: statementDay,
@@ -30027,6 +32631,7 @@ class $$AccountsTableTableManager
                 Value<String?> code = const Value.absent(),
                 required String name,
                 required String nature,
+                Value<String> accountSubtype = const Value.absent(),
                 Value<String> taxTag = const Value.absent(),
                 Value<int?> creditLimitMinor = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
@@ -30059,6 +32664,7 @@ class $$AccountsTableTableManager
                 code: code,
                 name: name,
                 nature: nature,
+                accountSubtype: accountSubtype,
                 taxTag: taxTag,
                 creditLimitMinor: creditLimitMinor,
                 statementDay: statementDay,
@@ -30093,6 +32699,8 @@ class $$AccountsTableTableManager
                 accountGroupUuid = false,
                 currencyCode = false,
                 accountQrImagesRefs = false,
+                creditProfilesRefs = false,
+                creditLimitHistoryRefs = false,
                 merchantsRefs = false,
                 peopleRefs = false,
                 postingsRefs = false,
@@ -30106,6 +32714,8 @@ class $$AccountsTableTableManager
                   db: db,
                   explicitlyWatchedTables: [
                     if (accountQrImagesRefs) db.accountQrImages,
+                    if (creditProfilesRefs) db.creditProfiles,
+                    if (creditLimitHistoryRefs) db.creditLimitHistory,
                     if (merchantsRefs) db.merchants,
                     if (peopleRefs) db.people,
                     if (postingsRefs) db.postings,
@@ -30196,6 +32806,46 @@ class $$AccountsTableTableManager
                                 table,
                                 p0,
                               ).accountQrImagesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'account_uuid',
+                          typedResults: items,
+                        ),
+                      if (creditProfilesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          CreditProfileRow,
+                          $CreditProfilesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._creditProfilesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).creditProfilesRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'account_uuid',
+                          typedResults: items,
+                        ),
+                      if (creditLimitHistoryRefs)
+                        await $_getPrefetchedDataByColumns<
+                          AccountRow,
+                          $AccountsTable,
+                          CreditLimitHistoryRow,
+                          $CreditLimitHistoryTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$AccountsTableReferences
+                              ._creditLimitHistoryRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$AccountsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).creditLimitHistoryRefs,
                           currentColumn: 'uuid',
                           referencedColumn: 'account_uuid',
                           typedResults: items,
@@ -30386,6 +33036,8 @@ typedef $$AccountsTableProcessedTableManager =
         bool accountGroupUuid,
         bool currencyCode,
         bool accountQrImagesRefs,
+        bool creditProfilesRefs,
+        bool creditLimitHistoryRefs,
         bool merchantsRefs,
         bool peopleRefs,
         bool postingsRefs,
@@ -30779,6 +33431,958 @@ typedef $$AccountQrImagesTableProcessedTableManager =
       $$AccountQrImagesTableUpdateCompanionBuilder,
       (AccountQrImageRow, $$AccountQrImagesTableReferences),
       AccountQrImageRow,
+      PrefetchHooks Function({bool accountUuid})
+    >;
+typedef $$CreditProfilesTableCreateCompanionBuilder =
+    CreditProfilesCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String accountUuid,
+      Value<int?> creditLimitMinor,
+      Value<int?> statementDay,
+      Value<int?> dueDay,
+      Value<int?> interestRateBps,
+      Value<String> repaymentMode,
+      Value<int> rowid,
+    });
+typedef $$CreditProfilesTableUpdateCompanionBuilder =
+    CreditProfilesCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> accountUuid,
+      Value<int?> creditLimitMinor,
+      Value<int?> statementDay,
+      Value<int?> dueDay,
+      Value<int?> interestRateBps,
+      Value<String> repaymentMode,
+      Value<int> rowid,
+    });
+
+final class $$CreditProfilesTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $CreditProfilesTable, CreditProfileRow> {
+  $$CreditProfilesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AccountsTable _accountUuidTable(_$AppDatabase db) =>
+      db.accounts.createAlias('credit_profiles__account_uuid__accounts__uuid');
+
+  $$AccountsTableProcessedTableManager get accountUuid {
+    final $_column = $_itemColumn<String>('account_uuid')!;
+
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_accountUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$CreditProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $CreditProfilesTable> {
+  $$CreditProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get creditLimitMinor => $composableBuilder(
+    column: $table.creditLimitMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get dueDay => $composableBuilder(
+    column: $table.dueDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get repaymentMode => $composableBuilder(
+    column: $table.repaymentMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AccountsTableFilterComposer get accountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $CreditProfilesTable> {
+  $$CreditProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get creditLimitMinor => $composableBuilder(
+    column: $table.creditLimitMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get dueDay => $composableBuilder(
+    column: $table.dueDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get repaymentMode => $composableBuilder(
+    column: $table.repaymentMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AccountsTableOrderingComposer get accountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CreditProfilesTable> {
+  $$CreditProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<int> get creditLimitMinor => $composableBuilder(
+    column: $table.creditLimitMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get statementDay => $composableBuilder(
+    column: $table.statementDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get dueDay =>
+      $composableBuilder(column: $table.dueDay, builder: (column) => column);
+
+  GeneratedColumn<int> get interestRateBps => $composableBuilder(
+    column: $table.interestRateBps,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get repaymentMode => $composableBuilder(
+    column: $table.repaymentMode,
+    builder: (column) => column,
+  );
+
+  $$AccountsTableAnnotationComposer get accountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditProfilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CreditProfilesTable,
+          CreditProfileRow,
+          $$CreditProfilesTableFilterComposer,
+          $$CreditProfilesTableOrderingComposer,
+          $$CreditProfilesTableAnnotationComposer,
+          $$CreditProfilesTableCreateCompanionBuilder,
+          $$CreditProfilesTableUpdateCompanionBuilder,
+          (CreditProfileRow, $$CreditProfilesTableReferences),
+          CreditProfileRow,
+          PrefetchHooks Function({bool accountUuid})
+        > {
+  $$CreditProfilesTableTableManager(
+    _$AppDatabase db,
+    $CreditProfilesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CreditProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CreditProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CreditProfilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> accountUuid = const Value.absent(),
+                Value<int?> creditLimitMinor = const Value.absent(),
+                Value<int?> statementDay = const Value.absent(),
+                Value<int?> dueDay = const Value.absent(),
+                Value<int?> interestRateBps = const Value.absent(),
+                Value<String> repaymentMode = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditProfilesCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                creditLimitMinor: creditLimitMinor,
+                statementDay: statementDay,
+                dueDay: dueDay,
+                interestRateBps: interestRateBps,
+                repaymentMode: repaymentMode,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String accountUuid,
+                Value<int?> creditLimitMinor = const Value.absent(),
+                Value<int?> statementDay = const Value.absent(),
+                Value<int?> dueDay = const Value.absent(),
+                Value<int?> interestRateBps = const Value.absent(),
+                Value<String> repaymentMode = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditProfilesCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                creditLimitMinor: creditLimitMinor,
+                statementDay: statementDay,
+                dueDay: dueDay,
+                interestRateBps: interestRateBps,
+                repaymentMode: repaymentMode,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CreditProfilesTable, CreditProfileRow>(table),
+                  $$CreditProfilesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({accountUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (accountUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.accountUuid,
+                        referencedTable: $$CreditProfilesTableReferences
+                            ._accountUuidTable(db),
+                        referencedColumn: $$CreditProfilesTableReferences
+                            ._accountUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$CreditProfilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CreditProfilesTable,
+      CreditProfileRow,
+      $$CreditProfilesTableFilterComposer,
+      $$CreditProfilesTableOrderingComposer,
+      $$CreditProfilesTableAnnotationComposer,
+      $$CreditProfilesTableCreateCompanionBuilder,
+      $$CreditProfilesTableUpdateCompanionBuilder,
+      (CreditProfileRow, $$CreditProfilesTableReferences),
+      CreditProfileRow,
+      PrefetchHooks Function({bool accountUuid})
+    >;
+typedef $$CreditLimitHistoryTableCreateCompanionBuilder =
+    CreditLimitHistoryCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String accountUuid,
+      required String effectiveDate,
+      Value<int?> previousLimitMinor,
+      required int newLimitMinor,
+      required String kind,
+      Value<String?> expiresOn,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+typedef $$CreditLimitHistoryTableUpdateCompanionBuilder =
+    CreditLimitHistoryCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> accountUuid,
+      Value<String> effectiveDate,
+      Value<int?> previousLimitMinor,
+      Value<int> newLimitMinor,
+      Value<String> kind,
+      Value<String?> expiresOn,
+      Value<String?> notes,
+      Value<int> rowid,
+    });
+
+final class $$CreditLimitHistoryTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $CreditLimitHistoryTable,
+          CreditLimitHistoryRow
+        > {
+  $$CreditLimitHistoryTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AccountsTable _accountUuidTable(_$AppDatabase db) => db.accounts
+      .createAlias('credit_limit_history__account_uuid__accounts__uuid');
+
+  $$AccountsTableProcessedTableManager get accountUuid {
+    final $_column = $_itemColumn<String>('account_uuid')!;
+
+    final manager = $$AccountsTableTableManager(
+      $_db,
+      $_db.accounts,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_accountUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$CreditLimitHistoryTableFilterComposer
+    extends Composer<_$AppDatabase, $CreditLimitHistoryTable> {
+  $$CreditLimitHistoryTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get previousLimitMinor => $composableBuilder(
+    column: $table.previousLimitMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get newLimitMinor => $composableBuilder(
+    column: $table.newLimitMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get expiresOn => $composableBuilder(
+    column: $table.expiresOn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AccountsTableFilterComposer get accountUuid {
+    final $$AccountsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableFilterComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditLimitHistoryTableOrderingComposer
+    extends Composer<_$AppDatabase, $CreditLimitHistoryTable> {
+  $$CreditLimitHistoryTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get previousLimitMinor => $composableBuilder(
+    column: $table.previousLimitMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get newLimitMinor => $composableBuilder(
+    column: $table.newLimitMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get expiresOn => $composableBuilder(
+    column: $table.expiresOn,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AccountsTableOrderingComposer get accountUuid {
+    final $$AccountsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableOrderingComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditLimitHistoryTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CreditLimitHistoryTable> {
+  $$CreditLimitHistoryTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get effectiveDate => $composableBuilder(
+    column: $table.effectiveDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get previousLimitMinor => $composableBuilder(
+    column: $table.previousLimitMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get newLimitMinor => $composableBuilder(
+    column: $table.newLimitMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get expiresOn =>
+      $composableBuilder(column: $table.expiresOn, builder: (column) => column);
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  $$AccountsTableAnnotationComposer get accountUuid {
+    final $$AccountsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.accountUuid,
+      referencedTable: $db.accounts,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AccountsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.accounts,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$CreditLimitHistoryTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CreditLimitHistoryTable,
+          CreditLimitHistoryRow,
+          $$CreditLimitHistoryTableFilterComposer,
+          $$CreditLimitHistoryTableOrderingComposer,
+          $$CreditLimitHistoryTableAnnotationComposer,
+          $$CreditLimitHistoryTableCreateCompanionBuilder,
+          $$CreditLimitHistoryTableUpdateCompanionBuilder,
+          (CreditLimitHistoryRow, $$CreditLimitHistoryTableReferences),
+          CreditLimitHistoryRow,
+          PrefetchHooks Function({bool accountUuid})
+        > {
+  $$CreditLimitHistoryTableTableManager(
+    _$AppDatabase db,
+    $CreditLimitHistoryTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CreditLimitHistoryTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CreditLimitHistoryTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CreditLimitHistoryTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> accountUuid = const Value.absent(),
+                Value<String> effectiveDate = const Value.absent(),
+                Value<int?> previousLimitMinor = const Value.absent(),
+                Value<int> newLimitMinor = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String?> expiresOn = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditLimitHistoryCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                effectiveDate: effectiveDate,
+                previousLimitMinor: previousLimitMinor,
+                newLimitMinor: newLimitMinor,
+                kind: kind,
+                expiresOn: expiresOn,
+                notes: notes,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String accountUuid,
+                required String effectiveDate,
+                Value<int?> previousLimitMinor = const Value.absent(),
+                required int newLimitMinor,
+                required String kind,
+                Value<String?> expiresOn = const Value.absent(),
+                Value<String?> notes = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditLimitHistoryCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                accountUuid: accountUuid,
+                effectiveDate: effectiveDate,
+                previousLimitMinor: previousLimitMinor,
+                newLimitMinor: newLimitMinor,
+                kind: kind,
+                expiresOn: expiresOn,
+                notes: notes,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CreditLimitHistoryTable, CreditLimitHistoryRow>(
+                    table,
+                  ),
+                  $$CreditLimitHistoryTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({accountUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (accountUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.accountUuid,
+                        referencedTable: $$CreditLimitHistoryTableReferences
+                            ._accountUuidTable(db),
+                        referencedColumn: $$CreditLimitHistoryTableReferences
+                            ._accountUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$CreditLimitHistoryTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CreditLimitHistoryTable,
+      CreditLimitHistoryRow,
+      $$CreditLimitHistoryTableFilterComposer,
+      $$CreditLimitHistoryTableOrderingComposer,
+      $$CreditLimitHistoryTableAnnotationComposer,
+      $$CreditLimitHistoryTableCreateCompanionBuilder,
+      $$CreditLimitHistoryTableUpdateCompanionBuilder,
+      (CreditLimitHistoryRow, $$CreditLimitHistoryTableReferences),
+      CreditLimitHistoryRow,
       PrefetchHooks Function({bool accountUuid})
     >;
 typedef $$LedgerTagsTableCreateCompanionBuilder = LedgerTagsCompanion Function({
@@ -32353,6 +35957,31 @@ final class $$EntriesTableReferences
     );
   }
 
+  static MultiTypedResultKey<
+    $OccurrenceAllocationsTable,
+    List<OccurrenceAllocationRow>
+  >
+  _occurrenceAllocationsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.occurrenceAllocations,
+        aliasName: 'entries__uuid__occurrence_allocations__entry_uuid',
+      );
+
+  $$OccurrenceAllocationsTableProcessedTableManager
+  get occurrenceAllocationsRefs {
+    final manager = $$OccurrenceAllocationsTableTableManager(
+      $_db,
+      $_db.occurrenceAllocations,
+    ).filter((f) => f.entryUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _occurrenceAllocationsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$PayslipsTable, List<PayslipRow>>
   _payslipsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.payslips,
@@ -32578,6 +36207,32 @@ class $$EntriesTableFilterComposer
                 $removeJoinBuilderFromRootComposer,
           ),
     );
+    return f(composer);
+  }
+
+  Expression<bool> occurrenceAllocationsRefs(
+    Expression<bool> Function($$OccurrenceAllocationsTableFilterComposer f) f,
+  ) {
+    final $$OccurrenceAllocationsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.occurrenceAllocations,
+          getReferencedColumn: (t) => t.entryUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$OccurrenceAllocationsTableFilterComposer(
+                $db: $db,
+                $table: $db.occurrenceAllocations,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
     return f(composer);
   }
 
@@ -32909,6 +36564,32 @@ class $$EntriesTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> occurrenceAllocationsRefs<T extends Object>(
+    Expression<T> Function($$OccurrenceAllocationsTableAnnotationComposer a) f,
+  ) {
+    final $$OccurrenceAllocationsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.occurrenceAllocations,
+          getReferencedColumn: (t) => t.entryUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$OccurrenceAllocationsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.occurrenceAllocations,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
   Expression<T> payslipsRefs<T extends Object>(
     Expression<T> Function($$PayslipsTableAnnotationComposer a) f,
   ) {
@@ -32955,6 +36636,7 @@ class $$EntriesTableTableManager
             bool receiptItemsRefs,
             bool attachmentsRefs,
             bool scheduleOccurrencesRefs,
+            bool occurrenceAllocationsRefs,
             bool payslipsRefs,
           })
         > {
@@ -33049,6 +36731,7 @@ class $$EntriesTableTableManager
                 receiptItemsRefs = false,
                 attachmentsRefs = false,
                 scheduleOccurrencesRefs = false,
+                occurrenceAllocationsRefs = false,
                 payslipsRefs = false,
               }) {
                 return PrefetchHooks(
@@ -33058,6 +36741,7 @@ class $$EntriesTableTableManager
                     if (receiptItemsRefs) db.receiptItems,
                     if (attachmentsRefs) db.attachments,
                     if (scheduleOccurrencesRefs) db.scheduleOccurrences,
+                    if (occurrenceAllocationsRefs) db.occurrenceAllocations,
                     if (payslipsRefs) db.payslips,
                   ],
                   addJoins:
@@ -33183,6 +36867,26 @@ class $$EntriesTableTableManager
                           referencedColumn: 'linked_entry_uuid',
                           typedResults: items,
                         ),
+                      if (occurrenceAllocationsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          EntryRow,
+                          $EntriesTable,
+                          OccurrenceAllocationRow,
+                          $OccurrenceAllocationsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$EntriesTableReferences
+                              ._occurrenceAllocationsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$EntriesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).occurrenceAllocationsRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'entry_uuid',
+                          typedResults: items,
+                        ),
                       if (payslipsRefs)
                         await $_getPrefetchedDataByColumns<
                           EntryRow,
@@ -33230,6 +36934,7 @@ typedef $$EntriesTableProcessedTableManager =
         bool receiptItemsRefs,
         bool attachmentsRefs,
         bool scheduleOccurrencesRefs,
+        bool occurrenceAllocationsRefs,
         bool payslipsRefs,
       })
     >;
@@ -40811,6 +44516,36 @@ final class $$ScheduleOccurrencesTableReferences
       manager.$state.copyWith(prefetchedData: [item]),
     );
   }
+
+  static MultiTypedResultKey<
+    $OccurrenceAllocationsTable,
+    List<OccurrenceAllocationRow>
+  >
+  _occurrenceAllocationsRefsTable(
+    _$AppDatabase db,
+  ) => MultiTypedResultKey.fromTable(
+    db.occurrenceAllocations,
+    aliasName:
+        'schedule_occurrences__uuid__occurrence_allocations__occurrence_uuid',
+  );
+
+  $$OccurrenceAllocationsTableProcessedTableManager
+  get occurrenceAllocationsRefs {
+    final manager =
+        $$OccurrenceAllocationsTableTableManager(
+          $_db,
+          $_db.occurrenceAllocations,
+        ).filter(
+          (f) => f.occurrenceUuid.uuid.sqlEquals($_itemColumn<String>('uuid')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _occurrenceAllocationsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$ScheduleOccurrencesTableFilterComposer
@@ -40964,6 +44699,32 @@ class $$ScheduleOccurrencesTableFilterComposer
           ),
     );
     return composer;
+  }
+
+  Expression<bool> occurrenceAllocationsRefs(
+    Expression<bool> Function($$OccurrenceAllocationsTableFilterComposer f) f,
+  ) {
+    final $$OccurrenceAllocationsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.occurrenceAllocations,
+          getReferencedColumn: (t) => t.occurrenceUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$OccurrenceAllocationsTableFilterComposer(
+                $db: $db,
+                $table: $db.occurrenceAllocations,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
   }
 }
 
@@ -41249,6 +45010,32 @@ class $$ScheduleOccurrencesTableAnnotationComposer
     );
     return composer;
   }
+
+  Expression<T> occurrenceAllocationsRefs<T extends Object>(
+    Expression<T> Function($$OccurrenceAllocationsTableAnnotationComposer a) f,
+  ) {
+    final $$OccurrenceAllocationsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.uuid,
+          referencedTable: $db.occurrenceAllocations,
+          getReferencedColumn: (t) => t.occurrenceUuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$OccurrenceAllocationsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.occurrenceAllocations,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$ScheduleOccurrencesTableTableManager
@@ -41268,6 +45055,7 @@ class $$ScheduleOccurrencesTableTableManager
             bool scheduleUuid,
             bool currencyCode,
             bool linkedEntryUuid,
+            bool occurrenceAllocationsRefs,
           })
         > {
   $$ScheduleOccurrencesTableTableManager(
@@ -41388,10 +45176,13 @@ class $$ScheduleOccurrencesTableTableManager
                 scheduleUuid = false,
                 currencyCode = false,
                 linkedEntryUuid = false,
+                occurrenceAllocationsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
-                  explicitlyWatchedTables: [],
+                  explicitlyWatchedTables: [
+                    if (occurrenceAllocationsRefs) db.occurrenceAllocations,
+                  ],
                   addJoins:
                       <
                         T extends TableManagerState<
@@ -41451,7 +45242,28 @@ class $$ScheduleOccurrencesTableTableManager
                         return state;
                       },
                   getPrefetchedDataCallback: (items) async {
-                    return [];
+                    return [
+                      if (occurrenceAllocationsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ScheduleOccurrenceRow,
+                          $ScheduleOccurrencesTable,
+                          OccurrenceAllocationRow,
+                          $OccurrenceAllocationsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ScheduleOccurrencesTableReferences
+                              ._occurrenceAllocationsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ScheduleOccurrencesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).occurrenceAllocationsRefs,
+                          currentColumn: 'uuid',
+                          referencedColumn: 'occurrence_uuid',
+                          typedResults: items,
+                        ),
+                    ];
                   },
                 );
               },
@@ -41475,7 +45287,594 @@ typedef $$ScheduleOccurrencesTableProcessedTableManager =
         bool scheduleUuid,
         bool currencyCode,
         bool linkedEntryUuid,
+        bool occurrenceAllocationsRefs,
       })
+    >;
+typedef $$OccurrenceAllocationsTableCreateCompanionBuilder =
+    OccurrenceAllocationsCompanion Function({
+      required String uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      required int updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      required String occurrenceUuid,
+      Value<String?> entryUuid,
+      Value<String> allocationKind,
+      Value<int> principalMinor,
+      Value<int> interestMinor,
+      Value<int> feeMinor,
+      required String allocatedAt,
+      Value<int> rowid,
+    });
+typedef $$OccurrenceAllocationsTableUpdateCompanionBuilder =
+    OccurrenceAllocationsCompanion Function({
+      Value<String> uuid,
+      Value<String> ownerId,
+      Value<int> syncSeq,
+      Value<int> updatedAt,
+      Value<int?> deletedAt,
+      Value<String> syncScope,
+      Value<String> occurrenceUuid,
+      Value<String?> entryUuid,
+      Value<String> allocationKind,
+      Value<int> principalMinor,
+      Value<int> interestMinor,
+      Value<int> feeMinor,
+      Value<String> allocatedAt,
+      Value<int> rowid,
+    });
+
+final class $$OccurrenceAllocationsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $OccurrenceAllocationsTable,
+          OccurrenceAllocationRow
+        > {
+  $$OccurrenceAllocationsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ScheduleOccurrencesTable _occurrenceUuidTable(_$AppDatabase db) =>
+      db.scheduleOccurrences.createAlias(
+        'occurrence_allocations__occurrence_uuid__schedule_occurrences__uuid',
+      );
+
+  $$ScheduleOccurrencesTableProcessedTableManager get occurrenceUuid {
+    final $_column = $_itemColumn<String>('occurrence_uuid')!;
+
+    final manager = $$ScheduleOccurrencesTableTableManager(
+      $_db,
+      $_db.scheduleOccurrences,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_occurrenceUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $EntriesTable _entryUuidTable(_$AppDatabase db) => db.entries
+      .createAlias('occurrence_allocations__entry_uuid__entries__uuid');
+
+  $$EntriesTableProcessedTableManager? get entryUuid {
+    final $_column = $_itemColumn<String>('entry_uuid');
+    if ($_column == null) return null;
+    final manager = $$EntriesTableTableManager(
+      $_db,
+      $_db.entries,
+    ).filter((f) => f.uuid.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_entryUuidTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$OccurrenceAllocationsTableFilterComposer
+    extends Composer<_$AppDatabase, $OccurrenceAllocationsTable> {
+  $$OccurrenceAllocationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get allocationKind => $composableBuilder(
+    column: $table.allocationKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get feeMinor => $composableBuilder(
+    column: $table.feeMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get allocatedAt => $composableBuilder(
+    column: $table.allocatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ScheduleOccurrencesTableFilterComposer get occurrenceUuid {
+    final $$ScheduleOccurrencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.occurrenceUuid,
+      referencedTable: $db.scheduleOccurrences,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ScheduleOccurrencesTableFilterComposer(
+            $db: $db,
+            $table: $db.scheduleOccurrences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$EntriesTableFilterComposer get entryUuid {
+    final $$EntriesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableFilterComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OccurrenceAllocationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OccurrenceAllocationsTable> {
+  $$OccurrenceAllocationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get uuid => $composableBuilder(
+    column: $table.uuid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncSeq => $composableBuilder(
+    column: $table.syncSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get syncScope => $composableBuilder(
+    column: $table.syncScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get allocationKind => $composableBuilder(
+    column: $table.allocationKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get feeMinor => $composableBuilder(
+    column: $table.feeMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get allocatedAt => $composableBuilder(
+    column: $table.allocatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ScheduleOccurrencesTableOrderingComposer get occurrenceUuid {
+    final $$ScheduleOccurrencesTableOrderingComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.occurrenceUuid,
+          referencedTable: $db.scheduleOccurrences,
+          getReferencedColumn: (t) => t.uuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ScheduleOccurrencesTableOrderingComposer(
+                $db: $db,
+                $table: $db.scheduleOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+
+  $$EntriesTableOrderingComposer get entryUuid {
+    final $$EntriesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableOrderingComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OccurrenceAllocationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OccurrenceAllocationsTable> {
+  $$OccurrenceAllocationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get syncSeq =>
+      $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get syncScope =>
+      $composableBuilder(column: $table.syncScope, builder: (column) => column);
+
+  GeneratedColumn<String> get allocationKind => $composableBuilder(
+    column: $table.allocationKind,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get principalMinor => $composableBuilder(
+    column: $table.principalMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get interestMinor => $composableBuilder(
+    column: $table.interestMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get feeMinor =>
+      $composableBuilder(column: $table.feeMinor, builder: (column) => column);
+
+  GeneratedColumn<String> get allocatedAt => $composableBuilder(
+    column: $table.allocatedAt,
+    builder: (column) => column,
+  );
+
+  $$ScheduleOccurrencesTableAnnotationComposer get occurrenceUuid {
+    final $$ScheduleOccurrencesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.occurrenceUuid,
+          referencedTable: $db.scheduleOccurrences,
+          getReferencedColumn: (t) => t.uuid,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ScheduleOccurrencesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.scheduleOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+
+  $$EntriesTableAnnotationComposer get entryUuid {
+    final $$EntriesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entryUuid,
+      referencedTable: $db.entries,
+      getReferencedColumn: (t) => t.uuid,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EntriesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.entries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OccurrenceAllocationsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $OccurrenceAllocationsTable,
+          OccurrenceAllocationRow,
+          $$OccurrenceAllocationsTableFilterComposer,
+          $$OccurrenceAllocationsTableOrderingComposer,
+          $$OccurrenceAllocationsTableAnnotationComposer,
+          $$OccurrenceAllocationsTableCreateCompanionBuilder,
+          $$OccurrenceAllocationsTableUpdateCompanionBuilder,
+          (OccurrenceAllocationRow, $$OccurrenceAllocationsTableReferences),
+          OccurrenceAllocationRow,
+          PrefetchHooks Function({bool occurrenceUuid, bool entryUuid})
+        > {
+  $$OccurrenceAllocationsTableTableManager(
+    _$AppDatabase db,
+    $OccurrenceAllocationsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OccurrenceAllocationsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$OccurrenceAllocationsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$OccurrenceAllocationsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> uuid = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                Value<String> occurrenceUuid = const Value.absent(),
+                Value<String?> entryUuid = const Value.absent(),
+                Value<String> allocationKind = const Value.absent(),
+                Value<int> principalMinor = const Value.absent(),
+                Value<int> interestMinor = const Value.absent(),
+                Value<int> feeMinor = const Value.absent(),
+                Value<String> allocatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OccurrenceAllocationsCompanion(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                occurrenceUuid: occurrenceUuid,
+                entryUuid: entryUuid,
+                allocationKind: allocationKind,
+                principalMinor: principalMinor,
+                interestMinor: interestMinor,
+                feeMinor: feeMinor,
+                allocatedAt: allocatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String uuid,
+                Value<String> ownerId = const Value.absent(),
+                Value<int> syncSeq = const Value.absent(),
+                required int updatedAt,
+                Value<int?> deletedAt = const Value.absent(),
+                Value<String> syncScope = const Value.absent(),
+                required String occurrenceUuid,
+                Value<String?> entryUuid = const Value.absent(),
+                Value<String> allocationKind = const Value.absent(),
+                Value<int> principalMinor = const Value.absent(),
+                Value<int> interestMinor = const Value.absent(),
+                Value<int> feeMinor = const Value.absent(),
+                required String allocatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => OccurrenceAllocationsCompanion.insert(
+                uuid: uuid,
+                ownerId: ownerId,
+                syncSeq: syncSeq,
+                updatedAt: updatedAt,
+                deletedAt: deletedAt,
+                syncScope: syncScope,
+                occurrenceUuid: occurrenceUuid,
+                entryUuid: entryUuid,
+                allocationKind: allocationKind,
+                principalMinor: principalMinor,
+                interestMinor: interestMinor,
+                feeMinor: feeMinor,
+                allocatedAt: allocatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $OccurrenceAllocationsTable,
+                    OccurrenceAllocationRow
+                  >(table),
+                  $$OccurrenceAllocationsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({occurrenceUuid = false, entryUuid = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (occurrenceUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.occurrenceUuid,
+                        referencedTable: $$OccurrenceAllocationsTableReferences
+                            ._occurrenceUuidTable(db),
+                        referencedColumn: $$OccurrenceAllocationsTableReferences
+                            ._occurrenceUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+                    if (entryUuid) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.entryUuid,
+                        referencedTable: $$OccurrenceAllocationsTableReferences
+                            ._entryUuidTable(db),
+                        referencedColumn: $$OccurrenceAllocationsTableReferences
+                            ._entryUuidTable(db)
+                            .uuid,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$OccurrenceAllocationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $OccurrenceAllocationsTable,
+      OccurrenceAllocationRow,
+      $$OccurrenceAllocationsTableFilterComposer,
+      $$OccurrenceAllocationsTableOrderingComposer,
+      $$OccurrenceAllocationsTableAnnotationComposer,
+      $$OccurrenceAllocationsTableCreateCompanionBuilder,
+      $$OccurrenceAllocationsTableUpdateCompanionBuilder,
+      (OccurrenceAllocationRow, $$OccurrenceAllocationsTableReferences),
+      OccurrenceAllocationRow,
+      PrefetchHooks Function({bool occurrenceUuid, bool entryUuid})
     >;
 typedef $$StagedEventsTableCreateCompanionBuilder =
     StagedEventsCompanion Function({
@@ -47924,6 +52323,10 @@ class $AppDatabaseManager {
       $$AccountsTableTableManager(_db, _db.accounts);
   $$AccountQrImagesTableTableManager get accountQrImages =>
       $$AccountQrImagesTableTableManager(_db, _db.accountQrImages);
+  $$CreditProfilesTableTableManager get creditProfiles =>
+      $$CreditProfilesTableTableManager(_db, _db.creditProfiles);
+  $$CreditLimitHistoryTableTableManager get creditLimitHistory =>
+      $$CreditLimitHistoryTableTableManager(_db, _db.creditLimitHistory);
   $$LedgerTagsTableTableManager get ledgerTags =>
       $$LedgerTagsTableTableManager(_db, _db.ledgerTags);
   $$MerchantsTableTableManager get merchants =>
@@ -47958,6 +52361,8 @@ class $AppDatabaseManager {
       $$SchedulesTableTableManager(_db, _db.schedules);
   $$ScheduleOccurrencesTableTableManager get scheduleOccurrences =>
       $$ScheduleOccurrencesTableTableManager(_db, _db.scheduleOccurrences);
+  $$OccurrenceAllocationsTableTableManager get occurrenceAllocations =>
+      $$OccurrenceAllocationsTableTableManager(_db, _db.occurrenceAllocations);
   $$StagedEventsTableTableManager get stagedEvents =>
       $$StagedEventsTableTableManager(_db, _db.stagedEvents);
   $$AiProvidersTableTableManager get aiProviders =>

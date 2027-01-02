@@ -1003,6 +1003,9 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
     final cardSpec = isLiabilityCard
         ? wideResolveCurrency(currencies, selectedBalance!.account.currencyCode)
         : null;
+    final facilitySummary = isLiabilityCard && selectedBalance != null
+        ? ref.watch(creditFacilitySummaryProvider(selectedBalance.account.uuid))
+        : null;
 
     return HyperGlassCard(
       padding: const EdgeInsets.all(16),
@@ -1029,7 +1032,7 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                     statementSummary: cardSummary,
                   ),
                   icon: const Icon(Icons.payments_rounded, size: 16),
-                  label: const Text('Pay Card'),
+                  label: Text(creditPrimaryPayLabel(selectedBalance.account)),
                 ),
                 const SizedBox(width: 8),
                 FilledButton.tonalIcon(
@@ -1064,6 +1067,25 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
                     ),
                     icon: const Icon(Icons.calendar_month_rounded, size: 16),
                     label: const Text('Convert Balance'),
+                  ),
+                ],
+                if (selectedBalance.account.accountSubtype ==
+                        AccountSubtype.creditCard ||
+                    selectedBalance.account.accountSubtype ==
+                        AccountSubtype.creditLine) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _showWideAdjustCreditLimitDialog(
+                      context,
+                      selectedBalance,
+                      cardSpec ??
+                          wideResolveCurrency(
+                            currencies,
+                            selectedBalance.account.currencyCode,
+                          ),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Adjust Limit'),
                   ),
                 ],
               ],
@@ -1144,7 +1166,18 @@ class _WideLedgerViewState extends ConsumerState<WideLedgerView> {
           ),
           if (cardSummary != null && cardSpec != null) ...[
             const SizedBox(height: 10),
-            _WideCreditCardCycleStrip(summary: cardSummary, spec: cardSpec),
+            _WideCreditCardCycleStrip(
+              summary: cardSummary,
+              spec: cardSpec,
+              cappedUnbilledMinor: facilitySummary?.currentUsageMinor,
+            ),
+            if (facilitySummary != null) ...[
+              const SizedBox(height: 10),
+              CreditFacilitySummaryCard(
+                summary: facilitySummary,
+                formatAmount: (m) => wideFormatMinor(m, cardSpec),
+              ),
+            ],
           ],
           const SizedBox(height: 10),
           Wrap(
@@ -1327,10 +1360,12 @@ class _WideAccountRow extends StatelessWidget {
 class _WideCreditCardCycleStrip extends StatelessWidget {
   final CreditCardStatementSummary summary;
   final CurrencySpec spec;
+  final int? cappedUnbilledMinor;
 
   const _WideCreditCardCycleStrip({
     required this.summary,
     required this.spec,
+    this.cappedUnbilledMinor,
   });
 
   @override
@@ -1417,7 +1452,10 @@ class _WideCreditCardCycleStrip extends StatelessWidget {
               icon: Icons.schedule_rounded,
               iconColor: theme.colorScheme.secondary,
               label: 'Unbilled (closes ${summary.nextStatementDate})',
-              value: wideFormatMinor(summary.unbilledChargesMinor, spec),
+              value: wideFormatMinor(
+                cappedUnbilledMinor ?? summary.unbilledChargesMinor,
+                spec,
+              ),
             ),
           ],
           if (summary.dueDate != null && dueTag != null)
@@ -1782,12 +1820,14 @@ class _WidePayCreditCardDialogState
   String? _fromWalletUuid;
   String? _interestExpenseUuid;
   CreditDueSettlementCandidate? _selectedDue;
-  bool _userTouchedDueSelection = false;
   bool _splitRemainingDue = true;
   String? _remainingDueDate;
   bool _init = false;
   bool _rateOrFeeEdited = false;
   bool _updateCardDefaultRate = true;
+  CreditPaymentAllocationMode _allocationMode =
+      CreditPaymentAllocationMode.autoWaterfall;
+  bool _prepayFutureInstallments = false;
   bool _saving = false;
   String? _error;
 
@@ -2031,7 +2071,7 @@ class _WidePayCreditCardDialogState
                     _error = null;
                   }),
                   decoration: InputDecoration(
-                    labelText: 'Interest / Fee (${spec.code})',
+                    labelText: 'Fee (${spec.symbol})',
                     prefixText: '${spec.symbol} ',
                   ),
                 ),
@@ -2105,6 +2145,23 @@ class _WidePayCreditCardDialogState
             final occurrences =
                 ref.watch(allScheduleOccurrencesProvider).asData?.value ??
                     const [];
+            final facilitySummary =
+                ref.watch(creditFacilitySummaryProvider(card.uuid));
+            final allocations =
+                ref.watch(occurrenceAllocationsProvider).asData?.value ??
+                    const <OccurrenceAllocation>[];
+            final waterfallPlan =
+                (facilitySummary != null && totalOutflow > 0)
+                    ? CreditPaymentAllocator.planWaterfall(
+                        paymentMinor: totalOutflow,
+                        summary: facilitySummary,
+                        schedules: schedules,
+                        occurrences: occurrences,
+                        existingAllocations: allocations,
+                        prepayFutureInstallments: _prepayFutureInstallments,
+                        today: parseIsoDate(_date),
+                      )
+                    : null;
             final groupById = {for (final g in groups) g.uuid: g};
             final duesResult =
                 CreditPaymentReconciler.findCandidateDuesForLiability(
@@ -2113,55 +2170,94 @@ class _WidePayCreditCardDialogState
               groupById: groupById,
               schedules: schedules,
               occurrences: occurrences,
+              existingAllocations: allocations,
               paymentAmountMinor: totalOutflow,
             );
-            if (duesResult.candidates.isEmpty) {
-              return const SizedBox.shrink();
-            }
-            final effectiveSelected = _userTouchedDueSelection
+            final hasScheduledDues = duesResult.candidates.isNotEmpty ||
+                (facilitySummary?.installmentPlans.isNotEmpty ?? false);
+            if (!hasScheduledDues) return const SizedBox.shrink();
+            final effectiveSelected = _selectedDue != null
                 ? duesResult.candidates
                     .where(
                       (c) => c.selectionKey == _selectedDue?.selectionKey,
                     )
                     .firstOrNull
-                : duesResult.defaultSelected;
-            return Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: CreditDueSettlementSelector(
-                candidates: duesResult.candidates,
-                selected: effectiveSelected,
-                isRevolvingCreditCard: duesResult.isRevolvingCreditCard,
-                paymentAmountMinor: totalOutflow,
-                spec: spec,
-                splitRemaining: _splitRemainingDue,
-                remainingDueDate: _remainingDueDate,
-                onSelected: (cand) => setState(() {
-                  _userTouchedDueSelection = true;
-                  _selectedDue = cand;
-                  _remainingDueDate = cand?.dueDate;
-                }),
-                onSplitRemainingChanged: (v) =>
-                    setState(() => _splitRemainingDue = v),
-                onPickRemainingDueDate: effectiveSelected == null
-                    ? null
-                    : () async {
-                        final base = parseIsoDate(
-                              _remainingDueDate ?? effectiveSelected.dueDate,
-                            ) ??
-                            DateTime.now();
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: base,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2040),
-                        );
-                        if (picked != null && mounted) {
-                          setState(
-                            () => _remainingDueDate = formatIsoDate(picked),
-                          );
-                        }
-                      },
-              ),
+                : duesResult.defaultSelected ??
+                    duesResult.candidates.firstOrNull;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 12),
+                CreditPaymentAllocationModeBar(
+                  value: _allocationMode,
+                  hasScheduledDues: hasScheduledDues,
+                  onChanged: (mode) => setState(() {
+                    _allocationMode = mode;
+                    if (mode == CreditPaymentAllocationMode.pickSpecificDue &&
+                        _selectedDue == null) {
+                      _selectedDue = effectiveSelected;
+                      _remainingDueDate = effectiveSelected?.dueDate;
+                    }
+                  }),
+                ),
+                if (_allocationMode ==
+                        CreditPaymentAllocationMode.autoWaterfall &&
+                    waterfallPlan != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: CreditWaterfallPreviewCard(
+                      plan: waterfallPlan,
+                      prepayFutureInstallments: _prepayFutureInstallments,
+                      onPrepayFutureChanged: (v) => setState(
+                        () => _prepayFutureInstallments = v,
+                      ),
+                      formatAmount: (m) => wideFormatMinor(m, spec),
+                    ),
+                  ),
+                if (_allocationMode ==
+                        CreditPaymentAllocationMode.pickSpecificDue &&
+                    duesResult.candidates.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: CreditDueSettlementSelector(
+                      candidates: duesResult.candidates,
+                      selected: effectiveSelected,
+                      isRevolvingCreditCard: duesResult.isRevolvingCreditCard,
+                      paymentAmountMinor: totalOutflow,
+                      spec: spec,
+                      splitRemaining: _splitRemainingDue,
+                      remainingDueDate: _remainingDueDate,
+                      showBalanceOnlyOption: false,
+                      onSelected: (cand) => setState(() {
+                        _selectedDue = cand;
+                        _remainingDueDate = cand?.dueDate;
+                      }),
+                      onSplitRemainingChanged: (v) =>
+                          setState(() => _splitRemainingDue = v),
+                      onPickRemainingDueDate: effectiveSelected == null
+                          ? null
+                          : () async {
+                              final base = parseIsoDate(
+                                    _remainingDueDate ??
+                                        effectiveSelected.dueDate,
+                                  ) ??
+                                  DateTime.now();
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: base,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2040),
+                              );
+                              if (picked != null && mounted) {
+                                setState(
+                                  () =>
+                                      _remainingDueDate = formatIsoDate(picked),
+                                );
+                              }
+                            },
+                    ),
+                  ),
+              ],
             );
           }(),
           if (principalMinor > 0) ...[
@@ -2209,6 +2305,11 @@ class _WidePayCreditCardDialogState
                                 .asData
                                 ?.value ??
                             const [];
+                        final existingAllocs = ref
+                                .read(occurrenceAllocationsProvider)
+                                .asData
+                                ?.value ??
+                            const <OccurrenceAllocation>[];
                         final groupById = {for (final g in groups) g.uuid: g};
                         final duesResult = CreditPaymentReconciler
                             .findCandidateDuesForLiability(
@@ -2217,17 +2318,41 @@ class _WidePayCreditCardDialogState
                           groupById: groupById,
                           schedules: schedules,
                           occurrences: occurrences,
+                          existingAllocations: existingAllocs,
                           paymentAmountMinor: totalOutflow,
                         );
-                        final resolvedDue = _userTouchedDueSelection
-                            ? duesResult.candidates
-                                .where(
-                                  (c) =>
-                                      c.selectionKey ==
-                                      _selectedDue?.selectionKey,
-                                )
-                                .firstOrNull
-                            : duesResult.defaultSelected;
+                        final resolvedDue = _allocationMode ==
+                                CreditPaymentAllocationMode.pickSpecificDue
+                            ? (_selectedDue != null
+                                ? duesResult.candidates
+                                    .where(
+                                      (c) =>
+                                          c.selectionKey ==
+                                          _selectedDue?.selectionKey,
+                                    )
+                                    .firstOrNull
+                                : duesResult.defaultSelected ??
+                                    duesResult.candidates.firstOrNull)
+                            : null;
+                        final facilitySummary =
+                            ref.read(creditFacilitySummaryProvider(card.uuid));
+                        final waterfallPlan = (_allocationMode ==
+                                    CreditPaymentAllocationMode.autoWaterfall &&
+                                facilitySummary != null &&
+                                totalOutflow > 0)
+                            ? CreditPaymentAllocator.planWaterfall(
+                                paymentMinor: totalOutflow,
+                                summary: facilitySummary,
+                                schedules: schedules,
+                                occurrences: occurrences,
+                                existingAllocations: existingAllocs,
+                                prepayFutureInstallments:
+                                    _prepayFutureInstallments,
+                                today: parseIsoDate(_date),
+                              )
+                            : null;
+                        final useWaterfall = waterfallPlan != null &&
+                            waterfallPlan.occurrenceAllocations.isNotEmpty;
                         final result = await ref
                             .read(creditCardActionsProvider)
                             .payCard(
@@ -2242,7 +2367,9 @@ class _WidePayCreditCardDialogState
                               updateCardDefaultRate:
                                   rateChanged && _updateCardDefaultRate,
                               newInterestRateBps: normalizedBps,
-                              dueSettlement: resolvedDue == null
+                              waterfallPlan:
+                                  useWaterfall ? waterfallPlan : null,
+                              dueSettlement: useWaterfall || resolvedDue == null
                                   ? null
                                   : CreditDueSettlementSelection(
                                       scheduleUuid: resolvedDue.scheduleUuid,
@@ -2324,4 +2451,69 @@ class _WideSpendingStat extends StatelessWidget {
       ],
     );
   }
+}
+
+Future<void> _showWideAdjustCreditLimitDialog(
+  BuildContext context,
+  AccountBalance balance,
+  CurrencySpec spec,
+) async {
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Consumer(
+            builder: (context, ref, _) {
+              final history = ref
+                      .watch(creditLimitHistoryProvider(balance.account.uuid))
+                      .asData
+                      ?.value ??
+                  const <CreditLimitHistoryEntry>[];
+              final profiles =
+                  ref.watch(creditProfilesProvider).asData?.value ??
+                      const <CreditProfile>[];
+              final profile = profiles
+                  .where((p) => p.accountUuid == balance.account.uuid)
+                  .firstOrNull;
+              final currentLimitMinor =
+                  profile?.creditLimitMinor ?? balance.account.creditLimitMinor;
+              final todayIso = ref.watch(currentLocalDateProvider);
+              return AdjustCreditLimitSheet(
+                accountName: balance.account.name,
+                currencySpec: spec,
+                currentLimitMinor: currentLimitMinor,
+                currentBalanceMinor: balance.balanceMinor,
+                initialEffectiveDate: todayIso,
+                history: history,
+                formatAmount: (m) => wideFormatMinor(m, spec),
+                onClose: () => Navigator.of(ctx).pop(),
+                onSubmit: ({
+                  required int newLimitMinor,
+                  required CreditLimitChangeKind kind,
+                  required String effectiveDate,
+                  String? expiresOn,
+                  String? notes,
+                }) async {
+                  final result = await ref
+                      .read(creditCardActionsProvider)
+                      .adjustCreditLimit(
+                        account: balance.account,
+                        newLimitMinor: newLimitMinor,
+                        kind: kind,
+                        effectiveDate: effectiveDate,
+                        expiresOn: expiresOn,
+                        notes: notes,
+                      );
+                  return result.isSuccess ? null : result.error;
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 }

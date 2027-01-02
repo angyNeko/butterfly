@@ -854,6 +854,185 @@ void main() {
         expect(atomeDue.dueDate, '2027-01-11');
       },
     );
+
+    test(
+      'forecastInputSnapshotProvider deducts partial occurrence_allocations and honors CreditProfile.repaymentMode',
+      () async {
+        const cashGroup = AccountGroup(
+          uuid: 'grp-cash',
+          name: 'Cash',
+          nature: AccountNature.asset,
+        );
+        const liabGroup = AccountGroup(
+          uuid: 'grp-liab',
+          name: 'Liabilities',
+          nature: AccountNature.liability,
+        );
+        const wallet = LedgerAccount(
+          uuid: 'a-cash',
+          accountGroupUuid: 'grp-cash',
+          currencyCode: 'PHP',
+          name: 'Cash',
+          nature: AccountNature.asset,
+          accountSubtype: AccountSubtype.cash,
+        );
+        const scheduleOnlyLoan = LedgerAccount(
+          uuid: 'a-loan',
+          accountGroupUuid: 'grp-liab',
+          currencyCode: 'PHP',
+          name: 'Fixed Loan',
+          nature: AccountNature.liability,
+          accountSubtype: AccountSubtype.installmentLoan,
+          dueDay: 20,
+        );
+        const hybridCard = LedgerAccount(
+          uuid: 'a-card',
+          accountGroupUuid: 'grp-liab',
+          currencyCode: 'PHP',
+          name: 'Hybrid Card',
+          nature: AccountNature.liability,
+          accountSubtype: AccountSubtype.creditCard,
+          dueDay: 25,
+        );
+        final loanSched = LedgerSchedule(
+          uuid: 's-loan',
+          name: 'Fixed Loan Plan',
+          kind: ScheduleKind.installment,
+          timingMode: ScheduleTimingMode.manual,
+          accountUuid: scheduleOnlyLoan.uuid,
+          nextRunDate: '2027-01-20',
+          templateJson: ScheduleTemplate(
+            amountMinor: 500000,
+            currencyCode: 'PHP',
+            liabilityAccountUuid: scheduleOnlyLoan.uuid,
+          ).toJsonString(),
+        );
+        const loanOcc = ScheduleOccurrence(
+          uuid: 'o-loan-1',
+          scheduleUuid: 's-loan',
+          sequence: 1,
+          dueDate: '2027-01-20',
+          amountMinor: 500000,
+          principalMinor: 500000,
+          currencyCode: 'PHP',
+        );
+        // Partial allocation of ₱2,000 already paid on o-loan-1 -> only ₱3,000 remains!
+        const partialAlloc = OccurrenceAllocation(
+          uuid: 'alloc-1',
+          occurrenceUuid: 'o-loan-1',
+          entryUuid: 'e-part-1',
+          principalMinor: 200000,
+          allocatedAt: '2027-01-01',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            currentLocalDateProvider.overrideWith(
+              () => _FixedDateNotifier('2027-01-02'),
+            ),
+            currentBudgetCycleDateProvider.overrideWith(
+              () => _FixedBudgetCycleNotifier('2027-01-02'),
+            ),
+            accountGroupsProvider.overrideWith(
+              (ref) => Stream.value(const [cashGroup, liabGroup]),
+            ),
+            accountBalancesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                AccountBalance(account: wallet, balanceMinor: 2000000),
+                AccountBalance(account: scheduleOnlyLoan, balanceMinor: 900000),
+                AccountBalance(account: hybridCard, balanceMinor: 400000),
+              ]),
+            ),
+            accountsProvider.overrideWith(
+              (ref) => Stream.value(
+                const [wallet, scheduleOnlyLoan, hybridCard],
+              ),
+            ),
+            creditProfilesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CreditProfile(
+                  accountUuid: 'a-loan',
+                  dueDay: 20,
+                  repaymentMode: CreditRepaymentMode.scheduleOnly,
+                ),
+                CreditProfile(
+                  accountUuid: 'a-card',
+                  dueDay: 25,
+                  repaymentMode: CreditRepaymentMode.hybrid,
+                ),
+              ]),
+            ),
+            occurrenceAllocationsProvider.overrideWith(
+              (ref) => Stream.value(const [partialAlloc]),
+            ),
+            currenciesProvider.overrideWith(
+              (ref) => Stream.value(const [
+                CurrencyRecord(
+                  uuid: 'c-php',
+                  code: 'PHP',
+                  symbol: '₱',
+                  isDefault: true,
+                ),
+              ]),
+            ),
+            appPreferencesProvider.overrideWith(
+              (ref) => Stream.value(const AppPreferences()),
+            ),
+            payslipsProvider.overrideWith((ref) => Stream.value(const [])),
+            payrollProfilesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            schedulesProvider.overrideWith((ref) => Stream.value([loanSched])),
+            allScheduleOccurrencesProvider.overrideWith(
+              (ref) => Stream.value(const [loanOcc]),
+            ),
+            scheduleCadencesProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            projectionScenarioProvider.overrideWith(
+              (ref) => Stream.value(const ProjectionScenario()),
+            ),
+            projectionAdjustmentsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            variableSpendRunRateProvider(30).overrideWith(
+              (ref) => Stream.value(VariableSpendRunRate.empty),
+            ),
+            activityFeedProvider.overrideWith(
+              (ref, _) => Stream.value(const <EntryWithDetails>[]),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final snapCompleter = Completer<ForecastInputSnapshot>();
+        final sub = container.listen(forecastInputSnapshotProvider, (_, next) {
+          if (next is AsyncData<ForecastInputSnapshot> &&
+              !snapCompleter.isCompleted) {
+            snapCompleter.complete(next.value);
+          }
+        });
+        addTearDown(sub.close);
+        final snap = await snapCompleter.future.timeout(
+          const Duration(seconds: 2),
+        );
+
+        // Partial allocation reduced o-loan-1 remaining due from ₱5,000 to ₱3,000!
+        expect(snap.occurrences.single.amountMinor, 300000);
+        // scheduleOnly loan with active schedule must NOT emit revolving balance fallback.
+        expect(
+          snap.existingCardBalancesDue
+              .where((d) => d.accountUuid == scheduleOnlyLoan.uuid),
+          isEmpty,
+        );
+        // hybrid card with ₱4,000 unconverted balance emits ₱4,000 on 2027-01-25.
+        final cardDue = snap.existingCardBalancesDue
+            .where((d) => d.accountUuid == hybridCard.uuid)
+            .single;
+        expect(cardDue.amountMinor, 400000);
+        expect(cardDue.dueDate, '2027-01-25');
+      },
+    );
   });
 }
 

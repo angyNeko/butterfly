@@ -8,6 +8,7 @@ import 'package:drift/native.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'data_migration_auto_fixer.dart';
 import 'seeder.dart';
 import 'tables.dart';
 
@@ -21,6 +22,8 @@ part 'app_db.g.dart';
     AccountGroups,
     Accounts,
     AccountQrImages,
+    CreditProfiles,
+    CreditLimitHistory,
     LedgerTags,
     PostingTags,
     ScheduleCadences,
@@ -39,6 +42,7 @@ part 'app_db.g.dart';
     Attachments,
     Schedules,
     ScheduleOccurrences,
+    OccurrenceAllocations,
     StagedEvents,
     AiProviders,
     AiModels,
@@ -62,7 +66,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -387,6 +391,55 @@ class AppDatabase extends _$AppDatabase {
               'ON daily_projection_snapshots (currency_code, date);',
             );
           }
+          if (from < 16) {
+            await transaction(() async {
+              final existingTables = await readExistingTables();
+              if (existingTables.contains('accounts')) {
+                final accCols = await readTableColumns('accounts');
+                if (!accCols.contains('account_subtype')) {
+                  await m.addColumn(accounts, accounts.accountSubtype);
+                }
+              }
+              if (!existingTables.contains('credit_profiles')) {
+                await m.createTable(creditProfiles);
+              }
+              if (!existingTables.contains('credit_limit_history')) {
+                await m.createTable(creditLimitHistory);
+              }
+              if (!existingTables.contains('occurrence_allocations')) {
+                await m.createTable(occurrenceAllocations);
+              }
+              await customStatement(
+                'CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_profiles_account '
+                'ON credit_profiles (account_uuid);',
+              );
+              await customStatement(
+                'CREATE INDEX IF NOT EXISTS idx_credit_limit_history_account_date '
+                'ON credit_limit_history (account_uuid, effective_date);',
+              );
+              if (existingTables.contains('schedule_occurrences')) {
+                await customStatement(
+                  'CREATE INDEX IF NOT EXISTS idx_schedule_occurrences_sched_status_due '
+                  'ON schedule_occurrences (schedule_uuid, status, due_date);',
+                );
+              }
+              await customStatement(
+                'CREATE INDEX IF NOT EXISTS idx_occ_alloc_occurrence '
+                'ON occurrence_allocations (occurrence_uuid);',
+              );
+              await customStatement(
+                'CREATE INDEX IF NOT EXISTS idx_occ_alloc_entry '
+                'ON occurrence_allocations (entry_uuid);',
+              );
+              if (existingTables.contains('accounts') &&
+                  existingTables.contains('postings') &&
+                  existingTables.contains('entries') &&
+                  existingTables.contains('schedules') &&
+                  existingTables.contains('schedule_occurrences')) {
+                await DataMigrationAutoFixer.run(this);
+              }
+            });
+          }
         },
       );
 
@@ -409,6 +462,13 @@ class AppDatabase extends _$AppDatabase {
       }
       final escapedBak = bakFile.path.replaceAll("'", "''");
       await customStatement("VACUUM INTO '$escapedBak';");
+
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final versionedBak =
+          File('${dbFile.parent.path}/butterfly_pre_v${to}_$ts.sqlite');
+      if (!await versionedBak.exists()) {
+        await bakFile.copy(versionedBak.path);
+      }
     } catch (_) {
       // Never block app startup if disk space or filesystem permissions
       // prevent writing the optional pre-migration recovery snapshot.

@@ -251,14 +251,167 @@ class DriftLedgerRepository implements LedgerRepository {
     String? replacementEntryUuid,
     required int now,
   }) async {
+    final allocRows = await (db.select(db.occurrenceAllocations)
+          ..where(
+            (t) => t.entryUuid.equals(original.uuid) & t.deletedAt.isNull(),
+          ))
+        .get();
     final linkedRows = await (db.select(db.scheduleOccurrences)
           ..where(
             (t) =>
                 t.linkedEntryUuid.equals(original.uuid) & t.deletedAt.isNull(),
           ))
         .get();
-    if (linkedRows.isEmpty) return;
+    if (allocRows.isEmpty && linkedRows.isEmpty) return;
 
+    // Allocation-first path: drive relink/soft-delete directly from active
+    // `occurrence_allocations` rows (even when another payment overwrote
+    // `schedule_occurrences.linked_entry_uuid`).
+    if (allocRows.isNotEmpty) {
+      final accountRows =
+          await (db.select(db.accounts)..where((t) => t.deletedAt.isNull()))
+              .get();
+      final liabUuids = {
+        for (final a in accountRows)
+          if (a.nature == 'liability') a.uuid,
+      };
+      final origLiabNet = <String, int>{};
+      for (final p in originalPostings) {
+        if (liabUuids.contains(p.accountUuid)) {
+          origLiabNet[p.accountUuid] =
+              (origLiabNet[p.accountUuid] ?? 0) + (p.debitMinor - p.creditMinor);
+        }
+      }
+      final replLiabNet = <String, int>{};
+      if (replacement != null) {
+        for (final p in replacement.postings) {
+          if (liabUuids.contains(p.accountUuid)) {
+            replLiabNet[p.accountUuid] = (replLiabNet[p.accountUuid] ?? 0) +
+                (p.debitMinor - p.creditMinor);
+          }
+        }
+      }
+      final sameLiabilityAndAmount = replacement != null &&
+          replacementEntryUuid != null &&
+          origLiabNet.isNotEmpty &&
+          origLiabNet.length == replLiabNet.length &&
+          origLiabNet.entries.every((e) => replLiabNet[e.key] == e.value);
+
+      if (sameLiabilityAndAmount) {
+        await (db.update(db.occurrenceAllocations)
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(original.uuid) & t.deletedAt.isNull(),
+              ))
+            .write(
+          OccurrenceAllocationsCompanion(
+            entryUuid: Value(replacementEntryUuid),
+            updatedAt: Value(now),
+          ),
+        );
+        if (linkedRows.isNotEmpty) {
+          await (db.update(db.scheduleOccurrences)
+                ..where(
+                  (t) =>
+                      t.linkedEntryUuid.equals(original.uuid) &
+                      t.deletedAt.isNull(),
+                ))
+              .write(
+            ScheduleOccurrencesCompanion(
+              linkedEntryUuid: Value(replacementEntryUuid),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+      } else {
+        // Pure void OR changed-amount/liability edit: soft-delete allocations
+        // (LWW tombstone) and recompute affected occurrence status + parent
+        // schedule active flag from remaining active allocations.
+        await (db.update(db.occurrenceAllocations)
+              ..where(
+                (t) =>
+                    t.entryUuid.equals(original.uuid) & t.deletedAt.isNull(),
+              ))
+            .write(
+          OccurrenceAllocationsCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+        final affectedOccUuids = <String>{
+          for (final a in allocRows) a.occurrenceUuid,
+          for (final r in linkedRows) r.uuid,
+        };
+        final affectedOccRows = await (db.select(db.scheduleOccurrences)
+              ..where(
+                (t) => t.uuid.isIn(affectedOccUuids) & t.deletedAt.isNull(),
+              ))
+            .get();
+        final remainingAllocs = await (db.select(db.occurrenceAllocations)
+              ..where(
+                (t) =>
+                    t.occurrenceUuid.isIn(affectedOccUuids) &
+                    t.deletedAt.isNull(),
+              ))
+            .get();
+        final allocatedByOcc = <String, int>{};
+        final latestEntryByOcc = <String, String?>{};
+        for (final a in remainingAllocs) {
+          allocatedByOcc[a.occurrenceUuid] =
+              (allocatedByOcc[a.occurrenceUuid] ?? 0) +
+                  a.principalMinor +
+                  a.interestMinor +
+                  a.feeMinor;
+          if (a.entryUuid != null) {
+            latestEntryByOcc[a.occurrenceUuid] = a.entryUuid;
+          }
+        }
+        final schedulesToReactivate = <String>{};
+        for (final occ in affectedOccRows) {
+          final allocSum = allocatedByOcc[occ.uuid] ?? 0;
+          final isNowPaid = allocSum >= occ.amountMinor;
+          if (!isNowPaid) {
+            await (db.update(db.scheduleOccurrences)
+                  ..where((t) => t.uuid.equals(occ.uuid)))
+                .write(
+              ScheduleOccurrencesCompanion(
+                status: const Value('unpaid'),
+                paidDate: const Value(null),
+                linkedEntryUuid: const Value(null),
+                updatedAt: Value(now),
+              ),
+            );
+            schedulesToReactivate.add(occ.scheduleUuid);
+          } else if (occ.linkedEntryUuid == original.uuid) {
+            await (db.update(db.scheduleOccurrences)
+                  ..where((t) => t.uuid.equals(occ.uuid)))
+                .write(
+              ScheduleOccurrencesCompanion(
+                linkedEntryUuid: Value(latestEntryByOcc[occ.uuid]),
+                updatedAt: Value(now),
+              ),
+            );
+          }
+        }
+        if (schedulesToReactivate.isNotEmpty) {
+          await (db.update(db.schedules)
+                ..where(
+                  (t) =>
+                      t.uuid.isIn(schedulesToReactivate) &
+                      t.deletedAt.isNull(),
+                ))
+              .write(
+            SchedulesCompanion(
+              active: const Value(true),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    // Legacy fallback for rows without `occurrence_allocations`.
     final scheduleUuids = linkedRows.map((r) => r.scheduleUuid).toSet();
     final schedRows = await (db.select(db.schedules)
           ..where(

@@ -54,6 +54,7 @@ class Accounts extends Table with SyncableTable {
   TextColumn get code => text().nullable()();
   TextColumn get name => text()();
   TextColumn get nature => text()();
+  TextColumn get accountSubtype => text().withDefault(const Constant('bank'))();
   TextColumn get taxTag => text().withDefault(const Constant('none'))();
   IntColumn get creditLimitMinor => integer().nullable()();
   IntColumn get statementDay => integer().nullable()();
@@ -88,6 +89,46 @@ class AccountQrImages extends Table with SyncableTable {
   TextColumn get accountUuid =>
       text().references(Accounts, #uuid, onDelete: KeyAction.cascade)();
   TextColumn get qrImageBase64 => text()();
+}
+
+/// Table 3c: `credit_profiles` [Synced]
+/// 1:1 credit/loan behavioral profile for liability `accounts`.
+/// Primary key `uuid` equals `accountUuid`.
+@DataClassName('CreditProfileRow')
+@TableIndex(
+  name: 'idx_credit_profiles_account',
+  columns: {#accountUuid},
+  unique: true,
+)
+class CreditProfiles extends Table with SyncableTable {
+  TextColumn get accountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.cascade)();
+  IntColumn get creditLimitMinor => integer().nullable()();
+  IntColumn get statementDay => integer().nullable()();
+  IntColumn get dueDay => integer().nullable()();
+  IntColumn get interestRateBps => integer().nullable()();
+  TextColumn get repaymentMode =>
+      text().withDefault(const Constant('hybrid'))();
+}
+
+/// Table 3d: `credit_limit_history` [Synced]
+/// Tracks permanent increases, temporary increases (with optional expiry), and
+/// decreases to a credit card or credit line's limit. Zero ledger entries are
+/// created for limit adjustments.
+@DataClassName('CreditLimitHistoryRow')
+@TableIndex(
+  name: 'idx_credit_limit_history_account_date',
+  columns: {#accountUuid, #effectiveDate},
+)
+class CreditLimitHistory extends Table with SyncableTable {
+  TextColumn get accountUuid =>
+      text().references(Accounts, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get effectiveDate => text()();
+  IntColumn get previousLimitMinor => integer().nullable()();
+  IntColumn get newLimitMinor => integer()();
+  TextColumn get kind => text()();
+  TextColumn get expiresOn => text().nullable()();
+  TextColumn get notes => text().nullable()();
 }
 
 /// Table 4: `ledger_tags` [Synced]
@@ -375,6 +416,10 @@ class Schedules extends Table with SyncableTable {
   name: 'idx_sched_occ_due_status',
   columns: {#dueDate, #status},
 )
+@TableIndex(
+  name: 'idx_schedule_occurrences_sched_status_due',
+  columns: {#scheduleUuid, #status, #dueDate},
+)
 class ScheduleOccurrences extends Table with SyncableTable {
   TextColumn get scheduleUuid =>
       text().references(Schedules, #uuid, onDelete: KeyAction.cascade)();
@@ -392,6 +437,32 @@ class ScheduleOccurrences extends Table with SyncableTable {
       .nullable()
       .references(Entries, #uuid, onDelete: KeyAction.setNull)();
   TextColumn get memo => text().nullable()();
+}
+
+/// Table 19b: `occurrence_allocations` [Synced]
+/// Many-to-many allocation ledger linking payments (or manual settlements) to
+/// immutable `schedule_occurrences` without row-splitting.
+@DataClassName('OccurrenceAllocationRow')
+@TableIndex(
+  name: 'idx_occ_alloc_occurrence',
+  columns: {#occurrenceUuid},
+)
+@TableIndex(
+  name: 'idx_occ_alloc_entry',
+  columns: {#entryUuid},
+)
+class OccurrenceAllocations extends Table with SyncableTable {
+  TextColumn get occurrenceUuid => text()
+      .references(ScheduleOccurrences, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get entryUuid => text()
+      .nullable()
+      .references(Entries, #uuid, onDelete: KeyAction.cascade)();
+  TextColumn get allocationKind =>
+      text().withDefault(const Constant('payment'))();
+  IntColumn get principalMinor => integer().withDefault(const Constant(0))();
+  IntColumn get interestMinor => integer().withDefault(const Constant(0))();
+  IntColumn get feeMinor => integer().withDefault(const Constant(0))();
+  TextColumn get allocatedAt => text()();
 }
 
 /// Table 20: `staged_events` [Local-Only — No Sync Columns]

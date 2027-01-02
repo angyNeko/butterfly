@@ -78,6 +78,8 @@ const List<String> kSyncedTablesInInsertOrder = [
   'provider_packages',
   'accounts',
   'account_qr_images',
+  'credit_profiles',
+  'credit_limit_history',
   'ledger_tags',
   'schedule_cadences',
   'people',
@@ -95,6 +97,7 @@ const List<String> kSyncedTablesInInsertOrder = [
   'salary_history',
   'schedules',
   'schedule_occurrences',
+  'occurrence_allocations',
 ];
 
 /// Inline synthetic column key on synced `postings` rows for `posting_tags`.

@@ -1,0 +1,255 @@
+classDiagram
+    direction LR
+
+    %% =========================================================================
+    %% Butterfly (Red Cracker) — Core Domain Models, Enums & Engines
+    %% =========================================================================
+
+    %% --- Key Enums ---
+    class AccountNature {
+        <<enumeration>>
+        asset
+        liability
+        income
+        expense
+        equity
+    }
+
+    class EntryKind {
+        <<enumeration>>
+        expense
+        income
+        transfer
+        opening
+        receipt
+    }
+
+    class EntryStatus {
+        <<enumeration>>
+        posted
+        void_
+    }
+
+    class ScheduleKind {
+        <<enumeration>>
+        bill
+        income
+        installment
+        cardPayment
+    }
+
+    class ScheduleOccurrenceStatus {
+        <<enumeration>>
+        unpaid
+        paid
+        skipped
+    }
+
+    class ReportLedgerLens {
+        <<enumeration>>
+        cashFlow
+        creditCard
+        combined
+    }
+
+    %% --- Core Domain Models ---
+    class AccountGroup {
+        +String uuid
+        +String name
+        +AccountNature nature
+    }
+
+    class LedgerAccount {
+        +String uuid
+        +String accountGroupUuid
+        +String currencyCode
+        +String name
+        +AccountNature nature
+        +int? creditLimitMinor
+        +int? statementDay
+        +int? dueDay
+        +int? interestRateBps
+        +String? lastFourDigits
+        +bool archived
+    }
+
+    class LedgerEntry {
+        +String uuid
+        +String date
+        +EntryKind kind
+        +EntryStatus status
+        +String? merchantUuid
+        +String? memo
+        +String? reversedEntryUuid
+    }
+
+    class LedgerPosting {
+        +String uuid
+        +String entryUuid
+        +String accountUuid
+        +String? personUuid
+        +int debitMinor
+        +int creditMinor
+        +String currencyCode
+    }
+
+    class LedgerSchedule {
+        +String uuid
+        +String name
+        +ScheduleKind kind
+        +String? accountUuid
+        +String nextRunDate
+        +int? remainingCycles
+        +String templateJson
+        +bool active
+    }
+
+    class ScheduleTemplate {
+        +int amountMinor
+        +String currencyCode
+        +String? liabilityAccountUuid
+        +String? paymentOrDepositAccountUuid
+        +String? interestExpenseAccountUuid
+        +String? sourceEntryUuid
+        +String? sourceEntryDate
+    }
+
+    class ScheduleOccurrence {
+        +String uuid
+        +String scheduleUuid
+        +int sequence
+        +String dueDate
+        +int amountMinor
+        +int? principalMinor
+        +int? interestMinor
+        +int? feeMinor
+        +ScheduleOccurrenceStatus status
+        +String? paidDate
+        +String? linkedEntryUuid
+        +int effectivePrincipalMinor
+    }
+
+    class DailyBudgetDay {
+        +String uuid
+        +String date
+        +String currencyCode
+        +int budgetMinor
+        +int userLimitMinor
+        +String budgetSource
+    }
+
+    class DailyProjectionSnapshot {
+        +String date
+        +String currencyCode
+        +int actualSpendMinor
+        +int? projectedSpendMinor
+        +int? projectedEndingCashMinor
+    }
+
+    class DailyRollupBucket {
+        +String date
+        +String currencyCode
+        +String accountUuid
+        +String? paymentAccountUuid
+        +int expenseMinor
+        +int incomeMinor
+        +int debtPaymentMinor
+    }
+
+    class CreditCardStatementSummary {
+        +LedgerAccount account
+        +int currentBalanceMinor
+        +int unbilledInstallmentPrincipalMinor
+        +int totalCreditLockedMinor
+        +int? availableCreditMinor
+        +String? lastStatementDate
+        +String? dueDate
+        +int remainingStatementDueMinor
+    }
+
+    class ForecastInputSnapshot {
+        +int startingLiquidCashMinor
+        +List~ExistingCardBalanceDue~ existingCardBalancesDue
+        +List~LedgerSchedule~ schedules
+        +List~ScheduleOccurrence~ occurrences
+        +Map~String, DailyBudgetDay~ dailyBudgetDays
+    }
+
+    %% --- Core Domain Engines ---
+    class CashFlowProjector {
+        <<engine>>
+        +project(ForecastInputSnapshot, months) CashFlowForecast
+    }
+
+    class GranularCashForecastProjector {
+        <<engine>>
+        +project(ForecastInputSnapshot, days) GranularCashForecast
+    }
+
+    class CreditCardCycleCalculator {
+        <<engine>>
+        +compute(account, balance, entries, schedules, occurrences) CreditCardStatementSummary
+        +computeUnbilledInstallmentPrincipal(cardUuid, ccy, schedules, occurrences) int
+        +parseInterestRateBps(text) int?
+        +splitGrossPayment(grossMinor, rateBps) SplitResult
+    }
+
+    class CreditPaymentReconciler {
+        <<engine>>
+        +isRevolvingCreditCardAccount(account, groupById) bool
+        +suggestLiabilityForUnlinkedSchedule(schedule, accounts, groupById) LedgerAccount?
+        +detectScheduleLedgerDrift(schedules, occurrences, balances, groupById) List~CreditScheduleDrift~
+        +applyOccurrenceSettlement(scheduleRepo, selection, entryUuid, paidMinor) void
+    }
+
+    class ScheduleOccurrenceVoidReconciler {
+        <<engine>>
+        +reconcileVoid(voidedEntry, replacementEntry, schedules, occurrences) VoidReconcilePlan
+        +netLiabilityDebitMinor(entry, liabilityAccountUuid) int
+    }
+
+    class ReportCalculator {
+        <<engine>>
+        +buildDailyReport(rollups, accounts, accountGroups, lens) DailyReport
+        +buildWeeklyReport(rollups, accounts, accountGroups, lens) WeeklyReport
+        +buildMonthlyReport(rollups, accounts, accountGroups, lens) MonthlyReport
+        +buildCreditActivityReport(rollups, accounts) CreditActivityReport
+        +buildDailyLimitAdherenceReport(rollups, dailyBudgetDays) DailyLimitAdherenceReport
+    }
+
+    %% --- Relationships ---
+    AccountGroup "1" --> "*" LedgerAccount : classifies
+    LedgerAccount --> AccountNature
+    LedgerEntry --> EntryKind
+    LedgerEntry --> EntryStatus
+    LedgerEntry "1" *-- "2..*" LedgerPosting : balanced postings
+    LedgerPosting "*" --> "1" LedgerAccount : targets
+
+    LedgerSchedule --> ScheduleKind
+    LedgerSchedule "1" *-- "1" ScheduleTemplate : templateJson
+    LedgerSchedule "1" *-- "*" ScheduleOccurrence : generates
+    ScheduleOccurrence --> ScheduleOccurrenceStatus
+    ScheduleOccurrence "*" --> "0..1" LedgerEntry : linkedEntryUuid
+
+    CreditCardCycleCalculator ..> LedgerAccount : evaluates
+    CreditCardCycleCalculator ..> LedgerEntry : reads postings
+    CreditCardCycleCalculator ..> ScheduleOccurrence : excludes unbilled principal
+    CreditCardCycleCalculator ..> CreditCardStatementSummary : produces
+
+    CreditPaymentReconciler ..> LedgerAccount : matches
+    CreditPaymentReconciler ..> LedgerSchedule : reconciles
+    CreditPaymentReconciler ..> ScheduleOccurrence : splits & settles
+
+    ScheduleOccurrenceVoidReconciler ..> LedgerEntry : inspects void/repost
+    ScheduleOccurrenceVoidReconciler ..> ScheduleOccurrence : rolls back / relinks
+
+    CashFlowProjector ..> ForecastInputSnapshot : projects monthly
+    GranularCashForecastProjector ..> ForecastInputSnapshot : projects weekly/daily
+    ForecastInputSnapshot o-- DailyBudgetDay
+    ForecastInputSnapshot o-- LedgerSchedule
+    ForecastInputSnapshot o-- ScheduleOccurrence
+
+    ReportCalculator ..> DailyRollupBucket : aggregates
+    ReportCalculator ..> AccountGroup : splits CC vs Loans & BNPL
+    ReportCalculator ..> DailyBudgetDay : adherence
+    ReportCalculator ..> ReportLedgerLens : cashFlow / creditCard / combined

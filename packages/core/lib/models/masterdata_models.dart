@@ -183,6 +183,7 @@ class LedgerAccount {
   final String? code;
   final String name;
   final AccountNature nature;
+  final AccountSubtype? accountSubtype;
   final TaxTag taxTag;
   final int? creditLimitMinor;
   final int? statementDay;
@@ -227,6 +228,7 @@ class LedgerAccount {
     this.code,
     required this.name,
     required this.nature,
+    this.accountSubtype,
     this.taxTag = TaxTag.none,
     this.creditLimitMinor,
     this.statementDay,
@@ -246,6 +248,11 @@ class LedgerAccount {
     this.archived = false,
     this.sync = const SyncMeta(),
   });
+
+  /// Effective behavioral subtype, falling back to [AccountSubtype.defaultForNature]
+  /// when not explicitly populated.
+  AccountSubtype get effectiveSubtype =>
+      accountSubtype ?? AccountSubtype.defaultForNature(nature);
 
   bool get isCreditCard =>
       nature == AccountNature.liability && creditLimitMinor != null;
@@ -565,12 +572,18 @@ bool isLiquidMoneyAccount(
 
 /// Returns `true` if [account] is an active revolving Credit Card liability
 /// (strictly excluding standalone BNPL / Loan and Payable liabilities).
+///
+/// Prefers explicit [LedgerAccount.accountSubtype] so moving an account across
+/// UI [AccountGroup]s never alters engine behavior.
 bool isRevolvingCreditCardAccount(
   LedgerAccount account,
   Map<String, AccountGroup> groupById,
 ) {
   if (account.isSystem || account.archived) return false;
   if (account.nature != AccountNature.liability) return false;
+  if (account.accountSubtype != null) {
+    return account.accountSubtype == AccountSubtype.creditCard;
+  }
   final group = groupById[account.accountGroupUuid];
   if (group == null) return false;
   return group.isCreditCardGroup;
@@ -578,12 +591,19 @@ bool isRevolvingCreditCardAccount(
 
 /// Returns `true` if [account] is an active standalone BNPL, credit-line, or
 /// loan liability (excluding revolving Credit Cards and system/user Payables).
+///
+/// Prefers explicit [LedgerAccount.accountSubtype] so moving an account across
+/// UI [AccountGroup]s never alters engine behavior.
 bool isBnplOrLoanAccount(
   LedgerAccount account,
   Map<String, AccountGroup> groupById,
 ) {
   if (account.isSystem || account.archived) return false;
   if (account.nature != AccountNature.liability) return false;
+  if (account.accountSubtype != null) {
+    return account.accountSubtype == AccountSubtype.creditLine ||
+        account.accountSubtype == AccountSubtype.installmentLoan;
+  }
   final group = groupById[account.accountGroupUuid];
   if (group == null) return false;
   return group.isBnplOrLoanGroup;

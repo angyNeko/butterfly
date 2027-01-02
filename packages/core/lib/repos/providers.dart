@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:riverpod/riverpod.dart';
 
 import '../cards/credit_card_cycle_calculator.dart';
+import '../cards/credit_payment_allocator.dart';
 import '../cards/credit_payment_reconciler.dart';
 import '../forecast/cash_flow_projector.dart';
 import '../forecast/daily_budget_advisor.dart';
@@ -612,9 +613,18 @@ final forecastInputSnapshotProvider =
         entry.key: entry.value.budgetMinor!,
   };
 
+  final creditProfiles =
+      ref.watch(creditProfilesProvider).asData?.value ?? const <CreditProfile>[];
+  final profileByAccount = {
+    for (final p in creditProfiles) p.accountUuid: p,
+  };
+  final allocations = ref.watch(occurrenceAllocationsProvider).asData?.value ??
+      const <OccurrenceAllocation>[];
+
   // Build one-off existing posted balance obligations for:
-  // 1) Revolving credit cards (deducting unpaid converted CC installment
-  //    principal so it is never double-counted with `loansInstallmentsMinor`).
+  // 1) Revolving credit cards / hybrid facilities (deducting unpaid converted
+  //    installment principal so it is never double-counted with
+  //    `loansInstallmentsMinor`).
   // 2) Unscheduled BNPL / Loan accounts with `balanceMinor > 0` and zero active
   //    unpaid scheduled occurrences (projected on `dueDay`, fallback month-end).
   // Active installment schedules are NEVER silently capped to ledger balance.
@@ -630,7 +640,11 @@ final forecastInputSnapshotProvider =
       formatIsoDate(addCalendarDays(asOfDate, -75));
   for (final bal in balances) {
     if (bal.balanceMinor <= 0) continue;
-    final isRevolvingCc = isRevolvingCreditCardAccount(bal.account, groupById);
+    final profile = profileByAccount[bal.account.uuid];
+    final isScheduleOnly =
+        profile?.repaymentMode == CreditRepaymentMode.scheduleOnly;
+    final isRevolvingCc = !isScheduleOnly &&
+        isRevolvingCreditCardAccount(bal.account, groupById);
     final isBnplLoan =
         !isRevolvingCc && isBnplOrLoanAccount(bal.account, groupById);
     if (!isRevolvingCc && !isBnplLoan) continue;
@@ -644,7 +658,7 @@ final forecastInputSnapshotProvider =
         occurrences: occurrences,
       );
       if (hasScheduledDues) continue;
-      final dueDay = bal.account.dueDay;
+      final dueDay = profile?.dueDay ?? bal.account.dueDay;
       String dueIso = currentMonthEndIso;
       if (dueDay != null && dueDay >= 1 && dueDay <= 31) {
         final thisMonthDue =
@@ -752,6 +766,28 @@ final forecastInputSnapshotProvider =
       if (p.paydayDate.isNotEmpty) p.paydayDate,
   };
 
+  final effectiveOccurrences = allocations.isEmpty
+      ? occurrences
+      : [
+          for (final occ in occurrences)
+            if (occ.status == ScheduleOccurrenceStatus.unpaid)
+              () {
+                final rem = CreditFacilityCalculator.remainingOccurrenceMinor(
+                  occ,
+                  allocations,
+                );
+                if (rem == occ.amountMinor) return occ;
+                return occ.copyWith(
+                  amountMinor: rem,
+                  status: rem == 0
+                      ? ScheduleOccurrenceStatus.paid
+                      : ScheduleOccurrenceStatus.unpaid,
+                );
+              }()
+            else
+              occ,
+        ];
+
   return AsyncValue.data(
     ForecastInputSnapshot(
       asOfDate: asOfDate,
@@ -763,7 +799,7 @@ final forecastInputSnapshotProvider =
       payrollProfile: profiles.firstOrNull,
       activeSchedules: schedules,
       cadences: cadences,
-      occurrences: occurrences,
+      occurrences: effectiveOccurrences,
       existingCardBalancesDue: existingCardBalancesDue,
       runRate: runRate,
       scenario: scenario,
@@ -1007,3 +1043,85 @@ final creditScheduleDriftProvider = Provider<List<CreditScheduleDriftItem>>(
     );
   },
 );
+
+/// Repository provider for `credit_profiles` (overridden by mobile & web).
+final creditProfileRepositoryProvider = Provider<CreditProfileRepository>(
+  (ref) => const NoopCreditProfileRepository(),
+);
+
+/// Repository provider for `occurrence_allocations` (overridden by mobile & web).
+final occurrenceAllocationRepositoryProvider =
+    Provider<OccurrenceAllocationRepository>(
+  (ref) => const NoopOccurrenceAllocationRepository(),
+);
+
+/// Repository provider for `credit_limit_history` (overridden by mobile & web).
+final creditLimitHistoryRepositoryProvider =
+    Provider<CreditLimitHistoryRepository>(
+  (ref) => const NoopCreditLimitHistoryRepository(),
+);
+
+/// Live stream of credit limit adjustment history for a single liability account.
+final creditLimitHistoryProvider =
+    StreamProvider.family<List<CreditLimitHistoryEntry>, String>(
+  (ref, accountUuid) =>
+      ref.watch(creditLimitHistoryRepositoryProvider).watchForAccount(accountUuid),
+);
+
+/// Live stream of all active `credit_profiles`.
+final creditProfilesProvider = StreamProvider<List<CreditProfile>>(
+  (ref) => ref.watch(creditProfileRepositoryProvider).watchAll(),
+);
+
+/// Live stream of all active `occurrence_allocations`.
+final occurrenceAllocationsProvider =
+    StreamProvider<List<OccurrenceAllocation>>(
+  (ref) => ref.watch(occurrenceAllocationRepositoryProvider).watchAll(),
+);
+
+/// Dynamically derived [CreditFacilitySummary] for a single liability account.
+final creditFacilitySummaryProvider =
+    Provider.family<CreditFacilitySummary?, String>((ref, accountUuid) {
+  final balances = ref.watch(accountBalancesProvider).asData?.value;
+  if (balances == null) return null;
+  final bal =
+      balances.where((b) => b.account.uuid == accountUuid).firstOrNull;
+  if (bal == null || bal.account.nature != AccountNature.liability) {
+    return null;
+  }
+  final profiles =
+      ref.watch(creditProfilesProvider).asData?.value ?? const <CreditProfile>[];
+  final profile =
+      profiles.where((p) => p.accountUuid == accountUuid).firstOrNull;
+  final schedules =
+      ref.watch(schedulesProvider).asData?.value ?? const <LedgerSchedule>[];
+  final occurrences =
+      ref.watch(allScheduleOccurrencesProvider).asData?.value ??
+          const <ScheduleOccurrence>[];
+  final allocations = ref.watch(occurrenceAllocationsProvider).asData?.value ??
+      const <OccurrenceAllocation>[];
+  final todayIso = ref.watch(currentLocalDateProvider);
+  final today = parseIsoDate(todayIso) ?? DateTime.now();
+  final windowStart =
+      formatIsoDate(DateTime(today.year, today.month - 2, today.day));
+  final entries = ref
+          .watch(
+            activityFeedProvider(
+              ActivityFilter(accountUuid: accountUuid, startDate: windowStart),
+            ),
+          )
+          .asData
+          ?.value ??
+      const <EntryWithDetails>[];
+
+  return CreditFacilityCalculator.compute(
+    account: bal.account,
+    profile: profile,
+    currentBalanceMinor: bal.balanceMinor,
+    entries: entries,
+    schedules: schedules,
+    occurrences: occurrences,
+    allocations: allocations,
+    today: today,
+  );
+});

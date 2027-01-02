@@ -5,6 +5,7 @@ export 'app_theme.dart';
 export 'avatar_colors.dart';
 export 'collection_receipt_card.dart';
 export 'credit_reconciliation_theme.dart';
+export 'credit_facility_widgets.dart';
 export 'credit_reconciliation_widgets.dart';
 export 'daily_budget_day_theme.dart';
 export 'daily_budget_day_widgets.dart';

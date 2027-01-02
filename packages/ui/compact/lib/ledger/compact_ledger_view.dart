@@ -1383,8 +1383,28 @@ class _AccountLedgerSheet extends ConsumerWidget {
                   ),
                 ),
               if (cardSummary != null) ...[
-                const SizedBox(height: 10),
-                _CreditCardCyclePanel(summary: cardSummary, spec: spec),
+                () {
+                  final facilitySummary =
+                      ref.watch(creditFacilitySummaryProvider(acc.uuid));
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 10),
+                      _CreditCardCyclePanel(
+                        summary: cardSummary,
+                        spec: spec,
+                        cappedUnbilledMinor: facilitySummary?.currentUsageMinor,
+                      ),
+                      if (facilitySummary != null) ...[
+                        const SizedBox(height: 10),
+                        CreditFacilitySummaryCard(
+                          summary: facilitySummary,
+                          formatAmount: (m) => formatMinor(m, spec),
+                        ),
+                      ],
+                    ],
+                  );
+                }(),
               ],
               const SizedBox(height: 12),
               if (isLiability) ...[
@@ -1404,7 +1424,7 @@ class _AccountLedgerSheet extends ConsumerWidget {
                           cardSummary != null &&
                                   cardSummary.remainingStatementDueMinor > 0
                               ? 'Pay (${formatMinor(cardSummary.remainingStatementDueMinor, spec)})'
-                              : 'Pay Card',
+                              : creditPrimaryPayLabel(acc),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1452,6 +1472,16 @@ class _AccountLedgerSheet extends ConsumerWidget {
                     ),
                     icon: const Icon(Icons.calendar_month_rounded, size: 16),
                     label: const Text('Convert Balance to Installment'),
+                  ),
+                ],
+                if (acc.accountSubtype == AccountSubtype.creditCard ||
+                    acc.accountSubtype == AccountSubtype.creditLine) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        _showAdjustCreditLimitSheet(context, bal, spec),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Adjust Limit'),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -1917,10 +1947,12 @@ class _FinanceReportShortcutCard extends StatelessWidget {
 class _CreditCardCyclePanel extends StatelessWidget {
   final CreditCardStatementSummary summary;
   final CurrencySpec spec;
+  final int? cappedUnbilledMinor;
 
   const _CreditCardCyclePanel({
     required this.summary,
     required this.spec,
+    this.cappedUnbilledMinor,
   });
 
   @override
@@ -2130,7 +2162,10 @@ class _CreditCardCyclePanel extends StatelessWidget {
                   Expanded(
                     child: _CardCycleMetric(
                       label: 'Unbilled Spend',
-                      value: formatMinor(summary.unbilledChargesMinor, spec),
+                      value: formatMinor(
+                        cappedUnbilledMinor ?? summary.unbilledChargesMinor,
+                        spec,
+                      ),
                     ),
                   ),
                 ],
@@ -2206,6 +2241,72 @@ class _CardCycleMetric extends StatelessWidget {
       ],
     );
   }
+}
+
+Future<void> _showAdjustCreditLimitSheet(
+  BuildContext context,
+  AccountBalance balance,
+  CurrencySpec spec,
+) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => Consumer(
+      builder: (context, ref, _) {
+        final history = ref
+                .watch(creditLimitHistoryProvider(balance.account.uuid))
+                .asData
+                ?.value ??
+            const <CreditLimitHistoryEntry>[];
+        final profiles = ref.watch(creditProfilesProvider).asData?.value ??
+            const <CreditProfile>[];
+        final profile = profiles
+            .where((p) => p.accountUuid == balance.account.uuid)
+            .firstOrNull;
+        final currentLimitMinor =
+            profile?.creditLimitMinor ?? balance.account.creditLimitMinor;
+        final todayIso = ref.watch(currentLocalDateProvider);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: AdjustCreditLimitSheet(
+            accountName: balance.account.name,
+            currencySpec: spec,
+            currentLimitMinor: currentLimitMinor,
+            currentBalanceMinor: balance.balanceMinor,
+            initialEffectiveDate: todayIso,
+            history: history,
+            formatAmount: (m) => formatMinor(m, spec),
+            onClose: () => Navigator.of(ctx).pop(),
+            onSubmit: ({
+              required int newLimitMinor,
+              required CreditLimitChangeKind kind,
+              required String effectiveDate,
+              String? expiresOn,
+              String? notes,
+            }) async {
+              final result = await ref
+                  .read(creditCardActionsProvider)
+                  .adjustCreditLimit(
+                    account: balance.account,
+                    newLimitMinor: newLimitMinor,
+                    kind: kind,
+                    effectiveDate: effectiveDate,
+                    expiresOn: expiresOn,
+                    notes: notes,
+                  );
+              return result.isSuccess ? null : result.error;
+            },
+          ),
+        );
+      },
+    ),
+  );
 }
 
 

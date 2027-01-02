@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:butterfly_core/core.dart';
+
+import 'mock_credit_v16_repos.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// Lightweight reactive store broadcasting changes to all active listeners
@@ -77,6 +79,15 @@ class MockButterflyBackend {
   late final AccountGroupRepository accountGroupRepo =
       _MockAccountGroupRepo(this);
   late final AccountRepository accountRepo = _MockAccountRepo(this);
+  late final MockCreditProfileRepository creditProfileRepo =
+      MockCreditProfileRepository();
+  late final MockOccurrenceAllocationRepository occurrenceAllocationRepo =
+      MockOccurrenceAllocationRepository();
+  late final MockCreditLimitHistoryRepository creditLimitHistoryRepo =
+      MockCreditLimitHistoryRepository(
+    accountRepo: accountRepo,
+    profileRepo: creditProfileRepo,
+  );
   late final LedgerTagRepository ledgerTagRepo = _MockLedgerTagRepo(this);
   late final ScheduleCadenceRepository cadenceRepo = _MockCadenceRepo(this);
   late final PersonRepository personRepo = _MockPersonRepo(this);
@@ -178,6 +189,15 @@ class MockButterflyBackend {
         currencyRepositoryProvider.overrideWithValue(currencyRepo),
         accountGroupRepositoryProvider.overrideWithValue(accountGroupRepo),
         accountRepositoryProvider.overrideWithValue(accountRepo),
+        creditProfileRepositoryProvider.overrideWithValue(
+          creditProfileRepo,
+        ),
+        occurrenceAllocationRepositoryProvider.overrideWithValue(
+          occurrenceAllocationRepo,
+        ),
+        creditLimitHistoryRepositoryProvider.overrideWithValue(
+          creditLimitHistoryRepo,
+        ),
         ledgerTagRepositoryProvider.overrideWithValue(ledgerTagRepo),
         scheduleCadenceRepositoryProvider.overrideWithValue(cadenceRepo),
         personRepositoryProvider.overrideWithValue(personRepo),

@@ -758,3 +758,112 @@ class NoopDailyBudgetRepository implements DailyBudgetRepository {
     DateTime? nowOverride,
   }) async {}
 }
+
+/// Persistence contract for 1:1 liability credit/loan profiles (`credit_profiles`).
+abstract class CreditProfileRepository {
+  Stream<List<CreditProfile>> watchAll();
+  Future<CreditProfile?> getByAccountUuid(String accountUuid);
+  Future<void> upsert(CreditProfile profile);
+  Future<void> softDelete(String accountUuid);
+}
+
+class NoopCreditProfileRepository implements CreditProfileRepository {
+  const NoopCreditProfileRepository();
+
+  @override
+  Stream<List<CreditProfile>> watchAll() => Stream.value(const []);
+
+  @override
+  Future<CreditProfile?> getByAccountUuid(String accountUuid) async => null;
+
+  @override
+  Future<void> upsert(CreditProfile profile) async {}
+
+  @override
+  Future<void> softDelete(String accountUuid) async {}
+}
+
+/// Persistence contract for many-to-many `occurrence_allocations`.
+abstract class OccurrenceAllocationRepository {
+  Stream<List<OccurrenceAllocation>> watchAll();
+  Future<List<OccurrenceAllocation>> getByOccurrenceUuid(String occurrenceUuid);
+  Future<List<OccurrenceAllocation>> getByEntryUuid(String entryUuid);
+  Future<void> upsert(OccurrenceAllocation allocation);
+  Future<void> softDeleteByEntryUuid(String entryUuid, {int? nowMs});
+  Future<void> relinkEntryUuid({
+    required String oldEntryUuid,
+    required String newEntryUuid,
+    int? nowMs,
+  });
+}
+
+class NoopOccurrenceAllocationRepository
+    implements OccurrenceAllocationRepository {
+  const NoopOccurrenceAllocationRepository();
+
+  @override
+  Stream<List<OccurrenceAllocation>> watchAll() => Stream.value(const []);
+
+  @override
+  Future<List<OccurrenceAllocation>> getByOccurrenceUuid(
+    String occurrenceUuid,
+  ) async =>
+      const [];
+
+  @override
+  Future<List<OccurrenceAllocation>> getByEntryUuid(String entryUuid) async =>
+      const [];
+
+  @override
+  Future<void> upsert(OccurrenceAllocation allocation) async {}
+
+  @override
+  Future<void> softDeleteByEntryUuid(String entryUuid, {int? nowMs}) async {}
+
+  @override
+  Future<void> relinkEntryUuid({
+    required String oldEntryUuid,
+    required String newEntryUuid,
+    int? nowMs,
+  }) async {}
+}
+
+/// Persistence contract for credit limit adjustment history (`credit_limit_history`).
+abstract class CreditLimitHistoryRepository {
+  Stream<List<CreditLimitHistoryEntry>> watchForAccount(String accountUuid);
+  Future<List<CreditLimitHistoryEntry>> getForAccount(String accountUuid);
+  Future<void> insert(CreditLimitHistoryEntry entry);
+
+  /// Atomically updates [updatedAccount] (`accounts.credit_limit_minor`),
+  /// [updatedProfile] (`credit_profiles.credit_limit_minor`), and inserts
+  /// [historyEntry] in a single transaction with zero ledger postings.
+  Future<void> applyLimitAdjustment({
+    required LedgerAccount updatedAccount,
+    required CreditProfile updatedProfile,
+    required CreditLimitHistoryEntry historyEntry,
+  });
+}
+
+class NoopCreditLimitHistoryRepository implements CreditLimitHistoryRepository {
+  const NoopCreditLimitHistoryRepository();
+
+  @override
+  Stream<List<CreditLimitHistoryEntry>> watchForAccount(String accountUuid) =>
+      Stream.value(const []);
+
+  @override
+  Future<List<CreditLimitHistoryEntry>> getForAccount(
+    String accountUuid,
+  ) async =>
+      const [];
+
+  @override
+  Future<void> insert(CreditLimitHistoryEntry entry) async {}
+
+  @override
+  Future<void> applyLimitAdjustment({
+    required LedgerAccount updatedAccount,
+    required CreditProfile updatedProfile,
+    required CreditLimitHistoryEntry historyEntry,
+  }) async {}
+}

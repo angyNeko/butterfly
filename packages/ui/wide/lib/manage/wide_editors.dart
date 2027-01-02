@@ -156,6 +156,8 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
 
   late String _groupUuid;
   String? _providerUuid;
+  AccountSubtype? _accountSubtype;
+  CreditRepaymentMode? _repaymentMode;
   late String _currencyCode;
   late TaxTag _taxTag;
   late bool _showOnHome;
@@ -187,6 +189,14 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
       text: e?.matchKeywords.join(', ') ?? '',
     );
     _groupUuid = e?.accountGroupUuid ?? widget.groups.first.uuid;
+    _accountSubtype = e?.accountSubtype;
+    _repaymentMode = e?.nature == AccountNature.liability
+        ? (e?.effectiveSubtype == AccountSubtype.creditCard
+            ? CreditRepaymentMode.statementRevolving
+            : e?.effectiveSubtype == AccountSubtype.installmentLoan
+                ? CreditRepaymentMode.scheduleOnly
+                : CreditRepaymentMode.hybrid)
+        : null;
     _providerUuid = e?.providerUuid;
     _currencyCode = e?.currencyCode ??
         (widget.currencies.isNotEmpty ? widget.currencies.first.code : 'PHP');
@@ -221,6 +231,10 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
         AccountDraft(
           existing: widget.existing,
           group: _group,
+          accountSubtype: _accountSubtype,
+          repaymentMode: _group.nature == AccountNature.liability
+              ? _repaymentMode
+              : null,
           providerUuid: _providerUuid,
           currencyCode: _currencyCode,
           taxTag: _taxTag,
@@ -295,13 +309,18 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _groupUuid,
                     decoration: const InputDecoration(labelText: 'Group'),
                     items: [
                       for (final g in widget.groups)
                         DropdownMenuItem(
                           value: g.uuid,
-                          child: Text('${g.name} (${g.nature.dbValue})'),
+                          child: Text(
+                            '${g.name} (${g.nature.dbValue})',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
                         ),
                     ],
                     onChanged: widget.existing?.isSystem == true
@@ -314,13 +333,18 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _currencyCode,
                     decoration: const InputDecoration(labelText: 'Currency'),
                     items: [
                       for (final c in widget.currencies)
                         DropdownMenuItem(
                           value: c.code,
-                          child: Text('${c.code} (${c.symbol})'),
+                          child: Text(
+                            '${c.code} (${c.symbol})',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
                         ),
                     ],
                     onChanged: (v) {
@@ -330,22 +354,101 @@ class _WideAccountDialogBodyState extends State<_WideAccountDialogBody> {
                 ),
               ],
             ),
+            if (_group.nature == AccountNature.asset ||
+                _group.nature == AccountNature.liability) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<AccountSubtype>(
+                      isExpanded: true,
+                      initialValue: _accountSubtype != null &&
+                              ((_group.nature == AccountNature.asset &&
+                                      _accountSubtype!.isLiquidCash) ||
+                                  (_group.nature == AccountNature.liability &&
+                                      _accountSubtype!.isLiability))
+                          ? _accountSubtype
+                          : AccountSubtype.defaultForNature(_group.nature),
+                      decoration: const InputDecoration(
+                        labelText: 'Account Subtype',
+                      ),
+                      items: [
+                        for (final s in _group.nature == AccountNature.asset
+                            ? const [
+                                AccountSubtype.cash,
+                                AccountSubtype.bank,
+                                AccountSubtype.eWallet,
+                              ]
+                            : const [
+                                AccountSubtype.creditCard,
+                                AccountSubtype.creditLine,
+                                AccountSubtype.installmentLoan,
+                              ])
+                          DropdownMenuItem(
+                            value: s,
+                            child: Text(
+                              s.displayLabel,
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _accountSubtype = v),
+                    ),
+                  ),
+                  if (_group.nature == AccountNature.liability) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButtonFormField<CreditRepaymentMode>(
+                        isExpanded: true,
+                        initialValue:
+                            _repaymentMode ?? CreditRepaymentMode.hybrid,
+                        decoration: const InputDecoration(
+                          labelText: 'Repayment Mode',
+                        ),
+                        items: [
+                          for (final m in CreditRepaymentMode.values)
+                            DropdownMenuItem(
+                              value: m,
+                              child: Text(
+                                m.displayLabel,
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _repaymentMode = v),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String?>(
+                    isExpanded: true,
                     initialValue: _providerUuid,
                     decoration: const InputDecoration(labelText: 'Provider'),
                     items: [
                       const DropdownMenuItem<String?>(
                         value: null,
-                        child: Text('None'),
+                        child: Text(
+                          'None',
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                        ),
                       ),
                       for (final p in widget.providers)
                         DropdownMenuItem<String?>(
                           value: p.uuid,
-                          child: Text(p.name),
+                          child: Text(
+                            p.name,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
                         ),
                     ],
                     onChanged: (v) => setState(() => _providerUuid = v),

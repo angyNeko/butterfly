@@ -6,6 +6,7 @@
 library;
 
 export 'cards/credit_card_cycle_calculator.dart';
+export 'cards/credit_payment_allocator.dart';
 export 'cards/credit_payment_reconciler.dart';
 export 'forecast/cash_flow_projector.dart';
 export 'forecast/cash_forecast_excel_exporter.dart';
